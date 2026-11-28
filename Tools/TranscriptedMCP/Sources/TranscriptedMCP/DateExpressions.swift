@@ -28,9 +28,19 @@ struct DateFilter: Equatable {
 }
 
 enum DateExpression {
-    static let acceptedForms = "YYYY-MM-DD, an ISO 8601 date-time (its local day is used), today, yesterday, N days ago, last N days, this week, last week (weeks run Monday to Sunday), this month, last month"
+    static let acceptedForms = "YYYY-MM-DD, an ISO 8601 date-time (its local day is used; midnight means the day as written), today, yesterday, a weekday name such as Monday (the most recent one, today included), N days ago, last N days, this week, last week (weeks run Monday to Sunday), this month, last month"
 
     private static let isoDay = try! NSRegularExpression(pattern: #"^(\d{4})-(\d{2})-(\d{2})$"#)
+    /// A date-time whose clock part is exactly midnight, in any zone or none.
+    private static let midnight = try! NSRegularExpression(
+        pattern: #"^\d{4}-\d{2}-\d{2}[Tt ]00:00(?::00(?:[.,]0+)?)?\s*(?:Z|z|[+-]\d{2}(?::?\d{2})?)?$"#
+    )
+    /// Weekday names and their three-letter forms; Sunday = 1, as `Calendar` counts.
+    private static let weekdays: [String: Int] = [
+        "sunday": 1, "sun": 1, "monday": 2, "mon": 2, "tuesday": 3, "tue": 3,
+        "wednesday": 4, "wed": 4, "thursday": 5, "thu": 5, "friday": 6, "fri": 6,
+        "saturday": 7, "sat": 7,
+    ]
     private static let daysAgo = try! NSRegularExpression(pattern: #"^(\d{1,5}) days? ago$"#)
     private static let lastDays = try! NSRegularExpression(pattern: #"^(?:last|past|previous) (\d{1,5}) days?$"#)
 
@@ -44,8 +54,13 @@ enum DateExpression {
             return DayRange(start: day, end: day)
         }
         if let parsed = CaptureTime.parse(trimmed) {
+            // Clients often send a plain date as midnight UTC. Midnight in any
+            // zone means the day as written, not the local day of that
+            // instant (which is the day before for anyone west of UTC).
             let day: String
-            if let written = parsed.writtenOffset {
+            if isMidnight(trimmed) {
+                day = String(trimmed.prefix(10))
+            } else if let written = parsed.writtenOffset {
                 let instant = parsed.wallClockAsUTC.addingTimeInterval(TimeInterval(-written))
                 day = CaptureTime.dayString(for: instant, in: time.timeZone)
             } else {
@@ -90,6 +105,11 @@ enum DateExpression {
             break
         }
 
+        if let weekday = weekdays[phrase.hasSuffix(".") ? String(phrase.dropLast()) : phrase] {
+            let back = (calendar.component(.weekday, from: today) - weekday + 7) % 7
+            let day = shifted(-back)
+            return range(day, day)
+        }
         if let n = firstNumber(daysAgo, in: phrase) {
             let day = shifted(-n)
             return range(day, day)
@@ -119,6 +139,10 @@ enum DateExpression {
         return value
     }
 
+    private static func isMidnight(_ value: String) -> Bool {
+        midnight.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)) != nil
+    }
+
     private static func firstNumber(_ regex: NSRegularExpression, in phrase: String) -> Int? {
         let range = NSRange(phrase.startIndex..., in: phrase)
         guard let match = regex.firstMatch(in: phrase, range: range),
@@ -142,7 +166,7 @@ extension ToolArguments {
         if let date {
             if from != nil || to != nil {
                 throw ToolInputError(
-                    "Pass either date, or date_from and/or date_to, not both. date covers a whole day or range on its own (for example \"last week\")."
+                    "Pass either date, or date_from and/or date_to, not both. date covers a whole day or range on its own: send only date (for example {\"date\":\"last week\"}), or drop date and keep date_from and/or date_to."
                 )
             }
             return DateFilter(from: date.start, to: date.end)

@@ -126,7 +126,7 @@ func handleRecentContext(
 func handleWhoIs(params: CallTool.Parameters, index: TranscriptIndex) throws -> CallTool.Result {
     let speaker: String
     do {
-        guard let name = try ToolArguments(params).nonEmptyString("speaker") else {
+        guard let name = try ToolArguments(params).speakerName() else {
             throw ToolInputError("Missing required parameter: speaker")
         }
         speaker = name
@@ -228,7 +228,7 @@ private func searchEmptyResult(_ empty: CallTool.Result, reply: ContextSearchRes
     if indexed > 0 {
         payload["hint"] = "\(subject) matched these words or filters. An empty result is not proof it was never said: try other words (a name, a project, a distinctive term), fewer words, or a wider date range."
     }
-    let data = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
+    let data = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
     return textResult(String(data: data, encoding: .utf8) ?? text, isError: empty.isError ?? false)
 }
 

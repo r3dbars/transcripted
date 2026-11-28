@@ -9,7 +9,9 @@ func handleListDictations(params: CallTool.Parameters, index: TranscriptIndex, d
     do { args = try ListArguments(params, time: time) } catch { return invalidInputResult(error) }
 
     var results = try index.listDictationDays(count: args.count, dateFrom: args.dates.from, dateTo: args.dates.to)
-    time.localizeTimestamps(in: &results, at: \.datetime)
+    for i in results.indices {
+        results[i].datetime = time.dayTimestamp(stored: results[i].datetime, date: results[i].date, entryCount: results[i].entryCount)
+    }
 
     if results.isEmpty {
         return try emptyResult(scope: .dictations, searchedDirectories: dictationDirs, index: index, dateRange: args.dates.echo)
@@ -28,26 +30,37 @@ func handleListDictations(params: CallTool.Parameters, index: TranscriptIndex, d
 
 // MARK: - read_dictation
 
-func handleReadDictation(params: CallTool.Parameters, dictationDirs: [URL], time: MCPTimeContext = .live()) throws -> CallTool.Result {
+func handleReadDictation(params: CallTool.Parameters, dictationDirs: [URL], meetingDirs: [URL] = [], time: MCPTimeContext = .live()) throws -> CallTool.Result {
     let read: ReadArguments
     do { read = try ReadArguments(params, dayFilePrefix: "Dictations_") } catch { return invalidInputResult(error) }
     let filename = read.filename
     let entryId = read.entryId
-    let notFound = { CaptureFileSuggestions.notFoundMessage(kind: .dictation, requested: filename, in: dictationDirs) }
+    if let pointer = CaptureFileSuggestions.otherToolMessage(for: filename, kind: .dictation) {
+        return invalidAgentCaptureQueryInputResult(pointer)
+    }
+    let notFound = { () -> CallTool.Result in
+        if let pointer = CaptureFileSuggestions.otherToolMessage(for: filename, kind: .dictation, meetingDirs: meetingDirs) {
+            return invalidAgentCaptureQueryInputResult(pointer)
+        }
+        return emptyOrMissingAgentCaptureQueryResult(
+            CaptureFileSuggestions.notFoundMessage(kind: .dictation, requested: filename, in: dictationDirs),
+            isError: true
+        )
+    }
 
     let markdownURL: URL
     switch PathSecurity.resolveReadableFile(named: filename, appendingExtension: "md", in: dictationDirs) {
     case .valid(let url):
         markdownURL = url
     case .missing:
-        return emptyOrMissingAgentCaptureQueryResult(notFound(), isError: true)
+        return notFound()
     case .invalid:
         return invalidAgentCaptureQueryInputResult("Invalid filename: \(filename)")
     }
 
     guard CaptureMarkdown.captureKind(of: markdownURL) == .dictationDay,
           let (day, content) = TranscriptLoader.loadDictationDayWithContent(markdownURL) else {
-        return emptyOrMissingAgentCaptureQueryResult(notFound(), isError: true)
+        return notFound()
     }
 
     if let entryId {

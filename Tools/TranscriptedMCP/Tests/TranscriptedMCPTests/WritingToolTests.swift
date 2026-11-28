@@ -71,14 +71,14 @@ final class WritingToolTests: XCTestCase {
             meetingDirs: directories.meetingDirs
         )
         XCTAssertEqual(asMeeting.isError, true, "a writing day is not readable as a meeting")
-        XCTAssertTrue(try text(asMeeting).contains("Meeting not found"))
+        XCTAssertTrue(try text(asMeeting).contains("read_writing"), "the reply points at the tool that reads it")
 
         let asDictation = try handleReadDictation(
             params: CallTool.Parameters(name: "read_dictation", arguments: ["filename": .string("Writing_2026-09-25")]),
             dictationDirs: directories.dictationDirs
         )
         XCTAssertEqual(asDictation.isError, true, "a writing day is not readable as a dictation")
-        XCTAssertTrue(try text(asDictation).contains("Dictation not found"))
+        XCTAssertTrue(try text(asDictation).contains("read_writing"), "the reply points at the tool that reads it")
     }
 
     func testArtifactKindRecognizesWritingBeforeMeetingDefault() throws {

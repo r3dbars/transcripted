@@ -7,7 +7,10 @@ import MCP
 // value, or a number out of range is an input error that names the fix.
 // Harmless variants are accepted instead of failing: case and surrounding
 // spaces in enum values, plurals (`meetings`), numbers sent as strings
-// (`"10"`), and `null` for "not given".
+// (`"10"`), and `null` or an empty string for "not given". Keys that hosts
+// add on their own (`_meta` and anything else starting with `_`, or a
+// `random_string` placeholder) are ignored, and the tools that take `count`
+// also take `limit` as another name for it.
 
 /// An input problem the caller can fix. Handlers turn it into an error reply
 /// through `invalidAgentCaptureQueryInputResult`.
@@ -29,18 +32,58 @@ func invalidInputResult(_ error: Error) -> CallTool.Result {
 
 struct ToolArguments {
     let toolName: String
-    /// Arguments with `null` values dropped.
+    /// Arguments with `null`, blank strings and host-added keys dropped.
     let values: [String: Value]
+    /// Argument names as the caller sent them, for error text (`limit` when
+    /// it stood in for `count`).
+    private let sentNames: [String: String]
+
+    /// Tools where `limit` is another name for `count`. The read tools keep
+    /// their own `limit` (the window size).
+    static let limitMeansCount: Set<String> = [
+        "search", "search_context", "recent_context", "list_meetings", "list_dictations", "list_writing",
+    ]
+
+    /// A key a host or client adds on its own; the model cannot remove it.
+    static func isHostAdded(_ key: String) -> Bool {
+        key.hasPrefix("_") || key == "random_string"
+    }
+
+    /// `null` and an empty or whitespace-only string both mean "not given".
+    static func isNotGiven(_ value: Value) -> Bool {
+        switch value {
+        case .null:
+            return true
+        case .string(let text):
+            return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        default:
+            return false
+        }
+    }
 
     /// Reads `params.arguments` for `toolName` (defaults to `params.name`) and
     /// rejects argument names the tool does not take.
     init(_ params: CallTool.Parameters, toolName: String? = nil) throws {
         let name = toolName ?? params.name
         self.toolName = name
-        self.values = (params.arguments ?? [:]).filter { _, value in
-            if case .null = value { return false }
-            return true
+        var values = (params.arguments ?? [:]).filter { key, value in
+            !Self.isHostAdded(key) && !Self.isNotGiven(value)
         }
+        var sentNames: [String: String] = [:]
+        if Self.limitMeansCount.contains(name), let limit = values.removeValue(forKey: "limit") {
+            if let count = values["count"] {
+                if Self.numberText(count) != Self.numberText(limit) {
+                    throw ToolInputError(
+                        "Pass count or limit, not both: limit is another name for count here, and they differ (count \(Self.numberText(count)), limit \(Self.numberText(limit))). Send just count."
+                    )
+                }
+            } else {
+                values["count"] = limit
+                sentNames["count"] = "limit"
+            }
+        }
+        self.values = values
+        self.sentNames = sentNames
 
         guard let allowed = ToolCatalog.argumentNames(for: name) else { return }
         let unknown = values.keys.filter { !allowed.contains($0) }.sorted()
@@ -48,7 +91,7 @@ struct ToolArguments {
 
         let valid = ToolCatalog.orderedArgumentNames(for: name).joined(separator: ", ")
         var message = "Unknown argument \"\(first)\" for \(name)."
-        if let suggestion = Self.suggestion(for: first, allowed: allowed, tool: name) {
+        if let suggestion = Self.suggestion(for: first, allowed: allowed) {
             message += " \(suggestion)"
         }
         if unknown.count > 1 {
@@ -56,6 +99,29 @@ struct ToolArguments {
         }
         message += valid.isEmpty ? " This tool takes no arguments." : " Valid arguments: \(valid)."
         throw ToolInputError(message)
+    }
+
+    /// The name to use in an error about `key`.
+    private func shown(_ key: String) -> String {
+        sentNames[key] ?? key
+    }
+
+    /// A value as comparable text: `3`, `3.0` and `" 3 "` are the same.
+    private static func numberText(_ value: Value) -> String {
+        switch value {
+        case .int(let n):
+            return String(n)
+        case .double(let n) where n.rounded() == n && abs(n) < 1e15:
+            return String(Int(n))
+        case .double(let n):
+            return String(n)
+        case .string(let text):
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let n = Double(trimmed), n.rounded() == n, abs(n) < 1e15 { return String(Int(n)) }
+            return trimmed
+        default:
+            return String(describing: value)
+        }
     }
 
     // MARK: Strings
@@ -72,7 +138,7 @@ struct ToolArguments {
         case .double(let number) where number.rounded() == number && abs(number) < 1e15:
             return String(Int(number))
         default:
-            throw ToolInputError("\(key) must be text.")
+            throw ToolInputError("\(shown(key)) must be text, got \(Self.typeName(value)).")
         }
     }
 
@@ -89,6 +155,8 @@ struct ToolArguments {
     /// is clamped and `notice` says so.
     func integer(_ key: String, default defaultValue: Int?, minimum: Int, maximum: Int? = nil) throws -> (value: Int?, notice: String?) {
         guard let value = values[key] else { return (defaultValue, nil) }
+        let name = shown(key)
+        let fix = Self.numberFix(key: key, default: defaultValue, minimum: minimum, maximum: maximum)
 
         let number: Double
         switch value {
@@ -99,22 +167,22 @@ struct ToolArguments {
         case .string(let text):
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let parsed = Double(trimmed), parsed.isFinite else {
-                throw ToolInputError("\(key) must be a whole number, got \"\(Self.shortened(text))\".")
+                throw ToolInputError("\(name) must be a whole number, got \"\(Self.shortened(text))\". \(fix)")
             }
             number = parsed
         default:
-            throw ToolInputError("\(key) must be a whole number.")
+            throw ToolInputError("\(name) must be a whole number, got \(Self.typeName(value)). \(fix)")
         }
         guard number.isFinite else {
-            throw ToolInputError("\(key) must be a whole number.")
+            throw ToolInputError("\(name) must be a whole number. \(fix)")
         }
 
         let truncated = number.rounded(.towardZero)
         if truncated < Double(minimum) {
-            throw ToolInputError("\(key) must be at least \(minimum), got \(Self.describe(number)).")
+            throw ToolInputError("\(name) must be at least \(minimum), got \(Self.describe(number)). \(fix)")
         }
         if let maximum, truncated > Double(maximum) {
-            return (maximum, "\(key) \(Self.describe(number)) is above the maximum of \(maximum), so \(maximum) was used.")
+            return (maximum, "\(name) \(Self.describe(number)) is above the maximum of \(maximum), so \(maximum) was used.")
         }
         // Out of Int's range only above (minimum is checked first); with no
         // maximum, saturate rather than trap.
@@ -127,6 +195,17 @@ struct ToolArguments {
     /// underscores and a trailing plural "s"; `aliases` maps other harmless
     /// spellings. An unknown value is an error that lists the allowed values.
     func choice(_ key: String, allowed: [String], aliases: [String: String] = [:], hints: [String: String] = [:]) throws -> String? {
+        let list = allowed.map { "\"\($0)\"" }.joined(separator: ", ")
+        switch values[key] {
+        case .array?, .object?, .bool?:
+            var message = "\(key) takes one value as text, one of \(list); got \(values[key].map(Self.typeName) ?? "something else")."
+            if allowed.contains("all") {
+                message += " To cover several, send \"all\" or make one call per value."
+            }
+            throw ToolInputError(message)
+        default:
+            break
+        }
         guard let raw = try string(key) else { return nil }
         let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
@@ -141,7 +220,6 @@ struct ToolArguments {
         }
         if allowed.contains(normalized + "s") { return normalized + "s" }
 
-        let list = allowed.map { "\"\($0)\"" }.joined(separator: ", ")
         var message = "\(key) must be one of \(list); got \"\(Self.shortened(raw))\"."
         if let hint = hints[normalized] ?? hints[String(normalized.dropLast())] {
             message += " \(hint)"
@@ -153,6 +231,28 @@ struct ToolArguments {
 
     static func shortened(_ text: String, limit: Int = 60) -> String {
         text.count <= limit ? text : String(text.prefix(limit)) + "…"
+    }
+
+    /// What to send instead of a bad number.
+    private static func numberFix(key: String, default defaultValue: Int?, minimum: Int, maximum: Int?) -> String {
+        if key == "offset" {
+            return "Send 0 to start at the beginning, or the next_offset from the previous reply."
+        }
+        var fix = maximum.map { "Send a whole number from \(minimum) to \($0)" } ?? "Send a whole number of \(minimum) or more"
+        fix += defaultValue.map { ", or leave it out for the default of \($0)." } ?? ", or leave it out."
+        return fix
+    }
+
+    private static func typeName(_ value: Value) -> String {
+        switch value {
+        case .array: return "a list"
+        case .object: return "an object"
+        case .bool: return "true/false"
+        case .null: return "null"
+        case .string: return "text"
+        case .int, .double: return "a number"
+        default: return "another type"
+        }
     }
 
     private static func describe(_ number: Double) -> String {
@@ -198,15 +298,12 @@ struct ToolArguments {
         "page": ["offset"],
     ]
 
-    private static func suggestion(for key: String, allowed: Set<String>, tool: String) -> String? {
+    private static func suggestion(for key: String, allowed: Set<String>) -> String? {
         let lowered = key.lowercased().trimmingCharacters(in: .whitespaces)
         if lowered != key, allowed.contains(lowered) {
             return "Did you mean \"\(lowered)\"? Names are lowercase."
         }
         if let target = mixUps[lowered]?.first(where: allowed.contains) {
-            if lowered == "limit", tool == "search" {
-                return "search takes count for the number of results."
-            }
             return "Did you mean \"\(target)\"?"
         }
         return nil

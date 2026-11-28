@@ -75,6 +75,9 @@ func handleReadMeeting(params: CallTool.Parameters, meetingDirs: [URL], time: MC
     let limit = read.limit
     let paginationRequested = limit != nil || offset > 0
     let window = MeetingWindowContext(time: time, notices: read.notices)
+    if let pointer = CaptureFileSuggestions.otherToolMessage(for: filename, kind: .meeting) {
+        return invalidAgentCaptureQueryInputResult(pointer)
+    }
 
     let mdURL: URL
     switch PathSecurity.resolveReadableFile(named: filename, appendingExtension: "md", in: meetingDirs) {

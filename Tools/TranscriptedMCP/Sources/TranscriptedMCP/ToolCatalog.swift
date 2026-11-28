@@ -14,7 +14,7 @@ enum ToolCatalog {
     static let kindAliases = ["writings": "writing", "any": "all", "everything": "all"]
     static let modes = ["hybrid", "lexical", "semantic"]
     static let modeAliases = [
-        "keyword": "lexical", "keywords": "lexical", "exact": "lexical", "words": "lexical", "fts": "lexical",
+        "keyword": "lexical", "keywords": "lexical", "words": "lexical", "fts": "lexical",
         "meaning": "semantic", "paraphrase": "semantic",
     ]
     static let sections = ["full", "transcript", "speakers"]
@@ -109,7 +109,7 @@ enum ToolCatalog {
         return .object(schema)
     }
 
-    private static let dateForms = "YYYY-MM-DD, an ISO date-time, today, yesterday, \"N days ago\", \"last N days\", \"this week\", \"last week\" (Monday to Sunday), \"this month\" or \"last month\", in the user's time zone"
+    private static let dateForms = "YYYY-MM-DD, an ISO date-time, today, yesterday, a weekday such as \"monday\" (the most recent one, today included), \"N days ago\", \"last N days\", \"this week\", \"last week\" (Monday to Sunday), \"this month\" or \"last month\", in the user's time zone"
 
     private static func dateArguments(withDate: Bool) -> [(name: String, schema: Value)] {
         var arguments: [(name: String, schema: Value)] = []
@@ -125,11 +125,11 @@ enum ToolCatalog {
         ("count", number("How many \(what) to return (default 10, max \(maxCount); larger values are capped).", minimum: 1, maximum: maxCount, default: 10))
     }
 
-    private static func readWindow(_ unit: String, ignoredWithEntry: Bool) -> [(name: String, schema: Value)] {
+    private static func readWindow(_ unit: String, plural: String, ignoredWithEntry: Bool) -> [(name: String, schema: Value)] {
         let suffix = ignoredWithEntry ? " Ignored when entry_id is set." : ""
         return [
             ("offset", number("0-based \(unit) index to start the window at (default 0).\(suffix)", minimum: 0, default: 0)),
-            ("limit", number("How many \(unit)s to return in the window (max \(maxReadLimit)). Setting it switches the reply to a JSON window with next_offset.\(suffix)", minimum: 1, maximum: maxReadLimit)),
+            ("limit", number("How many \(plural) to return in the window (max \(maxReadLimit)). Setting it switches the reply to a JSON window with next_offset.\(suffix)", minimum: 1, maximum: maxReadLimit)),
         ]
     }
 
@@ -149,12 +149,12 @@ enum ToolCatalog {
             name: "read_meeting",
             title: "Read a meeting",
             description: """
-            Read one saved meeting by filename (from list_meetings, recent_context or search; a trailing .md is fine). section "full" (default) returns the Markdown file: a metadata header (date, speakers, and the saved summary, decisions and action items when the meeting has them), then the transcript, one line per turn with [MM:SS] time from the start of the recording. "transcript" returns the dialogue lines only. "speakers" returns only the metadata header: the cheapest way to see who spoke and the saved summary fields (older files also include a speaker analytics section). Files over ~30k characters, or any call with offset/limit, come back as a JSON window of utterances (start and end in seconds from the start, speaker, text) with total_utterances and next_offset for the next page. Example: {"filename":"2026-11-27 Meeting at 10 02 AM","section":"speakers"}.
+            Read one saved meeting by filename (from list_meetings, recent_context or search; a trailing .md is fine). section "full" (default) returns the Markdown file: a metadata header (date, speakers, and the saved summary, decisions and action items when the meeting has them), then the transcript. Each turn starts with a line like **00:04**  [Mic/You] or **00:10**  [System/Name], with the words on the next line; times are minutes and seconds from the start of the recording. "transcript" returns the turns only. "speakers" returns only the metadata header: the cheapest way to see who spoke and the saved summary fields (older files also include a speaker analytics section). Files over ~30k characters, or any call with offset/limit, come back as a JSON window of utterances (start and end in seconds from the start, speaker, text) with total_utterances and next_offset for the next page. Example: {"filename":"2026-11-27 Meeting at 10 02 AM","section":"speakers"}.
             """,
             arguments: [
                 ("filename", text("Meeting filename from list_meetings, recent_context or search, e.g. '2026-11-27 Meeting at 10 02 AM'.")),
                 ("section", choice(sections, "'full' (default): the whole file. 'transcript': dialogue only. 'speakers': metadata header only (speakers and saved summary fields), no dialogue.")),
-            ] + readWindow("utterance", ignoredWithEntry: false),
+            ] + readWindow("utterance", plural: "utterances", ignoredWithEntry: false),
             required: ["filename"]
         ),
         Spec(
@@ -175,7 +175,7 @@ enum ToolCatalog {
             arguments: [
                 ("filename", text("Dictation day filename, e.g. 'Dictations_2026-11-27'.")),
                 ("entry_id", text("Optional entry_id from search or recent_context: returns just that entry.")),
-            ] + readWindow("entry", ignoredWithEntry: true),
+            ] + readWindow("entry", plural: "entries", ignoredWithEntry: true),
             required: ["filename"]
         ),
         Spec(
@@ -196,20 +196,20 @@ enum ToolCatalog {
             arguments: [
                 ("filename", text("Writing day filename, e.g. 'Writing_2026-11-27'.")),
                 ("entry_id", text("Optional entry_id from search or recent_context: returns just that entry.")),
-            ] + readWindow("entry", ignoredWithEntry: true),
+            ] + readWindow("entry", plural: "entries", ignoredWithEntry: true),
             required: ["filename"]
         ),
         Spec(
             name: "search",
             title: "Search captures",
             description: """
-            Find what the user said, heard, dictated or typed about a topic, across saved meetings, dictation and writing, ranked by match (not by date; use recent_context for newest first). Plain questions and key words both work: an item matches when it has any of the query's content words, and rarer words count more. Each result has kind, filename (plus entry_id for dictation and writing), title, local date and time, score (0 to 1: the share of the query's words found together in the best passage), matched_terms, and snippets; meeting snippets carry the speaker and [MM:SS] time. A snippet marked truncated is a cut of a longer line or entry around the matched words: read the capture for the rest. match_quality is strong, weak or none; missing_terms lists query words found nowhere. Weak or none does not prove it was never said: try other words, a wider date range, or mode "semantic" (meaning only, for paraphrases). loose_matches, when present, are related by meaning only. mode_used and semantic_ready say what actually ran. Read the capture before quoting. Examples: {"query":"what did we decide about pricing"}; {"query":"launch date","kind":"meeting","speaker":"Dana","date":"last month"}.
+            Find what the user said, heard, dictated or typed about a topic in saved meetings, dictation and writing, ranked by match, not date (recent_context is newest first). Plain questions and key words both work. An item matches when it has any of the query's content words; items holding more of them together, and rarer ones, rank higher. A word found in no capture goes in missing_terms and does not sink the rest. Version numbers, hyphenated words, emails and words with apostrophes match as written ("1.1.78", "follow-up"). Results carry kind, filename, entry_id (dictation, writing), title, local date and time, score (0 to 1), matched_terms and snippets; meeting snippets carry the speaker and time. A truncated snippet is part of a longer line: read the capture for the rest. match_quality: strong = the top result holds the query's words together; weak = only part of the query was found (see missing_terms and note); none = nothing matched. Weak or none does not prove it was never said: try other words or wider dates. The default mode ranks by word matching; mode "semantic" runs the on-device meaning search instead, for paraphrases, and is best-effort. mode_used says what ran; semantic_ready says whether the meaning index is loaded. Read the capture before quoting. Examples: {"query":"what did we decide about pricing"}; {"query":"launch date","kind":"meeting","date":"last month"}.
             """,
             arguments: [
                 ("query", text("What to look for: a plain question or a few key words.")),
                 ("kind", choice(kinds, "Which captures to search: 'all' (default), 'meeting', 'dictation' or 'writing'.")),
-                ("mode", choice(modes, "'hybrid' (default): word matches, plus meaning-only loose_matches. 'lexical': word matches only. 'semantic': matches by meaning; use it for paraphrases.")),
-                ("speaker", text("Only meeting turns by this person (name variants work: Mike finds Michael; 'You' is the user). Meetings only.")),
+                ("mode", choice(modes, "'hybrid' (default) and 'lexical': rank by word matching. 'semantic': the on-device meaning search instead, for paraphrases; best-effort, and mode_used says what ran.")),
+                ("speaker", text("Only meeting turns spoken by this person: their own words, not what others said to them (name variants work: Mike finds Michael; 'You' is the user's own words). Meetings only. To find talk about a person, put the name in query instead.")),
                 count("results"),
             ] + dateArguments(withDate: true),
             required: ["query"]
@@ -218,7 +218,7 @@ enum ToolCatalog {
             name: "recent_context",
             title: "Recent captures",
             description: """
-            Newest-first feed of the user's saved meetings, dictation entries and writing entries, merged across kinds. Use it for "what happened today / this week / since Monday" and to find the latest capture. For a topic or a person use search; for one kind by day use the list tools. Each item has kind, title, filename (pass to read_meeting, read_dictation or read_writing), entry_id for dictation and writing, local date and time with offset, word count, a short preview, and speakers (meetings) or the app (dictation and writing). Examples: {"date":"today"}; {"kind":"meeting","count":3}.
+            Newest-first feed of the user's saved meetings, dictation entries and writing entries, merged across kinds. Use it for "what happened today / this week / since Monday" and to find the latest capture. For a topic or a person use search; for one kind by day use the list tools. Each item has kind, title, filename (pass to read_meeting, read_dictation or read_writing), entry_id for dictation and writing, local date and time with offset, word count, a short preview, and speakers (meetings) or the app (dictation and writing). Examples: {"date":"today"}; {"date_from":"monday"}; {"kind":"meeting","count":3}.
             """,
             arguments: [
                 ("kind", choice(kinds, "Which captures to list: 'all' (default), 'meeting', 'dictation' or 'writing'.")),

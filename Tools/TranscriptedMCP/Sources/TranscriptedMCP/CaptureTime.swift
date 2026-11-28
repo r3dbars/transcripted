@@ -57,6 +57,15 @@ struct MCPTimeContext {
         CaptureTime.localTimestamp(stored, in: timeZone)
     }
 
+    /// A day file's `datetime` as local time with an offset. A day with no
+    /// entries stores a placeholder time (midnight UTC), which would land on
+    /// the day before its own `date` west of UTC; it shows the local start of
+    /// `date` instead, so the two always agree.
+    func dayTimestamp(stored: String, date: String, entryCount: Int) -> String {
+        guard entryCount == 0 else { return localTimestamp(stored) }
+        return CaptureTime.localTimestamp(date + "T00:00:00", in: timeZone)
+    }
+
     /// Rewrites one string field of every element to local time with an offset.
     /// The `search` reply uses this for its `datetime` fields.
     func localizeTimestamps<T>(in items: inout [T], at keyPath: WritableKeyPath<T, String>) {

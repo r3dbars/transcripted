@@ -13,7 +13,9 @@ func handleListWriting(params: CallTool.Parameters, index: TranscriptIndex, writ
     do { args = try ListArguments(params, time: time) } catch { return invalidInputResult(error) }
 
     var results = try index.listWritingDays(count: args.count, dateFrom: args.dates.from, dateTo: args.dates.to)
-    time.localizeTimestamps(in: &results, at: \.datetime)
+    for i in results.indices {
+        results[i].datetime = time.dayTimestamp(stored: results[i].datetime, date: results[i].date, entryCount: results[i].entryCount)
+    }
 
     if results.isEmpty {
         return try emptyResult(scope: .writing, searchedDirectories: writingDirs, index: index, dateRange: args.dates.echo)
@@ -32,17 +34,28 @@ func handleListWriting(params: CallTool.Parameters, index: TranscriptIndex, writ
 
 // MARK: - read_writing
 
-func handleReadWriting(params: CallTool.Parameters, writingDirs: [URL], time: MCPTimeContext = .live()) throws -> CallTool.Result {
+func handleReadWriting(params: CallTool.Parameters, writingDirs: [URL], meetingDirs: [URL] = [], time: MCPTimeContext = .live()) throws -> CallTool.Result {
     let read: ReadArguments
     do { read = try ReadArguments(params, dayFilePrefix: "Writing_") } catch { return invalidInputResult(error) }
     let filename = read.filename
-    let notFound = { CaptureFileSuggestions.notFoundMessage(kind: .writing, requested: filename, in: writingDirs) }
+    if let pointer = CaptureFileSuggestions.otherToolMessage(for: filename, kind: .writing) {
+        return invalidAgentCaptureQueryInputResult(pointer)
+    }
+    let notFound = { () -> CallTool.Result in
+        if let pointer = CaptureFileSuggestions.otherToolMessage(for: filename, kind: .writing, meetingDirs: meetingDirs) {
+            return invalidAgentCaptureQueryInputResult(pointer)
+        }
+        return emptyOrMissingAgentCaptureQueryResult(
+            CaptureFileSuggestions.notFoundMessage(kind: .writing, requested: filename, in: writingDirs),
+            isError: true
+        )
+    }
     let markdownURL: URL
     switch PathSecurity.resolveReadableFile(named: filename, appendingExtension: "md", in: writingDirs) {
     case .valid(let url):
         markdownURL = url
     case .missing:
-        return emptyOrMissingAgentCaptureQueryResult(notFound(), isError: true)
+        return notFound()
     case .invalid:
         return invalidAgentCaptureQueryInputResult("Invalid filename: \(filename)")
     }
@@ -51,7 +64,7 @@ func handleReadWriting(params: CallTool.Parameters, writingDirs: [URL], time: MC
     // and dictations; only a writing day file is readable through this tool.
     guard CaptureMarkdown.captureKind(of: markdownURL) == .writingDay,
           let (day, content) = TranscriptLoader.loadWritingDayWithContent(markdownURL) else {
-        return emptyOrMissingAgentCaptureQueryResult(notFound(), isError: true)
+        return notFound()
     }
 
     if let entryId = read.entryId {

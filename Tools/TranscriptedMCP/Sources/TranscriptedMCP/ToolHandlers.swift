@@ -40,11 +40,15 @@ func dispatchToolCall(
             case "list_dictations":
                 return try handleListDictations(params: params, index: index, dictationDirs: directories.dictationDirs, time: time)
             case "read_dictation":
-                return try handleReadDictation(params: params, dictationDirs: directories.dictationDirs, time: time)
+                return try handleReadDictation(
+                    params: params, dictationDirs: directories.dictationDirs, meetingDirs: directories.meetingDirs, time: time
+                )
             case "list_writing":
                 return try handleListWriting(params: params, index: index, writingDirs: directories.writingDirs, time: time)
             case "read_writing":
-                return try handleReadWriting(params: params, writingDirs: directories.writingDirs, time: time)
+                return try handleReadWriting(
+                    params: params, writingDirs: directories.writingDirs, meetingDirs: directories.meetingDirs, time: time
+                )
             case "search", "search_context":
                 return try handleSearch(
                     params: params,
@@ -66,11 +70,8 @@ func dispatchToolCall(
             case "who_is":
                 return try handleWhoIs(params: params, index: index)
             case "status":
-                do {
-                    _ = try ToolArguments(params)
-                } catch {
-                    return invalidInputResult(error)
-                }
+                // status takes no arguments and ignores any it is sent:
+                // some clients add a placeholder key to argument-less tools.
                 return try handleStatus(index: index, directories: directories, time: time)
             default:
                 return invalidAgentCaptureQueryInputResult(RemovedTools.unknownToolMessage(params.name))
@@ -84,7 +85,7 @@ func dispatchToolCall(
 extension JSONEncoder {
     static let pretty: JSONEncoder = {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return encoder
     }()
 }
