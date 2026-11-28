@@ -1,0 +1,69 @@
+import Foundation
+import MCP
+
+// MARK: - search / recent_context arguments
+
+extension ToolArguments {
+    /// `kind`: all (default), meeting, dictation or writing; plurals and case
+    /// are fine, anything else is an error.
+    func contextKind() throws -> ContextKind {
+        guard let raw = try choice("kind", allowed: ToolCatalog.kinds, aliases: ToolCatalog.kindAliases) else {
+            return .all
+        }
+        return ContextKind(rawValue: raw) ?? .all
+    }
+
+    /// `mode`: hybrid (default), lexical or semantic. A host without an
+    /// embedding backend still runs word matching for every mode.
+    func searchMode() throws -> SearchMode {
+        guard let raw = try choice("mode", allowed: ToolCatalog.modes, aliases: ToolCatalog.modeAliases) else {
+            return .hybrid
+        }
+        return SearchMode(rawValue: raw) ?? .hybrid
+    }
+}
+
+/// Everything `search` takes, checked. `dateRange` and `notices` are what the
+/// reply echoes back (see `SearchReplyExtras`).
+struct SearchArguments {
+    let query: String
+    let kind: ContextKind
+    let mode: SearchMode
+    let speaker: String?
+    let count: Int
+    let dates: DateFilter
+    let notices: [String]
+
+    init(_ params: CallTool.Parameters, time: MCPTimeContext) throws {
+        let arguments = try ToolArguments(params)
+        guard let query = try arguments.nonEmptyString("query") else {
+            throw ToolInputError("Missing required parameter: query")
+        }
+        self.query = query
+        self.kind = try arguments.contextKind()
+        self.mode = try arguments.searchMode()
+        self.speaker = try arguments.nonEmptyString("speaker")
+        let list = try ListArguments(arguments, time: time)
+        self.count = list.count
+        self.dates = list.dates
+        self.notices = [list.countNotice].compactMap { $0 }
+    }
+
+    /// What the `search` reply should carry besides its results.
+    var replyExtras: SearchReplyExtras {
+        SearchReplyExtras(dateRange: dates.echo, notices: notices.isEmpty ? nil : notices)
+    }
+}
+
+/// Fields the `search` reply adds next to its results: the resolved date
+/// filter (`date_range`) and argument adjustments such as a capped count
+/// (`notices`). Both are omitted when empty.
+struct SearchReplyExtras: Codable, Equatable {
+    let dateRange: ResolvedDateRange?
+    let notices: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case dateRange = "date_range"
+        case notices
+    }
+}

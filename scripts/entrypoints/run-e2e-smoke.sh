@@ -63,6 +63,7 @@ SWIFT_SOURCES=(
     "Tools/TranscriptedMCP/Sources/TranscriptedMCP/SemanticSearchFusion.swift"
     "Tools/TranscriptedMCP/Sources/TranscriptedMCP/SearchQuery.swift"
     "Tools/TranscriptedMCP/Sources/TranscriptedMCP/SearchRanking.swift"
+    "Tools/TranscriptedMCP/Sources/TranscriptedMCP/SearchSnippetWindow.swift"
     "Tools/TranscriptedMCP/Sources/TranscriptedMCP/TranscriptIndex+WordSearch.swift"
     "Tools/TranscriptedMCP/Sources/TranscriptedMCP/TranscriptIndex.swift"
     "Tools/TranscriptedMCP/Sources/TranscriptedMCP/TranscriptIndex+Schema.swift"

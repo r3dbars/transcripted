@@ -20,21 +20,30 @@ Overrides: `TRANSCRIPTED_DATA_DIR`, `TRANSCRIPTED_MEETINGS_DIR`, `TRANSCRIPTED_D
 
 ## Tools
 
-All 10 tools are read-only. Registered in `ToolHandlers.swift`; bodies live in `ToolHandlers+*.swift`.
+All 10 tools are read-only. Names, titles, descriptions, schemas and annotations live in `ToolCatalog.swift`; `ToolHandlers.swift` registers them and dispatches calls; bodies live in `ToolHandlers+*.swift`. `initialize` sends `ServerInstructions.text` (keep it under 1,500 characters, key words first, nothing the tools don't do).
 
 | Family | Tools |
 |--------|-------|
 | Meetings | `list_meetings`, `read_meeting` (`section` full/transcript/speakers, `offset`/`limit`) |
 | Dictations | `list_dictations`, `read_dictation` (day, `entry_id`, or `offset`/`limit`) |
 | Writing | `list_writing`, `read_writing` (same shape as dictations) |
-| Search | `search` (one ranked list across `all`/meetings/dictations/writing; matches any content word; `mode` is `hybrid` default, `lexical`, or `semantic`; writing has no meaning index), `recent_context`, `who_is` |
-| Diagnostics | `status`: version, resolved dirs and which rule chose them, index location, counts |
+| Search | `search` (one ranked list across `all`/meetings/dictations/writing; matches any content word; `mode` is `hybrid` default, `lexical`, or `semantic`; writing has no meaning index), `recent_context`, `who_is` (named meeting speakers only) |
+| Diagnostics | `status`: `now`, `time_zone`, `today`, `newest_meeting`/`newest_dictation`/`newest_writing`, `semantic_search` (`ready`/`loading`/`unavailable`), version, resolved dirs and which rule chose them, index location, counts |
 
 Common shapes:
 
 - latest meeting: `list_meetings {"count":3}` or `recent_context {"kind":"meeting","count":3}`. `recent_context` is a mixed feed by default.
 - by speaker: `search {"query":"topic","speaker":"Name"}` or `who_is {"speaker":"Name"}`
 - dictations by day: `list_dictations {"date":"2026-04-29"}`, then `read_dictation` with the returned filename
+- by time: `recent_context {"date":"today"}`, `list_meetings {"date":"last week"}`
+
+Every tool shares these argument rules (`ToolArguments.swift`, `DateExpressions.swift`):
+
+- Every tool's annotations say read-only, idempotent, not destructive, closed world. Schemas carry `enum` for `kind`/`mode`/`section`, `minimum`/`maximum` for `count`/`offset`/`limit`, and `additionalProperties: false`.
+- An unknown argument name, an unknown enum value, `count` or `limit` below 1, a negative `offset`, an unreadable date, `date` together with `date_from`/`date_to`, and `date_from` after `date_to` are input errors (through `invalidAgentCaptureQueryInputResult`) that name the fix. Case, surrounding spaces, plurals (`meetings`), numbers as strings (`"10"`) and `null` ("not given") are accepted. `count` above 50 and `limit` above 1,000 are capped; object replies say so in `notices`.
+- `date`, `date_from`, `date_to` (all list tools, `search`, `recent_context`) take `YYYY-MM-DD`, an ISO date-time (its local day), `today`, `yesterday`, `N days ago`, `last N days`, `this week`/`last week` (Monday to Sunday), `this month`/`last month`. An expression is a day range: `date_from` takes its start, `date_to` its end, `date` both. `recent_context` and empty-result payloads echo the resolved `date_range`.
+- Read tools accept a trailing `.md`; a missing file suggests up to three real filenames (same day, or a filename or meeting title containing the text).
+- Names removed in 1.1.78 (`RemovedTools.swift`) answer with what to use now, as errors. `search_meetings` runs as `search` with `kind: "meeting"` (its old `range` becomes date arguments), like the hidden `search_context` alias.
 
 ## Transport compatibility
 
@@ -81,7 +90,10 @@ All under `Sources/TranscriptedMCP/`:
 | `Main.swift` | Entry point, `--help` / `--version` / `--self-test`, startup order, watchers |
 | `BlockingStdioTransport.swift`, `CompanionTransport.swift` | Stdio transport and SDK 0.12 `initialize` compatibility wrapper |
 | `DataDirectories.swift`, `PathSecurity.swift` | Index-dir resolution over the kit resolver; traversal/symlink guard for direct reads |
-| `ToolHandlers.swift`, `ToolHandlers+*.swift` | Registration, `status`, and per-family handlers |
+| `ToolCatalog.swift`, `ServerInstructions.swift`, `RemovedTools.swift` | What agents are told: tool list, `initialize` instructions, guidance for old tool names |
+| `ToolHandlers.swift`, `ToolHandlers+*.swift` | Registration and dispatch (`dispatchToolCall`), `status`, and per-family handlers |
+| `ToolArguments.swift`, `SearchArguments.swift`, `DateExpressions.swift`, `FileSuggestions.swift` | Argument checks and variants, date expressions, not-found suggestions |
+| `CaptureTime.swift` | `MCPTimeContext` (injectable clock and zone) and the one stored-time to local-ISO-with-offset conversion |
 | `TranscriptIndex.swift`, `TranscriptIndex+*.swift` | Connection lifecycle, schema gate, reconcile, per-kind queries; `+WordSearch` is the search engine, `+Context` runs one `search` |
 | `SearchQuery.swift`, `SearchRanking.swift` | Query builder (content words, safe FTS phrases, spacing variants); scoring, passages, match quality, ordering |
 | `SQLiteHelpers.swift` | Plumbing shared by `TranscriptIndex` and `EmbeddingStore` |
@@ -123,8 +135,11 @@ swift build -c release && swift test
 - Do not switch back to the SDK's `StdioTransport`: 0.12 sets O_NONBLOCK on the client's fds and polls stdin every 10 ms forever (~0.5% of a core, ~200 context switches/s per idle server) and sleeps 10 ms per full pipe on large replies. `BlockingStdioTransport` sleeps in read(2)/poll(2). Running servers keep the old binary until their client restarts.
 - `read_meeting`, `read_dictation`, `read_writing` read Markdown from disk, not the index, and are path-validated against traversal and symlink escapes.
 - Read size guard: raw dumps over `maxUnpaginatedReadCharacters` (30,000 chars), or any call with `offset`/`limit`, return a paginated JSON window (`total_utterances`/`total_entries`, `offset`, `returned`, `truncated`, `next_offset`, `hint`). Small unpaginated reads stay byte-identical raw Markdown; `entry_id` reads are unaffected.
-- Zero-result queries return self-describing JSON (`searched_directories`, counts, `hint`), not a bare "not found". `status` gives the full picture. A `search` with no word match returns the same payload plus the search fields (`results: []`, `match_quality: "none"`, `query_terms`, `missing_terms`, `mode_used`, ...), and its hint says an empty result is not proof.
+- Zero-result queries return self-describing JSON (`searched_directories`, counts, `hint`, and `date_range` when a date filter was given), not a bare "not found". `status` gives the full picture. A `search` with no word match returns the same payload plus the search fields (`results: []`, `match_quality: "none"`, `query_terms`, `missing_terms`, `mode_used`, ...), and its hint says an empty result is not proof.
+- `search` snippets are capped at 400 characters (`SearchSnippetWindow`): a longer line or entry is cut to the stretch holding the most query words and marked `truncated`. Ranking runs on the full text first, so the cap never changes order.
 - Search matches any content word, so a test that proves text is gone must search a word only the old text had (several words would still match the new text).
 - New search source files must also go in `SWIFT_SOURCES` in `scripts/entrypoints/run-e2e-smoke.sh`, which compiles the index files directly.
+- Times: meetings store local wall clock with no zone, dictation and writing store UTC. Every JSON reply converts through `CaptureTime` to local ISO 8601 with an offset (`2026-11-27T18:23:11-06:00`); a zone-less meeting time keeps its digits and takes the offset the user's current zone uses at that wall-clock time (fall-back overlap: the earlier, daylight offset; spring-forward gap: the offset before the jump). `date` is always the local day. Raw Markdown replies are never rewritten, so `[MM:SS]` meeting times stay offsets from the start and day files keep UTC `Captured:` lines; `entry_id` reads show `Captured:` locally. Handlers take `time: MCPTimeContext` (default `.live()`); tests inject `now` and the zone and never read the clock.
+- `status.semantic_search` is `loading` while the start-up semantic pass runs (`SemanticStartupTracker`, set in `Main.swift`) or no pass has validated the model (for example another server holds the embed lock), and `unavailable` with no embedding backend.
 - Telemetry: `app_version` is the owning app version written by the installer, never `TranscriptedMCP.serverVersion`; omit it if missing rather than invent it. `source_count_bucket` counts distinct capture files, `result_count_bucket` counts returned records at the tool's natural grain.
 - The index rebuilds from disk on startup, so it is disposable.

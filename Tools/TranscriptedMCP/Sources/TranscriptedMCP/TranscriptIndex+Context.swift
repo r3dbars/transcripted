@@ -89,13 +89,15 @@ extension TranscriptIndex {
         } else {
             state = semanticSearchState
         }
-        return SemanticSearchFusion.reply(
+        var reply = SemanticSearchFusion.reply(
             SemanticSearchFusion.Request(
                 query: parsed, requestedMode: mode, semanticState: state, kind: kind, speaker: speaker, maxItems: maxItems
             ),
             words: words,
             meaning: meaning
         )
+        SearchSnippetWindow.apply(to: &reply, words: parsed.terms.map(\.word))
+        return reply
     }
 
     /// Meaning matches for every embedded kind in scope, ordered by cosine

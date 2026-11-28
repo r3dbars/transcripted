@@ -9,19 +9,18 @@ func handleSearch(
     index: TranscriptIndex,
     meetingDirs: [URL],
     dictationDirs: [URL] = [],
-    writingDirs: [URL] = []
+    writingDirs: [URL] = [],
+    time: MCPTimeContext = .live()
 ) throws -> CallTool.Result {
-    guard let query = params.arguments?["query"]?.stringValue,
-          !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-        return invalidAgentCaptureQueryInputResult("Missing required parameter: query")
-    }
-
-    let kind = parseContextKind(params.arguments?["kind"]?.stringValue)
-    let speaker = params.arguments?["speaker"]?.stringValue
-    let count = max(1, min(params.arguments?["count"]?.intValue ?? 10, 50))
-    let dateFrom = params.arguments?["date_from"]?.stringValue
-    let dateTo = params.arguments?["date_to"]?.stringValue
-    let mode = parseSearchMode(params.arguments?["mode"]?.stringValue)
+    let args: SearchArguments
+    do { args = try SearchArguments(params, time: time) } catch { return invalidInputResult(error) }
+    let query = args.query
+    let kind = args.kind
+    let speaker = args.speaker
+    let count = args.count
+    let dateFrom = args.dates.from
+    let dateTo = args.dates.to
+    let mode = args.mode
 
     var results = try index.searchContext(
         query: query,
@@ -30,17 +29,30 @@ func handleSearch(
         dateFrom: dateFrom,
         dateTo: dateTo,
         maxItems: count,
-        mode: mode
+        mode: mode,
+        timeZone: time.timeZone
     )
 
     hydrateMeetingTitles(in: &results.results, kind: \.kind, filename: \.filename, title: \.title, meetingDirs: meetingDirs)
+    time.localizeTimestamps(in: &results.results, at: \.datetime)
     if var loose = results.looseMatches {
         hydrateMeetingTitles(in: &loose, kind: \.kind, filename: \.filename, title: \.title, meetingDirs: meetingDirs)
+        time.localizeTimestamps(in: &loose, at: \.datetime)
         results.looseMatches = loose
     }
+    let extras = args.replyExtras
+    results.dateRange = extras.dateRange
+    results.notices = extras.notices
 
     if results.results.isEmpty {
-        let empty = try contextEmptyResult(kind: kind, meetingDirs: meetingDirs, dictationDirs: dictationDirs, writingDirs: writingDirs, index: index)
+        let empty = try contextEmptyResult(
+            kind: kind,
+            meetingDirs: meetingDirs,
+            dictationDirs: dictationDirs,
+            writingDirs: writingDirs,
+            index: index,
+            dateRange: extras.dateRange
+        )
         return try searchEmptyResult(empty, reply: results, kind: kind)
     }
 
@@ -57,18 +69,46 @@ func handleSearch(
 
 // MARK: - recent_context
 
-func handleRecentContext(params: CallTool.Parameters, index: TranscriptIndex, meetingDirs: [URL], dictationDirs: [URL], writingDirs: [URL] = []) throws -> CallTool.Result {
-    let kind = parseContextKind(params.arguments?["kind"]?.stringValue)
-    let count = max(1, min(params.arguments?["count"]?.intValue ?? 10, 50))
-    let dateFrom = params.arguments?["date_from"]?.stringValue
-    let dateTo = params.arguments?["date_to"]?.stringValue
+func handleRecentContext(
+    params: CallTool.Parameters,
+    index: TranscriptIndex,
+    meetingDirs: [URL],
+    dictationDirs: [URL],
+    writingDirs: [URL] = [],
+    time: MCPTimeContext = .live()
+) throws -> CallTool.Result {
+    let kind: ContextKind
+    let list: ListArguments
+    do {
+        let arguments = try ToolArguments(params)
+        kind = try arguments.contextKind()
+        list = try ListArguments(arguments, time: time)
+    } catch {
+        return invalidInputResult(error)
+    }
 
-    var result = try index.listRecentContext(kind: kind, count: count, dateFrom: dateFrom, dateTo: dateTo)
+    var result = try index.listRecentContext(
+        kind: kind,
+        count: list.count,
+        dateFrom: list.dates.from,
+        dateTo: list.dates.to,
+        timeZone: time.timeZone
+    )
     hydrateMeetingTitles(in: &result.items, kind: \.kind, filename: \.filename, title: \.title, meetingDirs: meetingDirs)
+    time.localizeTimestamps(in: &result.items, at: \.datetime)
 
     if result.items.isEmpty {
-        return try contextEmptyResult(kind: kind, meetingDirs: meetingDirs, dictationDirs: dictationDirs, writingDirs: writingDirs, index: index)
+        return try contextEmptyResult(
+            kind: kind,
+            meetingDirs: meetingDirs,
+            dictationDirs: dictationDirs,
+            writingDirs: writingDirs,
+            index: index,
+            dateRange: list.dates.echo
+        )
     }
+    result.dateRange = list.dates.echo
+    result.notices = list.countNotice.map { [$0] }
 
     trackAgentCaptureQueryObserved(
         toolKind: "recent",
@@ -84,9 +124,14 @@ func handleRecentContext(params: CallTool.Parameters, index: TranscriptIndex, me
 // MARK: - who_is
 
 func handleWhoIs(params: CallTool.Parameters, index: TranscriptIndex) throws -> CallTool.Result {
-    guard let speaker = params.arguments?["speaker"]?.stringValue,
-          !speaker.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-        return invalidAgentCaptureQueryInputResult("Missing required parameter: speaker")
+    let speaker: String
+    do {
+        guard let name = try ToolArguments(params).nonEmptyString("speaker") else {
+            throw ToolInputError("Missing required parameter: speaker")
+        }
+        speaker = name
+    } catch {
+        return invalidInputResult(error)
     }
 
     let profile = try index.getPersonProfile(speaker: speaker)
@@ -110,22 +155,6 @@ func handleWhoIs(params: CallTool.Parameters, index: TranscriptIndex) throws -> 
 
 // MARK: - Helpers
 
-private func parseContextKind(_ raw: String?) -> ContextKind {
-    guard let raw, let kind = ContextKind(rawValue: raw.lowercased()) else {
-        return .all
-    }
-    return kind
-}
-
-/// Default to hybrid so paraphrase matches surface without the caller opting in.
-/// Falls back to lexical automatically when no embedding backend is available.
-private func parseSearchMode(_ raw: String?) -> SearchMode {
-    guard let raw, let mode = SearchMode(rawValue: raw.lowercased()) else {
-        return .hybrid
-    }
-    return mode
-}
-
 private func hydrateMeetingTitles<T>(
     in collection: inout [T],
     kind: KeyPath<T, ContextKind>,
@@ -148,17 +177,23 @@ private func contextEmptyResult(
     meetingDirs: [URL],
     dictationDirs: [URL],
     writingDirs: [URL],
-    index: TranscriptIndex
+    index: TranscriptIndex,
+    dateRange: ResolvedDateRange? = nil
 ) throws -> CallTool.Result {
     switch kind {
     case .meeting:
-        return try emptyResult(scope: .meetings, searchedDirectories: meetingDirs, index: index)
+        return try emptyResult(scope: .meetings, searchedDirectories: meetingDirs, index: index, dateRange: dateRange)
     case .dictation:
-        return try emptyResult(scope: .dictations, searchedDirectories: dictationDirs, index: index)
+        return try emptyResult(scope: .dictations, searchedDirectories: dictationDirs, index: index, dateRange: dateRange)
     case .writing:
-        return try emptyResult(scope: .writing, searchedDirectories: writingDirs, index: index)
+        return try emptyResult(scope: .writing, searchedDirectories: writingDirs, index: index, dateRange: dateRange)
     case .all:
-        return try emptyResult(scope: .mixed, searchedDirectories: meetingDirs + dictationDirs + writingDirs, index: index)
+        return try emptyResult(
+            scope: .mixed,
+            searchedDirectories: meetingDirs + dictationDirs + writingDirs,
+            index: index,
+            dateRange: dateRange
+        )
     }
 }
 

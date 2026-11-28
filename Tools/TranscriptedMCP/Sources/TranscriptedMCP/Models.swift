@@ -89,7 +89,7 @@ struct AgentDictationDay: Codable {
 
 struct AgentDictationEntry: Codable {
     let id: String
-    let createdAt: String
+    var createdAt: String
     let title: String
     let text: String
     let sourceAppName: String
@@ -139,7 +139,7 @@ struct AgentWritingDay: Codable {
 
 struct AgentWritingEntry: Codable {
     let id: String
-    let createdAt: String
+    var createdAt: String
     let title: String
     let text: String
     let sourceAppName: String
@@ -255,7 +255,7 @@ struct SpeakerMeeting: Codable {
 struct MeetingSummary: Codable {
     let filename: String
     let date: String
-    let datetime: String
+    var datetime: String
     let durationSeconds: Int
     let speakerCount: Int
     let wordCount: Int
@@ -300,7 +300,7 @@ enum ContextKind: String, Codable {
 struct DictationDaySummary: Codable {
     let filename: String
     let date: String
-    let datetime: String
+    var datetime: String
     let entryCount: Int
     let wordCount: Int
     let sourceApps: [String]
@@ -317,7 +317,7 @@ struct DictationDaySummary: Codable {
 struct WritingDaySummary: Codable {
     let filename: String
     let date: String
-    let datetime: String
+    var datetime: String
     let entryCount: Int
     let wordCount: Int
     let acceptedWordCount: Int
@@ -352,9 +352,15 @@ struct ContextSearchResult: Codable {
     /// Query terms that appear in no capture in scope.
     var missingTerms: [String] = []
     var looseMatches: [ContextSearchGroup]? = nil
+    /// The resolved date filter, echoed when one was given.
+    var dateRange: ResolvedDateRange? = nil
+    /// Argument adjustments worth telling the caller about (a capped count).
+    var notices: [String]? = nil
 
     enum CodingKeys: String, CodingKey {
         case results
+        case dateRange = "date_range"
+        case notices
         case totalItemsMatched = "total_items_matched"
         case truncated
         case modeUsed = "mode_used"
@@ -385,7 +391,8 @@ struct ContextSearchGroup: Codable {
     let filename: String
     let entryId: String?
     let date: String
-    let datetime: String
+    /// Rewritten to local time with an offset before the reply is encoded.
+    var datetime: String
     var snippets: [ContextSearchSnippet]
     /// 0 to 1. Word match: weighted share of the query's content words found
     /// together in the best passage. Meaning match: cosine similarity.
@@ -401,15 +408,18 @@ struct ContextSearchGroup: Codable {
 }
 
 struct ContextSearchSnippet: Codable {
-    let text: String
+    var text: String
     let speaker: String?
     let speakerId: String?
     let timestamp: String?
     let sourceAppName: String?
     let delivery: String?
+    /// True when `text` is a cut of a longer line or entry (see
+    /// `SearchSnippetWindow`); omitted otherwise.
+    var truncated: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
-        case text, speaker, timestamp, delivery
+        case text, speaker, timestamp, delivery, truncated
         case speakerId = "speaker_id"
         case sourceAppName = "source_app_name"
     }
@@ -417,6 +427,15 @@ struct ContextSearchSnippet: Codable {
 
 struct RecentContextResult: Codable {
     var items: [RecentContextItem]
+    /// The resolved date filter, when one was given.
+    var dateRange: ResolvedDateRange? = nil
+    /// Adjustments made to the arguments (for example a capped count).
+    var notices: [String]? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case items, notices
+        case dateRange = "date_range"
+    }
 }
 
 struct RecentContextItem: Codable {
@@ -425,7 +444,7 @@ struct RecentContextItem: Codable {
     let filename: String
     let entryId: String?
     let date: String
-    let datetime: String
+    var datetime: String
     let preview: String
     let wordCount: Int
     let speakers: [String]?
@@ -467,6 +486,18 @@ struct PersonMeetingEntry: Codable {
 
 struct StatusResult: Codable {
     let serverVersion: String
+    /// The current time, local ISO 8601 with offset.
+    let now: String
+    /// IANA zone id, e.g. `America/Chicago`.
+    let timeZone: String
+    /// Today's local calendar day, `YYYY-MM-DD`.
+    let today: String
+    /// Newest capture of each kind, local ISO 8601 with offset; nil when none.
+    let newestMeeting: String?
+    let newestDictation: String?
+    let newestWriting: String?
+    /// `ready`, `loading` or `unavailable` (see `SemanticSearchState`).
+    let semanticSearch: String
     let meetingDirectories: [String]
     let dictationDirectories: [String]
     let writingDirectories: [String]
@@ -481,6 +512,13 @@ struct StatusResult: Codable {
 
     enum CodingKeys: String, CodingKey {
         case serverVersion = "server_version"
+        case now
+        case timeZone = "time_zone"
+        case today
+        case newestMeeting = "newest_meeting"
+        case newestDictation = "newest_dictation"
+        case newestWriting = "newest_writing"
+        case semanticSearch = "semantic_search"
         case meetingDirectories = "meeting_directories"
         case dictationDirectories = "dictation_directories"
         case writingDirectories = "writing_directories"
@@ -495,6 +533,13 @@ struct StatusResult: Codable {
     }
 }
 
+/// A resolved date filter echoed back in replies as `date_range`: local
+/// `YYYY-MM-DD` days, both inclusive; a missing end is open.
+struct ResolvedDateRange: Codable, Equatable {
+    let from: String?
+    let to: String?
+}
+
 /// Payload returned when a query tool matches nothing: where the server
 /// looked, what is indexed, and what to try next. Only the counts relevant to
 /// the tool are populated; nil fields are omitted from the JSON.
@@ -506,8 +551,11 @@ struct EmptyQueryResult: Codable {
     var indexedWritingDays: Int? = nil
     var indexedWritingEntries: Int? = nil
     let hint: String
+    /// The resolved date filter, when one was given.
+    var dateRange: ResolvedDateRange? = nil
 
     enum CodingKeys: String, CodingKey {
+        case dateRange = "date_range"
         case searchedDirectories = "searched_directories"
         case indexedMeetings = "indexed_meetings"
         case indexedDictationDays = "indexed_dictation_days"
@@ -534,9 +582,13 @@ struct MeetingTranscriptPage: Codable {
     let nextOffset: Int?
     let hint: String
     let utterances: [MeetingTranscriptPageUtterance]
+    /// The meeting's start, local ISO 8601 with offset.
+    var datetime: String? = nil
+    /// Adjustments made to the arguments (for example a capped limit).
+    var notices: [String]? = nil
 
     enum CodingKeys: String, CodingKey {
-        case filename, frontmatter, offset, returned, truncated, hint, utterances
+        case filename, frontmatter, offset, returned, truncated, hint, utterances, datetime, notices
         case totalUtterances = "total_utterances"
         case nextOffset = "next_offset"
     }
@@ -567,9 +619,11 @@ struct DictationDayPage: Codable {
     let nextOffset: Int?
     let hint: String
     let entries: [AgentDictationEntry]
+    /// Adjustments made to the arguments (for example a capped limit).
+    var notices: [String]? = nil
 
     enum CodingKeys: String, CodingKey {
-        case filename, date, offset, returned, truncated, hint, entries
+        case filename, date, offset, returned, truncated, hint, entries, notices
         case totalEntries = "total_entries"
         case nextOffset = "next_offset"
     }
@@ -587,9 +641,11 @@ struct WritingDayPage: Codable {
     let nextOffset: Int?
     let hint: String
     let entries: [AgentWritingEntry]
+    /// Adjustments made to the arguments (for example a capped limit).
+    var notices: [String]? = nil
 
     enum CodingKeys: String, CodingKey {
-        case filename, date, offset, returned, truncated, hint, entries
+        case filename, date, offset, returned, truncated, hint, entries, notices
         case totalEntries = "total_entries"
         case nextOffset = "next_offset"
     }
