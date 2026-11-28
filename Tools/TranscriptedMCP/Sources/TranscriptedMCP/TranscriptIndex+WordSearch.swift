@@ -9,13 +9,22 @@ struct WordSearchOutcome {
     let items: [RankedSearchItem]
     /// Indexes of query terms found in at least one in-scope row.
     let presentTerms: Set<Int>
+    /// Indexes of query terms found in a large share of the rows in scope.
+    var commonTerms: Set<Int> = []
+    /// Filler or common words only, so an item had to hold every term.
+    var requiresEveryTerm = false
+    /// False when the filters left nothing to search: a speaker filter only
+    /// applies to meeting turns, so with dictation or writing alone nothing ran.
+    var searched = true
 }
 
-// Word search across meetings (transcript turns and summary documents),
-// dictation and writing, scored on one scale (see SearchScoring). One FTS5
-// lookup per term and table gives each term's rows and its library-wide
-// document frequency; one filtered OR query per table gives the in-scope
-// candidates with their relevance. Runs on `queue` like every other query.
+// Word search across meetings (transcript turns, summary documents and named
+// speaker labels), dictation and writing, scored on one scale (see
+// SearchScoring). One FTS5 lookup per term and table gives each term's rows
+// and its library-wide document frequency; one filtered OR query per table
+// gives the in-scope candidates with their relevance. Runs on `queue` inside
+// one read transaction, so a reindex by another process between those
+// statements can't split a reply across two versions of the index.
 
 extension TranscriptIndex {
     /// Cap on candidate rows read per table, strongest first. Personal-scale
@@ -27,7 +36,7 @@ extension TranscriptIndex {
         let content: String
         /// FTS5 columns words are matched against; nil means every column.
         /// Speaker labels and app names are left out so "you" or an app name
-        /// can't match whole tables.
+        /// can't match whole tables; named speakers are matched separately.
         let columns: [String]?
     }
 
@@ -35,6 +44,13 @@ extension TranscriptIndex {
     private static let summaryTable = WordTable(fts: "meeting_summary_documents_fts", content: "meeting_summary_documents", columns: nil)
     private static let dictationTable = WordTable(fts: "dictation_entries_fts", content: "dictation_entries", columns: ["text", "title"])
     private static let writingTable = WordTable(fts: "writing_entries_fts", content: "writing_entries", columns: ["text", "title"])
+
+    /// Labels that name nobody in particular ("You", "Speaker 3", "Unknown")
+    /// never match a query word.
+    private static let namedSpeakerCondition = """
+        u.speaker_name NOT LIKE 'Speaker %' \
+        AND lower(trim(u.speaker_name)) NOT IN ('', 'you', 'me', 'unknown', 'speaker', 'unknown speaker')
+        """
 
     func wordSearch(
         query: SearchQuery,
@@ -46,83 +62,136 @@ extension TranscriptIndex {
         snippetItems: Int = 50,
         timeZone: TimeZone = .current
     ) throws -> WordSearchOutcome {
-        guard !query.isEmpty else { return WordSearchOutcome(items: [], presentTerms: []) }
+        let scope: [(table: WordTable, inScope: Bool)] = [
+            (Self.utteranceTable, kind.includes(.meeting)),
+            (Self.summaryTable, kind.includes(.meeting) && speaker == nil),
+            (Self.dictationTable, kind.includes(.dictation) && speaker == nil),
+            (Self.writingTable, kind.includes(.writing) && speaker == nil),
+        ]
+        let searchesAnything = scope.contains { $0.inScope }
+        guard !query.isEmpty, searchesAnything else {
+            return WordSearchOutcome(items: [], presentTerms: [], requiresEveryTerm: query.requiresEveryTerm, searched: searchesAnything)
+        }
+        let labelsInScope = kind.includes(.meeting) && speaker == nil
         return try queue.sync {
-            let scope: [(table: WordTable, inScope: Bool)] = [
-                (Self.utteranceTable, kind.includes(.meeting)),
-                (Self.summaryTable, kind.includes(.meeting) && speaker == nil),
-                (Self.dictationTable, kind.includes(.dictation) && speaker == nil),
-                (Self.writingTable, kind.includes(.writing) && speaker == nil),
-            ]
+            try inReadTransaction {
+                // Library-wide weights, whatever the filters, so scores mean
+                // the same thing in every scope. In-scope frequencies decide
+                // which words are common.
+                var totalRows = 0
+                var rowsInScope = 0
+                var libraryFrequency = [Int](repeating: 0, count: query.terms.count)
+                var scopeFrequency = [Int](repeating: 0, count: query.terms.count)
+                var termRows: [String: [Set<Int64>]] = [:]
+                for (table, inScope) in scope {
+                    let rows = try wordSearchCount("SELECT COUNT(*) FROM \(table.content)", bindings: [])
+                    totalRows += rows
+                    if inScope { rowsInScope += rows }
+                    var sets: [Set<Int64>] = []
+                    for index in query.terms.indices {
+                        let match = query.matchExpression(forTermAt: index, columns: table.columns)
+                        if inScope {
+                            let found = try wordSearchRowIDs(table: table, match: match)
+                            libraryFrequency[index] += found.count
+                            scopeFrequency[index] += found.count
+                            sets.append(found)
+                        } else {
+                            libraryFrequency[index] += try wordSearchCount(
+                                "SELECT COUNT(*) FROM \(table.fts) WHERE \(table.fts) MATCH ?", bindings: [.text(match)]
+                            )
+                        }
+                    }
+                    if inScope { termRows[table.fts] = sets }
+                }
 
-            // Library-wide weights, whatever the filters, so scores mean the
-            // same thing in every scope.
-            var totalRows = 0
-            var documentFrequency = [Int](repeating: 0, count: query.terms.count)
-            var termRows: [String: [Set<Int64>]] = [:]
-            for (table, inScope) in scope {
-                totalRows += try wordSearchCount("SELECT COUNT(*) FROM \(table.content)", bindings: [])
-                var sets: [Set<Int64>] = []
+                // A meeting's named speakers count as one more row of it.
+                let meetingRows = try wordSearchCount("SELECT COUNT(*) FROM meetings", bindings: [])
+                totalRows += meetingRows
+                if labelsInScope { rowsInScope += meetingRows }
+                var labels: [String: SpeakerLabelMatch] = [:]
                 for index in query.terms.indices {
-                    let match = query.matchExpression(forTermAt: index, columns: table.columns)
-                    if inScope {
-                        let rows = try wordSearchRowIDs(table: table, match: match)
-                        documentFrequency[index] += rows.count
-                        sets.append(rows)
-                    } else {
-                        documentFrequency[index] += try wordSearchCount(
-                            "SELECT COUNT(*) FROM \(table.fts) WHERE \(table.fts) MATCH ?", bindings: [.text(match)]
-                        )
+                    let found = try speakerLabelMeetings(match: query.matchExpression(forTermAt: index, columns: ["speaker_name"]))
+                    libraryFrequency[index] += found.count
+                    guard labelsInScope else { continue }
+                    scopeFrequency[index] += found.count
+                    for (filename, hit) in found where Self.date(hit.date, isWithin: dateFrom, dateTo) {
+                        labels[filename, default: SpeakerLabelMatch(date: hit.date, datetime: hit.datetime, terms: [], speakers: [])]
+                            .terms.insert(index)
+                        labels[filename]?.speakers.formUnion(hit.speakers)
                     }
                 }
-                if inScope { termRows[table.fts] = sets }
-            }
-            let weights = documentFrequency.map { SearchScoring.weight(documentFrequency: $0, totalRows: totalRows) }
-            let context = WordScoringContext(query: query, weights: weights, snippetsPerItem: snippetsPerItem)
 
-            var present: Set<Int> = []
-            func terms(for rowID: Int64, in table: WordTable) -> Set<Int> {
-                guard let sets = termRows[table.fts] else { return [] }
-                var found: Set<Int> = []
-                for (index, rows) in sets.enumerated() where rows.contains(rowID) { found.insert(index) }
-                present.formUnion(found)
-                return found
-            }
+                func terms(for rowID: Int64, in table: WordTable) -> Set<Int> {
+                    guard let sets = termRows[table.fts] else { return [] }
+                    var found: Set<Int> = []
+                    for (index, rows) in sets.enumerated() where rows.contains(rowID) { found.insert(index) }
+                    return found
+                }
 
-            var items: [RankedSearchItem] = []
-            var plans: [String: MeetingSnippetPlan] = [:]
-            if kind.includes(.meeting) {
-                let turns = try meetingTurnCandidates(query: query, speaker: speaker, dateFrom: dateFrom, dateTo: dateTo) {
-                    terms(for: $0, in: Self.utteranceTable)
+                var turns: [String: MeetingTurnCandidates] = [:]
+                var summaries: [String: SummaryCandidate] = [:]
+                var entries: [EntryCandidate] = []
+                if kind.includes(.meeting) {
+                    turns = try meetingTurnCandidates(query: query, speaker: speaker, dateFrom: dateFrom, dateTo: dateTo) {
+                        terms(for: $0, in: Self.utteranceTable)
+                    }
+                    if speaker == nil {
+                        summaries = try summaryCandidates(query: query, dateFrom: dateFrom, dateTo: dateTo) { terms(for: $0, in: Self.summaryTable) }
+                    }
                 }
-                let summaries = speaker == nil
-                    ? try summaryCandidates(query: query, dateFrom: dateFrom, dateTo: dateTo) { terms(for: $0, in: Self.summaryTable) }
-                    : [:]
-                let meetings = context.meetingItems(turns: turns, summaries: summaries)
-                items += meetings.items
-                plans = meetings.plans
-            }
-            if kind.includes(.dictation), speaker == nil {
-                items += try entryCandidates(kind: .dictation, table: Self.dictationTable, query: query, dateFrom: dateFrom, dateTo: dateTo, context: context) {
-                    terms(for: $0, in: Self.dictationTable)
+                if kind.includes(.dictation), speaker == nil {
+                    entries += try entryCandidates(kind: .dictation, table: Self.dictationTable, query: query, dateFrom: dateFrom, dateTo: dateTo) {
+                        terms(for: $0, in: Self.dictationTable)
+                    }
                 }
-            }
-            if kind.includes(.writing), speaker == nil {
-                items += try entryCandidates(kind: .writing, table: Self.writingTable, query: query, dateFrom: dateFrom, dateTo: dateTo, context: context) {
-                    terms(for: $0, in: Self.writingTable)
+                if kind.includes(.writing), speaker == nil {
+                    entries += try entryCandidates(kind: .writing, table: Self.writingTable, query: query, dateFrom: dateFrom, dateTo: dateTo) {
+                        terms(for: $0, in: Self.writingTable)
+                    }
                 }
-            }
-            // Snippets only for items that can be returned; the order and
-            // the counts come from the whole pool.
-            var sorted = SearchOrdering.sorted(items, timeZone: timeZone)
-            for position in sorted.indices.prefix(max(0, snippetItems)) where sorted[position].group.kind == .meeting {
-                guard let plan = plans[sorted[position].group.filename] else { continue }
-                sorted[position].group.snippets = context.meetingSnippets(plan) { words, summary, limit in
-                    self.summarySearchSnippets(words: words, summary: summary, limit: limit)
+
+                var present: Set<Int> = []
+                for meeting in turns.values { for turn in meeting.turns { present.formUnion(turn.terms) } }
+                for summary in summaries.values { present.formUnion(summary.terms) }
+                for entry in entries { present.formUnion(entry.terms) }
+                for label in labels.values { present.formUnion(label.terms) }
+
+                let common = Set(query.terms.indices.filter {
+                    SearchScoring.isCommon(documentFrequency: scopeFrequency[$0], rowsInScope: rowsInScope)
+                })
+                let profile = TermProfile(
+                    libraryWeights: libraryFrequency.map { SearchScoring.weight(documentFrequency: $0, totalRows: totalRows) },
+                    present: present,
+                    common: common,
+                    fellBackToFiller: query.requiresEveryTerm
+                )
+                let context = WordScoringContext(query: query, profile: profile, snippetsPerItem: snippetsPerItem)
+                let meetings = context.meetingItems(turns: turns, summaries: summaries, labels: labels)
+
+                // Snippets only for items that can be returned; the order and
+                // the counts come from the whole pool.
+                var sorted = SearchOrdering.sorted(meetings.items + entries.compactMap(context.entryItem), timeZone: timeZone)
+                for position in sorted.indices.prefix(max(0, snippetItems)) where sorted[position].group.kind == .meeting {
+                    let filename = sorted[position].group.filename
+                    guard let plan = meetings.plans[filename] else { continue }
+                    let speakerTurns = plan.labelSpeakers.isEmpty
+                        ? []
+                        : try firstTurns(of: plan.labelSpeakers, in: filename, limit: max(1, snippetsPerItem))
+                    sorted[position].group.snippets = context.meetingSnippets(plan, speakerTurns: speakerTurns) { words, summary, limit in
+                        self.summarySearchSnippets(words: words, summary: summary, limit: limit)
+                    }
                 }
+                return WordSearchOutcome(
+                    items: sorted, presentTerms: present, commonTerms: common, requiresEveryTerm: profile.requiresEveryTerm
+                )
             }
-            return WordSearchOutcome(items: sorted, presentTerms: present)
         }
+    }
+
+    private static func date(_ date: String, isWithin from: String?, _ to: String?) -> Bool {
+        if let from, date < from { return false }
+        if let to, date > to { return false }
+        return true
     }
 
     // MARK: - Candidates (run inside queue.sync)
@@ -218,9 +287,8 @@ extension TranscriptIndex {
         query: SearchQuery,
         dateFrom: String?,
         dateTo: String?,
-        context: WordScoringContext,
         terms: (Int64) -> Set<Int>
-    ) throws -> [RankedSearchItem] {
+    ) throws -> [EntryCandidate] {
         guard let match = query.matchExpression(columns: table.columns) else { return [] }
         let days = kind == .writing ? "writing_days" : "dictation_days"
         let delivery = kind == .writing ? "NULL" : "e.delivery"
@@ -236,35 +304,81 @@ extension TranscriptIndex {
         appendDateFilter(column: "d.date", dateFrom: dateFrom, dateTo: dateTo, to: &sql, bindings: &bindings)
         sql += " ORDER BY rank LIMIT \(Self.maxWordCandidateRows)"
 
-        var items: [RankedSearchItem] = []
+        var entries: [EntryCandidate] = []
         try wordSearchRows(sql, bindings: bindings) { stmt in
-            let found = terms(sqlite3_column_int64(stmt, 0))
-            let snippet = ContextSearchSnippet(
-                text: colText(stmt, 5),
-                speaker: nil,
-                speakerId: nil,
-                timestamp: nil,
-                sourceAppName: colText(stmt, 6),
-                delivery: colTextOptional(stmt, 7)
-            )
-            if let item = context.entryItem(
+            entries.append(EntryCandidate(
                 kind: kind,
                 filename: colText(stmt, 1),
                 entryId: colText(stmt, 2),
                 title: colText(stmt, 3),
                 date: colText(stmt, 8),
                 datetime: colText(stmt, 4),
-                snippet: snippet,
-                terms: found,
+                snippet: ContextSearchSnippet(
+                    text: colText(stmt, 5),
+                    speaker: nil,
+                    speakerId: nil,
+                    timestamp: nil,
+                    sourceAppName: colText(stmt, 6),
+                    delivery: colTextOptional(stmt, 7)
+                ),
+                terms: terms(sqlite3_column_int64(stmt, 0)),
                 strength: -sqlite3_column_double(stmt, 9)
-            ) {
-                items.append(item)
-            }
+            ))
         }
-        return items
+        return entries
+    }
+
+    /// Meetings with a named speaker whose label matches, library-wide.
+    private func speakerLabelMeetings(match: String) throws -> [String: (date: String, datetime: String, speakers: Set<String>)] {
+        let sql = """
+            SELECT u.filename, u.speaker_name, m.date, m.datetime
+            FROM utterances_fts
+            JOIN utterances u ON u.rowid = utterances_fts.rowid
+            JOIN meetings m ON m.filename = u.filename
+            WHERE utterances_fts MATCH ? AND \(Self.namedSpeakerCondition)
+            GROUP BY u.filename, u.speaker_name
+        """
+        var meetings: [String: (date: String, datetime: String, speakers: Set<String>)] = [:]
+        try wordSearchRows(sql, bindings: [.text(match)]) { stmt in
+            let filename = colText(stmt, 0)
+            meetings[filename, default: (date: colText(stmt, 2), datetime: colText(stmt, 3), speakers: [])].speakers.insert(colText(stmt, 1))
+        }
+        return meetings
+    }
+
+    /// A speaker's first turns in one meeting, for a meeting matched only by
+    /// that speaker's name.
+    private func firstTurns(of speakers: [String], in filename: String, limit: Int) throws -> [MeetingTurnCandidates.Turn] {
+        let placeholders = speakers.map { _ in "?" }.joined(separator: ", ")
+        let sql = """
+            SELECT rowid, speaker_name, utterance_start, text FROM utterances
+            WHERE filename = ? AND speaker_name IN (\(placeholders))
+            ORDER BY rowid LIMIT \(limit)
+        """
+        var turns: [MeetingTurnCandidates.Turn] = []
+        try wordSearchRows(sql, bindings: [.text(filename)] + speakers.map { .text($0) }) { stmt in
+            turns.append(MeetingTurnCandidates.Turn(
+                position: sqlite3_column_int64(stmt, 0), terms: [], strength: 0,
+                speaker: colText(stmt, 1), start: sqlite3_column_double(stmt, 2), text: colText(stmt, 3)
+            ))
+        }
+        return turns
     }
 
     // MARK: - SQLite plumbing (run inside queue.sync)
+
+    /// Runs `body` in one deferred read transaction that always ends, also
+    /// when `body` throws. Inside an open transaction it just runs `body`.
+    private func inReadTransaction<T>(_ body: () throws -> T) throws -> T {
+        guard sqlite3_get_autocommit(db) != 0 else { return try body() }
+        try sqlExecOrThrow(db: db, sql: "BEGIN DEFERRED")
+        defer {
+            if sqlite3_exec(db, "COMMIT", nil, nil, nil) != SQLITE_OK {
+                sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+            }
+        }
+        return try body()
+    }
 
     private func appendDateFilter(column: String, dateFrom: String?, dateTo: String?, to sql: inout String, bindings: inout [SQLBinding]) {
         if let dateFrom {
@@ -312,181 +426,5 @@ extension TranscriptIndex {
                 throw MCPIndexError.queryFailed(dbError())
             }
         }
-    }
-}
-
-// MARK: - Candidate shapes and item assembly
-
-struct MeetingTurnCandidates {
-    struct Turn {
-        let position: Int64
-        let terms: Set<Int>
-        let strength: Double
-        let speaker: String
-        let start: Double
-        let text: String
-    }
-
-    let date: String
-    let datetime: String
-    var turns: [Turn]
-}
-
-struct SummaryCandidate {
-    let terms: Set<Int>
-    let strength: Double
-    let title: String
-    let attendees: String
-    let decisions: String
-    let actionItems: String
-    let openQuestions: String
-    let date: String
-    let datetime: String
-}
-
-/// What a meeting's snippets are built from, kept until the item is known to
-/// be returned.
-struct MeetingSnippetPlan {
-    /// Matching turns in time order.
-    let turns: [MeetingTurnCandidates.Turn]
-    /// Positions of the matching turns inside the best transcript passage.
-    let passagePositions: Set<Int64>
-    let summary: SummaryCandidate?
-    let summaryLeads: Bool
-}
-
-/// Turns candidate rows into ranked items. Pure: no SQLite.
-struct WordScoringContext {
-    typealias SummarySnippetBuilder = (_ words: [String], _ summary: SummaryCandidate, _ limit: Int) -> [SearchSnippet]
-
-    let query: SearchQuery
-    let weights: [Double]
-    let snippetsPerItem: Int
-
-    private func words(_ terms: Set<Int>) -> [String] {
-        terms.sorted().map { query.terms[$0].word }
-    }
-
-    private func qualifies(_ terms: Set<Int>, share: Double) -> Bool {
-        SearchScoring.qualifies(matched: terms, share: share, termCount: query.terms.count, requiresEveryTerm: query.requiresEveryTerm)
-    }
-
-    func entryItem(
-        kind: ContextKind,
-        filename: String,
-        entryId: String,
-        title: String,
-        date: String,
-        datetime: String,
-        snippet: ContextSearchSnippet,
-        terms: Set<Int>,
-        strength: Double
-    ) -> RankedSearchItem? {
-        let share = SearchScoring.share(of: terms, weights: weights)
-        guard qualifies(terms, share: share) else { return nil }
-        let group = ContextSearchGroup(
-            kind: kind, title: title, filename: filename, entryId: entryId, date: date, datetime: datetime,
-            snippets: [snippet], score: SearchScoring.displayed(share), match: .words, matchedTerms: words(terms)
-        )
-        return RankedSearchItem(group: group, score: share, strength: strength)
-    }
-
-    /// Scores every meeting. Items come back without snippets; build them
-    /// with `meetingSnippets` for the items that are returned.
-    func meetingItems(
-        turns: [String: MeetingTurnCandidates],
-        summaries: [String: SummaryCandidate]
-    ) -> (items: [RankedSearchItem], plans: [String: MeetingSnippetPlan]) {
-        var items: [RankedSearchItem] = []
-        var plans: [String: MeetingSnippetPlan] = [:]
-        for filename in Set(turns.keys).union(summaries.keys) {
-            let meeting = turns[filename]
-            let summary = summaries[filename]
-            let sortedTurns = (meeting?.turns ?? []).sorted { $0.position < $1.position }
-            let transcript = SearchScoring.bestPassage(
-                turns: sortedTurns.map { SearchScoring.Turn(position: $0.position, terms: $0.terms, strength: $0.strength) },
-                weights: weights
-            )
-            let summaryShare = summary.map { SearchScoring.share(of: $0.terms, weights: weights) }
-            // The summary leads when it scores at least as well: it is the
-            // meeting's own short statement of what happened.
-            let summaryLeads = summaryShare.map { $0 >= (transcript?.share ?? 0) } ?? false
-
-            let share: Double
-            let matched: Set<Int>
-            var strength: Double
-            if summaryLeads, let summary, let summaryShare {
-                share = summaryShare
-                matched = summary.terms
-                strength = summary.strength
-            } else if let transcript {
-                share = transcript.share
-                matched = transcript.terms
-                strength = transcript.strength
-            } else {
-                continue
-            }
-            // Found in both the summary and the transcript: more evidence.
-            if let transcript, let summary, let summaryShare, transcript.share == summaryShare {
-                strength = transcript.strength + summary.strength
-            }
-            guard qualifies(matched, share: share) else { continue }
-
-            let title = summary.map { Self.summaryTitle($0.title, filename: filename) }
-                ?? TranscriptLoader.fallbackMeetingTitle(forFilename: filename)
-            let group = ContextSearchGroup(
-                kind: .meeting, title: title, filename: filename, entryId: nil,
-                date: meeting?.date ?? summary?.date ?? "", datetime: meeting?.datetime ?? summary?.datetime ?? "",
-                snippets: [], score: SearchScoring.displayed(share), match: .words, matchedTerms: words(matched)
-            )
-            items.append(RankedSearchItem(group: group, score: share, strength: strength))
-            plans[filename] = MeetingSnippetPlan(
-                turns: sortedTurns, passagePositions: Set(transcript?.positions ?? []), summary: summary, summaryLeads: summaryLeads
-            )
-        }
-        return (items, plans)
-    }
-
-    /// The best passage first (summary or transcript window, in time order),
-    /// then the other matching turns, at most `snippetsPerItem`.
-    func meetingSnippets(_ plan: MeetingSnippetPlan, summarySnippets: SummarySnippetBuilder) -> [ContextSearchSnippet] {
-        let limit = max(1, snippetsPerItem)
-        let inPassage = plan.turns.filter { plan.passagePositions.contains($0.position) }
-        let others = plan.turns
-            .filter { !plan.passagePositions.contains($0.position) }
-            .sorted { a, b in
-                if a.terms.count != b.terms.count { return a.terms.count > b.terms.count }
-                if a.strength != b.strength { return a.strength > b.strength }
-                return a.position < b.position
-            }
-        let turnSnippets = (inPassage + others).map(Self.snippet)
-        let summaryList = plan.summary.map { summarySnippets(words(Set(query.terms.indices)), $0, limit) } ?? []
-
-        var snippets: [SearchSnippet]
-        if plan.summaryLeads {
-            snippets = Array(summaryList.prefix(turnSnippets.isEmpty ? limit : max(1, limit - 1)))
-            snippets += turnSnippets.prefix(limit - snippets.count)
-        } else {
-            snippets = Array(inPassage.map(Self.snippet).prefix(summaryList.isEmpty ? limit : max(1, limit - 1)))
-            snippets += summaryList.prefix(min(1, limit - snippets.count))
-            let used = Set(snippets.map { "\($0.timestamp)\u{1}\($0.text)" })
-            snippets += turnSnippets.filter { !used.contains("\($0.timestamp)\u{1}\($0.text)") }.prefix(limit - snippets.count)
-        }
-        return snippets.map {
-            ContextSearchSnippet(text: $0.text, speaker: $0.speaker, speakerId: $0.speakerId, timestamp: $0.timestamp, sourceAppName: nil, delivery: nil)
-        }
-    }
-
-    private static func snippet(_ turn: MeetingTurnCandidates.Turn) -> SearchSnippet {
-        let seconds = Int(turn.start)
-        return SearchSnippet(speaker: turn.speaker, speakerId: nil, timestamp: String(format: "%d:%02d", seconds / 60, seconds % 60), text: turn.text)
-    }
-
-    /// The indexed summary `title` column holds the title, then the prose
-    /// summary on the next line.
-    private static func summaryTitle(_ column: String, filename: String) -> String {
-        let title = column.split(separator: "\n", maxSplits: 1).first.map(String.init)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return title.isEmpty ? TranscriptLoader.fallbackMeetingTitle(forFilename: filename) : title
     }
 }

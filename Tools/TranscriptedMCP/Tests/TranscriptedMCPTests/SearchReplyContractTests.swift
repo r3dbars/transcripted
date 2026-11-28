@@ -156,8 +156,9 @@ final class SearchReplyContractTests: XCTestCase {
         let index = try TranscriptIndex(indexDir: indexDir, embeddingProvider: ConceptStubEmbeddingProvider())
         try reconcile(index)
 
+        // With loose matches off, hybrid is a word search and says so.
         let result = try search(index, "pricing", mode: .hybrid)
-        XCTAssertEqual(result.modeUsed, "hybrid")
+        XCTAssertEqual(result.modeUsed, "lexical")
         XCTAssertTrue(result.semanticReady)
         let found = identities(result.results)
         XCTAssertEqual(Set(found), wordMatches)
@@ -198,13 +199,15 @@ final class SearchReplyContractTests: XCTestCase {
         let cold = try search(index, "pricing", mode: .hybrid)
         XCTAssertEqual(cold.modeUsed, "lexical")
         XCTAssertFalse(cold.semanticReady)
-        XCTAssertNotNil(cold.note)
         XCTAssertEqual(Set(identities(cold.results)), wordMatches)
+        let coldMeaning = try search(index, "pricing", mode: .semantic)
+        XCTAssertEqual(coldMeaning.modeUsed, "lexical")
+        XCTAssertTrue(coldMeaning.note?.contains("still loading") == true, coldMeaning.note ?? "no note")
 
         MCPStartupIndexing.completeAfterAttach(index: index)
 
         let warm = try search(index, "pricing", mode: .hybrid)
-        XCTAssertEqual(warm.modeUsed, "hybrid")
+        XCTAssertEqual(warm.modeUsed, "lexical", "hybrid with loose matches off is a word search, warm or cold")
         XCTAssertTrue(warm.semanticReady)
         XCTAssertEqual(identities(warm.results), identities(cold.results))
         XCTAssertEqual(warm.totalItemsMatched, cold.totalItemsMatched)
@@ -222,7 +225,7 @@ final class SearchReplyContractTests: XCTestCase {
             let result = try search(index, "pricing", mode: mode)
             XCTAssertEqual(result.modeUsed, "lexical", "mode \(mode)")
             XCTAssertFalse(result.semanticReady, "mode \(mode)")
-            XCTAssertNotNil(result.note, "mode \(mode)")
+            if mode == .semantic { XCTAssertTrue(result.note?.contains("unavailable") == true, "mode \(mode)") }
             XCTAssertEqual(Set(identities(result.results)), wordMatches, "mode \(mode)")
         }
     }
@@ -237,7 +240,7 @@ final class SearchReplyContractTests: XCTestCase {
             let result = try search(index, "pricing", mode: mode)
             XCTAssertEqual(result.modeUsed, "lexical", "mode \(mode)")
             XCTAssertFalse(result.semanticReady, "mode \(mode)")
-            XCTAssertNotNil(result.note, "mode \(mode)")
+            if mode == .semantic { XCTAssertTrue(result.note?.contains("unavailable") == true, "mode \(mode)") }
             XCTAssertEqual(Set(identities(result.results)), wordMatches, "mode \(mode)")
         }
     }

@@ -5,13 +5,14 @@ import XCTest
 /// server or user library. Pins ranking contract B: word matches fill
 /// `results`; meaning-only items go to `loose_matches` or nowhere.
 final class SemanticFusionLimitTests: XCTestCase {
-    private func item(_ id: String, kind: ContextKind = .meeting, score: Double, match: SearchMatchKind = .words) -> RankedSearchItem {
+    /// A word match holds both query terms unless told otherwise.
+    private func item(_ id: String, kind: ContextKind = .meeting, score: Double, match: SearchMatchKind = .words, terms: Set<Int> = [0, 1]) -> RankedSearchItem {
         RankedSearchItem(
             group: ContextSearchGroup(
                 kind: kind, title: id, filename: id, entryId: kind == .meeting ? nil : "\(id)-entry",
                 date: "2026-01-01", datetime: "2026-01-01T00:00:00Z", snippets: [], score: score, match: match
             ),
-            score: score, strength: 0
+            score: score, strength: 0, terms: match == .words ? terms : []
         )
     }
 

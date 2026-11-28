@@ -7,15 +7,22 @@ import Foundation
 /// term. A term is a list of quoted FTS5 phrases that all count as that word:
 /// the word itself, its camel-case split ("TideLine" also finds "tide line"),
 /// and the joined form of a neighboring word pair ("tide line" also finds
-/// "TideLine"). Words are built only from letters and digits, so FTS syntax in
-/// user text (quotes, AND/OR/NOT/NEAR, `col:`, `*`, parentheses) is inert.
+/// "TideLine").
+///
+/// A word with punctuation between its letters or digits ("o'clock",
+/// "follow-up", "1.1.78", "gpt-4", "dana@example.com") is one term. The index
+/// splits it at the punctuation, so its phrases are the parts in order
+/// ("o clock", "1 1 78") and the parts joined ("oclock", "followup"). Phrases
+/// are built only from letters and digits, so FTS syntax in user text (quotes,
+/// AND/OR/NOT/NEAR, `col:`, `*`, parentheses) is inert.
 ///
 /// When every word is filler ("what did we say"), the query falls back to all
 /// of its words and an item must contain every one of them, so filler alone
 /// never matches the whole library.
 struct SearchQuery: Equatable {
     struct Term: Equatable {
-        /// Lowercased word, as reported in `query_terms`.
+        /// Lowercased word as typed ("o'clock", "1.1.78"), as reported in
+        /// `query_terms`. A possessive "'s" is dropped.
         let word: String
         /// Quoted FTS5 phrases that count as this word. Never empty.
         var phrases: [String]
@@ -31,7 +38,8 @@ struct SearchQuery: Equatable {
     /// A pasted paragraph keeps its first terms only; each term costs one
     /// lookup per table.
     static let maxTerms = 16
-    /// Characters of the query that are read at all.
+    /// Characters of the query that are read at all, and the most text a
+    /// meaning search hands the embedder.
     static let maxQueryCharacters = 4_000
     /// Longest joined neighbor pair tried as one word.
     private static let maxJoinedLength = 24
@@ -56,35 +64,34 @@ struct SearchQuery: Equatable {
     }
 
     init(_ raw: String) {
-        let words = Self.words(in: String(raw.prefix(Self.maxQueryCharacters)))
-        var content: [ParsedWord] = []
-        var previous: String?
-        for word in words {
-            if Self.isContent(word.flat, previous: previous) {
-                content.append(word)
+        let text = String(raw.prefix(Self.maxQueryCharacters))
+        let tokens = Self.tokens(in: text)
+        let casing = QueryCasing(tokens)
+        var content: [Token] = []
+        var previous: Token?
+        for token in tokens {
+            if let kept = Self.contentForm(of: token, previous: previous, casing: casing) {
+                content.append(kept)
             }
-            previous = word.flat
+            previous = token
         }
         let fellBack = content.isEmpty
-        let kept = fellBack ? words.filter { !$0.flat.isEmpty } : content
+        let kept = fellBack ? tokens : content
 
         var terms: [Term] = []
         var positions: [Int] = []
+        var simple: [Bool] = []
         var seen: Set<String> = []
-        for word in kept where seen.insert(word.flat).inserted {
+        for token in kept where seen.insert(token.word).inserted {
             guard terms.count < Self.maxTerms else { break }
-            var phrases = [Self.quoted(word.flat)]
-            let camel = Self.camelCaseParts(of: word.original)
-            if camel.count > 1 {
-                phrases.append(Self.quoted(camel.joined(separator: " ")))
-            }
-            terms.append(Term(word: word.flat, phrases: phrases))
-            positions.append(word.position)
+            terms.append(Term(word: token.word, phrases: Self.phrases(for: token)))
+            positions.append(token.position)
+            simple.append(token.parts.count == 1)
         }
 
         // Neighboring words typed apart may be one word in the capture.
         if terms.count > 1 {
-            for index in 1..<terms.count where positions[index] == positions[index - 1] + 1 {
+            for index in 1..<terms.count where positions[index] == positions[index - 1] + 1 && simple[index] && simple[index - 1] {
                 let joined = terms[index - 1].word + terms[index].word
                 guard joined.count <= Self.maxJoinedLength else { continue }
                 let phrase = Self.quoted(joined)
@@ -98,57 +105,156 @@ struct SearchQuery: Equatable {
         self.requiresEveryTerm = fellBack && !terms.isEmpty
     }
 
-    // MARK: - Words
+    // MARK: - Tokens
 
-    private struct ParsedWord {
-        /// As typed (possessive dropped), for camel-case splitting.
-        let original: String
-        /// Lowercased, apostrophes removed.
-        let flat: String
-        /// Index among all words of the query.
+    /// One word of the query: letter-and-digit runs joined by inner
+    /// punctuation.
+    private struct Token {
+        /// The runs as typed ("O", "Brien").
+        var parts: [String]
+        /// The punctuation between neighboring parts, normalized.
+        var joiners: [Character]
+        /// Index among all tokens of the query.
         let position: Int
-    }
+        /// First word of the query or of a sentence in it.
+        let startsSentence: Bool
 
-    /// Runs of letters and digits, keeping apostrophes inside a word
-    /// ("don't", "it's"). Everything else separates words.
-    private static func words(in text: String) -> [ParsedWord] {
-        var raw: [String] = []
-        var current = ""
-        var pendingApostrophe = false
-        func flush() {
-            if !current.isEmpty { raw.append(current) }
-            current = ""
-            pendingApostrophe = false
-        }
-        for character in text {
-            if character.isLetter || character.isNumber {
-                if pendingApostrophe { current.append("'") }
-                pendingApostrophe = false
-                current.append(character)
-            } else if (character == "'" || character == "\u{2019}"), !current.isEmpty, !pendingApostrophe {
-                pendingApostrophe = true
-            } else {
-                flush()
+        /// Lowercased with its punctuation ("o'brien", "1.1.78").
+        var word: String {
+            var text = parts[0]
+            for (joiner, part) in zip(joiners, parts.dropFirst()) {
+                text.append(joiner)
+                text += part
             }
+            return text.lowercased()
         }
-        flush()
 
-        return raw.enumerated().map { position, word in
-            var original = word
-            if original.lowercased().hasSuffix("'s") {
-                original.removeLast(2)
-            }
-            let flat = original.lowercased().replacingOccurrences(of: "'", with: "")
-            return ParsedWord(original: original.replacingOccurrences(of: "'", with: ""), flat: flat, position: position)
+        /// Lowercased parts with nothing between them ("obrien", "1178").
+        var flat: String { parts.joined().lowercased() }
+
+        /// Without a trailing possessive or contraction "'s".
+        var withoutPossessive: Token? {
+            guard parts.count > 1, joiners.last == "'", parts.last?.lowercased() == "s" else { return nil }
+            var copy = self
+            copy.parts.removeLast()
+            copy.joiners.removeLast()
+            return copy
         }
     }
 
-    private static func isContent(_ flat: String, previous: String?) -> Bool {
-        guard !flat.isEmpty, !stopWords.contains(flat) else { return false }
-        let isNumber = flat.allSatisfy(\.isNumber)
+    /// Punctuation that joins two runs into one word when it sits between a
+    /// letter or digit on each side.
+    private static let joinerCharacters: [Character: Character] = [
+        "'": "'", "\u{2019}": "'", "\u{2018}": "'",
+        "-": "-", "\u{2010}": "-", "\u{2011}": "-",
+        ".": ".", "@": "@", ":": ":", "/": "/", "_": "_",
+    ]
+    private static let sentenceEnds: Set<Character> = [".", "?", "!", "\u{00BF}", "\u{00A1}", "\n"]
+
+    private static func isWordCharacter(_ character: Character) -> Bool {
+        character.isLetter || character.isNumber
+    }
+
+    private static func tokens(in text: String) -> [Token] {
+        let characters = Array(text)
+        var tokens: [Token] = []
+        var index = 0
+        var sentenceStart = true
+        while index < characters.count {
+            guard isWordCharacter(characters[index]) else {
+                if sentenceEnds.contains(characters[index]) { sentenceStart = true }
+                index += 1
+                continue
+            }
+            var parts: [String] = []
+            var joiners: [Character] = []
+            var current = ""
+            while index < characters.count {
+                let character = characters[index]
+                if isWordCharacter(character) {
+                    current.append(character)
+                    index += 1
+                } else if let joiner = joinerCharacters[character],
+                          index + 1 < characters.count, isWordCharacter(characters[index + 1]) {
+                    parts.append(current)
+                    joiners.append(joiner)
+                    current = ""
+                    index += 1
+                } else {
+                    break
+                }
+            }
+            parts.append(current)
+            tokens.append(Token(parts: parts, joiners: joiners, position: tokens.count, startsSentence: sentenceStart))
+            sentenceStart = false
+        }
+        return tokens
+    }
+
+    /// Whether the query is typed in all capitals or in Title Case, where
+    /// capitals say nothing about which words are names.
+    private struct QueryCasing {
+        let allCaps: Bool
+        let titleCase: Bool
+
+        init(_ tokens: [Token]) {
+            let letters = tokens.flatMap { $0.parts.joined() }.filter(\.isLetter)
+            allCaps = !letters.isEmpty && !letters.contains(where: \.isLowercase)
+            let initials = tokens.compactMap { $0.parts[0].first }.filter(\.isLetter)
+            titleCase = !initials.isEmpty && !initials.contains(where: \.isLowercase)
+        }
+    }
+
+    /// The token as a content word, or nil when it is filler.
+    private static func contentForm(of token: Token, previous: Token?, casing: QueryCasing) -> Token? {
+        if SearchStopWords.contains(token.word) {
+            return keepsCapitalized(token, casing: casing) ? token : nil
+        }
+        let base = token.withoutPossessive ?? token
+        let flat = base.flat
+        let isNumber = base.parts.count == 1 && flat.allSatisfy(\.isNumber)
         // "Nov 9": the day belongs to the date filter, not the words.
-        if isNumber, let previous, monthWords.contains(previous) { return false }
-        return isNumber || flat.count >= 2
+        if isNumber, let previous, SearchStopWords.months.contains(previous.word) { return nil }
+        let longEnough = isNumber || flat.count >= 2 || flat.unicodeScalars.contains { !$0.isASCII }
+        guard longEnough else { return nil }
+        if SearchStopWords.contains(base.word) {
+            return keepsCapitalized(base, casing: casing) ? base : nil
+        }
+        return base
+    }
+
+    /// A listed word still counts when its capitals mark a name or an
+    /// acronym: "US", "IT", or "Will" in "what did Will say".
+    private static func keepsCapitalized(_ token: Token, casing: QueryCasing) -> Bool {
+        guard token.parts.count == 1 else { return false }
+        let word = token.parts[0]
+        guard word.count >= 2, word.allSatisfy(\.isLetter), !SearchStopWords.neverNames.contains(word.lowercased()) else { return false }
+        if !casing.allCaps, !word.contains(where: \.isLowercase) { return true }
+        guard !casing.titleCase, !token.startsSentence, let first = word.first else { return false }
+        return first.isUppercase
+    }
+
+    // MARK: - Phrases
+
+    private static func phrases(for token: Token) -> [String] {
+        let lower = token.parts.map { $0.lowercased() }
+        var phrases = [quoted(lower.joined(separator: " "))]
+        if lower.count > 1 {
+            // "U.S." joined is "us", a different word; initials keep their parts.
+            if lower.contains(where: { $0.count > 1 }) {
+                phrases.append(quoted(token.flat))
+            }
+            // "l'équipe" also finds "équipe".
+            if token.joiners.first == "'", SearchStopWords.elisions.contains(lower[0]) {
+                phrases.append(quoted(lower.dropFirst().joined(separator: " ")))
+            }
+        }
+        let camel = token.parts.flatMap(camelCaseParts)
+        if camel.count > lower.count {
+            phrases.append(quoted(camel.joined(separator: " ")))
+        }
+        var seen: Set<String> = []
+        return phrases.filter { seen.insert($0).inserted }
     }
 
     /// "TideLine" -> ["tide", "line"]; a word without an inner capital stays one part.
@@ -168,46 +274,8 @@ struct SearchQuery: Equatable {
         return parts.map { $0.lowercased() }
     }
 
-    /// Words hold only letters and digits, so quoting can't be escaped.
+    /// Phrases hold only letters, digits and spaces, so quoting can't be escaped.
     private static func quoted(_ text: String) -> String {
         "\"\(text)\""
     }
-
-    // MARK: - Word lists
-
-    private static let monthWords: Set<String> = [
-        "january", "february", "march", "april", "may", "june", "july", "august",
-        "september", "october", "november", "december",
-        "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
-    ]
-
-    /// Function words, pronouns, auxiliaries, question words, filler, and the
-    /// verbs and time words a question wraps around its topic ("what did I say
-    /// yesterday about ..."). Contractions appear without the apostrophe.
-    static let stopWords: Set<String> = {
-        let groups = [
-            "a an the this that these those some any each every all both either neither no not another other such own same",
-            "i me my mine myself we us our ours ourselves you your yours yourself yourselves he him his himself she her",
-            "hers herself it its itself they them their theirs themselves one ones someone something anything everything",
-            "nothing anyone everyone somebody anybody everybody nobody",
-            "am is are was were be been being have has had having do does did doing done can could will would shall",
-            "should may might must",
-            "im ive id ill youre youve youd youll hes shes weve wed well theyre theyve theyd theyll thats theres heres",
-            "whats whos wheres whens whys hows isnt arent wasnt werent hasnt havent hadnt doesnt dont didnt wont",
-            "wouldnt cant cannot couldnt shouldnt mustnt lets",
-            "what which who whom whose when where why how whether",
-            "about above across after against along among around at before behind below beneath beside between beyond",
-            "by down during except for from in inside into like near of off on onto out outside over past since through",
-            "throughout to toward towards under until up upon with within without via per",
-            "and but or nor so yet if then than because while although though unless also as too",
-            "just really very quite pretty actually basically maybe perhaps probably again ever always still even only",
-            "already soon now there here else much many more most less least few lot lots",
-            "um uh oh ok okay yeah yes yep hey hi hello gonna wanna gotta kinda sorta thing things stuff kind sort way bit",
-            "say said says saying tell told telling talk talked talking talks mention mentioned mentions remember",
-            "remembered recall recalled know knew think thought mean meant want wanted wants need needed get got getting",
-            "go going gone went make made making put let",
-            "today yesterday tomorrow tonight recently recent earlier later lately ago last next early late",
-        ]
-        return Set(groups.flatMap { $0.split(separator: " ").map(String.init) }).union(monthWords)
-    }()
 }

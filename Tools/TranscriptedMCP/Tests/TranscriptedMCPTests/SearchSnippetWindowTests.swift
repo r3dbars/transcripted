@@ -63,6 +63,32 @@ final class SearchSnippetWindowTests: XCTestCase {
         XCTAssertTrue(cut.text.hasPrefix("…"))
     }
 
+    func testEveryWordTheWindowWasPickedForIsShown() {
+        // The two words sit 390 characters apart: one window holds both.
+        let gap = String(repeating: "and then some more small talk ", count: 12)
+        let text = filler + "Dana raised the refund question. " + gap + "The deadline is Friday. " + filler
+        let cut = SearchSnippetWindow.window(text, words: ["refund", "deadline"])
+        XCTAssertTrue(cut.text.contains("refund"), cut.text)
+        XCTAssertTrue(cut.text.contains("deadline"), cut.text)
+        XCTAssertLessThanOrEqual(cut.text.count, SearchSnippetWindow.maxCharacters + 2)
+    }
+
+    func testAShortStemAnchorsTheWindow() {
+        let text = filler + filler + "The new plan should fit the budget. " + filler
+        XCTAssertTrue(SearchSnippetWindow.window(text, words: ["fitness"]).text.contains("fit the budget"))
+
+        let longer = filler + filler + "Her fitness tracker died again. " + filler
+        XCTAssertTrue(SearchSnippetWindow.window(longer, words: ["fit"]).text.contains("fitness tracker"))
+    }
+
+    func testAPunctuatedQueryWordAnchorsWhereItsPartsAppear() {
+        let text = filler + filler + "Send the follow up to Priya today. " + filler
+        XCTAssertTrue(SearchSnippetWindow.window(text, words: ["follow-up"]).text.contains("follow up to Priya"))
+
+        let joined = filler + filler + "Send the followup to Priya today. " + filler
+        XCTAssertTrue(SearchSnippetWindow.window(joined, words: ["follow-up"]).text.contains("followup to Priya"))
+    }
+
     func testAReplyMarksOnlyTheSnippetsItCut() {
         let long = filler + "The pricing tiers were approved. " + filler
         var reply = ContextSearchResult(

@@ -156,9 +156,12 @@ final class WordSearchRankingTests: XCTestCase {
 
         let result = try search(index, "kiln firing schedule", kind: .meeting)
         XCTAssertEqual(result.results.first?.filename, "Call_2026-03-20_10-00-00")
-        if let longRank = result.results.firstIndex(where: { $0.filename == "Call_2026-03-25_10-00-00" }) {
-            XCTAssertGreaterThan(longRank, 0)
-        }
+        // The long recording holds every word, just never together: it is a
+        // match, scored by its best passage, so it ranks below.
+        let short = try XCTUnwrap(result.results.first)
+        let scattered = try XCTUnwrap(result.results.first { $0.filename == "Call_2026-03-25_10-00-00" }, "the long recording still matches")
+        XCTAssertLessThan(scattered.score ?? 1, short.score ?? 0)
+        XCTAssertEqual(scattered.matchedTerms?.count, 1, "no passage of the long recording holds two of the words")
     }
 
     // MARK: - 8. Order is stable across count
@@ -305,9 +308,9 @@ final class WordSearchRankingTests: XCTestCase {
         XCTAssertEqual(Set(result.missingTerms), ["zorvex", "quimblat"])
     }
 
-    // MARK: - 12. One shared word out of several is not a match
+    // MARK: - 12. More shared words rank higher; one shared word still matches
 
-    func testCaptureSharingOneOfThreeWordsIsNotReturnedButTwoOfThreeIs() throws {
+    func testCaptureSharingTwoOfThreeWordsRanksAboveOneSharingOne() throws {
         try writeDictations([
             "the ferry was late again",
             "lighthouse ferry tickets went on sale",
@@ -318,9 +321,8 @@ final class WordSearchRankingTests: XCTestCase {
         let index = try makeIndex()
 
         let result = try search(index, "lighthouse ferry timetable")
-        let found = identities(result.results)
-        XCTAssertTrue(found.contains(dictationID("2026-04-07", 1)), "two of three words should match; got \(found)")
-        XCTAssertFalse(found.contains(dictationID("2026-04-07", 0)), "one of three words should not match; got \(found)")
+        XCTAssertEqual(identities(result.results), [dictationID("2026-04-07", 1), dictationID("2026-04-07", 0)])
+        XCTAssertEqual(result.missingTerms, ["timetable"])
     }
 
     // MARK: - 13. match_quality

@@ -535,7 +535,7 @@ final class EmbeddingStore: @unchecked Sendable {
     ) -> GroupedSearchResult? {
         withSemanticSearchAdmission {
             semanticSearchUtterances(
-                query: query,
+                query: String(query.prefix(SearchQuery.maxQueryCharacters)),
                 speaker: speaker,
                 dateFrom: dateFrom,
                 dateTo: dateTo,
@@ -682,7 +682,7 @@ final class EmbeddingStore: @unchecked Sendable {
     ) -> [ContextSearchGroup]? {
         withSemanticSearchAdmission {
             semanticSearchDictationEntries(
-                query: query,
+                query: String(query.prefix(SearchQuery.maxQueryCharacters)),
                 dateFrom: dateFrom,
                 dateTo: dateTo,
                 maxItems: maxItems

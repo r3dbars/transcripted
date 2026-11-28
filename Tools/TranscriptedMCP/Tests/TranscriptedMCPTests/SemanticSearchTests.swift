@@ -183,7 +183,7 @@ final class SemanticSearchTests: XCTestCase {
         XCTAssertEqual(lexical.results.map(\.filename), ["Call_2026-03-29_10-00-00"])
 
         let hybrid = try index.searchContext(query: "cost", speaker: nil, kind: .meeting, dateFrom: nil, dateTo: nil, mode: .hybrid)
-        XCTAssertEqual(hybrid.modeUsed, "hybrid")
+        XCTAssertEqual(hybrid.modeUsed, "lexical", "with loose matches off, hybrid runs word matching only")
         XCTAssertEqual(hybrid.results.map(\.filename), ["Call_2026-03-29_10-00-00"], "the paraphrase never joins word matches")
         XCTAssertEqual(hybrid.results.map(\.match), [.words])
         XCTAssertEqual(hybrid.totalItemsMatched, 1)
@@ -392,7 +392,7 @@ final class SemanticSearchTests: XCTestCase {
                 speaker: nil,
                 dateFrom: nil,
                 dateTo: nil,
-                mode: .hybrid
+                mode: .semantic
             ).results.count
             queryResultCount.set(count ?? -1)
             queryCompleted.signal()
@@ -432,7 +432,7 @@ final class SemanticSearchTests: XCTestCase {
                 speaker: nil,
                 dateFrom: nil,
                 dateTo: nil,
-                mode: .hybrid
+                mode: .semantic
             ).results.count
             fallbackResultCount.set(count ?? -1)
             fallbackCompleted.signal()
@@ -455,12 +455,12 @@ final class SemanticSearchTests: XCTestCase {
         )
         XCTAssertTrue(
             queryFinishedWithoutReleasingReconciliation,
-            "an admitted hybrid query must not queue behind later reconciliation"
+            "an admitted meaning query must not queue behind later reconciliation"
         )
         XCTAssertEqual(queryResultCount.value, 1)
         XCTAssertTrue(
             fallbackFinishedWithoutReleasingReconciliation,
-            "hybrid search must fall back immediately while reconciliation owns the store"
+            "meaning search must fall back immediately while reconciliation owns the store"
         )
         XCTAssertEqual(fallbackResultCount.value, 1)
     }

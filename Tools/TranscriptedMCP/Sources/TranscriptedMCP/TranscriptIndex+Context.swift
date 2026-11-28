@@ -57,7 +57,9 @@ extension TranscriptIndex {
 
     /// One `search`: word matches across the requested kinds in one ranked
     /// list, plus meaning matches when the mode asks for them (see
-    /// SemanticSearchFusion for how the two combine).
+    /// SemanticSearchFusion for how the two combine). `hybrid` asks for them
+    /// only while loose matches can clear `looseMatchFloor`; otherwise it
+    /// never calls the embedder.
     func searchContext(
         query: String,
         speaker: String?,
@@ -67,31 +69,34 @@ extension TranscriptIndex {
         maxItems: Int = 10,
         mode: SearchMode = .lexical,
         snippetsPerItem: Int = 3,
-        timeZone: TimeZone = .current
+        timeZone: TimeZone = .current,
+        looseMatchFloor: Double = SemanticSearchFusion.looseMatchFloor
     ) throws -> ContextSearchResult {
         let parsed = SearchQuery(query)
         let words = try wordSearch(
             query: parsed, speaker: speaker, kind: kind, dateFrom: dateFrom, dateTo: dateTo,
             snippetsPerItem: snippetsPerItem, snippetItems: maxItems, timeZone: timeZone
         )
-        let meaning = mode == .lexical ? nil : meaningSearch(
-            query: query, speaker: speaker, kind: kind, dateFrom: dateFrom, dateTo: dateTo,
-            snippetsPerItem: snippetsPerItem, timeZone: timeZone
-        )
+        let wantsMeaning = SemanticSearchFusion.wantsMeaning(mode, looseMatchFloor: looseMatchFloor)
+        let meaning = wantsMeaning ? meaningSearch(
+            query: String(query.prefix(SearchQuery.maxQueryCharacters)), speaker: speaker, kind: kind,
+            dateFrom: dateFrom, dateTo: dateTo, snippetsPerItem: snippetsPerItem, timeZone: timeZone
+        ) : nil
         // Read the state from what happened, not before it: the index can
         // finish loading between a snapshot and the query.
         let embeddedKindsInScope = kind.includes(.meeting) || (kind.includes(.dictation) && speaker == nil)
         let state: SemanticSearchState
         if meaning != nil {
             state = .ready
-        } else if mode != .lexical, embeddedKindsInScope, embeddingStore != nil {
+        } else if wantsMeaning, embeddedKindsInScope, embeddingStore != nil {
             state = .loading
         } else {
             state = semanticSearchState
         }
         var reply = SemanticSearchFusion.reply(
             SemanticSearchFusion.Request(
-                query: parsed, requestedMode: mode, semanticState: state, kind: kind, speaker: speaker, maxItems: maxItems
+                query: parsed, requestedMode: mode, semanticState: state, kind: kind, speaker: speaker, maxItems: maxItems,
+                looseMatchFloor: looseMatchFloor
             ),
             words: words,
             meaning: meaning
