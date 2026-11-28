@@ -216,13 +216,13 @@ final class MenuBarPanelController: NSViewController {
         // screen. Duration ticks arrive several times a second, so collapse
         // them to whole seconds and skip entirely when the popover is closed —
         // `refresh()` runs on every open, so the timer is current by the time
-        // the user sees it.
+        // the user sees it. A tick only rewrites the timer, not every row.
         appState.meetingSession.$recordingDuration
             .wholeSecondTicks()
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self, self.isViewLoaded, self.view.window != nil else { return }
-                self.scheduleRefresh()
+                self.refreshMeetingTimer()
             }
             .store(in: &subscriptions)
 
@@ -318,6 +318,20 @@ final class MenuBarPanelController: NSViewController {
         return MeetingPillFinishPresentation.menuStatus(
             progress: session.displayStatus.progress,
             queuedCount: session.queuedTranscriptionCount
+        )
+    }
+
+    /// The timer tick's narrow update. Outside a capture session the meeting
+    /// row shows its shortcut, not a timer, so fall back to a full refresh;
+    /// a full refresh already on its way writes the timer itself.
+    private func refreshMeetingTimer() {
+        guard scheduledRefreshTask == nil, let content = contentView else { return }
+        guard appState.meetingSession.isCaptureSessionActive else {
+            scheduleRefresh()
+            return
+        }
+        content.primaryActionsView.updateMeetingTrailing(
+            MeetingDurationFormatter.formatDuration(appState.meetingSession.recordingDuration)
         )
     }
 

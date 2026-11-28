@@ -75,7 +75,7 @@ final class MenuBarUtilityActionsView: NSView {
         updatesRow.isHidden = !showUpdateRow
 
         openTranscriptedRow.update(
-            symbolName: "house.fill",
+            symbolName: "house",
             title: "Open Transcripted",
             detail: "",
             tone: .standard,

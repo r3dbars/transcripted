@@ -133,10 +133,12 @@ struct QuietHeaderSearchField: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(LibraryTokens.ink3)
-                    .frame(width: 16, height: 16)
+                    .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // A 24 pt target drawn in the old 16 pt slot.
+            .padding(-4)
             .help("Close search")
             .accessibilityLabel(Text("Clear meeting filter"))
         }
@@ -195,7 +197,7 @@ struct QuietHeaderIconButton: View {
                 .frame(width: HomeHitTarget.minimum, height: HomeHitTarget.minimum)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScaleButtonStyle())
         .padding(-(HomeHitTarget.minimum - HomeHitTarget.compactVisibleSize) / 2)
         .onHover { isHovering = $0 }
         .help(help)

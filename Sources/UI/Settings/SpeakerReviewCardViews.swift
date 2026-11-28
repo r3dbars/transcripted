@@ -60,7 +60,7 @@ struct SpeakerNameChipButton: View {
                 }
             }
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.transcriptedSecondary)
         .controlSize(.small)
         .disabled(isDisabled)
         .help(helpText)

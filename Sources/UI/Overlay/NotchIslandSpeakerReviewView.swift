@@ -444,15 +444,15 @@ final class NotchIslandSpeakerReviewView: NSView {
 
     private func buildDeleteConfirmation() {
         let title = NotchIslandPalette.label(NotchIslandSpeakerReviewPolicy.deleteConfirmation,
-            font: .systemFont(ofSize: 16, weight: .semibold), color: NotchIslandPalette.primaryText)
+            font: TextRole.heading.nsFont(weight: .semibold), color: NotchIslandPalette.primaryText)
         let detail = NSTextField(wrappingLabelWithString: deletionError ?? NotchIslandSpeakerReviewPolicy.deleteDetail)
-        detail.font = .systemFont(ofSize: 13)
+        detail.font = TextRole.body.nsFont()
         detail.textColor = NotchIslandPalette.secondaryText
         detail.widthAnchor.constraint(equalToConstant: width).isActive = true
         stack.addArrangedSubview(title)
         stack.addArrangedSubview(detail)
         if deletingRecording {
-            stack.addArrangedSubview(NotchIslandPalette.label("Moving to Trash…", font: .systemFont(ofSize: 13), color: NotchIslandPalette.secondaryText))
+            stack.addArrangedSubview(NotchIslandPalette.label("Moving to Trash…", font: TextRole.body.nsFont(), color: NotchIslandPalette.secondaryText))
             return
         }
         let keep = NotchIslandButton(title: "Keep recording", style: .white, height: 34)
@@ -492,6 +492,9 @@ final class NotchIslandSpeakerReviewView: NSView {
     private func headerLine() -> NSView {
         let title = NotchIslandPalette.label(
             NotchIslandSpeakerReviewPolicy.headerTitle,
+            // 19 pt on purpose: the review's one big title, between
+            // `TextRole.heading` (15) and `.display` (28); either role would
+            // change the approved look a lot.
             font: .systemFont(ofSize: 19, weight: .semibold),
             color: NotchIslandPalette.primaryText
         )

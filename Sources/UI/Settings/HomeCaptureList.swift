@@ -203,14 +203,17 @@ struct HomeMeetingSearchField: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
+        // The Meetings header field's look (`QuietHeaderSearchField`), so the
+        // two searches are one control.
+        HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(LibraryTokens.ink3)
+                .accessibilityHidden(true)
 
-            TextField(placeholder, text: $query)
+            TextField(placeholder, text: $query, prompt: Text(placeholder).foregroundStyle(LibraryTokens.ink3))
                 .textFieldStyle(.plain)
-                .font(.system(size: 13))
+                .font(LibraryTokens.meta)
                 .focused($isFocused)
                 .task(id: focusRequestToken) {
                     guard focusRequestToken > 0 else { return }
@@ -222,24 +225,28 @@ struct HomeMeetingSearchField: View {
                 Button {
                     query = ""
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(LibraryTokens.ink3)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                // A 24 pt target that doesn't widen the field.
+                .padding(-4)
                 .help("Clear filter")
                 .accessibilityLabel(Text(clearAccessibilityLabel))
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 8)
+        .frame(height: HomeHitTarget.compactVisibleSize + 4)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.primary.opacity(0.04))
+            RoundedRectangle(cornerRadius: LibraryTokens.radiusControl + 1, style: .continuous)
+                .fill(DesignTokens.fill)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+            RoundedRectangle(cornerRadius: LibraryTokens.radiusControl + 1, style: .continuous)
+                .strokeBorder(DesignTokens.hairlineStrong, lineWidth: 1)
         )
     }
 }

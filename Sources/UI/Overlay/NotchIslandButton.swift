@@ -46,6 +46,12 @@ final class NotchIslandButton: NSButton {
         // The review's white Done / Open pill is a little roomier (mockup: 20 px).
         self.horizontalPadding = style == .icon ? 0 : (style == .link ? 4 : (style == .white ? 20 : (height < 26 ? 9 : 14)))
         self.symbolPointSize = style == .icon ? fontSize : (style == .translucent ? fontSize - 4 : fontSize - 2)
+        let weight: NSFont.Weight = style == .link
+            ? .medium
+            : ((style == .accent || style == .destructive || style == .white || height < 26) ? .bold : .semibold)
+        // A symbol beside a title takes the title's weight (the translucent
+        // Stop's square was a step heavier than its word).
+        self.symbolWeight = style == .icon ? .medium : weight
         super.init(frame: .zero)
         isBordered = false
         setButtonType(.momentaryChange)
@@ -55,9 +61,6 @@ final class NotchIslandButton: NSButton {
             layer?.borderWidth = 1
             layer?.borderColor = NSColor(white: 1, alpha: 0.16).cgColor
         }
-        let weight: NSFont.Weight = style == .link
-            ? .medium
-            : ((style == .accent || style == .destructive || style == .white || height < 26) ? .bold : .semibold)
         attributedTitle = NSAttributedString(
             string: style == .icon ? "" : title,
             attributes: [.font: NSFont.systemFont(ofSize: fontSize, weight: weight), .foregroundColor: foreground]
@@ -87,18 +90,29 @@ final class NotchIslandButton: NSButton {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     private let symbolPointSize: CGFloat
+    private let symbolWeight: NSFont.Weight
     private var hovered = false
     private var hoverArea: NSTrackingArea?
 
     private func symbolImage(_ name: String) -> NSImage? {
         NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: symbolPointSize, weight: style == .icon ? .medium : .bold))
+            .withSymbolConfiguration(.init(pointSize: symbolPointSize, weight: symbolWeight))
     }
 
-    /// Swaps the icon, keeping its size and tint (Copy's brief checkmark).
+    /// Swaps the icon, keeping its size and tint (Copy's brief checkmark),
+    /// with a short fade (none under Reduce Motion).
     func replaceSymbol(_ name: String) {
         guard let image = symbolImage(name) else { return }
+        if !NotchIslandPalette.reduceMotion, let layer {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = 0.15
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer.add(fade, forKey: "symbolSwap")
+        }
         self.image = image
+        // Draw the new icon in this transaction so the fade has it.
+        displayIfNeeded()
     }
 
     /// Swaps the words, keeping the font and color ("Copy all" → "Copied").
@@ -272,7 +286,40 @@ final class NotchIslandButton: NSButton {
     }
 
     override var isHighlighted: Bool {
-        didSet { updateBackground() }
+        didSet {
+            updateBackground()
+            if isHighlighted != oldValue { Self.applyPressScale(isHighlighted, to: layer) }
+        }
+    }
+
+    static let pressedScale: CGFloat = 0.96
+
+    /// Dips a button's layer to `pressedScale` around its middle while held,
+    /// easing over 0.1 s. No scale under Reduce Motion. Shared with the
+    /// speaker review's round ✕ / ✓.
+    static func applyPressScale(_ pressed: Bool, to layer: CALayer?) {
+        guard let layer else { return }
+        let scale = pressed && !NotchIslandPalette.reduceMotion ? pressedScale : 1
+        // AppKit pivots a backing layer on its anchor point (often a
+        // corner), so scale about the middle explicitly.
+        let dx = (0.5 - layer.anchorPoint.x) * layer.bounds.width
+        let dy = (0.5 - layer.anchorPoint.y) * layer.bounds.height
+        var transform = CATransform3DMakeTranslation(dx, dy, 0)
+        transform = CATransform3DScale(transform, scale, scale, 1)
+        transform = CATransform3DTranslate(transform, -dx, -dy, 0)
+        guard !CATransform3DEqualToTransform(layer.transform, transform) else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if !NotchIslandPalette.reduceMotion {
+            let ease = CABasicAnimation(keyPath: "transform")
+            ease.fromValue = layer.presentation()?.transform ?? layer.transform
+            ease.toValue = transform
+            ease.duration = 0.1
+            ease.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer.add(ease, forKey: "pressScale")
+        }
+        layer.transform = transform
+        CATransaction.commit()
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

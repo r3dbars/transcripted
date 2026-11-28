@@ -98,7 +98,10 @@ final class NotchIslandRoundIconButton: NSButton {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override var isHighlighted: Bool {
-        didSet { updateBackground() }
+        didSet {
+            updateBackground()
+            if isHighlighted != oldValue { NotchIslandButton.applyPressScale(isHighlighted, to: layer) }
+        }
     }
 
     override func resetCursorRects() {
@@ -115,6 +118,31 @@ final class NotchIslandRoundIconButton: NSButton {
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }
     override func mouseExited(with event: NSEvent) { isHovered = false }
+
+    /// The ✕'s two strokes in a `span`-point square from `origin`.
+    nonisolated private static func crossPath(origin: NSPoint, span: CGFloat = 7) -> NSBezierPath {
+        let path = NSBezierPath()
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        path.lineWidth = 1.8
+        path.move(to: origin)
+        path.line(to: NSPoint(x: origin.x + span, y: origin.y + span))
+        path.move(to: NSPoint(x: origin.x + span, y: origin.y))
+        path.line(to: NSPoint(x: origin.x, y: origin.y + span))
+        return path
+    }
+
+    /// The ✕ alone as a template image (tinted by its button), for the
+    /// speaker review's "Not a person" ×, so both discard marks match.
+    static func crossImage() -> NSImage {
+        let image = NSImage(size: NSSize(width: 9, height: 9), flipped: false) { _ in
+            NSColor.black.setStroke()
+            crossPath(origin: NSPoint(x: 1, y: 1)).stroke()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
 
     private func updateBackground() {
         let color: NSColor
@@ -134,13 +162,9 @@ final class NotchIslandRoundIconButton: NSButton {
         path.lineJoinStyle = .round
         switch kind {
         case .no:
-            let origin = NSPoint(x: bounds.midX - 6, y: bounds.midY - 6)
-            path.move(to: NSPoint(x: origin.x + 2.5, y: origin.y + 2.5))
-            path.line(to: NSPoint(x: origin.x + 9.5, y: origin.y + 9.5))
-            path.move(to: NSPoint(x: origin.x + 9.5, y: origin.y + 2.5))
-            path.line(to: NSPoint(x: origin.x + 2.5, y: origin.y + 9.5))
-            path.lineWidth = 1.8
             NSColor(white: 1, alpha: 0.85).setStroke()
+            Self.crossPath(origin: NSPoint(x: bounds.midX - 3.5, y: bounds.midY - 3.5)).stroke()
+            return
         case .yes:
             let origin = NSPoint(x: bounds.midX - 7, y: bounds.midY - 7)
             path.move(to: NSPoint(x: origin.x + 2.5, y: origin.y + 7.5))
@@ -168,7 +192,7 @@ final class NotchIslandTextButton: NSButton {
     }
     private var text: String
 
-    init(title: String, fontSize: CGFloat = 12, restAlpha: CGFloat = 0.42) {
+    init(title: String, fontSize: CGFloat = TextRole.meta.size, restAlpha: CGFloat = 0.55) {
         self.text = title
         self.restAlpha = restAlpha
         self.fontSize = fontSize
@@ -189,7 +213,7 @@ final class NotchIslandTextButton: NSButton {
 
     override var intrinsicContentSize: NSSize {
         let base = super.intrinsicContentSize
-        return NSSize(width: ceil(base.width) + 8, height: max(24, ceil(base.height) + 12))
+        return NSSize(width: ceil(base.width) + 8, height: max(28, ceil(base.height) + 12))
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -349,7 +373,7 @@ final class NotchIslandGlowDot: NSView {
 /// the line's grey (the mockup's `tk`), or just fade in under Reduce Motion.
 @MainActor
 final class NotchIslandFooterCount: NSStackView {
-    static let restColor = NSColor(white: 1, alpha: 0.42)
+    static let restColor = NotchIslandPalette.secondaryText
     private let numberHolder = NSView()
     private let number: NSTextField
     /// The number again in the new person's color, laid over it and faded out.
@@ -357,7 +381,8 @@ final class NotchIslandFooterCount: NSStackView {
     private let rest: NSTextField
 
     init() {
-        let font = NSFont.systemFont(ofSize: 12)
+        // Tabular digits, so the count ticking up doesn't shift the line.
+        let font = NSFont.monospacedDigitSystemFont(ofSize: TextRole.meta.size, weight: .regular)
         number = NotchIslandPalette.label("", font: font, color: Self.restColor)
         flash = NotchIslandPalette.label("", font: font, color: Self.restColor)
         rest = NotchIslandPalette.label("", font: font, color: Self.restColor)
@@ -457,7 +482,7 @@ final class NotchIslandPrintTip: NSView {
     init() {
         label = NotchIslandPalette.label(
             "",
-            font: .systemFont(ofSize: 11.5),
+            font: TextRole.small.nsFont(),
             color: NSColor(srgbRed: 0x1C / 255, green: 0x1C / 255, blue: 0x1E / 255, alpha: 1),
             wraps: true,
             width: Self.width - 20

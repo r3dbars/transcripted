@@ -123,6 +123,7 @@ struct WritingCaptureSettingsCard: View {
                 HStack(alignment: .center, spacing: 10) {
                     Text(model.savedSummary)
                         .font(LibraryTokens.meta)
+                        .monospacedDigit()
                         .foregroundStyle(LibraryTokens.ink2)
 
                     Spacer(minLength: 8)
@@ -265,14 +266,16 @@ struct WritingCaptureSettingsCard: View {
                                 model.togglePickedApp(app.bundleIdentifier)
                             } label: {
                                 HStack(spacing: 8) {
+                                    // Ink, not green: green means live.
                                     Image(systemName: selected ? "checkmark.square.fill" : "square")
-                                        .foregroundStyle(selected ? LibraryTokens.accent : LibraryTokens.ink2)
+                                        .foregroundStyle(selected ? LibraryTokens.ink : LibraryTokens.ink2)
                                     Text(app.name)
                                         .font(LibraryTokens.body)
                                         .foregroundStyle(LibraryTokens.ink)
                                     Spacer(minLength: 0)
                                 }
                                 .padding(.vertical, 3)
+                                .frame(minHeight: 24)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -283,7 +286,7 @@ struct WritingCaptureSettingsCard: View {
             }
         }
         .padding(12)
-        .background(LibraryTokens.raisedFill, in: RoundedRectangle(cornerRadius: LibraryTokens.radiusRaised))
+        .background(LibraryTokens.raisedFill, in: RoundedRectangle(cornerRadius: LibraryTokens.radiusRaised, style: .continuous))
     }
 
     private var statusText: String {

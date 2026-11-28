@@ -234,7 +234,7 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
                     Text(reclaimableBytes > 0
                         ? "\(snapshot.formattedReclaimableSize(includeWhisper: includeWhisperInCleanup, includeMeetingTitles: meetingTitlesModelIsReclaimable)) can go"
                         : "Nothing to clean up")
-                        .font(LibraryTokens.meta)
+                        .font(LibraryTokens.metaNumeric)
                         .foregroundStyle(LibraryTokens.ink2)
 
                     SettingsInlineActionButton(

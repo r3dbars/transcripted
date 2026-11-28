@@ -177,7 +177,7 @@ struct TodaySettingsPage: View {
                     HStack(spacing: 4) {
                         Text("Open Meetings")
                         Image(systemName: "arrow.right")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 10, weight: .regular))
                     }
                     .font(LibraryTokens.meta)
                     .foregroundStyle(LibraryTokens.ink2)
@@ -235,15 +235,14 @@ extension TodayRecentItem.Kind {
 }
 
 private extension View {
+    /// The library card (Meetings and Dictations): the card fill and a
+    /// whisper of shadow on light windows for depth, no hairline.
     func statsCardSurface() -> some View {
         self
             .background(
                 RoundedRectangle(cornerRadius: LibraryTokens.radiusRaised, style: .continuous)
-                    .fill(LibraryTokens.raisedFill)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: LibraryTokens.radiusRaised, style: .continuous)
-                    .stroke(LibraryTokens.raisedStroke, lineWidth: 0.5)
+                    .fill(HomeMeetingCardSurface.fill)
+                    .shadow(color: HomeMeetingCardSurface.shadow, radius: 1, y: 1)
             )
     }
 }
@@ -252,17 +251,25 @@ private extension View {
 private struct StatsRangeControl: View {
     @Binding var selection: TodayStatsRange
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The gap between the track and a segment; the track's radius is the
+    /// segment's plus this, so the corners stay concentric.
+    private static let trackInset: CGFloat = 3
+
     var body: some View {
         HStack(spacing: 2) {
             ForEach(TodayStatsRange.allCases) { range in
                 let isSelected = selection == range
                 Button {
-                    withAnimation(.easeOut(duration: 0.14)) {
-                        selection = range
-                    }
+                    // Set without a page-wide animation; the fill below
+                    // animates on its own, and the KPI numbers roll.
+                    selection = range
                 } label: {
+                    // One weight for every segment, so the control keeps
+                    // its width; the fill shows the selection.
                     Text(range.title)
-                        .font(TextRole.meta.font(weight: isSelected ? .semibold : .regular))
+                        .font(TextRole.meta.font(weight: .medium))
                         .foregroundStyle(isSelected ? LibraryTokens.ink : LibraryTokens.ink2)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
@@ -272,18 +279,19 @@ private struct StatsRangeControl: View {
                         )
                         .contentShape(RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressScaleButtonStyle())
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .accessibilityIdentifier("transcripted.today.range.\(range.rawValue)")
             }
         }
-        .padding(3)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: selection)
+        .padding(Self.trackInset)
         .background(
-            RoundedRectangle(cornerRadius: LibraryTokens.radiusControl + 2, style: .continuous)
+            RoundedRectangle(cornerRadius: LibraryTokens.radiusControl + Self.trackInset, style: .continuous)
                 .fill(LibraryTokens.raisedFill)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: LibraryTokens.radiusControl + 2, style: .continuous)
+            RoundedRectangle(cornerRadius: LibraryTokens.radiusControl + Self.trackInset, style: .continuous)
                 .stroke(LibraryTokens.raisedStroke, lineWidth: 0.5)
         )
         .accessibilityElement(children: .contain)
@@ -296,6 +304,8 @@ private struct StatsKPICard: View {
     let value: String
     let subtitle: String
     let streamColor: Color?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -317,6 +327,9 @@ private struct StatsKPICard: View {
                 .foregroundStyle(LibraryTokens.ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
+                // A range switch rolls the digits instead of swapping them.
+                .contentTransition(.numericText())
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: value)
             Text(subtitle)
                 .font(LibraryTokens.small)
                 .foregroundStyle(LibraryTokens.ink2)
@@ -593,19 +606,20 @@ private struct StatsRecentMeetingRow: View {
                     .foregroundStyle(LibraryTokens.ink2)
                     .monospacedDigit()
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(isHovering ? LibraryTokens.ink2 : LibraryTokens.ink3)
             }
             .padding(.horizontal, 12)
             .frame(minHeight: LibraryTokens.minimumHitTarget)
             .contentShape(Rectangle())
             .background(
-                RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
+                // Inset 4 pt inside the 12 pt card, so 8 pt keeps it concentric.
+                RoundedRectangle(cornerRadius: LibraryTokens.radiusRaised - 4, style: .continuous)
                     .fill(isHovering ? LibraryTokens.rowHover : Color.clear)
                     .padding(.horizontal, 4)
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScaleButtonStyle())
         .onHover { isHovering = $0 }
         .help("Open in Meetings")
         .accessibilityIdentifier("transcripted.today.recent-meeting")

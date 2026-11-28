@@ -17,7 +17,7 @@ final class NotchIslandDictationPreviewView: NSView {
     /// The last words of the partial are still settling.
     static let tentativeWordCount = 2
 
-    private static let font = NSFont.systemFont(ofSize: 14)
+    private static let font = TextRole.body.nsFont()
     private static let settledColor = NotchIslandPalette.bodyText
     private static let tentativeColor = NSColor(white: 1, alpha: 0.42)
     private static let paragraph: NSParagraphStyle = {
@@ -123,20 +123,18 @@ final class NotchIslandDictationPreviewView: NSView {
             setText(NSAttributedString(string: text, attributes: Self.attributes(Self.settledColor)), forceFollow: true)
             return
         }
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.14
-            textView.animator().alphaValue = 0
-        }, completionHandler: { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.finalText == text else { return }
-                let final = NSAttributedString(string: text, attributes: Self.attributes(Self.settledColor))
-                self.setText(final, forceFollow: true)
-                NSAnimationContext.runAnimationGroup { context in
-                    context.duration = 0.18
-                    self.textView.animator().alphaValue = 1
-                }
-            }
-        })
+        // One cross-fade from the rough words to the written text, so it
+        // never dips through blank.
+        textView.alphaValue = 1
+        if let layer = scrollView.layer ?? self.layer {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = 0.15
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer.add(fade, forKey: "finalText")
+        }
+        setText(NSAttributedString(string: text, attributes: Self.attributes(Self.settledColor)), forceFollow: true)
+        scrollView.displayIfNeeded()
     }
 
     /// Shows the newest words, as when the drop-down opens.

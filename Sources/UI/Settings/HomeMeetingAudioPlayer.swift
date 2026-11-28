@@ -68,15 +68,14 @@ struct HomeMeetingPlayButton: View {
                         lineWidth: 1
                     )
                 Image(systemName: isUnavailable ? "exclamationmark" : (isPlaying ? "pause.fill" : "play.fill"))
-                    .font(.system(size: 8.5, weight: .bold))
-                    .offset(x: isPlaying || isUnavailable ? 0 : 0.5)
+                    .playDiscGlyph(showingPlay: !isPlaying && !isUnavailable)
                     .foregroundStyle(glyphColor)
             }
             .frame(width: Self.size, height: Self.size)
             .frame(width: hitTargetSize, height: hitTargetSize)
             .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScaleButtonStyle())
         // The 40 pt hit shape overhangs the row instead of growing it.
         .padding(-(hitTargetSize - Self.size) / 2)
         .onHover { isHovering = $0 }
@@ -118,8 +117,15 @@ struct HomeMeetingScrubber: View {
         let clocks = HomeMeetingCardPresentation.scrubberClockTexts(fraction: fraction, total: total)
         HStack(spacing: 8) {
             if let clocks {
-                Text(clocks.elapsed)
-                    .frame(minWidth: 28, alignment: .leading)
+                // Sized by the total, so the bar doesn't shift when the
+                // elapsed time gains a digit (9:59 to 10:00, 59:59 to 1:00:00).
+                ZStack(alignment: .leading) {
+                    Text(clocks.total)
+                        .hidden()
+                        .accessibilityHidden(true)
+                    Text(clocks.elapsed)
+                }
+                .frame(minWidth: 28, alignment: .leading)
             }
             bar(fraction: fraction)
             if let clocks {
@@ -170,7 +176,10 @@ struct HomeMeetingScrubber: View {
                     }
             )
         }
-        .frame(height: 12)
+        // A 20 pt target around the 2 pt bar; the extra overhangs the row
+        // so the scrubber line keeps its height.
+        .frame(height: 20)
+        .padding(.vertical, -4)
         .help("Click to play from there")
         .accessibilityElement()
         .accessibilityLabel(Text("Playback position"))

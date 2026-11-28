@@ -151,8 +151,7 @@ struct DictationPlayButton: View {
                         .strokeBorder(HomeMeetingCardSurface.playIdleBorder, lineWidth: 1)
                 }
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .offset(x: isPlaying ? 0 : 0.5)
+                    .playDiscGlyph(showingPlay: !isPlaying)
                     .foregroundStyle(isPlaying ? HomeMeetingCardSurface.onAccent : LibraryTokens.ink2)
             }
             .frame(width: Self.visibleSize, height: Self.visibleSize)
@@ -161,7 +160,7 @@ struct DictationPlayButton: View {
             .frame(width: Self.hitSize, height: Self.hitSize)
             .contentShape(Rectangle())
         }
-        .buttonStyle(DictationPressScaleButtonStyle())
+        .buttonStyle(PressScaleButtonStyle())
         .padding(-(Self.hitSize - Self.visibleSize) / 2)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isPlaying)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovering)
@@ -172,13 +171,41 @@ struct DictationPlayButton: View {
     }
 }
 
-private struct DictationPressScaleButtonStyle: ButtonStyle {
+/// Press feedback for the library's small custom controls (play discs, header
+/// glyphs, segments, pills): the label sinks to 0.96 while pressed, and stays
+/// put under Reduce Motion. It draws nothing else, so each control keeps its
+/// own hover and fill.
+struct PressScaleButtonStyle: ButtonStyle {
+    static let pressedScale: CGFloat = 0.96
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.90 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? Self.pressedScale : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: configuration.isPressed)
+    }
+}
+
+/// The one play/pause glyph spec for every round play disc (a Dictations
+/// card, a Meetings row, the opened card's rail): one size and weight, the
+/// play triangle nudged 1 pt right so it sits optically centered, and a
+/// symbol replace when it flips. The disc's own animation drives the replace,
+/// so it is a plain swap under Reduce Motion.
+enum PlayDiscGlyph {
+    static let font = Font.system(size: 9, weight: .bold)
+    static let playNudge: CGFloat = 1
+}
+
+extension View {
+    /// Applies `PlayDiscGlyph` to a disc's `Image(systemName:)`.
+    /// `showingPlay` is true only while the triangle (not pause or a warning)
+    /// is drawn.
+    func playDiscGlyph(showingPlay: Bool) -> some View {
+        self
+            .font(PlayDiscGlyph.font)
+            .contentTransition(.symbolEffect(.replace))
+            .offset(x: showingPlay ? PlayDiscGlyph.playNudge : 0)
     }
 }
 
@@ -209,8 +236,7 @@ struct DictationInlinePlayer: View {
                     Text(DictationCardFormatting.clockText(seconds: duration))
                         .foregroundStyle(LibraryTokens.ink3)
                 }
-                .font(LibraryTokens.meta)
-                .monospacedDigit()
+                .font(LibraryTokens.metaNumeric)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
             }

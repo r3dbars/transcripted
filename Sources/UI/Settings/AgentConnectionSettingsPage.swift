@@ -134,7 +134,7 @@ struct AgentConnectionSettingsPage: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 12) {
                 Image(systemName: agentSymbol(agent))
-                    .font(TextRole.body.font(weight: .semibold))
+                    .font(TextRole.body.font(weight: .medium))
                     .foregroundStyle(LibraryTokens.ink2)
                     .frame(width: 20, alignment: .center)
 
@@ -198,7 +198,7 @@ struct AgentConnectionSettingsPage: View {
     private var copyPromptRow: some View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: "ellipsis.circle")
-                .font(TextRole.body.font(weight: .semibold))
+                .font(TextRole.body.font(weight: .medium))
                 .foregroundStyle(LibraryTokens.ink2)
                 .frame(width: 20, alignment: .center)
 
@@ -245,7 +245,7 @@ struct AgentConnectionSettingsPage: View {
     private var getClaudeDesktopRow: some View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: agentSymbol(.claudeDesktop))
-                .font(TextRole.body.font(weight: .semibold))
+                .font(TextRole.body.font(weight: .medium))
                 .foregroundStyle(LibraryTokens.ink2)
                 .frame(width: 20, alignment: .center)
 

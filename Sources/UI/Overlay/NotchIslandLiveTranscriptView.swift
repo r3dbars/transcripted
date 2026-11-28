@@ -28,11 +28,13 @@ final class NotchIslandLiveTranscriptView: NSView {
     /// The faded words at the end, replaced on every update.
     private var tentativeLength = 0
 
-    private static let font = NSFont.systemFont(ofSize: 13)
-    private static let headerFont = NSFont.systemFont(ofSize: 9.5, weight: .semibold)
-    /// Your header is the live green, softened; the others' a muted white.
+    private static let font = TextRole.body.nsFont()
+    /// The shared section-label role (mono, tracked, uppercase).
+    private static let headerFont = TextRole.label.nsFont()
+    /// Your header is the live green, softened; the others' the island's
+    /// secondary text, so it still reads at this size.
     private static let youColor = DesignTokens.NS.liveOnDark.withAlphaComponent(0.78)
-    private static let othersColor = NSColor(white: 1, alpha: 0.34)
+    private static let othersColor = NotchIslandPalette.secondaryText
     private static let committedColor = NSColor(white: 1, alpha: 0.9)
     /// Words the decoder is still hearing: faint, so they read as a draft.
     private static let tentativeColor = NSColor(white: 1, alpha: 0.34)
@@ -60,7 +62,7 @@ final class NotchIslandLiveTranscriptView: NSView {
     init(width: CGFloat) {
         let size = NSSize(width: width, height: Self.height)
         textView = NSTextView(frame: NSRect(origin: .zero, size: size))
-        placeholder = NotchIslandPalette.label("", font: .systemFont(ofSize: 12.5), color: NotchIslandPalette.secondaryText, wraps: true, width: width)
+        placeholder = NotchIslandPalette.label("", font: TextRole.meta.nsFont(), color: NotchIslandPalette.secondaryText, wraps: true, width: width)
         super.init(frame: NSRect(origin: .zero, size: size))
         translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
@@ -267,7 +269,7 @@ final class NotchIslandLiveTranscriptView: NSView {
         if newParagraph { result.append(words("\n", color: color)) }
         result.append(NSAttributedString(string: LiveMeetingCaptionLog.label(track).uppercased() + "\n", attributes: [
             .font: headerFont,
-            .kern: 1.1,
+            .kern: TextRole.label.tracking,
             .foregroundColor: track == .microphone ? youColor : othersColor,
             .paragraphStyle: newParagraph ? laterHeaderParagraph : headerParagraph,
         ]))
