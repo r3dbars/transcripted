@@ -69,6 +69,25 @@ final class MicRecoveryFallbackTests: XCTestCase {
         XCTAssertEqual(configurationDecision(recoveryAttemptsUsed: 4), .recover)
     }
 
+    func testRunningEngineWithAMismatchedLiveFormatRecovers() {
+        XCTAssertEqual(
+            configurationDecision(
+                changedEngineIsRunning: true,
+                deliveredNewBuffer: true,
+                liveFormatMatchesRecording: false
+            ),
+            .recover,
+            "a still-running engine at a new rate cannot write the current mic file"
+        )
+        XCTAssertEqual(
+            configurationDecision(
+                changedEngineIsRunning: true,
+                liveFormatMatchesRecording: false
+            ),
+            .recover
+        )
+    }
+
     func testRouteChangeLeavesARunningEngineAlone() {
         // A graph that was still being built can post the change and then
         // start; a slow first frame there is not a stopped mic.
@@ -467,6 +486,21 @@ final class MicRecoveryFallbackTests: XCTestCase {
         )
     }
 
+    func testFailedBluetoothMicFallsBackToAUSBMic() {
+        let airPods = device(id: 10, name: "AirPods Pro", transport: .bluetooth)
+        let usbMic = device(id: 40, name: "Shure MV7", transport: .usb)
+
+        let fallback = MeetingInputDeviceSelectionPolicy.builtInFallbackAfterFailure(
+            failedInputID: airPods.id,
+            defaultInput: airPods,
+            defaultOutput: airPods,
+            availableInputs: [airPods, usbMic]
+        )
+
+        XCTAssertEqual(fallback?.selectedInput, usbMic)
+        XCTAssertEqual(fallback?.reason, .builtInFallbackAfterFailure)
+    }
+
     func testNoFallbackWithoutABuiltInMic() {
         let usbMic = device(id: 30, name: "USB Audio Device", transport: .usb)
         let zoomAudio = device(id: 40, name: "ZoomAudioDevice", transport: .virtual)
@@ -523,6 +557,7 @@ final class MicRecoveryFallbackTests: XCTestCase {
         isRecovering: Bool = false,
         changedEngineIsRunning: Bool = false,
         deliveredNewBuffer: Bool = false,
+        liveFormatMatchesRecording: Bool = true,
         secondsSinceLastRecoveryEnded: TimeInterval? = nil,
         recoveryAttemptsUsed: Int = 0
     ) -> MicEngineConfigurationChangePolicy.Decision {
@@ -533,6 +568,7 @@ final class MicRecoveryFallbackTests: XCTestCase {
             isRecovering: isRecovering,
             changedEngineIsRunning: changedEngineIsRunning,
             deliveredNewBuffer: deliveredNewBuffer,
+            liveFormatMatchesRecording: liveFormatMatchesRecording,
             secondsSinceLastRecoveryEnded: secondsSinceLastRecoveryEnded,
             recoveryAttemptsUsed: recoveryAttemptsUsed,
             maxRecoveryAttempts: 5

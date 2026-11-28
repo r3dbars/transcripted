@@ -39,6 +39,9 @@ struct SentryEventPolicy: Equatable {
                 tags[key] = "unknown"
             }
         }
+        if let value = tags["stop_cause"], PayloadSanitizationCore.category(value) == nil {
+            tags["stop_cause"] = "unrecorded"
+        }
 
         return SentryPayloadSanitizer.sanitizeTags(tags)
     }
@@ -128,6 +131,7 @@ struct SentryEventPolicy: Equatable {
         "stall_stage",
         "stage",
         "start_attempts",
+        "start_failure_cause",
         "start_failure_stage",
         "start_plan",
         "stt_model",

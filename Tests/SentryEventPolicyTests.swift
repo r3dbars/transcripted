@@ -276,6 +276,7 @@ func testSentryEventPolicy() {
             forEngine: "meeting",
             event: "meeting_start_failed",
             context: [
+                "start_failure_cause": "bluetooth_unready",
                 "start_failure_stage": "system_audio",
                 "system_failed": "true",
                 "voice_processing": "true",
@@ -285,6 +286,7 @@ func testSentryEventPolicy() {
             ]
         )
 
+        assertEqual(tags["start_failure_cause"], "bluetooth_unready", "specific start-failure cause should stay searchable")
         assertEqual(tags["start_failure_stage"], "system_audio", "typed start stage should stay searchable")
         assertEqual(tags["system_failed"], "true", "system-audio failure state should stay searchable")
         assertEqual(tags["voice_processing"], "true", "VPIO request state should stay searchable")
@@ -689,5 +691,34 @@ func testSentryEventPolicy() {
             [:],
             "a successful stop is not a Sentry event"
         )
+    }
+
+    runSuite("Unexpected capture-stop Sentry events keep stop_cause on tags and extras") {
+        let tags = SentryEventPolicy.diagnosticTags(
+            forEngine: "meeting",
+            event: "meeting_capture_stopped_under_controller",
+            context: [
+                "stop_cause": "mic_write_failed",
+                "failure_kind": "unexpected_capture_stop",
+                "audio_device": "Jane's AirPods Pro",
+            ]
+        )
+        assertEqual(tags["stop_cause"], "mic_write_failed", "cause must be searchable")
+        assertEqual(tags["failure_kind"], "unexpected_capture_stop")
+        assertNil(tags["audio_device"], "device names stay out of Sentry")
+
+        let timeout = SentryEventPolicy.diagnosticTags(
+            forEngine: "meeting",
+            event: "recording_stop_timeout",
+            context: ["stop_cause": "unrecorded"]
+        )
+        assertEqual(timeout["stop_cause"], "unrecorded")
+
+        let junk = SentryEventPolicy.diagnosticTags(
+            forEngine: "meeting",
+            event: "meeting_capture_stopped_under_controller",
+            context: ["stop_cause": "Confidential meeting words"]
+        )
+        assertEqual(junk["stop_cause"], "unrecorded", "free text must not become a cause")
     }
 }

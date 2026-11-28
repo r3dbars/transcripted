@@ -15,6 +15,8 @@ protocol MeetingCaptureControlling: AnyObject {
     var systemAudioFinalizationFailed: Bool { get }
     /// macOS explicitly refused system audio when this capture started.
     var systemAudioStartPermissionExplicitlyDenied: Bool { get }
+    /// macOS explicitly refused Microphone access when this capture started.
+    var microphoneStartPermissionExplicitlyDenied: Bool { get }
     /// Wait for the shared-meeting-mic dictation handler to finish its queue.
     func flushSharedDictationMicHandler() async
 }
@@ -27,6 +29,8 @@ struct MeetingCaptureHealthEvidence: Equatable {
     let systemAudioFinalizationFailed: Bool
     /// Show "Grant System Audio Access" only for a typed denial.
     let systemAudioPermissionRecoveryNeeded: Bool
+    /// Show Open Settings for Microphone only for a typed TCC denial.
+    let microphonePermissionRecoveryNeeded: Bool
 
     @MainActor
     static func make(capture: MeetingCaptureControlling) -> MeetingCaptureHealthEvidence {
@@ -35,8 +39,39 @@ struct MeetingCaptureHealthEvidence: Equatable {
             systemAudioFinalizationFailed: capture.systemAudioFinalizationFailed,
             systemAudioPermissionRecoveryNeeded: MeetingRecordingStartGate.shouldOfferSystemAudioPermissionRecovery(
                 explicitSystemAudioPermissionDenialObserved: capture.systemAudioStartPermissionExplicitlyDenied
+            ),
+            microphonePermissionRecoveryNeeded: MeetingRecordingStartGate.shouldOfferMicrophonePermissionRecovery(
+                explicitMicrophonePermissionDenialObserved: capture.microphoneStartPermissionExplicitlyDenied
             )
         )
+    }
+}
+
+/// Why a meeting capture stopped, as the `stop_cause` telemetry category.
+/// Names match the code that ended the recording: Core's
+/// `InternalCaptureStopCause` raw values for unexpected stops, and the
+/// session `StopReason` / `RecordingCancelReason` raw values for app-initiated
+/// ones. Empty or missing becomes `unrecorded` so Sentry always has a tag
+/// (APPLE-MACOS-2D).
+enum MeetingCaptureStopCause {
+    static let unrecorded = "unrecorded"
+
+    /// Capture stopped under the controller. Prefer Core's cause.
+    static func unexpected(_ internalCause: String?) -> String {
+        category(internalCause)
+    }
+
+    /// The app asked to stop or discard. Prefer Core's cause if it already
+    /// ended the recording; otherwise the session reason.
+    static func requested(internalCause: String?, reason: String) -> String {
+        let core = category(internalCause)
+        if core != unrecorded { return core }
+        return category(reason)
+    }
+
+    private static func category(_ value: String?) -> String {
+        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? unrecorded : trimmed
     }
 }
 

@@ -30,6 +30,10 @@ public class Audio: ObservableObject, @unchecked Sendable {
     /// typed `userDeclined` error. Kept separate from display copy so a prior
     /// inconclusive preflight cannot soften a later confirmed denial.
     @Published public internal(set) var systemAudioStartPermissionExplicitlyDenied = false
+    /// True only when this start attempt saw AVCaptureDevice deny (or the
+    /// user declined the prompt). Distinct from a Bluetooth mic that is not
+    /// ready, which must not be reported as a missing Microphone permission.
+    @Published public internal(set) var microphoneStartPermissionExplicitlyDenied = false
 
     // Silence detection for "Still Recording?" prompt
     //
@@ -396,6 +400,10 @@ public class Audio: ObservableObject, @unchecked Sendable {
     // retires its writer. Stands in for Stop reaching the mic file queue at
     // that instant. Always nil in the app.
     var afterMicRecoveryWriterRetiredForTesting: (() -> Void)?
+
+    // Test seam: intercepts a mic format-mismatch recovery so tests never
+    // build an engine or touch `inputNode`. Always nil in the app.
+    var micFormatRecoveryHandlerForTesting: ((UInt64) -> Void)?
 
     // Test seam: runs on the advancing thread right after the generation
     // moves, outside the lock. Lets a test deliver a buffer at the exact
