@@ -81,7 +81,7 @@ final class NotchIslandTitleField: NSView {
 
     let field = NotchIslandNameField()
     /// The small pencil shown on hover (SF `pencil`, the title's weight).
-    private let pencil = NSImageView()
+    private let pencil = NotchIslandPassThroughImageView()
     private var hoverArea: NSTrackingArea?
     private var isHovered = false
     private(set) var isFocused = false
@@ -98,6 +98,7 @@ final class NotchIslandTitleField: NSView {
         pencil.image = NSImage(systemSymbolName: "pencil", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
         pencil.contentTintColor = .white
+        pencil.setAccessibilityElement(false)
         pencil.imageScaling = .scaleProportionallyDown
         pencil.translatesAutoresizingMaskIntoConstraints = false
         addSubview(field)
@@ -421,4 +422,10 @@ final class NotchIslandHoverButton: NSButton {
     }
 
     @objc private func pressed() { onPress?() }
+}
+
+/// A decorative image that never takes the click: the hover pencil sits over
+/// the title field, and a press on it should reach the field and start a rename.
+final class NotchIslandPassThroughImageView: NSImageView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

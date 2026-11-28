@@ -619,7 +619,8 @@ private struct StatsRecentMeetingRow: View {
                     .padding(.horizontal, 4)
             )
         }
-        .buttonStyle(PressScaleButtonStyle())
+        // A full-width row presses with the plain style's dim, not a scale.
+        .buttonStyle(.plain)
         .onHover { isHovering = $0 }
         .help("Open in Meetings")
         .accessibilityIdentifier("transcripted.today.recent-meeting")

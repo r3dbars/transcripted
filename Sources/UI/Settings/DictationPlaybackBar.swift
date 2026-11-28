@@ -183,6 +183,8 @@ struct PressScaleButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed && !reduceMotion ? Self.pressedScale : 1)
+            // Reduce Motion keeps a press cue without movement.
+            .opacity(configuration.isPressed && reduceMotion ? 0.78 : 1)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: configuration.isPressed)
     }
 }

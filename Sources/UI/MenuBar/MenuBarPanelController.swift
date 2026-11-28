@@ -30,6 +30,26 @@ final class MenuBarPanelController: NSViewController {
     private var contentView: MenuBarContentView?
     private var subscriptions = Set<AnyCancellable>()
     private var scheduledRefreshTask: Task<Void, Never>?
+    /// What the last full refresh drew from state that has no publisher of
+    /// its own. The timer tick compares against it and falls back to a full
+    /// refresh when any of it moved.
+    private var lastTickedState: TickedState?
+
+    private struct TickedState: Equatable {
+        let isDictating: Bool
+        let isModelLoaded: Bool
+        let isTranscribing: Bool
+        let isSpeakerReviewPending: Bool
+    }
+
+    private var currentTickedState: TickedState {
+        TickedState(
+            isDictating: appState.sttRouter.isRecording,
+            isModelLoaded: appState.sttRouter.isModelLoaded,
+            isTranscribing: appState.meetingSession.hasRuntimeDiagnosticsWork || appState.sttRouter.isTranscribing,
+            isSpeakerReviewPending: appState.meetingSession.isSpeakerReviewPending
+        )
+    }
 
     init(
         appState: TranscriptedAppState,
@@ -80,6 +100,7 @@ final class MenuBarPanelController: NSViewController {
         guard let content = contentView else { return }
 
         appState.contextCapture.refreshShortcutStatus()
+        lastTickedState = currentTickedState
 
         let warmupStatus = appState.meetingSession.warmupStatus
         let isMeetingRecording = appState.meetingSession.isCaptureSessionActive
@@ -326,10 +347,13 @@ final class MenuBarPanelController: NSViewController {
     /// a full refresh already on its way writes the timer itself.
     private func refreshMeetingTimer() {
         guard scheduledRefreshTask == nil, let content = contentView else { return }
-        guard appState.meetingSession.isCaptureSessionActive else {
+        guard appState.meetingSession.isCaptureSessionActive, lastTickedState == currentTickedState else {
             scheduleRefresh()
             return
         }
+        // The hotkey status was re-read every second here before; it only
+        // publishes on a real change, which schedules a full refresh.
+        appState.contextCapture.refreshShortcutStatus()
         content.primaryActionsView.updateMeetingTrailing(
             MeetingDurationFormatter.formatDuration(appState.meetingSession.recordingDuration)
         )

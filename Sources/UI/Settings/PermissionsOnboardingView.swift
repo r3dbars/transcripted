@@ -261,10 +261,17 @@ struct PermissionsOnboardingView: View {
     private func move(to step: OnboardingStepKind) {
         stopPermissionRevalidation()
         let targetIndex = OnboardingNavigation.index(of: step)
-        stepMovingBack = targetIndex < currentStepIndex
+        let movingBack = targetIndex < currentStepIndex
         // Reduce Motion still gets the cross-fade; the shell drops the offset.
-        withAnimation(.easeOut(duration: 0.2)) {
-            currentStepIndex = targetIndex
+        guard movingBack != stepMovingBack else {
+            withAnimation(.easeOut(duration: 0.2)) { currentStepIndex = targetIndex }
+            return
+        }
+        // The outgoing step leaves with the transition it last rendered, so
+        // flip the direction first and change step on the next turn.
+        stepMovingBack = movingBack
+        Task { @MainActor in
+            withAnimation(.easeOut(duration: 0.2)) { currentStepIndex = targetIndex }
         }
     }
 

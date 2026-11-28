@@ -169,7 +169,6 @@ struct SettingsHoverButtonStyle: ButtonStyle {
         let lineWidth: CGFloat
 
         @Environment(\.isEnabled) private var isEnabled
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @State private var isHovering = false
 
         var body: some View {
@@ -179,7 +178,6 @@ struct SettingsHoverButtonStyle: ButtonStyle {
                 .overlay(shape.stroke(strokeColor, lineWidth: lineWidth))
                 .contentShape(shape)
                 .opacity(isEnabled ? 1 : 0.55)
-                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
                 .onHover { isHovering = $0 }
                 .animation(SettingsInteractionPalette.animation, value: isHovering)
                 .animation(SettingsInteractionPalette.pressAnimation, value: configuration.isPressed)

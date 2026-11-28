@@ -313,15 +313,16 @@ private final class MenuBarWarningButton: NSButton {
     /// Called when hover or press changes; `true` means ease the change.
     var onInteractionChange: ((Bool) -> Void)?
     private(set) var isHovering = false
-    private(set) var isPressing = false
+    /// Follows NSButton's own highlight, which turns off while the pointer
+    /// is dragged off mid-press and back on when it returns.
+    var isPressing: Bool { isHighlighted && !isHidden }
     private var trackingAreaRef: NSTrackingArea?
 
     override var isHidden: Bool {
         didSet {
             // A hidden button gets no mouse-exited, so don't keep a stale hover.
-            guard isHidden, isHovering || isPressing else { return }
+            guard isHidden, isHovering else { return }
             isHovering = false
-            isPressing = false
             onInteractionChange?(false)
         }
     }
@@ -355,13 +356,11 @@ private final class MenuBarWarningButton: NSButton {
         onInteractionChange?(true)
     }
 
-    override func mouseDown(with event: NSEvent) {
-        // Presses snap so activation feels immediate. NSButton tracks the
-        // click inside `super.mouseDown` and sends the action on mouse-up.
-        isPressing = true
-        onInteractionChange?(false)
-        super.mouseDown(with: event)
-        isPressing = false
-        onInteractionChange?(false)
+    override var isHighlighted: Bool {
+        didSet {
+            // Presses snap so activation feels immediate.
+            guard isHighlighted != oldValue else { return }
+            onInteractionChange?(false)
+        }
     }
 }

@@ -307,18 +307,23 @@ final class NotchIslandButton: NSButton {
         var transform = CATransform3DMakeTranslation(dx, dy, 0)
         transform = CATransform3DScale(transform, scale, scale, 1)
         transform = CATransform3DTranslate(transform, -dx, -dy, 0)
-        guard !CATransform3DEqualToTransform(layer.transform, transform) else { return }
+        // AppKit owns a backing layer's model transform, so the dip lives only
+        // in an animation: held at the pressed scale while down, and eased
+        // back to the model (identity) on release, then removed.
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if !NotchIslandPalette.reduceMotion {
+        if scale == 1 && (NotchIslandPalette.reduceMotion || layer.animation(forKey: "pressScale") == nil) {
+            layer.removeAnimation(forKey: "pressScale")
+        } else {
             let ease = CABasicAnimation(keyPath: "transform")
             ease.fromValue = layer.presentation()?.transform ?? layer.transform
-            ease.toValue = transform
+            ease.toValue = scale == 1 ? layer.transform : transform
             ease.duration = 0.1
             ease.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            ease.fillMode = .forwards
+            ease.isRemovedOnCompletion = scale == 1
             layer.add(ease, forKey: "pressScale")
         }
-        layer.transform = transform
         CATransaction.commit()
     }
 

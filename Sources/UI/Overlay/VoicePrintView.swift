@@ -346,7 +346,11 @@ final class VoicePrintView: NSView {
         glyph.add(fade, forKey: Self.glyphFadeKey)
         guard !AccessibilityDisplayPolicy.reduceMotion else { return }
         let grow = CABasicAnimation(keyPath: "transform.scale")
-        grow.fromValue = show ? 0.25 : 1
+        // Start from where a swap in flight left it, so a quick re-toggle
+        // doesn't jump the glyph back to full size.
+        let inFlight = glyph.animation(forKey: Self.glyphScaleKey) != nil
+        let current = inFlight ? (glyph.presentation()?.value(forKeyPath: "transform.scale") as? NSNumber)?.doubleValue : nil
+        grow.fromValue = current ?? (show ? 0.25 : 1)
         grow.toValue = show ? 1 : 0.25
         grow.duration = Self.glyphSwapDuration
         grow.timingFunction = ease

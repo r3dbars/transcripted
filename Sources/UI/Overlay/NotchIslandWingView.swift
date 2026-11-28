@@ -140,26 +140,32 @@ final class NotchIslandWingView: NSView {
         return nil
     }
 
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let hit = super.hitTest(point)
-        guard hit == nil || hit === self else { return hit }
-        let local = convert(point, from: superview)
-        guard bounds.contains(local), chip(atX: local.x) != nil else { return hit }
-        return self
-    }
-
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         guard let event else { return super.acceptsFirstMouse(for: nil) }
         return chip(atX: convert(event.locationInWindow, from: nil).x) != nil || super.acceptsFirstMouse(for: event)
     }
 
+    /// Tracks a press in a chip's column like a button would: the chip shows
+    /// pressed while the pointer stays in its column, and it fires on
+    /// mouse-up only if the pointer is still there, so dragging off cancels.
     override func mouseDown(with event: NSEvent) {
         let local = convert(event.locationInWindow, from: nil)
-        guard !event.modifierFlags.contains(.control), let chip = chip(atX: local.x) else {
+        guard !event.modifierFlags.contains(.control), let pressed = chip(atX: local.x), let window else {
             super.mouseDown(with: event)
             return
         }
-        chip.performClick(nil)
+        pressed.isHighlighted = true
+        var inside = true
+        while let next = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
+            let point = convert(next.locationInWindow, from: nil)
+            inside = bounds.contains(point) && chip(atX: point.x) === pressed
+            pressed.isHighlighted = inside
+            if next.type == .leftMouseUp { break }
+        }
+        pressed.isHighlighted = false
+        if inside, pressed.isEnabled, let action = pressed.action {
+            NSApp.sendAction(action, to: pressed.target, from: pressed)
+        }
     }
 
     override func resetCursorRects() {
