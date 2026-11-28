@@ -61,6 +61,34 @@ enum CaptureFileSuggestions {
         return name
     }
 
+    /// When `requested` is a file for a different read tool, the message that
+    /// names that tool. Day files are told apart by their prefix; a meeting is
+    /// recognized only when that meeting file exists in `meetingDirs`.
+    static func otherToolMessage(for requested: String, kind: Kind, meetingDirs: [URL] = []) -> String? {
+        let name = normalizedFilename(requested)
+        let lower = name.lowercased()
+        let day = dayPattern.firstMatch(in: name, range: NSRange(name.startIndex..., in: name))
+            .flatMap { Range($0.range, in: name) }
+            .map { name[$0].replacingOccurrences(of: "_", with: "-") }
+
+        func pointer(_ what: String, tool: String, prefix: String) -> String {
+            let filename = day.map { prefix + $0 } ?? name
+            return "\"\(name)\" is \(what), not a \(kind.noun.lowercased()). Read it with \(tool) {\"filename\":\"\(filename)\"}."
+        }
+        if kind != .dictation, lower.hasPrefix("dictation") {
+            return pointer("a dictation day file", tool: "read_dictation", prefix: "Dictations_")
+        }
+        if kind != .writing, lower.hasPrefix("writing") {
+            return pointer("a writing day file", tool: "read_writing", prefix: "Writing_")
+        }
+        if kind != .meeting, !meetingDirs.isEmpty,
+           case .valid(let url) = PathSecurity.resolveReadableFile(named: name, appendingExtension: "md", in: meetingDirs),
+           CaptureMarkdown.captureKind(of: url) == .meeting {
+            return "\"\(name)\" is a meeting, not a \(kind.noun.lowercased()) day. Read it with read_meeting {\"filename\":\"\(name)\"}."
+        }
+        return nil
+    }
+
     static func notFoundMessage(kind: Kind, requested: String, in directories: [URL]) -> String {
         let found = suggestions(for: requested, kind: kind, in: directories)
         guard !found.isEmpty else {

@@ -21,7 +21,7 @@ final class ServerSurfaceTests: XCTestCase {
         let text = ServerInstructions.text
         for needle in [
             "search", "recent_context", "who_is", "speaker", "read_meeting", "status",
-            "\"You\" is the user", "Speaker 2", "Quick notes", "match_quality", "loose_matches",
+            "\"You\" is the user", "Speaker 2", "Quick notes", "match_quality", "missing_terms",
             "does not prove", "offset", "paraphrase",
         ] {
             XCTAssertTrue(text.contains(needle), "instructions should mention \(needle)")

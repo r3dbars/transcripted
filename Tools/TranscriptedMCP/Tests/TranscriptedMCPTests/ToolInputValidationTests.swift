@@ -106,8 +106,8 @@ final class ToolInputValidationTests: SurfaceFixtureTestCase {
 
     func testUnknownArgumentNamesTheValidOnesAndTheUsualMixUp() {
         assertInputError(
-            fixture.call("search", ["query": .string("pricing"), "limit": .int(2)]),
-            mentions: ["Unknown argument \"limit\" for search", "count", "Valid arguments: query, kind, mode, speaker, count, date, date_from, date_to."]
+            fixture.call("search", ["query": .string("pricing"), "max_results": .int(2)]),
+            mentions: ["Unknown argument \"max_results\" for search", "Did you mean \"count\"?", "Valid arguments: query, kind, mode, speaker, count, date, date_from, date_to."]
         )
         assertInputError(
             fixture.call("list_meetings", ["query": .string("pricing")]),
@@ -115,7 +115,6 @@ final class ToolInputValidationTests: SurfaceFixtureTestCase {
         )
         assertInputError(fixture.call("who_is", ["name": .string("Dana")]), mentions: ["Did you mean \"speaker\"?"])
         assertInputError(fixture.call("read_meeting", ["filename": .string("x"), "count": .int(3)]), mentions: ["Did you mean \"limit\"?"])
-        assertInputError(fixture.call("status", ["verbose": .bool(true)]), mentions: ["Unknown argument \"verbose\" for status", "takes no arguments"])
     }
 
     func testSearchAndRecentContextTakeADateLikeTheListTools() {

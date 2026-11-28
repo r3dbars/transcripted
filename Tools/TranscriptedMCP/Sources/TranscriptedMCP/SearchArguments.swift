@@ -13,6 +13,23 @@ extension ToolArguments {
         return ContextKind(rawValue: raw) ?? .all
     }
 
+    /// The longest `speaker` accepted. A name is short; a pasted paragraph
+    /// is a mistake, and would otherwise surface as a database error.
+    static let maxSpeakerCharacters = 200
+
+    /// `speaker` for `search` and `who_is`: a person's name, at most
+    /// `maxSpeakerCharacters` long.
+    func speakerName() throws -> String? {
+        guard let name = try nonEmptyString("speaker") else { return nil }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count <= Self.maxSpeakerCharacters else {
+            throw ToolInputError(
+                "speaker is too long (\(trimmed.count) characters, at most \(Self.maxSpeakerCharacters)). Send just the person's name as it appears in meeting transcripts, for example \"Dana\" or \"You\"."
+            )
+        }
+        return name
+    }
+
     /// `mode`: hybrid (default), lexical or semantic. A host without an
     /// embedding backend still runs word matching for every mode.
     func searchMode() throws -> SearchMode {
@@ -42,7 +59,7 @@ struct SearchArguments {
         self.query = query
         self.kind = try arguments.contextKind()
         self.mode = try arguments.searchMode()
-        self.speaker = try arguments.nonEmptyString("speaker")
+        self.speaker = try arguments.speakerName()
         let list = try ListArguments(arguments, time: time)
         self.count = list.count
         self.dates = list.dates

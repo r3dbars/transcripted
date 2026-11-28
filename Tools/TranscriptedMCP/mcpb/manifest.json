@@ -4,7 +4,7 @@
   "display_name": "Transcripted",
   "version": "0.0.0",
   "description": "Read-only search over the meetings, dictations and writing saved by the Transcripted Mac app.",
-  "long_description": "Transcripted is a free, open source Mac app that records meetings and dictation and saves them as local Markdown files. This extension lets Claude search and read those files: find what was said, who said it, decisions and action items. It is read-only and runs on your Mac: it never uploads recordings or files, and only the text Claude reads goes to Claude. Install the Transcripted app first from https://transcripted.app so there is something to search.",
+  "long_description": "Transcripted is a free, open source Mac app that records meetings and dictation and saves them as local Markdown files. This extension lets Claude search and read those files: find what was said, who said it, decisions and action items. It is read-only and runs on your Mac. It uploads nothing on its own: Claude sees only the search results and transcript text it asks for, the same way it sees anything else in your conversation. Audio never leaves your Mac. Install the Transcripted app first from https://transcripted.app so there is something to search.",
   "author": {
     "name": "r3dbars",
     "url": "https://github.com/r3dbars"

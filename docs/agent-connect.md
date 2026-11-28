@@ -29,7 +29,7 @@ Use Transcripted to summarize my latest meeting. Tell me which Transcripted sour
 Tomorrow, ask:
 
 ```text
-Review yesterday. Use recent context or a recap to tell me what I promised, what changed, and what I should follow up on today.
+Review yesterday. Use recent_context or search to tell me what I promised, what changed, and what I should follow up on today.
 ```
 
 Claude answers from Transcripted's saved-context tools. If those tools are
@@ -71,7 +71,9 @@ Current `transcripted-mcp` saved-context and diagnostic tools:
 - `who_is`
 - `status`
 
-`status` reports the helper version, resolved directories, and index counts.
+`status` reports the current date, time and time zone, how fresh the library is
+(the newest meeting, dictation and writing), whether meaning search is ready,
+plus the helper version, resolved directories, and index counts.
 
 Agents can read what you wrote, too, if **Capture my writing** is on.
 `list_writing` and `read_writing` open the daily `Writing_<date>.md` files.
