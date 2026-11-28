@@ -494,6 +494,14 @@ final class EmbeddingStore: @unchecked Sendable {
 
     // MARK: - Semantic search
 
+    /// Whether a semantic query would be admitted right now (the same checks
+    /// as admission, without running one).
+    var isSemanticSearchReady: Bool {
+        admissionCondition.lock()
+        defer { admissionCondition.unlock() }
+        return provider.isAvailable && hasReconciledModel && !deferredStartupReconciliation && !reconciliationActive
+    }
+
     private func withSemanticSearchAdmission<T>(_ body: () -> T) -> T? {
         admissionCondition.lock()
         guard provider.isAvailable,
@@ -626,12 +634,12 @@ final class EmbeddingStore: @unchecked Sendable {
             scored.sort { $0.score > $1.score }
 
             // Group by meeting, ordered by best-scoring hit (first appearance).
-            var grouped: [String: (date: String, datetime: String, snippets: [SearchSnippet])] = [:]
+            var grouped: [String: (date: String, datetime: String, snippets: [SearchSnippet], best: Float)] = [:]
             var order: [String] = []
             for row in scored {
                 if grouped[row.filename] == nil {
                     order.append(row.filename)
-                    grouped[row.filename] = (row.date, row.datetime, [])
+                    grouped[row.filename] = (row.date, row.datetime, [], row.score)
                 }
                 if (grouped[row.filename]?.snippets.count ?? 0) < snippetsPerMeeting {
                     let mins = Int(row.start) / 60
@@ -654,7 +662,8 @@ final class EmbeddingStore: @unchecked Sendable {
                     meetingDate: g.date,
                     meetingDateTime: g.datetime,
                     filename: filename,
-                    snippets: g.snippets
+                    snippets: g.snippets,
+                    score: Double(g.best)
                 )
             }
             return GroupedSearchResult(
@@ -755,20 +764,21 @@ final class EmbeddingStore: @unchecked Sendable {
             sqlite3_finalize(stmt)
 
             scored.sort { $0.score > $1.score }
-            return Array(scored.prefix(maxItems).map(\.group))
+            return scored.prefix(maxItems).map { item in
+                var group = item.group
+                group.score = Double(item.score)
+                group.match = .meaning
+                return group
+            }
         }
     }
 
     // MARK: - SQLite helpers (own connection)
     //
-    // colText/dbErrorLocked are byte-identical to SQLiteHelpers.swift's
-    // sqlColText/sqlDBError, so they delegate. execLocked keeps its own body:
-    // its "Vector store SQL failed" log prefix (vs. the shared helper's
-    // generic "SQL exec failed") is intentionally distinct so vector-store
-    // failures are identifiable in logs, and the raw prepare/bind sequences
-    // above (lines ~113-171, ~230-253, ~337-367) mix in loop/transaction
-    // control flow that isn't a 1:1 mechanical match for the shared helpers,
-    // so they're left as-is rather than risk a behavior change.
+    // colText/dbErrorLocked delegate to SQLiteHelpers.swift. execLocked keeps
+    // its own "Vector store SQL" log line so vector-store failures stand out;
+    // the raw prepare/bind loops above mix in transaction control flow, so
+    // they don't use the shared helpers.
 
     private func execLocked(_ sql: String) {
         if sqlite3_exec(db, sql, nil, nil, nil) != SQLITE_OK {

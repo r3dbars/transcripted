@@ -34,9 +34,14 @@ func handleSearch(
     )
 
     hydrateMeetingTitles(in: &results.results, kind: \.kind, filename: \.filename, title: \.title, meetingDirs: meetingDirs)
+    if var loose = results.looseMatches {
+        hydrateMeetingTitles(in: &loose, kind: \.kind, filename: \.filename, title: \.title, meetingDirs: meetingDirs)
+        results.looseMatches = loose
+    }
 
     if results.results.isEmpty {
-        return try contextEmptyResult(kind: kind, meetingDirs: meetingDirs, dictationDirs: dictationDirs, writingDirs: writingDirs, index: index)
+        let empty = try contextEmptyResult(kind: kind, meetingDirs: meetingDirs, dictationDirs: dictationDirs, writingDirs: writingDirs, index: index)
+        return try searchEmptyResult(empty, reply: results, kind: kind)
     }
 
     trackAgentCaptureQueryObserved(
@@ -155,6 +160,41 @@ private func contextEmptyResult(
     case .all:
         return try emptyResult(scope: .mixed, searchedDirectories: meetingDirs + dictationDirs + writingDirs, index: index)
     }
+}
+
+/// The `search` reply when nothing matched by words: today's self-describing
+/// empty payload (searched directories, indexed counts, hint) with the search
+/// fields beside it. The hint says an empty result is not proof, unless the
+/// library itself is empty, where the indexing hint is the useful one.
+private func searchEmptyResult(_ empty: CallTool.Result, reply: ContextSearchResult, kind: ContextKind) throws -> CallTool.Result {
+    guard case .text(let text, _, _) = empty.content.first,
+          var payload = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+          let fields = try JSONSerialization.jsonObject(with: JSONEncoder.pretty.encode(reply)) as? [String: Any] else {
+        return empty
+    }
+    let counts = try JSONDecoder().decode(EmptyQueryResult.self, from: Data(text.utf8))
+    let indexed: Int
+    let subject: String
+    switch kind {
+    case .meeting:
+        indexed = counts.indexedMeetings ?? 0
+        subject = "No meetings"
+    case .dictation:
+        indexed = counts.indexedDictationDays ?? 0
+        subject = "No dictations"
+    case .writing:
+        indexed = counts.indexedWritingDays ?? 0
+        subject = "No writing"
+    case .all:
+        indexed = (counts.indexedMeetings ?? 0) + (counts.indexedDictationDays ?? 0) + (counts.indexedWritingDays ?? 0)
+        subject = "No items"
+    }
+    payload.merge(fields) { _, new in new }
+    if indexed > 0 {
+        payload["hint"] = "\(subject) matched these words or filters. An empty result is not proof it was never said: try other words (a name, a project, a distinctive term), fewer words, or a wider date range."
+    }
+    let data = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
+    return textResult(String(data: data, encoding: .utf8) ?? text, isError: empty.isError ?? false)
 }
 
 private func artifactKind(for kinds: [ContextKind]) -> String {

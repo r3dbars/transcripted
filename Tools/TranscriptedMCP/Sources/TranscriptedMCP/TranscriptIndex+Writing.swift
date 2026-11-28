@@ -6,9 +6,9 @@ import SQLite3
 // Indexing and queries for `Writing_<date>.md` day files, kept out of
 // TranscriptIndex.swift (already a hotspot). The shape mirrors the dictation
 // day code there: `writing_days` + `writing_entries` + FTS5 (tables in
-// TranscriptIndex+Schema.swift). Writing search is lexical in every mode;
-// EmbeddingStore only vectors utterances and dictation entries, so a semantic
-// or hybrid request still returns FTS matches for writing.
+// TranscriptIndex+Schema.swift). Writing is found by the shared word search
+// (TranscriptIndex+WordSearch.swift); EmbeddingStore only vectors utterances
+// and dictation entries, so writing never has meaning matches.
 //
 // Everything here runs on `queue` against `db`, the same serial queue and
 // connection the rest of TranscriptIndex uses; statements go through the shared
@@ -152,58 +152,6 @@ extension TranscriptIndex {
                     titles: titlesByDay[row.filename] ?? []
                 )
             }
-        }
-    }
-
-    func searchWritingEntries(query: String, dateFrom: String?, dateTo: String?, maxItems: Int = 10) throws -> [ContextSearchGroup] {
-        try queue.sync {
-            let tokens = query.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
-            guard !tokens.isEmpty else { return [] }
-            let ftsQuery = tokens.map { "\"\($0.replacingOccurrences(of: "\"", with: ""))\"" }.joined(separator: " ")
-
-            var sql = """
-                SELECT e.filename, e.entry_id, e.title, e.created_at, e.text, e.source_app_name, d.date
-                FROM writing_entries_fts
-                JOIN writing_entries e ON e.rowid = writing_entries_fts.rowid
-                JOIN writing_days d ON d.filename = e.filename
-                WHERE writing_entries_fts MATCH ?
-            """
-            var bindings: [SQLBinding] = [.text(ftsQuery)]
-            if let dateFrom {
-                sql += " AND d.date >= ?"
-                bindings.append(.text(dateFrom))
-            }
-            if let dateTo {
-                sql += " AND d.date <= ?"
-                bindings.append(.text(dateTo))
-            }
-            sql += " ORDER BY rank LIMIT ?"
-            bindings.append(.int(max(1, min(maxItems, 200))))
-
-            var results: [ContextSearchGroup] = []
-            try withStatement(sql, bindings: bindings) { stmt in
-                while sqlite3_step(stmt) == SQLITE_ROW {
-                    results.append(ContextSearchGroup(
-                        kind: .writing,
-                        title: sqlColText(stmt, 2),
-                        filename: sqlColText(stmt, 0),
-                        entryId: sqlColText(stmt, 1),
-                        date: sqlColText(stmt, 6),
-                        datetime: sqlColText(stmt, 3),
-                        snippets: [
-                            ContextSearchSnippet(
-                                text: sqlColText(stmt, 4),
-                                speaker: nil,
-                                speakerId: nil,
-                                timestamp: nil,
-                                sourceAppName: sqlColText(stmt, 5),
-                                delivery: nil
-                            )
-                        ]
-                    ))
-                }
-            }
-            return results
         }
     }
 

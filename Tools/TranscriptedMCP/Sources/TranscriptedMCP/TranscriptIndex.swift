@@ -528,16 +528,6 @@ final class TranscriptIndex: @unchecked Sendable {
         try bindExec("DELETE FROM writing_days WHERE filename = ?", bindings: [.text(filename)])
     }
 
-    /// Internal, not `private`, only so the TranscriptIndex+*.swift extensions
-    /// can reach it (`private` is file-scoped). Nothing outside this type should
-    /// touch it.
-    func ftsQuery(from query: String?) -> String? {
-        guard let query, !query.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-        let tokens = query.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
-        guard !tokens.isEmpty else { return nil }
-        return tokens.map { "\"\($0.replacingOccurrences(of: "\"", with: ""))\"" }.joined(separator: " ")
-    }
-
     // MARK: - SQLite Helpers
     //
     // Thin wrappers over the shared free functions in SQLiteHelpers.swift,

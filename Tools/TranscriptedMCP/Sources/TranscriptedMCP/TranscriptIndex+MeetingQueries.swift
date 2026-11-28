@@ -9,213 +9,42 @@ import TranscriptedCaptureKit
 extension TranscriptIndex {
     // MARK: - Queries
 
+    /// Meeting-only search, kept for callers that want meeting groups. Same
+    /// engine and ranking as `searchContext` with `kind: .meeting`.
     func searchUtterances(query: String, speaker: String?, dateFrom: String?, dateTo: String?, maxMeetings: Int = 10, snippetsPerMeeting: Int = 3, mode: SearchMode = .lexical) throws -> GroupedSearchResult {
-        // Semantic / hybrid routing. Falls through to lexical when no vector store
-        // is available, so these modes degrade gracefully rather than returning
-        // nothing. The lexical branch below is unchanged.
-        if mode != .lexical,
-           let store = embeddingStore,
-           let semantic = store.semanticSearchUtterancesIfAvailable(
-                query: query, speaker: speaker, dateFrom: dateFrom, dateTo: dateTo,
-                maxMeetings: maxMeetings, snippetsPerMeeting: snippetsPerMeeting
-           ) {
-            if mode == .semantic { return semantic }
-            let lexical = try searchUtterances(
-                query: query, speaker: speaker, dateFrom: dateFrom, dateTo: dateTo,
-                maxMeetings: maxMeetings, snippetsPerMeeting: snippetsPerMeeting, mode: .lexical
-            )
-            return SemanticSearchFusion.fuseGrouped(
-                lexical: lexical, semantic: semantic,
-                maxMeetings: maxMeetings, snippetsPerMeeting: snippetsPerMeeting
+        let context = try searchContext(
+            query: query, speaker: speaker, kind: .meeting, dateFrom: dateFrom, dateTo: dateTo,
+            maxItems: maxMeetings, mode: mode, snippetsPerItem: snippetsPerMeeting
+        )
+        let groups = context.results.map { item in
+            MeetingSearchGroup(
+                meetingTitle: item.title,
+                meetingDate: item.date,
+                meetingDateTime: item.datetime,
+                filename: item.filename,
+                snippets: item.snippets.map {
+                    SearchSnippet(speaker: $0.speaker ?? "", speakerId: $0.speakerId, timestamp: $0.timestamp ?? "", text: $0.text)
+                },
+                score: item.score
             )
         }
-
-        return try queue.sync {
-            guard let ftsQuery = ftsQuery(from: query) else {
-                return GroupedSearchResult(results: [], totalMeetingsMatched: 0, truncated: false)
-            }
-
-            var summaryGroups: [MeetingSearchGroup] = []
-            var summaryFilenames: Set<String> = []
-
-            if speaker == nil {
-                var summarySQL = """
-                    SELECT d.filename, d.title, d.attendees, d.decisions, d.action_items, d.open_questions,
-                           m.date, m.datetime, m.duration_seconds,
-                           bm25(meeting_summary_documents_fts, 8.0, 4.0, 6.0, 6.0, 6.0) AS score
-                    FROM meeting_summary_documents_fts
-                    JOIN meeting_summary_documents d ON d.rowid = meeting_summary_documents_fts.rowid
-                    JOIN meetings m ON m.filename = d.filename
-                    WHERE meeting_summary_documents_fts MATCH ?
-                """
-                var summaryBindings: [SQLBinding] = [.text(ftsQuery)]
-                if let dateFrom = dateFrom {
-                    summarySQL += " AND m.date >= ?"
-                    summaryBindings.append(.text(dateFrom))
-                }
-                if let dateTo = dateTo {
-                    summarySQL += " AND m.date <= ?"
-                    summaryBindings.append(.text(dateTo))
-                }
-                summarySQL += " ORDER BY score LIMIT 200"
-
-                var summaryStmt: OpaquePointer?
-                guard sqlite3_prepare_v2(db, summarySQL, -1, &summaryStmt, nil) == SQLITE_OK else {
-                    throw MCPIndexError.queryFailed(dbError())
-                }
-                defer { sqlite3_finalize(summaryStmt) }
-                for (i, binding) in summaryBindings.enumerated() {
-                    bind(stmt: summaryStmt, index: Int32(i + 1), value: binding)
-                }
-
-                while sqlite3_step(summaryStmt) == SQLITE_ROW {
-                    let filename = colText(summaryStmt, 0)
-                    summaryFilenames.insert(filename)
-                    summaryGroups.append(MeetingSearchGroup(
-                        meetingTitle: summarySearchTitle(summaryTitle: colText(summaryStmt, 1), filename: filename),
-                        meetingDate: colText(summaryStmt, 6),
-                        meetingDateTime: colText(summaryStmt, 7),
-                        filename: filename,
-                        snippets: summarySearchSnippets(
-                            query: query,
-                            title: colText(summaryStmt, 1),
-                            attendees: colText(summaryStmt, 2),
-                            decisions: colText(summaryStmt, 3),
-                            actionItems: colText(summaryStmt, 4),
-                            openQuestions: colText(summaryStmt, 5),
-                            limit: snippetsPerMeeting
-                        )
-                    ))
-                }
-            }
-
-            var sql = """
-                SELECT u.filename, u.speaker_name, u.utterance_start, u.text,
-                       m.date, m.datetime, m.duration_seconds
-                FROM utterances_fts
-                JOIN utterances u ON u.rowid = utterances_fts.rowid
-                JOIN meetings m ON m.filename = u.filename
-                WHERE utterances_fts MATCH ?
-            """
-            var bindings: [SQLBinding] = [.text(ftsQuery)]
-
-            if let speaker = speaker {
-                let names = NameVariants.expandName(speaker)
-                // Match exact names OR substring (e.g., "Jenny" matches "Jenny Wen")
-                let exactPlaceholders = names.map { _ in "u.speaker_name COLLATE NOCASE = ?" }
-                let likePlaceholders = names.map { _ in "u.speaker_name COLLATE NOCASE LIKE ?" }
-                let allConditions = (exactPlaceholders + likePlaceholders).joined(separator: " OR ")
-                sql += " AND (\(allConditions))"
-                bindings.append(contentsOf: names.map { .text($0) })
-                bindings.append(contentsOf: names.map { .text("%\($0)%") })
-            }
-
-            if let dateFrom = dateFrom {
-                sql += " AND m.date >= ?"
-                bindings.append(.text(dateFrom))
-            }
-            if let dateTo = dateTo {
-                sql += " AND m.date <= ?"
-                bindings.append(.text(dateTo))
-            }
-
-            sql += " ORDER BY rank LIMIT 200"
-
-            var rawResults: [(filename: String, speaker: String, start: Double, text: String, date: String, datetime: String, duration: Int)] = []
-
-            var stmt: OpaquePointer?
-            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
-                throw MCPIndexError.queryFailed(dbError())
-            }
-            defer { sqlite3_finalize(stmt) }
-
-            for (i, binding) in bindings.enumerated() {
-                bind(stmt: stmt, index: Int32(i + 1), value: binding)
-            }
-
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                rawResults.append((
-                    filename: colText(stmt, 0),
-                    speaker: colText(stmt, 1),
-                    start: sqlite3_column_double(stmt, 2),
-                    text: colText(stmt, 3),
-                    date: colText(stmt, 4),
-                    datetime: colText(stmt, 5),
-                    duration: Int(sqlite3_column_int64(stmt, 6))
-                ))
-            }
-
-            // Group by meeting, take top snippets per meeting
-            var grouped: [String: (date: String, datetime: String, snippets: [SearchSnippet])] = [:]
-            var meetingOrder: [String] = []
-
-            for r in rawResults {
-                if grouped[r.filename] == nil {
-                    meetingOrder.append(r.filename)
-                    grouped[r.filename] = (date: r.date, datetime: r.datetime, snippets: [])
-                }
-                if (grouped[r.filename]?.snippets.count ?? 0) < snippetsPerMeeting {
-                    let mins = Int(r.start) / 60
-                    let secs = Int(r.start) % 60
-                    let timestamp = String(format: "%d:%02d", mins, secs)
-                    grouped[r.filename]?.snippets.append(SearchSnippet(
-                        speaker: r.speaker, speakerId: nil, timestamp: timestamp, text: r.text
-                    ))
-                }
-            }
-
-            var rawSearchGroups = meetingOrder.compactMap { filename -> MeetingSearchGroup? in
-                guard let g = grouped[filename] else { return nil }
-                let title = TranscriptLoader.fallbackMeetingTitle(forFilename: filename)
-                return MeetingSearchGroup(
-                    meetingTitle: title,
-                    meetingDate: g.date,
-                    meetingDateTime: g.datetime,
-                    filename: filename,
-                    snippets: g.snippets
-                )
-            }
-            let rawGroupsByFilename = Dictionary(uniqueKeysWithValues: rawSearchGroups.map { ($0.filename, $0) })
-            let mergedSummaryGroups = summaryGroups.map { summaryGroup -> MeetingSearchGroup in
-                guard let rawGroup = rawGroupsByFilename[summaryGroup.filename] else { return summaryGroup }
-                let cappedSnippets: [SearchSnippet]
-                if snippetsPerMeeting > 1, !rawGroup.snippets.isEmpty {
-                    let summarySlots = max(1, snippetsPerMeeting - 1)
-                    var snippets = Array(summaryGroup.snippets.prefix(summarySlots))
-                    snippets.append(contentsOf: rawGroup.snippets.prefix(snippetsPerMeeting - snippets.count))
-                    cappedSnippets = snippets
-                } else {
-                    cappedSnippets = Array(summaryGroup.snippets.prefix(max(1, snippetsPerMeeting)))
-                }
-                return MeetingSearchGroup(
-                    meetingTitle: summaryGroup.meetingTitle,
-                    meetingDate: summaryGroup.meetingDate,
-                    meetingDateTime: summaryGroup.meetingDateTime,
-                    filename: summaryGroup.filename,
-                    snippets: cappedSnippets
-                )
-            }
-            rawSearchGroups.removeAll { summaryFilenames.contains($0.filename) }
-
-            let combined = mergedSummaryGroups + rawSearchGroups
-            let uniqueTotal = summaryFilenames.union(Set(meetingOrder)).count
-
-            return GroupedSearchResult(
-                results: Array(combined.prefix(maxMeetings)),
-                totalMeetingsMatched: uniqueTotal,
-                truncated: uniqueTotal > maxMeetings
-            )
-        }
+        return GroupedSearchResult(results: groups, totalMeetingsMatched: context.totalItemsMatched, truncated: context.truncated)
     }
 
-    private func summarySearchTitle(summaryTitle: String, filename: String) -> String {
-        let trimmed = summaryTitleAndProse(summaryTitle).title
-        if !trimmed.isEmpty { return trimmed }
-        return TranscriptLoader.fallbackMeetingTitle(forFilename: filename)
+    /// Summary snippets for a meeting whose summary document matched: fields
+    /// holding a query word first, then the rest, at most `limit`.
+    func summarySearchSnippets(words: [String], summary: SummaryCandidate, limit: Int) -> [SearchSnippet] {
+        summarySearchSnippets(
+            queryTokens: words,
+            title: summary.title,
+            attendees: summary.attendees,
+            decisions: summary.decisions,
+            actionItems: summary.actionItems,
+            openQuestions: summary.openQuestions,
+            limit: limit
+        )
     }
 
-    /// The indexed `title` column: the title, then the prose summary on the
-    /// next line (see `insertSummarySearchDocument`).
     private func summaryTitleAndProse(_ column: String) -> (title: String, summary: String) {
         let parts = column.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
         let title = parts.first.map(String.init)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -224,7 +53,7 @@ extension TranscriptIndex {
     }
 
     private func summarySearchSnippets(
-        query: String,
+        queryTokens: [String],
         title: String,
         attendees: String,
         decisions: String,
@@ -242,10 +71,6 @@ extension TranscriptIndex {
             ("Attendees", attendees)
         ]
 
-        let queryTokens = query
-            .components(separatedBy: .whitespacesAndNewlines)
-            .map { $0.trimmingCharacters(in: CharacterSet.alphanumerics.inverted).lowercased() }
-            .filter { !$0.isEmpty }
         let orderedFields = fields.sorted { lhs, rhs in
             let lhsMatches = summaryField(lhs.text, matchesAny: queryTokens)
             let rhsMatches = summaryField(rhs.text, matchesAny: queryTokens)

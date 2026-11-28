@@ -181,6 +181,8 @@ struct MeetingSearchGroup: Codable {
     let meetingDateTime: String
     let filename: String
     let snippets: [SearchSnippet]
+    /// Best cosine similarity for a meaning match; nil for word matches.
+    var score: Double? = nil
 
     enum CodingKeys: String, CodingKey {
         case meetingTitle = "meeting_title"
@@ -188,6 +190,7 @@ struct MeetingSearchGroup: Codable {
         case meetingDateTime = "meeting_datetime"
         case filename
         case snippets
+        case score
     }
 }
 
@@ -330,16 +333,50 @@ struct WritingDaySummary: Codable {
     }
 }
 
+/// The `search` reply. `results` holds word matches in `hybrid` and `lexical`
+/// and meaning matches in `semantic`; `loose_matches` holds a few meaning-only
+/// items in `hybrid` when word matches are fewer than the requested count.
 struct ContextSearchResult: Codable {
     var results: [ContextSearchGroup]
     let totalItemsMatched: Int
     let truncated: Bool
+    /// What actually ran: "hybrid", "lexical" or "semantic".
+    var modeUsed: String = SearchMode.lexical.rawValue
+    /// False while the meaning index is loading or unavailable.
+    var semanticReady: Bool = false
+    /// "strong", "weak" or "none", judged from word matches only.
+    var matchQuality: String = SearchMatchQuality.none.rawValue
+    var note: String? = nil
+    /// The content words that were searched.
+    var queryTerms: [String] = []
+    /// Query terms that appear in no capture in scope.
+    var missingTerms: [String] = []
+    var looseMatches: [ContextSearchGroup]? = nil
 
     enum CodingKeys: String, CodingKey {
         case results
         case totalItemsMatched = "total_items_matched"
         case truncated
+        case modeUsed = "mode_used"
+        case semanticReady = "semantic_ready"
+        case matchQuality = "match_quality"
+        case note
+        case queryTerms = "query_terms"
+        case missingTerms = "missing_terms"
+        case looseMatches = "loose_matches"
     }
+}
+
+enum SearchMatchQuality: String, Codable {
+    case strong
+    case weak
+    case none
+}
+
+/// How an item was found: by its words or only by meaning.
+enum SearchMatchKind: String, Codable {
+    case words
+    case meaning
 }
 
 struct ContextSearchGroup: Codable {
@@ -349,11 +386,17 @@ struct ContextSearchGroup: Codable {
     let entryId: String?
     let date: String
     let datetime: String
-    let snippets: [ContextSearchSnippet]
+    var snippets: [ContextSearchSnippet]
+    /// 0 to 1. Word match: weighted share of the query's content words found
+    /// together in the best passage. Meaning match: cosine similarity.
+    var score: Double? = nil
+    var match: SearchMatchKind? = nil
+    var matchedTerms: [String]? = nil
 
     enum CodingKeys: String, CodingKey {
-        case kind, title, filename, date, datetime, snippets
+        case kind, title, filename, date, datetime, snippets, score, match
         case entryId = "entry_id"
+        case matchedTerms = "matched_terms"
     }
 }
 
