@@ -27,7 +27,7 @@ All 10 tools are read-only. Registered in `ToolHandlers.swift`; bodies live in `
 | Meetings | `list_meetings`, `read_meeting` (`section` full/transcript/speakers, `offset`/`limit`) |
 | Dictations | `list_dictations`, `read_dictation` (day, `entry_id`, or `offset`/`limit`) |
 | Writing | `list_writing`, `read_writing` (same shape as dictations) |
-| Search | `search` (unified across `all`/meetings/dictations/writing; `mode` is `hybrid` default, `lexical`, or `semantic`; writing is full-text only), `recent_context`, `who_is` |
+| Search | `search` (one ranked list across `all`/meetings/dictations/writing; matches any content word; `mode` is `hybrid` default, `lexical`, or `semantic`; writing has no meaning index), `recent_context`, `who_is` |
 | Diagnostics | `status`: version, resolved dirs and which rule chose them, index location, counts |
 
 Common shapes:
@@ -47,17 +47,30 @@ captures/*.md -> TranscriptLoader (direct reads: read_meeting/read_dictation/rea
               -> TranscriptIndex.reconcile() at startup -> FileWatcher incremental updates -> SQLite
 ```
 
-- Index tables: meetings, speakers and utterance rows, `meeting_summary_documents` + FTS5 (summary title/attendees/decisions/action items/open questions so `search` matches summary fields alongside dialogue), dictation days and entries, `writing_days` / `writing_entries` + FTS5. Schema version is 11 (`TranscriptIndex.swift`); an older `user_version` rebuilds from disk. DDL is in `TranscriptIndex+Schema.swift`.
+- Index tables: meetings, speakers and utterance rows, `meeting_summary_documents` + FTS5 (summary title/attendees/decisions/action items/open questions so `search` matches summary fields alongside dialogue), dictation days and entries, `writing_days` / `writing_entries` + FTS5. All FTS tables use `porter unicode61`. Schema version is 10 (`TranscriptIndex.swift`); an older `user_version` rebuilds from disk. DDL is in `TranscriptIndex+Schema.swift`.
+- Utterance rowids are consecutive within a meeting in transcript order (one insert batch per file), so rowid distance is turn distance. Word search relies on this for passages.
 - `FileWatcher` debounces 500ms and also scans on a 5-minute timer.
+
+## Word search
+
+`search` is a word search first (`TranscriptIndex+WordSearch.swift`, rules in `SearchRanking.swift`). Ranking contract B in `docs/proposals/hybrid-search-ranking-decision.md`.
+
+- One query builder, `SearchQuery.swift`, for every table. It drops function words and question filler, ORs the remaining content words as quoted FTS5 phrases (FTS syntax in user text is inert), keeps the first 16 terms, and adds spacing variants: a camel-case word also matches its split ("TideLine" finds "tide line") and two neighboring words also match their joined form. A query that is all filler falls back to every word, and then an item must contain all of them.
+- Columns matched: utterance `text` (not the speaker label), entry `text` and `title` (not the app name), every summary column. The `speaker` argument filters meeting turns by name variants and skips summaries, dictation and writing.
+- Weights: a term's weight is its BM25-style IDF over all four FTS tables, library-wide and unfiltered, so scores share one scale across kinds and scopes. A term found nowhere gets the top weight.
+- Passages: a dictation or writing entry, a meeting summary, or a window of up to 4 neighboring meeting turns. `score` is the weighted share of the query's terms in the item's best passage, so a long recording gains nothing from scattered lines. An item needs 2 terms in one passage (or one carrying half the query's weight) to count at all.
+- Order: `score`, then FTS relevance of the best passage, then newer first (local meeting times and UTC entry times compared as instants), then a stable key. The pool is every qualifying item, so `count` only cuts it: the top never reorders and `total_items_matched` / `truncated` are real.
+- `match_quality` is `strong` when the best score is at least 0.5, `weak` below, `none` with no word match. `missing_terms` are query terms absent from every in-scope capture. Snippets come from the best passage first, then other matching turns, at most 3 per meeting.
 
 ## Semantic search
 
-On-device, to catch paraphrases FTS misses. Embeddings come from Apple `NLEmbedding.sentenceEmbedding` (no bundled model or download), behind the `EmbeddingProvider` protocol so a CoreML model can replace it.
+On-device meaning matches. Embeddings come from Apple `NLEmbedding.sentenceEmbedding` (no bundled model or download), behind the `EmbeddingProvider` protocol so a CoreML model can replace it. It ranks by sentence shape more than topic, so it never ranks or fills `results` in the default mode.
 
-- Separate SQLite connection (`EmbeddingStore`), additive tables `embedding_meta`, `utterance_vectors`, `dictation_entry_vectors` (Float32 BLOBs keyed by lexical `rowid`), plus `embedding_cache` (content-keyed reuse, 72h TTL, cleared on model change; old helpers ignore it). Never alters the lexical write path.
+- Separate SQLite connection (`EmbeddingStore`), additive tables `embedding_meta`, `utterance_vectors`, `dictation_entry_vectors` (Float32 BLOBs keyed by lexical `rowid`), plus `embedding_cache` (content-keyed reuse, 72h TTL, cleared on model change; old helpers ignore it). Never alters the lexical write path. Writing is not embedded.
 - Backfill: at most 100 missing rows per page by rowid; each table pass fixes its upper rowid first, advances past nil results, checks cancellation between provider calls. Reads are finalized and provider work finishes before short write transactions. Rows past the boundary wait for the next pass. Everything re-embeds on model-id or dimension change.
-- `mcp_index.embed.lock` is a per-pass cross-process lock around `reconcileEmbeddings`. On timeout or open failure, backfill defers to a later reconcile (or the watcher's first 5-minute tick); it never runs an unlocked competing pass or unlinks a live lock. Exited holders release automatically. Until the first model reconciliation succeeds, semantic queries use the lexical fallback.
-- Hybrid ranks the FTS and semantic candidate union with reciprocal-rank fusion (`SemanticSearchFusion.swift`), then applies the result limit. Semantic candidates can displace lexical hits; there is no lexical-recall superset guarantee. Returned meetings keep lexical snippets first within the snippet limit. If the backend is unavailable (for example missing OS language assets) the store is never created and every mode runs lexical-only. NLEmbedding's similarity floor is high, so `semantic` alone is best-effort.
+- `mcp_index.embed.lock` is a per-pass cross-process lock around `reconcileEmbeddings`. On timeout or open failure, backfill defers to a later reconcile (or the watcher's first 5-minute tick); it never runs an unlocked competing pass or unlinks a live lock. Exited holders release automatically. Until the first model reconciliation succeeds, meaning search is not admitted.
+- Modes (`SemanticSearchFusion.swift`): `hybrid` and `lexical` return word matches only in `results`. `hybrid` also runs meaning search when it is admitted and may put up to 3 meaning-only items above `looseMatchFloor` in `loose_matches` when word matches are fewer than `count`; the floor is above 1 today, so `loose_matches` stays empty (no floor separated right answers from unrelated lines on the evaluation question sets). `semantic` returns meaning matches in `results` (`"match": "meaning"`, `score` = cosine), meetings and dictation only.
+- `mode_used` is what ran: `lexical` whenever meaning search was not admitted (just started, another server holds the embed lock, a pass is running, or no backend), with a `note`. `semantic_ready` is read after the query, so it never contradicts `mode_used`. Word results are identical cold or warm. If the backend is unavailable the store is never created; `semanticSearchState` is `unavailable`.
 
 ## Files
 
@@ -69,9 +82,10 @@ All under `Sources/TranscriptedMCP/`:
 | `BlockingStdioTransport.swift`, `CompanionTransport.swift` | Stdio transport and SDK 0.12 `initialize` compatibility wrapper |
 | `DataDirectories.swift`, `PathSecurity.swift` | Index-dir resolution over the kit resolver; traversal/symlink guard for direct reads |
 | `ToolHandlers.swift`, `ToolHandlers+*.swift` | Registration, `status`, and per-family handlers |
-| `TranscriptIndex.swift`, `TranscriptIndex+*.swift` | Connection lifecycle, schema gate, reconcile, per-kind queries |
+| `TranscriptIndex.swift`, `TranscriptIndex+*.swift` | Connection lifecycle, schema gate, reconcile, per-kind queries; `+WordSearch` is the search engine, `+Context` runs one `search` |
+| `SearchQuery.swift`, `SearchRanking.swift` | Query builder (content words, safe FTS phrases, spacing variants); scoring, passages, match quality, ordering |
 | `SQLiteHelpers.swift` | Plumbing shared by `TranscriptIndex` and `EmbeddingStore` |
-| `EmbeddingProvider.swift`, `EmbeddingStore.swift`, `SemanticSearchFusion.swift` | Semantic layer |
+| `EmbeddingProvider.swift`, `EmbeddingStore.swift`, `SemanticSearchFusion.swift` | Semantic layer; `SemanticSearchFusion` builds the `search` reply from word and meaning matches |
 | `TranscriptLoader.swift` | Loads and classifies files (writing first, so it never falls into the meeting default); parsing is the kit's |
 | `Models.swift`, `NameVariants.swift`, `FileWatcher.swift` | Codable models and `MCPIndexError`, speaker-name fuzzy matching (mirrors the app's), incremental reindex |
 | `AgentCaptureQueryTelemetry.swift` | One anonymous, bucketed terminal event per tracked capture query |
@@ -109,6 +123,8 @@ swift build -c release && swift test
 - Do not switch back to the SDK's `StdioTransport`: 0.12 sets O_NONBLOCK on the client's fds and polls stdin every 10 ms forever (~0.5% of a core, ~200 context switches/s per idle server) and sleeps 10 ms per full pipe on large replies. `BlockingStdioTransport` sleeps in read(2)/poll(2). Running servers keep the old binary until their client restarts.
 - `read_meeting`, `read_dictation`, `read_writing` read Markdown from disk, not the index, and are path-validated against traversal and symlink escapes.
 - Read size guard: raw dumps over `maxUnpaginatedReadCharacters` (30,000 chars), or any call with `offset`/`limit`, return a paginated JSON window (`total_utterances`/`total_entries`, `offset`, `returned`, `truncated`, `next_offset`, `hint`). Small unpaginated reads stay byte-identical raw Markdown; `entry_id` reads are unaffected.
-- Zero-result queries return self-describing JSON (`searched_directories`, counts, `hint`), not a bare "not found". `status` gives the full picture.
+- Zero-result queries return self-describing JSON (`searched_directories`, counts, `hint`), not a bare "not found". `status` gives the full picture. A `search` with no word match returns the same payload plus the search fields (`results: []`, `match_quality: "none"`, `query_terms`, `missing_terms`, `mode_used`, ...), and its hint says an empty result is not proof.
+- Search matches any content word, so a test that proves text is gone must search a word only the old text had (several words would still match the new text).
+- New search source files must also go in `SWIFT_SOURCES` in `scripts/entrypoints/run-e2e-smoke.sh`, which compiles the index files directly.
 - Telemetry: `app_version` is the owning app version written by the installer, never `TranscriptedMCP.serverVersion`; omit it if missing rather than invent it. `source_count_bucket` counts distinct capture files, `result_count_bucket` counts returned records at the tool's natural grain.
 - The index rebuilds from disk on startup, so it is disposable.

@@ -20,7 +20,7 @@ The server exposes 10 read-only tools:
 - Meetings: `list_meetings`, `read_meeting`
 - Dictations: `list_dictations`, `read_dictation`
 - Writing (opt-in): `list_writing`, `read_writing`
-- Cross-capture & lookup: `search` (meetings, dictations, and writing, with `kind` filter and on-device semantic matching), `recent_context`, `who_is`, `status`
+- Cross-capture & lookup: `search` (meetings, dictations, and writing in one ranked list; plain questions or key words, matching any content word with rarer words counting more; `match_quality`, `score` and `missing_terms` tell a real match from a partial one; `mode: "semantic"` for on-device meaning matches), `recent_context`, `who_is`, `status`
 
 ## Source Build
 
@@ -67,8 +67,9 @@ overrides, writing is read only when `TRANSCRIPTED_WRITING_DIR` is set too.
 `list_writing` and `read_writing` mirror `list_dictations` and
 `read_dictation` for `Writing_<date>.md` day files (what the user typed with
 the Transcripted keyboard). `search` and `recent_context` take
-`kind: "writing"` and include writing in `all`. Writing search is full-text
-only; the on-device embeddings cover meetings and dictations.
+`kind: "writing"` and include writing in `all`. Writing is found by words
+only; the on-device embeddings cover meetings and dictations, so a semantic
+search of writing runs as a word search and says so in its `note`.
 
 ## Telemetry
 
