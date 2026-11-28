@@ -20,7 +20,25 @@ The server exposes 10 read-only tools:
 - Meetings: `list_meetings`, `read_meeting`
 - Dictations: `list_dictations`, `read_dictation`
 - Writing (opt-in): `list_writing`, `read_writing`
-- Cross-capture & lookup: `search` (meetings, dictations, and writing, with `kind` filter and on-device semantic matching), `recent_context`, `who_is`, `status`
+- Cross-capture & lookup: `search` (meetings, dictations, and writing, with `kind` filter and on-device semantic matching), `recent_context`, `who_is` (named meeting speakers only), `status`
+
+On `initialize` the server sends short instructions that tell an agent what
+this is and which tool fits which question. Every tool has a title and is
+marked read-only, idempotent, and closed-world.
+
+Times in JSON replies are the user's local time with an offset
+(`2026-11-27T18:23:11-06:00`); `date` is the local day. Raw Markdown replies
+keep the file's own times. `status` reports the current time, time zone,
+today's date, the newest capture of each kind, and whether meaning search is
+`ready`, `loading`, or `unavailable`.
+
+Date arguments take `YYYY-MM-DD`, an ISO date-time, `today`, `yesterday`,
+`N days ago`, `last N days`, `this week` / `last week` (Monday to Sunday), and
+`this month` / `last month`. Bad input is an error that names the fix: unknown
+argument names, unknown `kind` / `mode` / `section` values, unreadable dates,
+reversed ranges, and `count` below 1. Old tool names from before 1.1.78 answer
+with what to use now; `search_meetings` still works as `search` limited to
+meetings.
 
 ## Source Build
 
@@ -93,7 +111,9 @@ It is gated twice:
   `POSTHOG_API_KEY`/`POSTHOG_HOST`, a local override, or the bundle's
   `TranscriptedPostHogAPIKey`; source builds have none by default
 
-Transcripts and audio never leave the Mac in any mode.
+The server itself never sends transcripts or audio anywhere. Text a tool
+returns goes to whichever model the agent uses, like anything else in the
+conversation.
 
 ## MCP Bundle and Registry
 

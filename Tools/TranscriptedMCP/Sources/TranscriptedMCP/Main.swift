@@ -97,10 +97,18 @@ struct TranscriptedMCP {
         let server = Server(
             name: "transcripted",
             version: serverVersion,
+            title: "Transcripted",
+            instructions: ServerInstructions.text,
             capabilities: .init(
                 tools: .init(listChanged: false)
             )
         )
+
+        // `status` reports meaning search as loading until the start-up pass
+        // below finishes.
+        if index.embeddingStore != nil {
+            SemanticStartupTracker.shared.begin()
+        }
 
         await registerToolHandlers(server: server, index: index, directories: directories)
 
@@ -117,6 +125,7 @@ struct TranscriptedMCP {
                 let semanticStartedAt = ProcessInfo.processInfo.systemUptime
                 log(MCPStartupDiagnostics.message(phase: .semanticIndexStarted, elapsedSeconds: 0))
                 MCPStartupIndexing.completeAfterAttach(index: index)
+                SemanticStartupTracker.shared.finish()
                 log(MCPStartupDiagnostics.message(
                     phase: .semanticIndexReady,
                     elapsedSeconds: ProcessInfo.processInfo.systemUptime - semanticStartedAt

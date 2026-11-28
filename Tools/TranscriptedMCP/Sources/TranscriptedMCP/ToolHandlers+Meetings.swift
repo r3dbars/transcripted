@@ -4,13 +4,12 @@ import TranscriptedCaptureKit
 
 // MARK: - list_meetings
 
-func handleListMeetings(params: CallTool.Parameters, index: TranscriptIndex, meetingDirs: [URL]) throws -> CallTool.Result {
-    let count = params.arguments?["count"]?.intValue ?? 10
-    let date = params.arguments?["date"]?.stringValue
-    let dateFrom = params.arguments?["date_from"]?.stringValue ?? date
-    let dateTo = params.arguments?["date_to"]?.stringValue ?? date
+func handleListMeetings(params: CallTool.Parameters, index: TranscriptIndex, meetingDirs: [URL], time: MCPTimeContext = .live()) throws -> CallTool.Result {
+    let args: ListArguments
+    do { args = try ListArguments(params, time: time) } catch { return invalidInputResult(error) }
 
-    var results = try index.listMeetings(count: count, dateFrom: dateFrom, dateTo: dateTo)
+    var results = try index.listMeetings(count: args.count, dateFrom: args.dates.from, dateTo: args.dates.to)
+    time.localizeTimestamps(in: &results, at: \.datetime)
 
     // Populate titles from markdown YAML frontmatter
     for i in results.indices {
@@ -25,7 +24,7 @@ func handleListMeetings(params: CallTool.Parameters, index: TranscriptIndex, mee
     }
 
     if results.isEmpty {
-        return try emptyResult(scope: .meetings, searchedDirectories: meetingDirs, index: index)
+        return try emptyResult(scope: .meetings, searchedDirectories: meetingDirs, index: index, dateRange: args.dates.echo)
     }
 
     trackAgentCaptureQueryObserved(
@@ -57,15 +56,25 @@ func extractDialogueLines(from content: String) -> [String] {
 
 // MARK: - read_meeting
 
-func handleReadMeeting(params: CallTool.Parameters, meetingDirs: [URL]) throws -> CallTool.Result {
-    guard let filename = params.arguments?["filename"]?.stringValue, !filename.isEmpty else {
-        return invalidAgentCaptureQueryInputResult("Missing required parameter: filename")
+func handleReadMeeting(params: CallTool.Parameters, meetingDirs: [URL], time: MCPTimeContext = .live()) throws -> CallTool.Result {
+    let read: ReadArguments
+    let section: String
+    do {
+        read = try ReadArguments(params)
+        section = try read.arguments.choice(
+            "section",
+            allowed: ToolCatalog.sections,
+            aliases: ToolCatalog.sectionAliases,
+            hints: ToolCatalog.sectionHints
+        ) ?? "full"
+    } catch {
+        return invalidInputResult(error)
     }
-
-    let section = params.arguments?["section"]?.stringValue ?? "full"
-    let offset = max(0, params.arguments?["offset"]?.intValue ?? 0)
-    let limit = params.arguments?["limit"]?.intValue
+    let filename = read.filename
+    let offset = read.offset
+    let limit = read.limit
     let paginationRequested = limit != nil || offset > 0
+    let window = MeetingWindowContext(time: time, notices: read.notices)
 
     let mdURL: URL
     switch PathSecurity.resolveReadableFile(named: filename, appendingExtension: "md", in: meetingDirs) {
@@ -73,7 +82,7 @@ func handleReadMeeting(params: CallTool.Parameters, meetingDirs: [URL]) throws -
         mdURL = url
     case .missing:
         return emptyOrMissingAgentCaptureQueryResult(
-            "Meeting not found: \(filename). Use list_meetings to see available meetings.",
+            CaptureFileSuggestions.notFoundMessage(kind: .meeting, requested: filename, in: meetingDirs),
             isError: true
         )
     case .invalid:
@@ -83,7 +92,7 @@ func handleReadMeeting(params: CallTool.Parameters, meetingDirs: [URL]) throws -
     guard CaptureMarkdown.captureKind(of: mdURL) == .meeting,
           let content = CaptureMarkdown.readBoundedContents(of: mdURL) else {
         return emptyOrMissingAgentCaptureQueryResult(
-            "Meeting not found: \(filename). Use list_meetings to see available meetings.",
+            CaptureFileSuggestions.notFoundMessage(kind: .meeting, requested: filename, in: meetingDirs),
             isError: true
         )
     }
@@ -105,7 +114,7 @@ func handleReadMeeting(params: CallTool.Parameters, meetingDirs: [URL]) throws -
         }
         return try meetingTranscriptPageResult(
             parsed: parsed, content: content, filename: filename,
-            offset: offset, limit: limit, includeFrontmatter: false, rawFallback: raw
+            offset: offset, limit: limit, includeFrontmatter: false, rawFallback: raw, window: window
         )
 
     case "speakers":
@@ -142,9 +151,15 @@ func handleReadMeeting(params: CallTool.Parameters, meetingDirs: [URL]) throws -
         }
         return try meetingTranscriptPageResult(
             parsed: parsed, content: content, filename: filename,
-            offset: offset, limit: limit, includeFrontmatter: true, rawFallback: content
+            offset: offset, limit: limit, includeFrontmatter: true, rawFallback: content, window: window
         )
     }
+}
+
+/// Time and argument notices a paginated meeting window carries.
+private struct MeetingWindowContext {
+    let time: MCPTimeContext
+    let notices: [String]
 }
 
 /// Bounded transcript read: frontmatter metadata plus one utterance window and
@@ -158,7 +173,8 @@ private func meetingTranscriptPageResult(
     offset: Int,
     limit: Int?,
     includeFrontmatter: Bool,
-    rawFallback: String
+    rawFallback: String,
+    window: MeetingWindowContext
 ) throws -> CallTool.Result {
     guard let parsed, !parsed.utterances.isEmpty else {
         trackAgentCaptureQueryObserved(
@@ -222,7 +238,9 @@ private func meetingTranscriptPageResult(
         truncated: truncated,
         nextOffset: nextOffset,
         hint: hint,
-        utterances: utterances
+        utterances: utterances,
+        datetime: window.time.localTimestamp(parsed.datetime),
+        notices: window.notices.isEmpty ? nil : window.notices
     )
 
     let json = try JSONEncoder.pretty.encode(page)

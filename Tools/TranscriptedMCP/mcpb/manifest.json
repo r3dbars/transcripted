@@ -4,7 +4,7 @@
   "display_name": "Transcripted",
   "version": "0.0.0",
   "description": "Read-only search over the meetings, dictations and writing saved by the Transcripted Mac app.",
-  "long_description": "Transcripted is a free, open source Mac app that records meetings and dictation and saves them as local Markdown files. This extension lets Claude search and read those files: find what was said, who said it, decisions and action items. It is read-only and runs on your Mac. Audio and transcripts never leave your Mac. Install the Transcripted app first from https://transcripted.app so there is something to search.",
+  "long_description": "Transcripted is a free, open source Mac app that records meetings and dictation and saves them as local Markdown files. This extension lets Claude search and read those files: find what was said, who said it, decisions and action items. It is read-only and runs on your Mac: it never uploads recordings or files, and only the text Claude reads goes to Claude. Install the Transcripted app first from https://transcripted.app so there is something to search.",
   "author": {
     "name": "r3dbars",
     "url": "https://github.com/r3dbars"
@@ -26,16 +26,16 @@
     }
   },
   "tools": [
-    { "name": "list_meetings", "description": "List meetings with participants, duration and word count." },
+    { "name": "list_meetings", "description": "List saved meetings, newest first, with speakers, duration and word count." },
     { "name": "read_meeting", "description": "Read a meeting transcript, paged for long meetings." },
-    { "name": "list_dictations", "description": "List saved dictation days." },
+    { "name": "list_dictations", "description": "List dictation days with entry counts, apps and entry titles." },
     { "name": "read_dictation", "description": "Read a dictation day or a single entry." },
-    { "name": "list_writing", "description": "List saved writing days." },
+    { "name": "list_writing", "description": "List writing days with entry counts, apps and entry titles." },
     { "name": "read_writing", "description": "Read a writing day or a single entry." },
-    { "name": "search", "description": "Search meetings, dictations and writing with on-device semantic matching, filtered by kind, speaker or date." },
+    { "name": "search", "description": "Search meetings, dictations and writing by plain question or key words, with a match quality and optional on-device meaning matches; filter by kind, speaker or date." },
     { "name": "recent_context", "description": "Latest meetings, dictations and writing in one feed." },
-    { "name": "who_is", "description": "Everything known about a person across your meetings." },
-    { "name": "status", "description": "Server status, capture folders and index counts." }
+    { "name": "who_is", "description": "Profile of a named meeting speaker: meetings, speaking time, frequent co-speakers and quotes." },
+    { "name": "status", "description": "Current date, time and time zone, library freshness, meaning-search state, folders and counts." }
   ],
   "keywords": ["meetings", "transcripts", "dictation", "notes", "local", "privacy", "macos"],
   "license": "MIT",
