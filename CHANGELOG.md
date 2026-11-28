@@ -14,6 +14,11 @@ force-installed by Sparkle so existing users recover from a regression.
 ## Post-1.1.50 Rollup (see GitHub Releases for per-version notes)
 
 ### Fixed
+- Meeting capture no longer ends the whole recording when the mic input
+  format changes mid-meeting (Bluetooth HFP / AirPods route change, a
+  default-input swap). The mic tap recovers onto a new segment; already
+  recorded audio and the system-audio track stay. Unexpected capture-stop
+  Sentry events always include a `stop_cause` tag.
 - Dictation paste-back no longer gives up when the clipboard holds a file
   promise or another type that cannot be snapshotted. The words are pasted,
   or left on the clipboard for ⌘V if the paste cannot be confirmed. A
