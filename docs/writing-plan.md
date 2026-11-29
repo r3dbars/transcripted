@@ -55,7 +55,7 @@ It is not a code source for this port.
    from llama.cpp commit `2115b73` (AppleClang 21, arm64, static), verified
    by an exact from-source rebuild; see `docs/llama-server-provenance.md`.
    Superseded 2026-11-29: Writing's own inference was spun out, and the helper
-   moved to an owned build of llama.cpp `b11452` (same recipe, parked-heartbeat
+   moved to an owned build of llama.cpp `b11452` (same toolchain, parked-heartbeat
    patch, no web UI) because agent search's model needs it. It now serves
    Meeting Titles and agent search.
 10. Saved-text fidelity for v1: keyboard capture only, plus Backspace
