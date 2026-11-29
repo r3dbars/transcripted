@@ -252,8 +252,8 @@ allowlist.
   and UID stay in local logs
 - meeting mic write failures as one categorical `mic_write_status` on the
   meeting capture events: an error family plus number (`posix_5`,
-  `osstatus_neg36`, `cocoa_640`, `other_3`) for the failure that made ten mic
-  writes in a row fail and stopped the meeting, else `none`. Never the error
+  `osstatus_neg36`, `cocoa_640`, `other_3`) for the tenth mic write failure in
+  a row (normally the one that stopped the meeting), else `none`. Never the error
   message, its domain string, or a path
 - Writing analytics limited to `save_enabled`, `autocomplete_enabled`,
   `app_scope` (`all` / `picked`), and `model_choice` (`none`) on
