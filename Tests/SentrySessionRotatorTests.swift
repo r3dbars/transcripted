@@ -101,6 +101,35 @@ func testSentrySessionRotator() {
         assertEqual(fixture.sink.callsOnMainThread, 0, "no session call ran on the main thread")
     }
 
+    runSuite("re-applying an already enabled preference does not double-start a session") {
+        let fixture = RotatorFixture(now: start)
+        fixture.fromMain { rotator in
+            rotator.applyPreference()
+            rotator.applyPreference()
+        }
+        fixture.rotator.waitUntilIdle()
+
+        assertEqual(fixture.sink.calls, ["start"], "a single open session should not be restarted by a repeat apply")
+        assertEqual(fixture.sink.callsOnMainThread, 0, "no session call ran on the main thread")
+    }
+
+    runSuite("re-enabling crash reporting after opting out starts a new session off main") {
+        let fixture = RotatorFixture(now: start)
+        fixture.fromMain { $0.applyPreference() }
+        fixture.rotator.waitUntilIdle()
+
+        fixture.enabled.set(false)
+        fixture.fromMain { $0.applyPreference() }
+        fixture.rotator.waitUntilIdle()
+
+        fixture.enabled.set(true)
+        fixture.fromMain { $0.applyPreference() }
+        fixture.rotator.waitUntilIdle()
+
+        assertEqual(fixture.sink.calls, ["start", "end", "start"], "opting back in opens a fresh session")
+        assertEqual(fixture.sink.callsOnMainThread, 0, "no session call ran on the main thread")
+    }
+
     runSuite("termination ends the open session before returning, once") {
         let fixture = RotatorFixture(now: start)
         fixture.fromMain { rotator in

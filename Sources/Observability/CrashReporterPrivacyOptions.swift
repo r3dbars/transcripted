@@ -6,11 +6,8 @@
 
 import Foundation
 
-/// The Sentry `Options` properties CrashReporter must turn off before the
-/// session-tracking builder runs. Auto session tracking starts false here so
-/// a caller that only applies privacy options cannot send sessions before the
-/// crash-reporting choice; `SentrySDKOptionsBuilder` then turns it on when
-/// that choice is already on. `Sentry.Options` conforms in CrashReporter.swift.
+/// The six Sentry `Options` properties CrashReporter must keep off.
+/// `Sentry.Options` conforms in CrashReporter.swift.
 protocol SentryPrivacyOptionsSettable {
     var sendDefaultPii: Bool { get set }
     var enableAutoSessionTracking: Bool { get set }
@@ -23,8 +20,13 @@ protocol SentryPrivacyOptionsSettable {
 enum CrashReporterPrivacyOptions {
     static func apply(to options: inout some SentryPrivacyOptionsSettable) {
         options.sendDefaultPii = false
-        // Fail closed: the SDK default is on. The options builder turns this
-        // back on only after onboarding, and only while crash reporting is on.
+        // Keep the SDK's automatic SessionTracker off: SentrySessionRotator is
+        // the sole off-main owner of Release Health sessions. Sentry's
+        // SessionTracker runs dispatchSync on main in willTerminate, races
+        // endCachedSession() against the rotator at launch, double-starts on
+        // activation, and keeps sending sessions after Settings opt-out
+        // because session envelopes bypass beforeSend. SentryCrashIntegration
+        // still closes a crashed session on next launch without auto tracking.
         options.enableAutoSessionTracking = false
         options.enableNetworkBreadcrumbs = false
         options.maxBreadcrumbs = 0

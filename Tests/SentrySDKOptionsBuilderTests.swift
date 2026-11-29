@@ -1,47 +1,10 @@
 import Foundation
 
-/// Crash-free session rates only mean something if sessions carry the same
-/// release as crash events, start only after the crash-reporting choice, and
-/// last a stretch of use instead of 30 seconds in the background.
+/// Crash-free session rates only mean something if Release Health sessions
+/// carry the same release and environment as crash events, and only one owner
+/// (`SentrySessionRotator`, off main) starts and ends them.
 func testSentrySDKOptionsBuilder() {
-    runSuite("automatic session tracking stays off until onboarding and crash reporting are both on") {
-        assertFalse(
-            SentrySessionTrackingPolicy.enableAutoSessionTracking(
-                onboardingCompleted: false,
-                crashReportingEnabled: true
-            ),
-            "a first launch must not send sessions before the crash-reporting choice"
-        )
-        assertFalse(
-            SentrySessionTrackingPolicy.enableAutoSessionTracking(
-                onboardingCompleted: true,
-                crashReportingEnabled: false
-            ),
-            "an explicit opt-out must not send sessions"
-        )
-        assertTrue(
-            SentrySessionTrackingPolicy.enableAutoSessionTracking(
-                onboardingCompleted: true,
-                crashReportingEnabled: true
-            ),
-            "a returning opted-in install should send Release Health sessions"
-        )
-    }
-
-    runSuite("the SDK background timeout matches a one-day menu-bar session") {
-        assertEqual(
-            SentrySessionTrackingPolicy.backgroundIntervalMillis,
-            UInt(86_400_000),
-            "auto tracking must not end a session after 30 seconds in the background"
-        )
-        assertEqual(
-            SentrySessionTrackingPolicy.backgroundIntervalMillis,
-            UInt(SentrySessionRotationPolicy.maxSessionAge * 1_000),
-            "the SDK timeout and the sleep/wake rotator should share the same day-long window"
-        )
-    }
-
-    runSuite("the options builder groups sessions with crash events and respects the crash-reporting choice") {
+    runSuite("the options builder groups sessions with crash events and keeps SDK auto session tracking off") {
         let info: [String: Any] = [
             SentryRuntimeConfiguration.environmentInfoKey: "production",
             SentryRuntimeConfiguration.releasePrefixInfoKey: "transcripted",
@@ -49,50 +12,43 @@ func testSentrySDKOptionsBuilder() {
             "CFBundleVersion": "456",
         ]
 
-        var allowed = FakeSentrySDKOptions()
+        var options = FakeSentrySDKOptions()
         SentrySDKOptionsBuilder.apply(
-            to: &allowed,
+            to: &options,
             environment: [:],
-            infoDictionary: info,
-            onboardingCompleted: true,
-            crashReportingEnabled: true
+            infoDictionary: info
         )
-        assertEqual(allowed.environment, "production", "sessions should use the same environment as crash events")
-        assertEqual(allowed.releaseName, "transcripted@1.2.3", "sessions should use the shipped release name")
-        assertEqual(allowed.dist, "456", "sessions should use CFBundleVersion as dist")
-        assertTrue(allowed.enableAutoSessionTracking, "opted-in launches should enable the SDK session tracker")
-        assertEqual(
-            allowed.sessionTrackingIntervalMillis,
-            SentrySessionTrackingPolicy.backgroundIntervalMillis,
-            "the menu-bar background interval should be set on the SDK options"
+        assertEqual(options.environment, "production", "sessions should use the same environment as crash events")
+        assertEqual(options.releaseName, "transcripted@1.2.3", "sessions should use the shipped release name")
+        assertEqual(options.dist, "456", "crash events should use CFBundleVersion as dist")
+        assertFalse(
+            options.enableAutoSessionTracking,
+            "SDK auto session tracking must stay off so SentrySessionRotator is the sole off-main session owner"
         )
-        assertFalse(allowed.sendDefaultPii, "privacy switches still apply when sessions are on")
+        assertFalse(options.sendDefaultPii, "default PII stays off")
+        assertFalse(options.enableNetworkBreadcrumbs, "network breadcrumbs stay off")
+        assertEqual(options.maxBreadcrumbs, UInt(0), "breadcrumbs stay disabled")
+        assertFalse(options.attachStacktrace, "non-crash stack traces stay off")
+        assertFalse(options.enableCaptureFailedRequests, "HTTP 5xx auto-capture stays off")
+    }
 
-        var firstRun = FakeSentrySDKOptions()
-        SentrySDKOptionsBuilder.apply(
-            to: &firstRun,
-            environment: [:],
-            infoDictionary: info,
-            onboardingCompleted: false,
-            crashReportingEnabled: true
-        )
-        assertFalse(firstRun.enableAutoSessionTracking, "first-run must keep auto sessions off")
-        assertEqual(firstRun.releaseName, "transcripted@1.2.3", "first-run crash events still get a release name")
-        assertEqual(
-            firstRun.sessionTrackingIntervalMillis,
-            SentrySessionTrackingPolicy.backgroundIntervalMillis,
-            "the interval is set even while auto tracking is off, so a later opt-in does not inherit 30 seconds"
-        )
+    runSuite("environment overrides flow through the options builder while privacy switches stay off") {
+        let env: [String: String] = [
+            SentryRuntimeConfiguration.environmentEnvironmentKey: "staging",
+            SentryRuntimeConfiguration.releaseEnvironmentKey: "transcripted@2.0.0-beta.1",
+            SentryRuntimeConfiguration.distEnvironmentKey: "999",
+        ]
 
-        var optedOut = FakeSentrySDKOptions()
+        var options = FakeSentrySDKOptions()
         SentrySDKOptionsBuilder.apply(
-            to: &optedOut,
-            environment: [:],
-            infoDictionary: info,
-            onboardingCompleted: true,
-            crashReportingEnabled: false
+            to: &options,
+            environment: env,
+            infoDictionary: [:]
         )
-        assertFalse(optedOut.enableAutoSessionTracking, "opted-out launches must not enable the SDK session tracker")
+        assertEqual(options.environment, "staging", "environment override should reach SDK options")
+        assertEqual(options.releaseName, "transcripted@2.0.0-beta.1", "release override should reach SDK options")
+        assertEqual(options.dist, "999", "dist override should reach SDK options")
+        assertFalse(options.enableAutoSessionTracking, "SDK auto session tracking stays off even with overrides")
     }
 }
 
@@ -107,5 +63,4 @@ private struct FakeSentrySDKOptions: SentrySDKOptionsSettable {
     var maxBreadcrumbs: UInt = 100
     var attachStacktrace = true
     var enableCaptureFailedRequests = true
-    var sessionTrackingIntervalMillis: UInt = 30_000
 }
