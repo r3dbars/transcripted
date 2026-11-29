@@ -13,25 +13,46 @@ enum EmbeddingSupervisorArguments {
 /// detached (its own session, stdio on /dev/null) when no live server is
 /// recorded; it outlives that helper and serves every helper.
 ///
-/// It verifies the program and the model, launches the server suspended,
-/// checks the code the kernel loaded, starts a guard, lets the server run,
-/// waits for health, publishes `state.json`, then sleeps in kqueue until one
-/// of: idle for `timings.idle`, the server exits, the guard exits, the model
-/// file changes or goes away, or SIGTERM / SIGINT / SIGHUP. On any of them it
-/// withdraws `state.json` and stops the server.
+/// It verifies the program and the model (watching both files from before
+/// the hash), launches the server suspended, checks the code the kernel
+/// loaded, starts a guard, lets the server run, waits for health, publishes
+/// `state.json`, then sleeps in kqueue until one of: idle for
+/// `timings.idle`, the server exits, the guard exits, the model or program
+/// file changes or goes away, the record no longer names this supervisor,
+/// or SIGTERM / SIGINT / SIGHUP. On any of them it withdraws `state.json`
+/// (if still its own) and stops the server.
 final class EmbeddingSupervisor {
     enum StartFailure: Error, Equatable {
         case programUnusable
         case remembered
         case signatureRejected
+        /// This helper could not read its own signature (release build), or
+        /// its Team ID looked malformed.
+        case helperSignatureUnreadable
         case model(EmbeddingModelCheckFailure)
         case noPortOrKey
         case launchFailed
+        /// Positive: the server said it does not know the model's architecture.
         case cannotLoadModel
+        /// It exited before answering, with no sign it was too old.
+        case serverExited
         case healthTimedOut
         case signalled
+        /// The model or program file changed while starting.
+        case inputsChanged
         case superseded
         case guardFailed
+
+        /// Failures that may clear by themselves: remembered with a count
+        /// and a time limit (`EmbeddingRememberedFailure.startFailed`).
+        var isTransient: Bool {
+            switch self {
+            case .helperSignatureUnreadable, .noPortOrKey, .launchFailed, .serverExited, .healthTimedOut, .guardFailed:
+                return true
+            default:
+                return false
+            }
+        }
     }
 
     let layout: EmbeddingLayout
@@ -44,6 +65,14 @@ final class EmbeddingSupervisor {
     private var server: EmbeddingProcessStamp?
     private var guardian: EmbeddingProcessStamp?
     private var model: EmbeddingVerifiedModel?
+    private var programStamp: EmbeddingFileStamp?
+    private var programWatch: Int32 = -1
+    private var recordsWatch: Int32 = -1
+    /// Read end of the server's stderr. Drained and discarded; before
+    /// health the bytes only go through `scanner`.
+    private var serverOutput: Int32 = -1
+    private var scanningOutput = false
+    private var scanner = EmbeddingOutputScanner(marker: EmbeddingServerFlags.unknownArchitectureMarker)
     private var seenLastUsed: Date?
     private var seenLastUsedAtUptime: TimeInterval = 0
 
@@ -86,20 +115,29 @@ final class EmbeddingSupervisor {
         for signalNumber in [SIGTERM, SIGINT, SIGHUP] { events.watchSignal(signalNumber) }
         do {
             try start(events: events)
+        } catch let failure as StartFailure {
+            if failure.isTransient, let programStamp { rememberStartFailure(program: programStamp) }
+            return finish(code: 1)
         } catch {
             return finish(code: 1)
         }
-        guard let server, let guardian, let model else { return finish(code: 1) }
+        guard let server, let guardian, model != nil else { return finish(code: 1) }
         guard events.watchExit(server.pid), events.watchExit(guardian.pid) else { return finish(code: 0) }
-        events.watchFile(model.descriptor)
-        guard modelPathStillNamesVerifiedFile() else { return finish(code: 0) }
+        guard watchRecords(events), modelPathStillNamesVerifiedFile() else { return finish(code: 0) }
+        if serverOutput >= 0 { events.watchReadable(serverOutput) }
+        reapOrphans()
         events.setTimer(seconds: timings.idle)
         while true {
             for event in events.wait(timeout: nil) {
                 switch event {
-                case .signal, .processExit, .modelChanged:
+                case .signal, .processExit, .changed(.model), .changed(.program):
                     return finish(code: 0)
+                case .changed(.records):
+                    if !recordStillNamesMe() { return finish(code: 0) }
+                case .readable:
+                    drainServerOutput()
                 case .timer:
+                    reapOrphans()
                     switch idleCheck() {
                     case .stop:
                         return finish(code: 0)
@@ -114,118 +152,216 @@ final class EmbeddingSupervisor {
     // MARK: - Start
 
     private func start(events: EmbeddingEventQueue) throws {
+        // `serverStart` covers everything from here: signature, hash, load.
+        let deadline = clock.uptime() + timings.serverStart
         let program = layout.programURL
-        guard let programStamp = EmbeddingFileStamp.of(program),
+        guard let stamp = EmbeddingFileStamp.of(program),
               EmbeddingCodeSignature.programFileIsPrivate(program),
               let programPath = EmbeddingProcesses.realPath(program.path) else {
             throw StartFailure.programUnusable
         }
-        if let failure = store.readFailure(), failure.program == programStamp { throw StartFailure.remembered }
+        programStamp = stamp
+        if let failure = store.readFailure(), failure.blocks(program: stamp, now: clock.now()) {
+            throw StartFailure.remembered
+        }
+        try watchProgram(events, expected: stamp)
         let rule = EmbeddingCodeSignature.ruleForThisHelper()
+        guard rule != .rejectAll else { throw StartFailure.helperSignatureUnreadable }
         guard EmbeddingCodeSignature.fileSatisfies(program, rule: rule) else {
-            store.rememberFailure(.init(program: programStamp, reason: .signatureRejected))
+            store.rememberFailure(.init(program: stamp, reason: .signatureRejected))
             throw StartFailure.signatureRejected
         }
-        do {
-            model = try EmbeddingModelCheck.openVerified(layout: layout)
-        } catch let failure as EmbeddingModelCheckFailure {
-            store.touchWanted()
-            throw StartFailure.model(failure)
-        }
-        guard let model else { throw StartFailure.launchFailed }
+        let model = try openAndVerifyModel(events: events)
+        self.model = model
 
-        let deadline = clock.uptime() + timings.serverStart
         for attempt in 0..<3 {
             guard let port = EmbeddingProcesses.freeLoopbackPort(),
                   let key = EmbeddingProcesses.generateKey() else { throw StartFailure.noPortOrKey }
             guard lseek(model.descriptor, 0, SEEK_SET) == 0 else { throw StartFailure.launchFailed }
-            var environment: [String: String] = [EmbeddingEnvironment.apiKey: key]
-            for name in ["HOME", "TMPDIR"] {
-                if let value = ProcessInfo.processInfo.environment[name] { environment[name] = value }
-            }
-            let pid: Int32
-            do {
-                pid = try EmbeddingProcesses.spawn(EmbeddingSpawnRequest(
-                    executable: programPath,
-                    arguments: EmbeddingServerFlags.arguments(port: port),
-                    environment: environment,
-                    standardInput: model.descriptor,
-                    standardOutput: nil,
-                    startSuspended: true
-                ))
-            } catch {
-                throw StartFailure.launchFailed
-            }
-            guard let stamp = EmbeddingProcesses.stamp(of: pid) else {
+            let pid = try spawnServer(programPath: programPath, port: port, key: key, model: model)
+            guard let serverStamp = EmbeddingProcesses.stamp(of: pid) else {
                 kill(pid, SIGKILL)
                 EmbeddingProcesses.reapIfChild(pid)
                 throw StartFailure.launchFailed
             }
-            server = stamp
+            server = serverStamp
             // Checked while suspended: nothing in it has run yet.
             guard EmbeddingProcesses.executablePath(of: pid) == programPath,
                   EmbeddingCodeSignature.runningProcessSatisfies(pid: pid, rule: rule) else {
-                EmbeddingProcesses.stop(stamp, grace: 0)
+                EmbeddingProcesses.stop(serverStamp, grace: 0)
                 server = nil
-                store.rememberFailure(.init(program: programStamp, reason: .signatureRejected))
+                store.rememberFailure(.init(program: stamp, reason: .signatureRejected))
                 throw StartFailure.signatureRejected
             }
-            try record(phase: .starting, server: stamp, port: nil, key: nil, program: programStamp)
-            guardian = try spawnGuard(server: stamp)
+            try record(phase: .starting, server: serverStamp, port: nil, key: nil, program: stamp)
+            guardian = try spawnGuard(server: serverStamp)
             kill(pid, SIGCONT)
 
-            switch waitUntilHealthy(stamp, port: port, key: key, deadline: deadline, events: events) {
+            switch waitUntilHealthy(serverStamp, port: port, key: key, deadline: deadline, events: events) {
             case .healthy:
-                try record(phase: .ready, server: stamp, port: port, key: key, program: programStamp)
+                scanningOutput = false
+                try record(phase: .ready, server: serverStamp, port: port, key: key, program: stamp)
+                store.clearFailure()
                 store.touchLastUsed()
                 seenLastUsed = store.lastUsed()
                 seenLastUsedAtUptime = clock.uptime()
                 return
-            case .exited(let status):
+            case .exited:
                 stopGuard()
                 server = nil
-                let exitedNormally = status & 0x7f == 0
-                if attempt < 2, EmbeddingProcesses.portIsHeldByAnyone(port) { continue }
-                if exitedNormally {
-                    // It ran, then quit before ever answering: the usual way an
-                    // older build says it cannot load this model. A crash or a
-                    // kill (memory pressure) is not remembered.
-                    store.rememberFailure(.init(program: programStamp, reason: .cannotLoadModel))
+                drainServerOutput()
+                closeServerOutput()
+                if scanner.found {
+                    store.rememberFailure(.init(program: stamp, reason: .cannotLoadModel))
                     throw StartFailure.cannotLoadModel
                 }
-                throw StartFailure.launchFailed
+                // Another process took the port between the pick and the bind.
+                if attempt < 2, EmbeddingProcesses.portIsHeldByAnyone(port) { continue }
+                throw StartFailure.serverExited
             case .timedOut:
                 throw StartFailure.healthTimedOut
             case .signalled:
                 throw StartFailure.signalled
+            case .inputsChanged:
+                throw StartFailure.inputsChanged
             }
         }
-        throw StartFailure.launchFailed
+        throw StartFailure.serverExited
+    }
+
+    /// Opens the model, starts watching it, then hashes it, so a change made
+    /// while hashing ends the start. A file that fails the hash is
+    /// remembered by size and mtime and left where it is.
+    private func openAndVerifyModel(events: EmbeddingEventQueue) throws -> EmbeddingVerifiedModel {
+        let opened: EmbeddingOpenedModel
+        do {
+            opened = try EmbeddingModelCheck.open(layout: layout)
+        } catch let failure as EmbeddingModelCheckFailure {
+            store.touchWanted()
+            throw StartFailure.model(failure)
+        }
+        if let known = store.readModelFailure(), known.model == opened.stamp {
+            close(opened.descriptor)
+            throw StartFailure.model(.checksumMismatch(opened.stamp))
+        }
+        guard events.watchFile(opened.descriptor, as: .model) else {
+            close(opened.descriptor)
+            throw StartFailure.launchFailed
+        }
+        let verified: EmbeddingVerifiedModel
+        do {
+            verified = try EmbeddingModelCheck.verify(opened, layout: layout)
+        } catch let failure as EmbeddingModelCheckFailure {
+            if case .checksumMismatch(let bad) = failure { store.rememberModelFailure(.init(model: bad)) }
+            throw StartFailure.model(failure)
+        }
+        model = verified
+        if FileManager.default.fileExists(atPath: layout.modelFailureURL.path) { store.clearModelFailure() }
+        guard modelPathStillNamesVerifiedFile() else { throw StartFailure.inputsChanged }
+        return verified
+    }
+
+    private func watchProgram(_ events: EmbeddingEventQueue, expected: EmbeddingFileStamp) throws {
+        let descriptor = open(layout.programURL.path, O_EVTONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else { throw StartFailure.programUnusable }
+        programWatch = descriptor
+        var info = stat()
+        guard events.watchFile(descriptor, as: .program), fstat(descriptor, &info) == 0,
+              EmbeddingFileStamp(info) == expected else { throw StartFailure.inputsChanged }
+    }
+
+    /// Spawns the server suspended, its stderr on a fresh non-blocking pipe.
+    private func spawnServer(programPath: String, port: Int, key: String, model: EmbeddingVerifiedModel) throws -> Int32 {
+        closeServerOutput()
+        var pipeEnds: [Int32] = [-1, -1]
+        guard pipe(&pipeEnds) == 0 else { throw StartFailure.launchFailed }
+        for end in pipeEnds { _ = fcntl(end, F_SETFD, FD_CLOEXEC) }
+        _ = fcntl(pipeEnds[0], F_SETFL, O_NONBLOCK)
+        var environment: [String: String] = [EmbeddingEnvironment.apiKey: key]
+        for name in ["HOME", "TMPDIR"] {
+            if let value = ProcessInfo.processInfo.environment[name] { environment[name] = value }
+        }
+        defer { close(pipeEnds[1]) }
+        do {
+            let pid = try EmbeddingProcesses.spawn(EmbeddingSpawnRequest(
+                executable: programPath,
+                arguments: EmbeddingServerFlags.arguments(port: port),
+                environment: environment,
+                standardInput: model.descriptor,
+                standardOutput: nil,
+                standardError: pipeEnds[1],
+                startSuspended: true
+            ))
+            serverOutput = pipeEnds[0]
+            scanner = EmbeddingOutputScanner(marker: EmbeddingServerFlags.unknownArchitectureMarker)
+            scanningOutput = true
+            return pid
+        } catch {
+            close(pipeEnds[0])
+            throw StartFailure.launchFailed
+        }
     }
 
     private enum HealthWait {
         case healthy
-        case exited(status: Int32)
+        case exited
         case timedOut
         case signalled
+        case inputsChanged
     }
 
     private func waitUntilHealthy(_ stamp: EmbeddingProcessStamp, port: Int, key: String, deadline: TimeInterval,
                                   events: EmbeddingEventQueue) -> HealthWait {
         var delay = 0.02
         while true {
+            drainServerOutput()
             var status: Int32 = 0
-            if waitpid(stamp.pid, &status, WNOHANG) == stamp.pid { return .exited(status: status) }
+            if waitpid(stamp.pid, &status, WNOHANG) == stamp.pid { return .exited }
             // The key goes only to a listener this exact server holds.
             if EmbeddingProcesses.holdsListeningSocket(pid: stamp.pid, port: port),
                EmbeddingHealthProbe.isHealthy(port: port, key: key, timeout: 2) {
                 return .healthy
             }
             if clock.uptime() >= deadline { return .timedOut }
-            if events.wait(timeout: delay).contains(where: { if case .signal = $0 { return true } else { return false } }) {
-                return .signalled
+            for event in events.wait(timeout: delay) {
+                switch event {
+                case .signal: return .signalled
+                case .changed(.model), .changed(.program): return .inputsChanged
+                default: continue
+                }
             }
             delay = min(delay * 1.5, 0.25)
+        }
+    }
+
+    /// Reads what the server wrote to stderr without blocking. Before health
+    /// it only feeds the scanner; afterwards it is thrown away. Closes the
+    /// pipe at end of file.
+    private func drainServerOutput() {
+        guard serverOutput >= 0 else { return }
+        var buffer = [UInt8](repeating: 0, count: 4_096)
+        while true {
+            let count = read(serverOutput, &buffer, buffer.count)
+            if count > 0 {
+                if scanningOutput { scanner.feed(buffer[0..<count]) }
+                continue
+            }
+            if count < 0, errno == EINTR { continue }
+            if count == 0 { closeServerOutput() }
+            return
+        }
+    }
+
+    private func closeServerOutput() {
+        if serverOutput >= 0 { close(serverOutput) }
+        serverOutput = -1
+    }
+
+    /// Counts a transient start failure under the lock (so two supervisors
+    /// cannot lose an increment).
+    private func rememberStartFailure(program: EmbeddingFileStamp) {
+        _ = try? store.withLock(timeout: 2) {
+            store.rememberFailure(.startFailed(after: store.readFailure(), program: program, now: clock.now()))
         }
     }
 
@@ -246,7 +382,7 @@ final class EmbeddingSupervisor {
                 port: port,
                 key: key,
                 program: program,
-                identity: SharedServerEmbedder.productionIdentity.key
+                modelSHA256: layout.pin.sha256
             ))
         }
     }
@@ -297,34 +433,63 @@ final class EmbeddingSupervisor {
 
     // MARK: - Running
 
-    /// Reads `last-used` under the lock. When the server is idle, withdraws
-    /// `state.json` in that same critical section, so a client that touched
-    /// `last-used` and read the record a moment earlier is not cut off:
-    /// either its touch is seen here, or it finds no record and starts anew.
-    func idleCheck() -> EmbeddingIdleDecision {
-        let result = try? store.withLock(timeout: timings.lockWait) { () -> EmbeddingIdleDecision in
-            let lastUsed = store.lastUsed()
-            let uptime = clock.uptime()
-            if lastUsed != seenLastUsed {
-                seenLastUsed = lastUsed
-                seenLastUsedAtUptime = uptime
-            }
-            let decision = EmbeddingIdlePolicy.decide(
-                now: clock.now(),
-                lastUsed: lastUsed,
-                unchangedFor: uptime - seenLastUsedAtUptime,
-                idle: timings.idle
-            )
-            if decision == .stop, store.readState().state?.supervisor == me {
-                store.removeState()
-            }
-            return decision
+    /// Watches the `embedding-server` folder, so a record that is withdrawn
+    /// or replaced (by a client that found it unreadable, stuck or hung)
+    /// wakes this supervisor to step aside at once.
+    private func watchRecords(_ events: EmbeddingEventQueue) -> Bool {
+        let descriptor = open(layout.serverDirectory.path, O_EVTONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else { return false }
+        recordsWatch = descriptor
+        return events.watchFile(descriptor, as: .records) && recordStillNamesMe()
+    }
+
+    /// False only when the record was read and does not name this
+    /// supervisor (missing, unreadable, or another's). When the lock cannot
+    /// be had it answers true and leaves the decision to the idle check.
+    private func recordStillNamesMe() -> Bool {
+        guard let read = try? store.withLock(timeout: 2, { store.readState() }) else { return true }
+        return read.state?.supervisor == me
+    }
+
+    /// Servers of this program whose supervisor and guard both died. They
+    /// serve nobody; this supervisor's own server is its child, never one.
+    private func reapOrphans() {
+        for orphan in EmbeddingProcesses.orphanedServers(programPath: layout.programURL.path) where orphan != server {
+            EmbeddingProcesses.stop(orphan, grace: timings.stopGrace)
         }
-        return result ?? .checkAgain(after: 5)
+    }
+
+    /// Reads `last-used` under the lock. When the server is idle, withdraws
+    /// `state.json` in that same critical section. A record that no longer
+    /// names this supervisor means it was replaced: stop, and leave that
+    /// record alone. When the lock cannot be had at all, the same decision
+    /// is made without it (a client that cannot take the lock cannot use
+    /// the server either), so an idle supervisor always exits.
+    func idleCheck() -> EmbeddingIdleDecision {
+        if let decision = try? store.withLock(timeout: timings.lockWait, { decideIdle() }) { return decision }
+        return decideIdle()
+    }
+
+    private func decideIdle() -> EmbeddingIdleDecision {
+        guard store.readState().state?.supervisor == me else { return .stop }
+        let lastUsed = store.lastUsed()
+        let uptime = clock.uptime()
+        if lastUsed != seenLastUsed {
+            seenLastUsed = lastUsed
+            seenLastUsedAtUptime = uptime
+        }
+        let decision = EmbeddingIdlePolicy.decide(
+            now: clock.now(),
+            lastUsed: lastUsed,
+            unchangedFor: uptime - seenLastUsedAtUptime,
+            idle: timings.idle
+        )
+        if decision == .stop { store.removeState() }
+        return decision
     }
 
     /// The path must still be the inode that was hashed (it could have been
-    /// replaced between the check and the vnode watch starting).
+    /// replaced between the open and the vnode watch starting).
     private func modelPathStillNamesVerifiedFile() -> Bool {
         guard let model else { return false }
         var info = stat()
@@ -342,8 +507,12 @@ final class EmbeddingSupervisor {
         if let server { EmbeddingProcesses.stop(server, grace: timings.stopGrace) }
         server = nil
         stopGuard()
+        closeServerOutput()
         if let model { close(model.descriptor) }
         model = nil
+        for descriptor in [programWatch, recordsWatch] where descriptor >= 0 { close(descriptor) }
+        programWatch = -1
+        recordsWatch = -1
         return code
     }
 }

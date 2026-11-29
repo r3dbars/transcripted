@@ -2,17 +2,32 @@ import Darwin
 import Foundation
 
 /// A small kqueue wrapper for the supervisor and the guard: they sleep in
-/// the kernel until a signal, a process exit, a change to the model file or
-/// their one timer, so a quiet supervisor causes no wakeups of its own.
+/// the kernel until a signal, a process exit, a change to a watched file,
+/// output from the server or their one timer, so a quiet supervisor causes
+/// no wakeups of its own.
 final class EmbeddingEventQueue {
+    /// What a watched file or folder is, for the supervisor.
+    enum Watched: Equatable {
+        /// The verified model: deleted, replaced, renamed or written to.
+        case model
+        /// The program file the server runs: same.
+        case program
+        /// The `embedding-server` folder: an entry was added, removed or
+        /// renamed (state.json is only ever written by rename or removed).
+        case records
+    }
+
     enum Event: Equatable {
         case signal(Int32)
         case processExit(Int32)
-        case modelChanged
+        case changed(Watched)
+        /// The descriptor has something to read (or reached end of file).
+        case readable(Int32)
         case timer
     }
 
     private let descriptor: Int32
+    private var watched: [Int32: Watched] = [:]
     private static let timerIdentifier: UInt = 1
 
     init?() {
@@ -35,11 +50,21 @@ final class EmbeddingEventQueue {
         register(ident: UInt(pid), filter: EVFILT_PROC, flags: EV_ADD | EV_ONESHOT, fflags: NOTE_EXIT, data: 0)
     }
 
-    /// Reports the file behind `fileDescriptor` being deleted, renamed,
-    /// replaced (its last link removed) or written to.
-    func watchFile(_ fileDescriptor: Int32) {
+    /// Reports the file (or folder) behind `fileDescriptor` being deleted,
+    /// renamed, replaced (its last link removed) or written to; for a
+    /// folder, "written to" is an entry added, removed or renamed.
+    @discardableResult
+    func watchFile(_ fileDescriptor: Int32, as kind: Watched) -> Bool {
         let fflags = UInt32(NOTE_DELETE | NOTE_WRITE | NOTE_EXTEND | NOTE_RENAME | NOTE_REVOKE | NOTE_LINK)
-        register(ident: UInt(fileDescriptor), filter: EVFILT_VNODE, flags: EV_ADD | EV_CLEAR, fflags: fflags, data: 0)
+        guard register(ident: UInt(fileDescriptor), filter: EVFILT_VNODE, flags: EV_ADD | EV_CLEAR,
+                       fflags: fflags, data: 0) else { return false }
+        watched[fileDescriptor] = kind
+        return true
+    }
+
+    @discardableResult
+    func watchReadable(_ fileDescriptor: Int32) -> Bool {
+        register(ident: UInt(fileDescriptor), filter: EVFILT_READ, flags: EV_ADD, fflags: 0, data: 0)
     }
 
     /// Fires once after `seconds`; setting it again replaces it.
@@ -64,7 +89,8 @@ final class EmbeddingEventQueue {
             switch Int32(event.filter) {
             case EVFILT_SIGNAL: return .signal(Int32(event.ident))
             case EVFILT_PROC: return .processExit(Int32(event.ident))
-            case EVFILT_VNODE: return .modelChanged
+            case EVFILT_VNODE: return watched[Int32(event.ident)].map { .changed($0) }
+            case EVFILT_READ: return .readable(Int32(event.ident))
             case EVFILT_TIMER: return .timer
             default: return nil
             }
@@ -78,6 +104,32 @@ final class EmbeddingEventQueue {
             fflags: fflags, data: data, udata: nil
         )
         return kevent(descriptor, &change, 1, nil, 0, nil) == 0
+    }
+}
+
+/// Watches the server's stderr for one fixed phrase and keeps nothing
+/// else: only the bytes that could start the phrase across a chunk
+/// boundary are carried over, and they are dropped once it is found.
+struct EmbeddingOutputScanner {
+    private let marker: [UInt8]
+    private var tail: [UInt8] = []
+    private(set) var found = false
+
+    init(marker: String) { self.marker = Array(marker.utf8) }
+
+    mutating func feed<Bytes: Collection>(_ bytes: Bytes) where Bytes.Element == UInt8 {
+        guard !found, !marker.isEmpty else { return }
+        let window = tail + bytes
+        if window.count >= marker.count {
+            for start in 0...(window.count - marker.count) where window[start] == marker[0] {
+                if window[start..<(start + marker.count)].elementsEqual(marker) {
+                    found = true
+                    tail = []
+                    return
+                }
+            }
+        }
+        tail = Array(window.suffix(marker.count - 1))
     }
 }
 

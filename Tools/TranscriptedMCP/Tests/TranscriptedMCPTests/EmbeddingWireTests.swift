@@ -135,6 +135,37 @@ final class EmbeddingWireTests: XCTestCase {
         XCTAssertFalse(cut.text.isEmpty)
     }
 
+    func testALongTitleIsCutAndTheTextKeepsItsPlace() {
+        let input = EmbeddingPrompts.document(EmbeddingDocument(title: String(repeating: "t", count: 600), text: "body"))
+        XCTAssertEqual(input.prefix, "title: \(String(repeating: "t", count: EmbeddingPrompts.titleCharacters)) | text: ")
+        XCTAssertEqual(input.text, "body")
+    }
+
+    func testThePromptIsDroppedToNoTitleWhenItCannotFitOnItsOwn() {
+        let input = EmbeddingPrompts.document(EmbeddingDocument(title: String(repeating: "日", count: 200),
+                                                                text: String(repeating: "x", count: 900)))
+        let cut = EmbeddingWire.cutToSurelyFit(input, budget: 500)
+        XCTAssertEqual(cut.prefix, EmbeddingPrompts.untitledPrefix)
+        XCTAssertTrue(EmbeddingWire.surelyFits(cut, budget: 500))
+        XCTAssertFalse(cut.text.isEmpty)
+
+        let fitting = EmbeddingPrompts.document(EmbeddingDocument(title: "Garden", text: String(repeating: "x", count: 900)))
+        XCTAssertEqual(EmbeddingWire.cutToSurelyFit(fitting, budget: 500).prefix, "title: Garden | text: ",
+                       "a title that fits is kept")
+    }
+
+    func testTheServerOutputScannerFindsThePhraseAcrossChunks() {
+        var scanner = EmbeddingOutputScanner(marker: EmbeddingServerFlags.unknownArchitectureMarker)
+        scanner.feed(Array("E llama_model_load: error loading model: unknown model arch".utf8))
+        XCTAssertFalse(scanner.found)
+        scanner.feed(Array("itecture: 'x'\n".utf8))
+        XCTAssertTrue(scanner.found)
+
+        var quiet = EmbeddingOutputScanner(marker: EmbeddingServerFlags.unknownArchitectureMarker)
+        quiet.feed(Array("E srv  load_model: failed to bind port\n".utf8))
+        XCTAssertFalse(quiet.found)
+    }
+
     // MARK: - Settings
 
     func testIdleSettingCanOnlyShortenTheStop() {

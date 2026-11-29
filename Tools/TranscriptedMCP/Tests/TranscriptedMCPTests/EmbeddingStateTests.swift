@@ -131,7 +131,7 @@ final class EmbeddingStateTests: XCTestCase {
             port: 51_000,
             key: String(repeating: "ab", count: 32),
             program: EmbeddingFileStamp(size: 10, modifiedNanoseconds: 20),
-            identity: SharedServerEmbedder.productionIdentity.key
+            modelSHA256: modelSHA256
         )
     }
 
@@ -186,11 +186,11 @@ final class EmbeddingStateTests: XCTestCase {
     // MARK: - Starting versus dead
 
     private let timings = EmbeddingTimings()
-    private let identity = SharedServerEmbedder.productionIdentity.key
+    private let modelSHA256 = String(repeating: "c4", count: 32)
 
     private func verdict(_ state: EmbeddingServerState?, probe: FakeProbe, now: Date? = nil) -> EmbeddingStateVerdict {
         EmbeddingStateVerdict.classify(
-            state, now: now ?? state?.startedAt ?? Date(), timings: timings, identity: identity,
+            state, now: now ?? state?.startedAt ?? Date(), timings: timings, modelSHA256: modelSHA256,
             program: EmbeddingFileStamp(size: 10, modifiedNanoseconds: 20), probe: probe
         )
     }
@@ -235,30 +235,44 @@ final class EmbeddingStateTests: XCTestCase {
         XCTAssertEqual(verdict(sampleState(), probe: FakeProbe(alive: [4242, 4343])), .wait, "alive but not listening")
     }
 
-    func testAServerForAnotherIdentityOrProgramIsRetired() {
+    func testAServerForAnotherModelOrProgramIsNeitherUsedNorStopped() {
+        let live = FakeProbe(alive: [4242, 4343], listening: [4343])
         var other = sampleState()
-        other.identity = "some-other-model/p1/d768"
-        XCTAssertEqual(verdict(other, probe: FakeProbe(alive: [4242, 4343], listening: [4343])), .stale)
+        other.modelSHA256 = String(repeating: "0e", count: 32)
+        XCTAssertEqual(verdict(other, probe: live), .incompatible)
+        var unnamed = sampleState()
+        unnamed.modelSHA256 = nil
+        XCTAssertEqual(verdict(unnamed, probe: live), .incompatible)
         var replaced = sampleState()
         replaced.program = EmbeddingFileStamp(size: 10, modifiedNanoseconds: 99)
-        XCTAssertEqual(verdict(replaced, probe: FakeProbe(alive: [4242, 4343], listening: [4343])), .stale)
+        XCTAssertEqual(verdict(replaced, probe: live), .incompatible)
     }
 
     // MARK: - Signatures
 
-    func testWithoutATeamAnyValidSignatureIsAccepted() {
-        XCTAssertEqual(EmbeddingSignatureRule.forHelper(team: nil), .anyValidSignature)
+    func testAnAdHocHelperAcceptsAnyValidSignatureInEveryBuild() {
+        XCTAssertEqual(EmbeddingSignatureRule.forHelper(.adHoc, isDebugBuild: true), .anyValidSignature)
+        XCTAssertEqual(EmbeddingSignatureRule.forHelper(.adHoc, isDebugBuild: false), .anyValidSignature)
         XCTAssertNil(EmbeddingSignatureRule.anyValidSignature.requirementText)
     }
 
-    func testWithATeamTheProgramMustCarryThatTeamFromApple() {
-        let rule = EmbeddingSignatureRule.forHelper(team: "AB12CD34EF")
+    func testAReleaseHelperThatCannotReadItsOwnSignatureRunsNothing() {
+        XCTAssertEqual(EmbeddingSignatureRule.forHelper(.unreadable, isDebugBuild: false), .rejectAll)
+        XCTAssertEqual(EmbeddingSignatureRule.forHelper(.unreadable, isDebugBuild: true), .anyValidSignature,
+                       "debug builds keep the permissive rule")
+    }
+
+    func testWithATeamTheProgramMustBeTheServerSignedByThatTeamFromApple() {
+        let rule = EmbeddingSignatureRule.forHelper(.team("AB12CD34EF"), isDebugBuild: false)
         XCTAssertEqual(rule, .team("AB12CD34EF"))
-        XCTAssertEqual(rule.requirementText, "anchor apple generic and certificate leaf[subject.OU] = \"AB12CD34EF\"")
+        XCTAssertEqual(
+            rule.requirementText,
+            "anchor apple generic and identifier \"llama-server\" and certificate leaf[subject.OU] = \"AB12CD34EF\""
+        )
     }
 
     func testAMalformedTeamRunsNothing() {
-        XCTAssertEqual(EmbeddingSignatureRule.forHelper(team: "AB\" or true"), .rejectAll)
+        XCTAssertEqual(EmbeddingSignatureRule.forHelper(.team("AB\" or true"), isDebugBuild: true), .rejectAll)
         XCTAssertFalse(EmbeddingCodeSignature.fileSatisfies(URL(fileURLWithPath: "/bin/ls"), rule: .rejectAll))
     }
 
@@ -311,6 +325,7 @@ final class EmbeddingStateTests: XCTestCase {
         let clock = EmbeddingTestClock(start)
         let store = root.store
         try store.prepareDirectory()
+        try store.writeState(sampleState(supervisor: 4242))
         store.touchLastUsed(at: start.addingTimeInterval(86_400))
         let supervisor = try supervisor(clock: clock, idle: 600)
         guard case .checkAgain = supervisor.idleCheck() else { return XCTFail("stopped at once") }
@@ -327,5 +342,108 @@ final class EmbeddingStateTests: XCTestCase {
         store.touchLastUsed(at: clock.now().addingTimeInterval(-700))
         XCTAssertEqual(try supervisor(clock: clock).idleCheck(), .stop)
         XCTAssertEqual(store.readState().state?.supervisor.pid, 9999)
+    }
+
+    func testASupervisorWhoseRecordWasReplacedStopsAndLeavesTheNewRecord() throws {
+        let clock = EmbeddingTestClock(Date(timeIntervalSince1970: 1_800_000_000))
+        let store = root.store
+        try store.prepareDirectory()
+        try store.writeState(sampleState(supervisor: 9999))
+        store.touchLastUsed(at: clock.now())
+        XCTAssertEqual(try supervisor(clock: clock).idleCheck(), .stop, "in use, but no longer the recorded supervisor")
+        XCTAssertEqual(store.readState().state?.supervisor.pid, 9999)
+
+        store.removeState()
+        XCTAssertEqual(try supervisor(clock: clock).idleCheck(), .stop, "the record was withdrawn")
+    }
+
+    func testAnIdleSupervisorStopsEvenWhenTheLockCannotBeOpened() throws {
+        let clock = EmbeddingTestClock(Date(timeIntervalSince1970: 1_800_000_000))
+        let store = root.store
+        try store.prepareDirectory()
+        try store.writeState(sampleState(supervisor: 4242))
+        store.touchLastUsed(at: clock.now().addingTimeInterval(-700))
+        try FileManager.default.createDirectory(at: root.layout.lockURL, withIntermediateDirectories: false)
+        XCTAssertThrowsError(try store.withLock(timeout: 0.1) {}, "the lock really cannot be opened")
+        XCTAssertEqual(try supervisor(clock: clock).idleCheck(), .stop)
+    }
+
+    // MARK: - Remembered failures
+
+    func testAFailedStartIsRetriedAndOnlyARunOfThemPausesStarts() throws {
+        try root.installModel()
+        try root.installProgram()
+        let program = try XCTUnwrap(EmbeddingFileStamp.of(root.layout.programURL))
+        try root.store.prepareDirectory()
+        let now = Date()
+        var failure: EmbeddingRememberedFailure?
+        for _ in 1..<EmbeddingFailurePolicy.attempts {
+            failure = .startFailed(after: failure, program: program, now: now)
+            root.store.rememberFailure(try XCTUnwrap(failure))
+            XCTAssertEqual(try root.embedder().availability(), .ready, "a single failure is tried again")
+        }
+        failure = .startFailed(after: failure, program: program, now: now)
+        root.store.rememberFailure(try XCTUnwrap(failure))
+        guard case .unusable(let reason) = try root.embedder().availability() else { return XCTFail("expected a pause") }
+        XCTAssertFalse(reason.contains("too old"), "a failed start is not called too old")
+        XCTAssertFalse(reason.contains("/"))
+    }
+
+    func testAPauseAfterFailedStartsEnds() throws {
+        try root.installModel()
+        try root.installProgram()
+        let program = try XCTUnwrap(EmbeddingFileStamp.of(root.layout.programURL))
+        try root.store.prepareDirectory()
+        let old = Date().addingTimeInterval(-EmbeddingFailurePolicy.retryAfter - 60)
+        root.store.rememberFailure(.init(program: program, reason: .startFailed, count: 10, at: old))
+        XCTAssertEqual(try root.embedder().availability(), .ready)
+        let later = Date().addingTimeInterval(3_600)
+        root.store.rememberFailure(.init(program: program, reason: .startFailed, count: 10, at: later))
+        XCTAssertEqual(try root.embedder().availability(), .ready, "a time from a clock set back does not pause")
+    }
+
+    func testAnOldRunOfFailuresStartsCountingAgain() throws {
+        let program = EmbeddingFileStamp(size: 10, modifiedNanoseconds: 20)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let old = EmbeddingRememberedFailure(program: program, reason: .startFailed, count: 7,
+                                             at: now.addingTimeInterval(-EmbeddingFailurePolicy.retryAfter - 1))
+        XCTAssertEqual(EmbeddingRememberedFailure.startFailed(after: old, program: program, now: now).count, 1)
+        let recent = EmbeddingRememberedFailure(program: program, reason: .startFailed, count: 1, at: now)
+        XCTAssertEqual(EmbeddingRememberedFailure.startFailed(after: recent, program: program, now: now).count, 2)
+        let otherProgram = EmbeddingFileStamp(size: 11, modifiedNanoseconds: 20)
+        XCTAssertEqual(EmbeddingRememberedFailure.startFailed(after: recent, program: otherProgram, now: now).count, 1)
+    }
+
+    func testAModelThatFailedItsCheckIsReportedUntilTheFileChanges() throws {
+        try root.installModel()
+        try root.installProgram()
+        try root.store.prepareDirectory()
+        let model = try XCTUnwrap(EmbeddingFileStamp.of(root.layout.modelURL))
+        root.store.rememberModelFailure(EmbeddingModelFailure(model: model))
+        guard case .unusable(let reason) = try root.embedder().availability() else { return XCTFail("expected unusable") }
+        XCTAssertTrue(reason.contains("Settings"), "it tells the user how to fetch the model again")
+        XCTAssertFalse(reason.contains("/"))
+
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(30)],
+                                              ofItemAtPath: root.layout.modelURL.path)
+        XCTAssertEqual(try root.embedder().availability(), .ready, "a new download is a new file")
+    }
+
+    // MARK: - Launching
+
+    func testARecordThatCannotBeWrittenStopsTheCallBeforeAnyLaunch() async throws {
+        try root.installModel()
+        try root.installProgram()
+        try root.store.prepareDirectory()
+        // A folder where state.json goes: every write of the record fails,
+        // the way a full disk makes it fail.
+        try FileManager.default.createDirectory(at: root.layout.stateURL, withIntermediateDirectories: false)
+        let launcher = RefusingLauncher()
+        let embedder = try root.embedder(launcher: launcher)
+        do {
+            _ = try await embedder.embedQuery("disk full")
+            XCTFail("expected a throw")
+        } catch {}
+        XCTAssertEqual(launcher.count, 0)
     }
 }

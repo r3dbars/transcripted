@@ -45,6 +45,8 @@ struct EmbeddingSpawnRequest {
     var standardInput: Int32?
     /// Descriptor to become the child's stdout (else /dev/null).
     var standardOutput: Int32?
+    /// Descriptor to become the child's stderr (else /dev/null).
+    var standardError: Int32? = nil
     var newSession = false
     var startSuspended = false
 }
@@ -240,7 +242,11 @@ enum EmbeddingProcesses {
         } else {
             posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0)
         }
-        posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
+        if let error = request.standardError {
+            posix_spawn_file_actions_adddup2(&actions, error, 2)
+        } else {
+            posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
+        }
 
         let argv = ([request.executable] + request.arguments).map { strdup($0) }
         let envp = request.environment.sorted { $0.key < $1.key }.map { strdup("\($0.key)=\($0.value)") }

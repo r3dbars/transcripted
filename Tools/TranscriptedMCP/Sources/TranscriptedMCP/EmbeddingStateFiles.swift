@@ -11,10 +11,17 @@ struct EmbeddingFileStamp: Codable, Equatable, Sendable {
     static func of(_ url: URL) -> EmbeddingFileStamp? {
         var info = stat()
         guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
-        return EmbeddingFileStamp(
-            size: Int64(info.st_size),
-            modifiedNanoseconds: Int64(info.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(info.st_mtimespec.tv_nsec)
-        )
+        return EmbeddingFileStamp(info)
+    }
+
+    init(size: Int64, modifiedNanoseconds: Int64) {
+        self.size = size
+        self.modifiedNanoseconds = modifiedNanoseconds
+    }
+
+    init(_ info: stat) {
+        size = Int64(info.st_size)
+        modifiedNanoseconds = Int64(info.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(info.st_mtimespec.tv_nsec)
     }
 }
 
@@ -35,19 +42,40 @@ struct EmbeddingServerState: Codable, Equatable, Sendable {
     var server: EmbeddingProcessStamp?
     var port: Int?
     var key: String?
+    /// The program file the server runs. A client reuses the server only
+    /// for the same program file and model.
     var program: EmbeddingFileStamp?
-    var identity: String?
+    /// SHA-256 of the model the server loaded (the pin). Never the prompt
+    /// version: prompts are each client's own business, so helpers of
+    /// different versions share one server.
+    var modelSHA256: String?
 }
 
-/// A failure that will not fix itself until the program file changes.
+/// A start failure remembered against one program file (size + mtime).
+/// "Too old" and a rejected signature are decided positively and hold until
+/// the program file changes. Anything else (`startFailed`: exits with no
+/// "too old" sign, crashes, health timeouts) holds only after
+/// `EmbeddingFailurePolicy.attempts` in a row, and then only for
+/// `EmbeddingFailurePolicy.retryAfter`.
 struct EmbeddingRememberedFailure: Codable, Equatable, Sendable {
     enum Reason: String, Codable, Sendable {
         case cannotLoadModel
         case signatureRejected
+        case startFailed
     }
 
     var program: EmbeddingFileStamp
     var reason: Reason
+    /// `startFailed` only: failures in a row, and when the last one was.
+    var count: Int?
+    var at: Date?
+
+    init(program: EmbeddingFileStamp, reason: Reason, count: Int? = nil, at: Date? = nil) {
+        self.program = program
+        self.reason = reason
+        self.count = count
+        self.at = at
+    }
 
     /// Plain sentence for `status`. No paths.
     var sentence: String {
@@ -56,8 +84,57 @@ struct EmbeddingRememberedFailure: Codable, Equatable, Sendable {
             return "The search program on this Mac is too old to load the search model. Updating Transcripted fixes this."
         case .signatureRejected:
             return "The search program failed its code signature check, so it was not run."
+        case .startFailed:
+            return "The search program could not start. Transcripted will try again in a few minutes."
         }
     }
+
+    /// Whether this failure stops a start of `program` at `now`.
+    func blocks(program current: EmbeddingFileStamp?, now: Date) -> Bool {
+        guard let current, current == program else { return false }
+        switch reason {
+        case .cannotLoadModel, .signatureRejected:
+            return true
+        case .startFailed:
+            guard (count ?? 0) >= EmbeddingFailurePolicy.attempts, let at else { return false }
+            return EmbeddingFailurePolicy.isRecent(at, now: now)
+        }
+    }
+
+    /// The `startFailed` record after one more failure at `now`.
+    static func startFailed(after previous: EmbeddingRememberedFailure?, program: EmbeddingFileStamp,
+                            now: Date) -> EmbeddingRememberedFailure {
+        var count = 1
+        if let previous, previous.reason == .startFailed, previous.program == program,
+           let at = previous.at, EmbeddingFailurePolicy.isRecent(at, now: now) {
+            count = (previous.count ?? 0) + 1
+        }
+        return EmbeddingRememberedFailure(program: program, reason: .startFailed, count: count, at: now)
+    }
+}
+
+enum EmbeddingFailurePolicy {
+    /// Failed starts in a row before calls stop trying.
+    static let attempts = 3
+    /// How long they then stop trying, and how far apart failures may be to
+    /// count as "in a row".
+    static let retryAfter: TimeInterval = 15 * 60
+
+    /// A time in the future (the clock was set back) is not recent, so a
+    /// wrong clock can only shorten the pause.
+    static func isRecent(_ date: Date, now: Date) -> Bool {
+        let age = now.timeIntervalSince(date)
+        return age >= 0 && age < retryAfter
+    }
+}
+
+/// "The model file on disk failed its hash", keyed on that file's size and
+/// mtime. The helper never deletes the model (the app owns it); the user
+/// is told how to fetch it again, and a new file clears this.
+struct EmbeddingModelFailure: Codable, Equatable, Sendable {
+    var model: EmbeddingFileStamp
+
+    static let sentence = "The search model on this Mac failed its check. Turn \"Better search for agents\" off and on in Transcripted's Settings to download it again."
 }
 
 enum EmbeddingStateError: Error, Equatable {
@@ -117,10 +194,10 @@ final class EmbeddingStateStore: @unchecked Sendable {
     func withLock<T>(timeout: TimeInterval, _ body: () throws -> T) throws -> T {
         let descriptor = try openLock()
         defer { close(descriptor) }
-        let deadline = Date().addingTimeInterval(timeout)
+        let deadline = Self.uptime() + timeout
         while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
             guard errno == EWOULDBLOCK || errno == EINTR else { throw EmbeddingStateError.lockUnavailable }
-            guard Date() < deadline else { throw EmbeddingStateError.lockTimedOut }
+            guard Self.uptime() < deadline else { throw EmbeddingStateError.lockTimedOut }
             usleep(5_000)
         }
         defer { flock(descriptor, LOCK_UN) }
@@ -131,15 +208,18 @@ final class EmbeddingStateStore: @unchecked Sendable {
     func withLock<T>(timeout: TimeInterval, _ body: () throws -> T) async throws -> T {
         let descriptor = try openLock()
         defer { close(descriptor) }
-        let deadline = Date().addingTimeInterval(timeout)
+        let deadline = Self.uptime() + timeout
         while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
             guard errno == EWOULDBLOCK || errno == EINTR else { throw EmbeddingStateError.lockUnavailable }
-            guard Date() < deadline else { throw EmbeddingStateError.lockTimedOut }
+            guard Self.uptime() < deadline else { throw EmbeddingStateError.lockTimedOut }
             try await Task.sleep(nanoseconds: 5_000_000)
         }
         defer { flock(descriptor, LOCK_UN) }
         return try body()
     }
+
+    /// Monotonic seconds: a wall clock set back cannot stretch a lock wait.
+    private static func uptime() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     private func openLock() throws -> Int32 {
         try prepareDirectory()
@@ -204,12 +284,34 @@ final class EmbeddingStateStore: @unchecked Sendable {
 
     func readFailure() -> EmbeddingRememberedFailure? {
         guard let data = Self.readOwnerOnly(layout.failureURL, limit: 4_096) else { return nil }
-        return try? JSONDecoder().decode(EmbeddingRememberedFailure.self, from: data)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        return try? decoder.decode(EmbeddingRememberedFailure.self, from: data)
     }
 
     func rememberFailure(_ failure: EmbeddingRememberedFailure) {
-        guard let data = try? JSONEncoder().encode(failure) else { return }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        guard let data = try? encoder.encode(failure) else { return }
         try? Self.writeOwnerOnly(data, to: layout.failureURL)
+    }
+
+    func clearFailure() {
+        unlink(layout.failureURL.path)
+    }
+
+    func readModelFailure() -> EmbeddingModelFailure? {
+        guard let data = Self.readOwnerOnly(layout.modelFailureURL, limit: 1_024) else { return nil }
+        return try? JSONDecoder().decode(EmbeddingModelFailure.self, from: data)
+    }
+
+    func rememberModelFailure(_ failure: EmbeddingModelFailure) {
+        guard let data = try? JSONEncoder().encode(failure) else { return }
+        try? Self.writeOwnerOnly(data, to: layout.modelFailureURL)
+    }
+
+    func clearModelFailure() {
+        unlink(layout.modelFailureURL.path)
     }
 
     // MARK: - File helpers

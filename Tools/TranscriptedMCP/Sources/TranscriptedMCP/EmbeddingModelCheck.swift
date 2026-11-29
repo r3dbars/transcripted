@@ -6,8 +6,18 @@ enum EmbeddingModelCheckFailure: Error, Equatable {
     case missing
     /// Not a regular file of the pinned size with the GGUF magic.
     case invalid
-    /// Right size, wrong bytes.
-    case checksumMismatch
+    /// Right size, wrong bytes. Carries the size and mtime of the file that
+    /// failed, so the failure is remembered for that file only.
+    case checksumMismatch(EmbeddingFileStamp)
+}
+
+/// The model opened read-only and checked for type, size and magic, not
+/// yet hashed. The supervisor starts watching `descriptor` before hashing.
+struct EmbeddingOpenedModel {
+    let descriptor: Int32
+    let device: Int64
+    let inode: UInt64
+    let stamp: EmbeddingFileStamp
 }
 
 /// An open, read-only descriptor on the model whose bytes matched the pin.
@@ -20,13 +30,10 @@ struct EmbeddingVerifiedModel {
 }
 
 enum EmbeddingModelCheck {
-    /// Opens the model without following symlinks, checks type, size, GGUF
-    /// magic and the full SHA-256. A file that fails the hash is deleted
-    /// (only if the path still names the inode that failed) so the app sees
-    /// it missing and downloads it again.
-    static func openVerified(layout: EmbeddingLayout) throws -> EmbeddingVerifiedModel {
-        let path = layout.modelURL.path
-        let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+    /// Opens the model without following symlinks and checks type, size and
+    /// GGUF magic.
+    static func open(layout: EmbeddingLayout) throws -> EmbeddingOpenedModel {
+        let descriptor = Darwin.open(layout.modelURL.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         guard descriptor >= 0 else { throw EmbeddingModelCheckFailure.missing }
         var info = stat()
         guard fstat(descriptor, &info) == 0,
@@ -36,20 +43,27 @@ enum EmbeddingModelCheck {
             close(descriptor)
             throw EmbeddingModelCheckFailure.invalid
         }
-        guard let digest = sha256(descriptor: descriptor, size: Int64(info.st_size)),
+        return EmbeddingOpenedModel(descriptor: descriptor, device: Int64(info.st_dev), inode: UInt64(info.st_ino),
+                                    stamp: EmbeddingFileStamp(info))
+    }
+
+    /// The full SHA-256 against the pin. On a mismatch the descriptor is
+    /// closed and the file is left alone: the app owns it.
+    static func verify(_ opened: EmbeddingOpenedModel, layout: EmbeddingLayout) throws -> EmbeddingVerifiedModel {
+        guard let digest = sha256(descriptor: opened.descriptor, size: layout.pin.bytes),
               digest == layout.pin.sha256.lowercased() else {
-            var current = stat()
-            if lstat(path, &current) == 0, current.st_dev == info.st_dev, current.st_ino == info.st_ino {
-                unlink(path)
-            }
-            close(descriptor)
-            throw EmbeddingModelCheckFailure.checksumMismatch
+            close(opened.descriptor)
+            throw EmbeddingModelCheckFailure.checksumMismatch(opened.stamp)
         }
-        guard lseek(descriptor, 0, SEEK_SET) == 0 else {
-            close(descriptor)
+        guard lseek(opened.descriptor, 0, SEEK_SET) == 0 else {
+            close(opened.descriptor)
             throw EmbeddingModelCheckFailure.invalid
         }
-        return EmbeddingVerifiedModel(descriptor: descriptor, device: Int64(info.st_dev), inode: UInt64(info.st_ino))
+        return EmbeddingVerifiedModel(descriptor: opened.descriptor, device: opened.device, inode: opened.inode)
+    }
+
+    static func openVerified(layout: EmbeddingLayout) throws -> EmbeddingVerifiedModel {
+        try verify(open(layout: layout), layout: layout)
     }
 
     private static func hasGGUFMagic(_ descriptor: Int32) -> Bool {

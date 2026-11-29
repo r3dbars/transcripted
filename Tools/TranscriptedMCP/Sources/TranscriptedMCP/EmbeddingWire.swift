@@ -1,24 +1,32 @@
 import Foundation
 
 /// One input for the model: the prompt words the caller adds, then the
-/// text. Only `text` is ever shortened to fit.
+/// text. Only `text` is ever shortened to fit, except that a prompt too long
+/// on its own is swapped for `plainPrefix` (a document's prompt without its
+/// title).
 struct EmbeddingPromptInput: Equatable, Sendable {
     var prefix: String
     var text: String
+    var plainPrefix: String? = nil
 
     var full: String { prefix + text }
 }
 
 /// The prompts the model was trained with. The server adds nothing.
 enum EmbeddingPrompts {
+    /// A title longer than this many characters is cut.
+    static let titleCharacters = 200
+    static let untitledPrefix = "title: none | text: "
+
     static func query(_ question: String) -> EmbeddingPromptInput {
         EmbeddingPromptInput(prefix: "task: search result | query: ", text: cut(question))
     }
 
     static func document(_ document: EmbeddingDocument) -> EmbeddingPromptInput {
-        let title = document.title?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let shownTitle = (title?.isEmpty ?? true) ? "none" : title!
-        return EmbeddingPromptInput(prefix: "title: \(shownTitle) | text: ", text: cut(document.text))
+        let title = document.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !title.isEmpty else { return EmbeddingPromptInput(prefix: untitledPrefix, text: cut(document.text)) }
+        let shown = title.count > titleCharacters ? String(title.prefix(titleCharacters)) : title
+        return EmbeddingPromptInput(prefix: "title: \(shown) | text: ", text: cut(document.text), plainPrefix: untitledPrefix)
     }
 
     /// The first `EmbeddingLimits.documentCharacters` characters.
@@ -102,18 +110,27 @@ enum EmbeddingWire {
         guard tokens > budget, !input.text.isEmpty else { return input }
         let ratio = Double(budget) / Double(tokens) * 0.9
         let keep = min(input.text.count - 1, max(0, Int(Double(input.text.count) * ratio)))
-        return EmbeddingPromptInput(prefix: input.prefix, text: String(input.text.prefix(keep)))
+        var shorter = input
+        shorter.text = String(input.text.prefix(keep))
+        return shorter
     }
 
-    /// The last resort: cut by UTF-8 bytes so the input surely fits.
+    /// The last resort: cut by UTF-8 bytes so the input surely fits. When
+    /// the prompt alone leaves no room, the title is dropped first.
     static func cutToSurelyFit(_ input: EmbeddingPromptInput, budget: Int) -> EmbeddingPromptInput {
+        var prefix = input.prefix
+        var plain = input.plainPrefix
+        if let fallback = plain, prefix.utf8.count + 8 >= budget {
+            prefix = fallback
+            plain = nil
+        }
         var text = input.text
-        let room = max(0, budget - 8 - input.prefix.utf8.count)
+        let room = max(0, budget - 8 - prefix.utf8.count)
         while text.utf8.count > room, !text.isEmpty {
             let excess = text.utf8.count - room
             text = String(text.dropLast(max(1, excess / 4)))
         }
-        return EmbeddingPromptInput(prefix: input.prefix, text: text)
+        return EmbeddingPromptInput(prefix: prefix, text: text, plainPrefix: plain)
     }
 
     static func tokenizeBody(_ content: String) throws -> Data {

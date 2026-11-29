@@ -20,10 +20,7 @@ final class EmbeddingSharedServerTests: XCTestCase {
         root = nil
     }
 
-    private var readyState: EmbeddingServerState? {
-        guard let state = root.store.readState().state, state.phase == .ready else { return nil }
-        return state
-    }
+    private var readyState: EmbeddingServerState? { root.readyState }
 
     private func length(_ vector: [Float]) -> Float { vector.reduce(0) { $0 + $1 * $1 }.squareRoot() }
 
@@ -116,7 +113,7 @@ final class EmbeddingSharedServerTests: XCTestCase {
             startedAt: Date(),
             server: EmbeddingProcessStamp(pid: gone.processIdentifier, startSeconds: 1, startMicroseconds: 1),
             port: 9, key: "stale", program: EmbeddingFileStamp.of(root.layout.programURL),
-            identity: SharedServerEmbedder.productionIdentity.key
+            modelSHA256: root.layout.pin.sha256
         ))
         let vector = try await root.embedder().embedQuery("after a crash")
         XCTAssertEqual(vector.count, 768)
@@ -184,9 +181,10 @@ final class EmbeddingSharedServerTests: XCTestCase {
     func testKillingTheGuardStopsTheServerRatherThanLeaveItUnwatched() async throws {
         _ = try await root.embedder().embedQuery("then the guard dies")
         let state = try XCTUnwrap(readyState)
+        let server = try XCTUnwrap(state.server)
         let guardian = try XCTUnwrap(root.runningHelpers.first { $0 != state.supervisor.pid })
         kill(guardian, SIGKILL)
-        XCTAssertTrue(embeddingWaitUntil { !EmbeddingProcesses.isAlive(try! XCTUnwrap(state.server)) })
+        XCTAssertTrue(embeddingWaitUntil { !EmbeddingProcesses.isAlive(server) })
         XCTAssertTrue(embeddingWaitUntil { !EmbeddingProcesses.isAlive(state.supervisor) })
     }
 
@@ -194,8 +192,9 @@ final class EmbeddingSharedServerTests: XCTestCase {
         let embedder = try root.embedder()
         _ = try await embedder.embedQuery("then the model is removed")
         let state = try XCTUnwrap(readyState)
+        let server = try XCTUnwrap(state.server)
         try FileManager.default.removeItem(at: root.layout.modelURL)
-        XCTAssertTrue(embeddingWaitUntil { !EmbeddingProcesses.isAlive(try! XCTUnwrap(state.server)) })
+        XCTAssertTrue(embeddingWaitUntil { !EmbeddingProcesses.isAlive(server) })
         XCTAssertTrue(embeddingWaitUntil { !EmbeddingProcesses.isAlive(state.supervisor) })
         XCTAssertEqual(embedder.availability(), .modelMissing)
     }
@@ -211,17 +210,31 @@ final class EmbeddingSharedServerTests: XCTestCase {
 
     // MARK: - Refusals
 
-    func testAModelThatFailsItsHashIsNeverRunAndIsRemoved() async throws {
+    func testAModelThatFailsItsHashIsNeverRunNeverDeletedAndIsReported() async throws {
         try root.installModel(corrupted: true)
-        let embedder = try root.embedder()
+        let launcher = try EmbeddingCountingLauncher()
+        let embedder = try root.embedder(launcher: launcher)
         do {
             _ = try await embedder.embedQuery("bad model")
             XCTFail("expected a throw")
         } catch {}
         XCTAssertEqual(root.serverStarts, 0)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: root.layout.modelURL.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: root.layout.wantedURL.path), "the app is asked to fetch it again")
-        XCTAssertEqual(embedder.availability(), .modelMissing)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.layout.modelURL.path), "the app owns the file")
+        guard case .unusable(let reason) = embedder.availability() else { return XCTFail("expected unusable") }
+        XCTAssertTrue(reason.contains("Settings"))
+        do {
+            _ = try await embedder.embedQuery("still bad")
+            XCTFail("expected a throw")
+        } catch {}
+        XCTAssertEqual(launcher.count, 1, "the same file is not hashed again")
+
+        // A fresh download is a new file and gets checked again.
+        try root.installModel()
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(60)],
+                                              ofItemAtPath: root.layout.modelURL.path)
+        XCTAssertEqual(embedder.availability(), .ready)
+        let vector = try await embedder.embedQuery("good model")
+        XCTAssertEqual(vector.count, 768)
     }
 
     func testAnUnsignedProgramIsNeverRunAndThatIsRemembered() async throws {
@@ -242,7 +255,7 @@ final class EmbeddingSharedServerTests: XCTestCase {
     }
 
     func testAProgramThatCannotLoadTheModelIsRememberedUntilTheProgramChanges() async throws {
-        try root.setMode("exit")
+        try root.setMode("tooold")
         let launcher = try EmbeddingCountingLauncher()
         let embedder = try root.embedder(launcher: launcher)
         do {
@@ -296,5 +309,170 @@ final class EmbeddingSharedServerTests: XCTestCase {
         _ = try await root.embedder().embedQuery("after the orphan")
         XCTAssertTrue(embeddingWaitUntil { EmbeddingProcesses.stamp(of: orphan) == nil })
         XCTAssertEqual(root.runningServers.count, 1)
+    }
+
+    // MARK: - Hung, slow and failing servers
+
+    func testAHungServerIsReplacedAndFailedCallsDoNotCountAsUse() async throws {
+        let embedder = try root.embedder()
+        _ = try await embedder.embedQuery("before the hang")
+        let hung = try XCTUnwrap(readyState)
+        let hungServer = try XCTUnwrap(hung.server)
+        let longAgo = Date(timeIntervalSince1970: 1_700_000_000)
+        root.store.touchLastUsed(at: longAgo)
+        XCTAssertEqual(kill(hungServer.pid, SIGSTOP), 0)
+
+        do {
+            _ = try await embedder.embedQuery("during the hang")
+            XCTFail("expected a throw")
+        } catch let error as EmbeddingClientError {
+            XCTAssertEqual(error, .requestTimedOut)
+        }
+        XCTAssertNotEqual(root.store.readState().state?.server, hungServer, "the hung server is no longer recorded")
+        XCTAssertEqual(root.store.lastUsed(), longAgo, "a failed call is not use")
+        XCTAssertTrue(embeddingWaitUntil { !EmbeddingProcesses.isAlive(hungServer) && !EmbeddingProcesses.isAlive(hung.supervisor) })
+
+        let vector = try await embedder.embedQuery("after the hang")
+        XCTAssertEqual(vector.count, 768)
+        XCTAssertNotEqual(try XCTUnwrap(readyState).supervisor, hung.supervisor)
+
+        root.store.touchLastUsed(at: longAgo)
+        _ = try await embedder.embedQuery("warm again")
+        XCTAssertGreaterThan(try XCTUnwrap(root.store.lastUsed()), longAgo, "a call that got its vector is use")
+    }
+
+    func testACallThatMustStartTheServerReturnsWhileTheStartCarriesOn() async throws {
+        try root.setMode("slow:3")
+        let launcher = try EmbeddingCountingLauncher()
+        let embedder = try root.embedder(launcher: launcher) { $0.queryStartWait = 0.5 }
+        do {
+            _ = try await embedder.embedQuery("cold")
+            XCTFail("expected a throw")
+        } catch let error as EmbeddingClientError {
+            XCTAssertEqual(error, .stillStarting)
+        }
+        XCTAssertTrue(embeddingWaitUntil { self.readyState != nil }, "the start went on without the caller")
+        let vector = try await embedder.embedQuery("warm")
+        XCTAssertEqual(vector.count, 768)
+        XCTAssertEqual(launcher.count, 1)
+        XCTAssertEqual(root.serverStarts, 1)
+    }
+
+    func testAStartThatFailsWithoutSayingTooOldIsTriedAgain() async throws {
+        let launcher = try EmbeddingCountingLauncher()
+        let embedder = try root.embedder(launcher: launcher)
+        for code in ["exit:1", "exit:0"] {
+            try root.setMode(code)
+            do {
+                _ = try await embedder.embedQuery("fails to start")
+                XCTFail("expected a throw")
+            } catch {}
+            XCTAssertEqual(embedder.availability(), .ready, "\(code) is not remembered as too old")
+        }
+        try root.setMode("ok")
+        let vector = try await embedder.embedQuery("starts now")
+        XCTAssertEqual(vector.count, 768)
+        XCTAssertEqual(launcher.count, 3)
+    }
+
+    func testRepeatedFailedStartsPauseWithoutBlamingTheProgram() async throws {
+        try root.setMode("exit:1")
+        let launcher = try EmbeddingCountingLauncher()
+        let embedder = try root.embedder(launcher: launcher)
+        for _ in 0..<EmbeddingFailurePolicy.attempts {
+            do {
+                _ = try await embedder.embedQuery("fails to start")
+                XCTFail("expected a throw")
+            } catch {}
+        }
+        guard case .unusable(let reason) = embedder.availability() else { return XCTFail("expected a pause") }
+        XCTAssertFalse(reason.contains("too old"))
+        do {
+            _ = try await embedder.embedQuery("paused")
+            XCTFail("expected a throw")
+        } catch {}
+        XCTAssertEqual(launcher.count, EmbeddingFailurePolicy.attempts, "no launch while paused")
+    }
+
+    func testAPortTakenDuringTheStartIsNotRememberedAsAFailure() async throws {
+        try root.setMode("holdport-once")
+        let vector = try await root.embedder().embedQuery("port race")
+        XCTAssertEqual(vector.count, 768)
+        XCTAssertEqual(root.serverStarts, 2, "it tried another port")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.layout.failureURL.path))
+    }
+
+    // MARK: - Versions and withdrawn records
+
+    func testHelpersOfDifferentPromptVersionsShareOneServer() async throws {
+        let stock = try root.embedder()
+        let newer = try root.embedder(identity: EmbeddingIdentity(
+            model: SharedServerEmbedder.productionIdentity.model, promptVersion: 2, dimensions: 768
+        ))
+        var supervisors: Set<Int32> = []
+        for round in 0..<3 {
+            _ = try await stock.embedQuery("stock helper \(round)")
+            supervisors.insert(try XCTUnwrap(readyState).supervisor.pid)
+            _ = try await newer.embedQuery("newer helper \(round)")
+            supervisors.insert(try XCTUnwrap(readyState).supervisor.pid)
+        }
+        XCTAssertEqual(root.serverStarts, 1)
+        XCTAssertEqual(supervisors.count, 1)
+    }
+
+    func testAWithdrawnRecordTakesItsSupervisorAndServerAway() async throws {
+        let embedder = try root.embedder()
+        _ = try await embedder.embedQuery("first")
+        let old = try XCTUnwrap(readyState)
+        let oldServer = try XCTUnwrap(old.server)
+        XCTAssertEqual(chmod(root.layout.stateURL.path, 0o644), 0, "a record clients no longer trust")
+
+        let vector = try await embedder.embedQuery("second")
+        XCTAssertEqual(vector.count, 768)
+        XCTAssertNotEqual(try XCTUnwrap(readyState).supervisor, old.supervisor)
+        XCTAssertTrue(embeddingWaitUntil { !EmbeddingProcesses.isAlive(old.supervisor) && !EmbeddingProcesses.isAlive(oldServer) })
+        XCTAssertEqual(root.runningServers.count, 1)
+    }
+
+    func testAServerLeftByKillingItsSupervisorAndGuardTogetherIsStoppedByTheNextCall() async throws {
+        let embedder = try root.embedder()
+        _ = try await embedder.embedQuery("first")
+        let old = try XCTUnwrap(readyState)
+        let oldServer = try XCTUnwrap(old.server)
+        let guardian = try XCTUnwrap(root.runningHelpers.first { $0 != old.supervisor.pid })
+        // Stopped first so it cannot react to its guard dying.
+        kill(old.supervisor.pid, SIGSTOP)
+        kill(guardian, SIGKILL)
+        kill(old.supervisor.pid, SIGKILL)
+        XCTAssertTrue(embeddingWaitUntil { EmbeddingProcesses.parentPID(of: oldServer.pid) == 1 }, "orphaned")
+
+        let vector = try await embedder.embedQuery("second")
+        XCTAssertEqual(vector.count, 768)
+        XCTAssertTrue(embeddingWaitUntil { !EmbeddingProcesses.isAlive(oldServer) })
+        XCTAssertEqual(root.runningServers.count, 1)
+    }
+
+    // MARK: - Long inputs
+
+    func testALongTitleCannotStallADocumentBatch() async throws {
+        let embedder = try root.embedder()
+        let documents = [
+            EmbeddingDocument(title: String(repeating: "Weekly planning ", count: 40), text: String(repeating: "soil ", count: 300)),
+            EmbeddingDocument(title: String(repeating: "日", count: 400), text: "Short passage."),
+            EmbeddingDocument(title: "Plain", text: "Another short one."),
+        ]
+        let vectors = try await withThrowingTaskGroup(of: [[Float]]?.self) { group in
+            group.addTask { try await embedder.embedDocuments(documents) }
+            group.addTask {
+                try await Task.sleep(nanoseconds: 60_000_000_000)
+                return nil
+            }
+            let first = try await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+        let result = try XCTUnwrap(vectors, "the batch never finished")
+        XCTAssertEqual(result.count, 3)
+        XCTAssertTrue(result.allSatisfy { abs(length($0) - 1) < 1e-4 })
     }
 }

@@ -63,12 +63,21 @@ final class EmbeddingTestRoot {
     var store: EmbeddingStateStore { EmbeddingStateStore(layout: layout) }
 
     func embedder(idle: TimeInterval = EmbeddingTimings.defaultIdle,
-                  launcher: (any EmbeddingSupervisorLaunching)? = nil) throws -> SharedServerEmbedder {
+                  launcher: (any EmbeddingSupervisorLaunching)? = nil,
+                  identity: EmbeddingIdentity = SharedServerEmbedder.productionIdentity,
+                  adjust: (inout EmbeddingTimings) -> Void = { _ in }) throws -> SharedServerEmbedder {
         var timings = EmbeddingTimings()
         timings.idle = idle
         timings.clientWait = 30
+        adjust(&timings)
         let launch = try launcher ?? EmbeddingSelfLauncher(executable: EmbeddingTestHelper.executable())
-        return SharedServerEmbedder(layout: layout, timings: timings, launcher: launch)
+        return SharedServerEmbedder(layout: layout, timings: timings, launcher: launch, identity: identity)
+    }
+
+    /// The recorded supervisor and server, once a server is ready.
+    var readyState: EmbeddingServerState? {
+        guard let state = store.readState().state, state.phase == .ready, state.server != nil else { return nil }
+        return state
     }
 
     // MARK: - Processes
@@ -245,9 +254,15 @@ enum EmbeddingStandInServer {
     static let sourceText = #"""
 // Stand-in embedding server for tests. Speaks just enough HTTP:
 // GET /health, POST /v1/embeddings, POST /tokenize. Behaviour comes from a
-// sidecar file "<own path>.mode" (ok | exit | crash, where crash is a
-// SIGKILL like memory pressure); each start is
-// appended to "<own path>.starts".
+// sidecar file "<own path>.mode":
+//   ok            serve
+//   exit[:N]      exit with code N (default 1) before listening, saying nothing
+//   tooold        print the loader's unknown-architecture line on stderr, exit 1
+//   crash         SIGKILL itself (like memory pressure)
+//   slow:N        wait N seconds, then serve
+//   holdport-once the first start leaves a child holding its port for a few
+//                 seconds and exits 1 (the port was taken); later starts serve
+// Each start is appended to "<own path>.starts".
 #include <arpa/inet.h>
 #include <libproc.h>
 #include <netinet/in.h>
@@ -256,6 +271,8 @@ enum EmbeddingStandInServer {
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <fcntl.h>
 #include <unistd.h>
 
 #define DIMS 768
@@ -416,6 +433,45 @@ static void serve(int client) {
     free(request);
 }
 
+static int listen_on(int port) {
+    int listener = socket(AF_INET, SOCK_STREAM, 0);
+    int on = 1;
+    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+    struct sockaddr_in address = {0};
+    address.sin_len = sizeof address;
+    address.sin_family = AF_INET;
+    address.sin_port = htons((unsigned short)port);
+    address.sin_addr.s_addr = inet_addr("127.0.0.1");
+    if (bind(listener, (struct sockaddr *)&address, sizeof address) != 0) return -1;
+    if (listen(listener, 16) != 0) return -1;
+    return listener;
+}
+
+// First start only: a child takes the port and keeps it a few seconds.
+static int hold_port_once(int port) {
+    char path[PROC_PIDPATHINFO_MAXSIZE + 16];
+    sidecar("held", path, sizeof path);
+    int marker = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (marker < 0) return 0;
+    close(marker);
+    int ready[2];
+    if (pipe(ready) != 0) return 0;
+    pid_t child = fork();
+    if (child == 0) {
+        close(ready[0]);
+        int held = listen_on(port);
+        char byte = held >= 0 ? '1' : '0';
+        write(ready[1], &byte, 1);
+        close(ready[1]);
+        sleep(4);
+        _exit(0);
+    }
+    close(ready[1]);
+    char byte = 0;
+    read(ready[0], &byte, 1);
+    return 1;
+}
+
 int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
     if (proc_pidpath(getpid(), self_path, sizeof self_path) <= 0) return 3;
@@ -423,7 +479,14 @@ int main(int argc, char **argv) {
     char mode[32];
     read_mode(mode, sizeof mode);
     if (strcmp(mode, "exit") == 0) return 1;
+    if (strncmp(mode, "exit:", 5) == 0) return atoi(mode + 5);
+    if (strcmp(mode, "tooold") == 0) {
+        fprintf(stderr, "E llama_model_load: error loading model: unknown model architecture: 'gemma-embedding2'\n");
+        fprintf(stderr, "E srv  llama_server: exiting due to model loading error\n");
+        return 1;
+    }
     if (strcmp(mode, "crash") == 0) kill(getpid(), SIGKILL);
+    if (strncmp(mode, "slow:", 5) == 0) sleep((unsigned)atoi(mode + 5));
     api_key = getenv("LLAMA_API_KEY");
     int port = 0, loopback = 0, model_on_stdin = 0;
     for (int i = 1; i + 1 < argc; i++) {
@@ -433,16 +496,9 @@ int main(int argc, char **argv) {
     }
     unsigned char magic[4] = {0};
     if (!port || !loopback || !model_on_stdin || pread(0, magic, 4, 0) != 4 || memcmp(magic, "GGUF", 4) != 0) return 2;
-    int listener = socket(AF_INET, SOCK_STREAM, 0);
-    int on = 1;
-    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
-    struct sockaddr_in address = {0};
-    address.sin_len = sizeof address;
-    address.sin_family = AF_INET;
-    address.sin_port = htons((unsigned short)port);
-    address.sin_addr.s_addr = inet_addr("127.0.0.1");
-    if (bind(listener, (struct sockaddr *)&address, sizeof address) != 0) return 4;
-    if (listen(listener, 16) != 0) return 4;
+    if (strcmp(mode, "holdport-once") == 0 && hold_port_once(port)) return 1;
+    int listener = listen_on(port);
+    if (listener < 0) return 4;
     for (;;) {
         int client = accept(listener, NULL, NULL);
         if (client < 0) continue;

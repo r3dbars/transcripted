@@ -40,6 +40,8 @@ struct EmbeddingLayout: Sendable, Equatable {
     var lastUsedURL: URL { serverDirectory.appendingPathComponent("last-used", isDirectory: false) }
     var wantedURL: URL { serverDirectory.appendingPathComponent("wanted", isDirectory: false) }
     var failureURL: URL { serverDirectory.appendingPathComponent("failure.json", isDirectory: false) }
+    /// "The model file with this size and modification time failed its hash."
+    var modelFailureURL: URL { serverDirectory.appendingPathComponent("model-failure.json", isDirectory: false) }
 }
 
 /// How long each step may take. Production uses the defaults; tests and the
@@ -47,18 +49,29 @@ struct EmbeddingLayout: Sendable, Equatable {
 struct EmbeddingTimings: Sendable, Equatable {
     static let defaultIdle: TimeInterval = 600
 
-    /// The supervisor stops the server when nobody used it for this long.
+    /// The supervisor stops the server when nobody used it successfully for
+    /// this long.
     var idle: TimeInterval = EmbeddingTimings.defaultIdle
-    /// Supervisor: model hash plus server load must finish within this.
+    /// Supervisor: everything from its own start (signature check, model
+    /// hash, server load) to a healthy server must finish within this.
     var serverStart: TimeInterval = 60
-    /// Client: how long one call waits for a ready server (its own launch
-    /// or another helper's) before it gives up and search stays on words.
+    /// Client, document batches: how long one call waits for a ready server
+    /// (its own launch or another helper's) before it throws `stillStarting`.
     var clientWait: TimeInterval = 30
+    /// Client, queries: the same wait, short so a search falls back to word
+    /// matching now while the launch carries on in the background. Kept
+    /// under the search's own 5 s wait for a query vector, so the search sees
+    /// `stillStarting` rather than its own timeout.
+    var queryStartWait: TimeInterval = 4
     /// A "starting" record older than `serverStart` plus this is treated as
     /// stuck even when its supervisor is still alive.
     var stuckGrace: TimeInterval = 30
-    var queryRequest: TimeInterval = 15
+    /// One query (or tokenize) request to a server that is already up.
+    var queryRequest: TimeInterval = 3
     var documentsRequest: TimeInterval = 120
+    /// After a request timed out: how long `/health` gets before the server
+    /// counts as hung.
+    var healthProbe: TimeInterval = 1
     var lockWait: TimeInterval = 10
     /// SIGTERM, then SIGKILL after this.
     var stopGrace: TimeInterval = 1
@@ -73,8 +86,17 @@ struct EmbeddingTimings: Sendable, Equatable {
 
 /// The server's command line. Loopback only, the model on stdin (an
 /// already verified descriptor), no web UI, no slot listing (it can echo
-/// prompt text), logging off (its log can hold prompt text too).
+/// prompt text), and errors-only logging (`-lv 1`; the info log can hold
+/// prompt text). Its stderr goes to a pipe the supervisor drains and throws
+/// away; the only thing ever taken from it is whether
+/// `unknownArchitectureMarker` appeared before the server answered.
 enum EmbeddingServerFlags {
+    /// What llama.cpp's loader prints when the build predates the model's
+    /// architecture ("error loading model: unknown model architecture:
+    /// 'gemma-embedding2'" from the older bundled build). The one positive
+    /// sign that the program is too old for the model.
+    static let unknownArchitectureMarker = "unknown model architecture"
+
     /// Four slots of 512 tokens. Short passages from one request are packed
     /// into one batch, which made 32 short passages about 3x faster than one
     /// slot at the same peak memory (about 0.65 GB) on an M5 Max.
@@ -101,7 +123,7 @@ enum EmbeddingServerFlags {
             "-ngl", "99",
             "--no-webui",
             "--no-slots",
-            "--log-disable",
+            "-lv", "1",
         ]
     }
 }
