@@ -27,6 +27,8 @@ struct DictationsSettingsPage: View {
     var transcribeSamples: (([Float]) async throws -> String)? = nil
     /// Shows a Transcribe again failure; the closure retries.
     var onTranscribeAgainFailure: ((String, @escaping () -> Void) -> Void)? = nil
+    /// Read when the page disappears: false means the window closed.
+    var windowIsOpen: () -> Bool = { true }
 
     @StateObject private var playback = DictationPlaybackController()
     @StateObject private var audioInfo = DictationAudioInfoStore()
@@ -59,6 +61,8 @@ struct DictationsSettingsPage: View {
             homeDictationsListSection
         }
         .onDisappear {
+            // A window close isn't leaving the page: playback keeps going.
+            guard windowIsOpen() else { return }
             playback.stop()
         }
         .onChange(of: searchQuery) { _, query in

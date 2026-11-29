@@ -10,6 +10,8 @@ final class TranscriptedSettingsWindowController: NSWindowController, NSWindowDe
     /// rebuilds and hand the newest one over before it shows again.
     private let todayViewModel: TodayViewModel
     private let hostingController: NSHostingController<TranscriptedSettingsView>
+    /// Holds the SwiftUI root, and takes it out of the window while closed.
+    private let contentHost: SettingsWindowContentHost
     /// After the first `present()`, `window.frame` is the user's position (or
     /// the placement we just applied). Before that, the constructor origin
     /// `(0, 0)` is not a saved frame — passing it in would keep the window
@@ -38,7 +40,9 @@ final class TranscriptedSettingsWindowController: NSWindowController, NSWindowDe
             )
         )
 
-        let window = TranscriptedSettingsWindow.make(contentViewController: hostingController)
+        let contentHost = SettingsWindowContentHost(content: hostingController)
+        self.contentHost = contentHost
+        let window = TranscriptedSettingsWindow.make(contentViewController: contentHost)
 
         super.init(window: window)
         window.delegate = self
@@ -77,6 +81,9 @@ final class TranscriptedSettingsWindowController: NSWindowController, NSWindowDe
         }
         // Publish anything Today built while closed before the first frame.
         todayViewModel.windowWillShow()
+        // Back in the window before it shows, after the presentation above,
+        // so the root's presentation task runs once, for this presentation.
+        contentHost.attachContent()
         window.makeKeyAndOrderFront(nil)
         // Recent macOS can ignore a pre-show setFrame and drop an unplaced
         // window in the bottom-trailing corner. Re-apply after orderFront.
@@ -157,5 +164,21 @@ final class TranscriptedSettingsWindowController: NSWindowController, NSWindowDe
         navigationModel.isWindowOpen = false
         speakerPeopleModel.setShown(false)
         todayViewModel.windowDidClose()
+        // A closed window that keeps its SwiftUI root still re-renders it on
+        // every change, activation, wake and appearance change (APPLE-MACOS-3K).
+        // Take it out once the window is off screen; `present()` puts it back.
+        // Views that keep state across a close check `isWindowOpen` in
+        // their `onDisappear`.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.detachContentIfClosed() }
+        }
     }
+
+    private func detachContentIfClosed() {
+        guard !navigationModel.isWindowOpen, window?.isVisible != true else { return }
+        contentHost.detachContent()
+    }
+
+    /// True while the SwiftUI root is in the window (tests).
+    var isContentAttachedForTesting: Bool { contentHost.isContentAttached }
 }

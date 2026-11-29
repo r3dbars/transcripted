@@ -394,6 +394,9 @@ extension TranscriptedSettingsView {
             if isComplete { todaySetupRetired = true }
         }
         .onDisappear {
+            // A window close isn't leaving Meetings: the open meeting and
+            // its playback stay for the reopen.
+            guard navigation.isWindowOpen else { return }
             homeViewModel.finishMeetingReveal(token: homeRevealConsumedToken)
             homePendingRevealMeetingKey = nil
             collapseHomeMeetingExpansion()
@@ -504,7 +507,8 @@ extension TranscriptedSettingsView {
                     message: message,
                     retry: retry
                 )
-            }
+            },
+            windowIsOpen: { [navigation] in navigation.isWindowOpen }
         )
         .task(id: navigation.dictationRevealToken) {
             guard navigation.dictationRevealToken > dictationRevealConsumedToken,

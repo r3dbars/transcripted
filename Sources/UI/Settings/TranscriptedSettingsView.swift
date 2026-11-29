@@ -278,6 +278,9 @@ struct TranscriptedSettingsView: View {
             refreshAfterAppActivation()
         }
         .onDisappear {
+            // Closing the window takes this root out of it; that keeps
+            // Home's state for the reopen (`SettingsWindowContentHost`).
+            guard navigation.isWindowOpen else { return }
             homeDashboardRefreshTask?.cancel()
             homeDashboardRefreshTask = nil
             homeDashboardRefreshInFlight = false

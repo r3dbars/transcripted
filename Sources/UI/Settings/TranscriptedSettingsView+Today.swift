@@ -63,6 +63,8 @@ extension TranscriptedSettingsView {
             if isComplete { todaySetupRetired = true }
         }
         .onDisappear {
+            // A window close keeps Stats; the controller holds its rebuilds.
+            guard navigation.isWindowOpen else { return }
             todayViewModel.cancel()
         }
         .onReceive(todayViewModel.$snapshot) { snapshot in

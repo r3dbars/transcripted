@@ -702,6 +702,7 @@ APP_SOURCES=(
     "Sources/UI/Settings/TranscriptedSettingsSidebar.swift"
     "Sources/UI/Settings/TranscriptedOnboardingWindow.swift"
     "Sources/UI/Settings/TranscriptedSettingsWindow.swift"
+    "Sources/UI/Settings/SettingsWindowContentHost.swift"
     "Sources/UI/Shared/MeetingPillFinishPresentation.swift"
     "Sources/UI/MenuBar/PasteLastDictationFeedback.swift"
     "Sources/Observability/UsageHealthStore.swift"
