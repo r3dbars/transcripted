@@ -3,16 +3,15 @@ import SQLite3
 
 // MARK: - Shared SQLite Plumbing
 //
-// TranscriptIndex and EmbeddingStore each own an independent `db:
+// TranscriptIndex and MeaningStore each own an independent `db:
 // OpaquePointer?` sqlite3 connection, so these are free functions that take
 // the connection explicitly rather than instance methods on either type.
-// Extracted from TranscriptIndex's private SQLite helpers so EmbeddingStore
-// can share them instead of re-implementing prepare/bind/step boilerplate.
 
 enum SQLBinding {
     case text(String)
     case int(Int)
     case double(Double)
+    case blob(Data)
     case null
 }
 
@@ -28,6 +27,10 @@ func sqlBind(stmt: OpaquePointer?, index: Int32, value: SQLBinding) {
         sqlite3_bind_int64(stmt, index, Int64(i))
     case .double(let d):
         sqlite3_bind_double(stmt, index, d)
+    case .blob(let data):
+        _ = data.withUnsafeBytes { raw in
+            sqlite3_bind_blob(stmt, index, raw.baseAddress, Int32(data.count), sqliteHelperTransient)
+        }
     case .null:
         sqlite3_bind_null(stmt, index)
     }

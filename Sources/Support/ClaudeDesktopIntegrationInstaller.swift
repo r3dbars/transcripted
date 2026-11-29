@@ -195,6 +195,7 @@ enum ClaudeDesktopIntegrationInstaller {
         bundledBinaryURL: URL? = bundledMCPBinaryURL(),
         installedBinaryURL: URL = installedMCPBinaryURL,
         configURL: URL = claudeDesktopConfigURL,
+        agentSearchProgramEnabled: Bool = AgentSearchFeature.bundledServerCanLoadSearchModel,
         fileManager: FileManager = .default
     ) throws -> ClaudeDesktopIntegrationInstallResult {
         guard let bundledBinaryURL,
@@ -220,6 +221,12 @@ enum ClaudeDesktopIntegrationInstaller {
             fileManager: fileManager
         )
         try writeMCPObservabilityConfigIfAvailable(fileManager: fileManager)
+        AgentSearchProgramSync.sync(
+            bundledHelperURL: bundledBinaryURL,
+            installedHelperURL: installedBinaryURL,
+            featureAvailable: agentSearchProgramEnabled,
+            fileManager: fileManager
+        )
 
         let backupURL = try writeClaudeDesktopConfig(
             commandPath: installedBinaryURL.path,
@@ -246,6 +253,7 @@ enum ClaudeDesktopIntegrationInstaller {
         configURL: URL = claudeDesktopConfigURL,
         observabilityConfigURL: URL = mcpObservabilityConfigURL,
         infoDictionary: [String: Any]? = Bundle.main.infoDictionary,
+        agentSearchProgramEnabled: Bool = AgentSearchFeature.bundledServerCanLoadSearchModel,
         fileManager: FileManager = .default
     ) throws -> Bool {
         let installedBinaryExists = fileManager.fileExists(atPath: installedBinaryURL.path)
@@ -268,9 +276,20 @@ enum ClaudeDesktopIntegrationInstaller {
             return false
         }
 
+        // The embedding program follows the helper's rule, also when the
+        // helper itself is already current.
+        let syncProgram = { () -> Void in
+            _ = AgentSearchProgramSync.sync(
+                bundledHelperURL: bundledBinaryURL,
+                installedHelperURL: installedBinaryURL,
+                featureAvailable: agentSearchProgramEnabled,
+                fileManager: fileManager
+            )
+        }
         let installedBinaryIsCurrent = fileManager.isExecutableFile(atPath: installedBinaryURL.path)
             && fileManager.contentsEqual(atPath: installedBinaryURL.path, andPath: bundledBinaryURL.path)
         guard !installedBinaryIsCurrent else {
+            syncProgram()
             try writeMCPObservabilityConfigIfAvailable(
                 configURL: observabilityConfigURL,
                 infoDictionary: infoDictionary,
@@ -299,6 +318,7 @@ enum ClaudeDesktopIntegrationInstaller {
             at: installedBinaryURL,
             fileManager: fileManager
         )
+        syncProgram()
         try writeMCPObservabilityConfigIfAvailable(
             configURL: observabilityConfigURL,
             infoDictionary: infoDictionary,

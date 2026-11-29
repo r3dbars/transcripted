@@ -1536,8 +1536,8 @@ SOFTWARE.
 
 ## llama.cpp (llama-server)
 
-- **Component:** `Contents/Helpers/llama-server` (local text-model inference for Writing)
-- **Version:** upstream llama.cpp at commit `2115b73d8ebdbd659075cce66c609506863bc826` (2026-08-22), plus an embedded web UI snapshot, release b10612 (see "Embedded web UI" below). The helper is the build shipped in Tilde 0.1.0 beta 1 (https://github.com/r3dbars/tilde/releases/tag/v0.1.0-beta.1), used unchanged and re-signed. `docs/llama-server-provenance.md` records how those exact bytes were rebuilt from that commit and matched.
+- **Component:** `Contents/Helpers/llama-server` (local model inference for Meeting Titles and agent search)
+- **Version:** an owned build of upstream llama.cpp tag `b11452`, commit `4fbc76dec51d0add466f0210855c0596589b60d4` (2026-10-06), with one local patch to its Metal backend (`docs/llama-server-patches/ggml-metal-rsets-park.patch`) and no embedded web UI. `docs/llama-server-provenance.md` has the recipe, the hashes and where the bytes are hosted.
 - **Upstream:** https://github.com/ggml-org/llama.cpp
 - **License:** MIT, plus the notices for the vendored and embedded third-party code listed below.
 
@@ -1554,14 +1554,13 @@ source files. The shipped helper is stripped, so this list was not read back fro
 | nlohmann/json | `vendor/nlohmann/`, `licenses/LICENSE-jsonhpp` | MIT | below |
 | cpp-httplib | `vendor/cpp-httplib/` | MIT | below |
 | llamafile `sgemm` (Mozilla Foundation) | `ggml/src/ggml-cpu/llamafile/sgemm.cpp` | MIT | below |
-| YaRN rotary-embedding code | `ggml/src/ggml-cpu/ops.cpp`, `ggml/src/ggml-metal/ggml-metal.metal` | MIT | below |
+| YaRN rotary-embedding code | `ggml/src/ggml-cpu/ops.cpp`, `ggml/src/ggml-metal/kernels/rope.metal` | MIT | below |
 | xxHash | `vendor/hash/xxhash/` | BSD-2-Clause | below |
 | rotate-bits | `vendor/hash/rotate-bits/` | MIT | below |
 | subprocess.h, base64.hpp | `vendor/sheredom/`, `common/base64.hpp` | Unlicense (public domain) | below |
-| stb_image | `vendor/stb/` | MIT or public domain, at the user's choice | below |
-| miniaudio | `vendor/miniaudio/` | public domain or MIT-0, at the user's choice | below |
+| stb_image (v2.30) | `vendor/stb/` | MIT or public domain, at the user's choice | below |
+| miniaudio (v0.11.25) | `vendor/miniaudio/` | public domain or MIT-0, at the user's choice | below |
 | SHA-1 (Steve Reid), SHA-256 (Igor Pavlov) | `vendor/hash/sha1/`, `vendor/hash/sha256/` | public domain | no text required |
-| Web UI bundle | embedded assets | see "Embedded web UI" | partly a gap, see below |
 
 ### License text
 
@@ -1591,8 +1590,9 @@ SOFTWARE.
 
 ### Vendored and embedded third-party code
 
-Each text below is copied from the file named in its heading, at llama.cpp commit
-`2115b73d8ebdbd659075cce66c609506863bc826` unless a different source is named.
+Each text below is copied from the file named in its heading. They were copied at llama.cpp
+commit `2115b73d8ebdbd659075cce66c609506863bc826` (the earlier helper) and checked against
+`4fbc76dec51d0add466f0210855c0596589b60d4`: the license files are byte-identical.
 
 #### nlohmann/json (MIT)
 
@@ -1899,130 +1899,20 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Embedded web UI
+### Notes on this build
 
-llama-server embeds a web UI as 70 gzipped assets (upstream's default, `LLAMA_BUILD_UI` on). The
-helper's assets are the `dist.tar.gz` that llama.cpp's build downloads for release b10612
-(https://huggingface.co/buckets/ggml-org/llama-ui/resolve/b10612/dist.tar.gz, archive SHA-256
-`3f7a482b86620b5dfbaf3432927bd357e679440237d3d83c27c07423cecf1f6d`, built 2026-08-24).
-All 70 embedded assets, once decompressed, have the same SHA-256 as the 70 files in that archive
-(checked 2026-11-12 against a local copy of the pinned helper). Release b10612 is llama.cpp commit
-`7584430716ee229751771ed0d6bbcb780d105eeb`; the UI's own code is part of llama.cpp and covered by its MIT license above.
+The component list above was made from llama.cpp's CMake files at `4fbc76dec`. No license
+header changed in the vendored sources, `sgemm.cpp` or `base64.hpp` since the earlier helper's
+commit. The Metal shaders were split out of `ggml-metal.metal` into
+`ggml/src/ggml-metal/kernels/`, so the YaRN notice sits in `kernels/rope.metal`. The files this
+build compiles that the earlier one did not (`common/parsers/`, `common/json.cpp`,
+`common/json-schema.cpp`, `tools/server/server-decision.cpp`, new model and shader files) are
+llama.cpp's own code with no other license header. The Arm KleidiAI code in
+`ggml/src/ggml-cpu/kleidiai/` (MIT) is in the tree but off by default and not built.
 
-The bundle also contains minified JavaScript built from the npm dependencies in
-`tools/ui/package.json` at that commit, and three libraries vendored in
-`tools/ui/src/lib/vendors/`. The sources import these packages directly (versions and license
-identifiers copied from `tools/ui/package-lock.json` at that commit):
-
-| Package | Version | License (per `package-lock.json`) |
-| --- | --- | --- |
-| `@lucide/svelte` | 1.25.0 | ISC |
-| `@modelcontextprotocol/sdk` | 1.30.0 | MIT |
-| `@sveltejs/kit` | 2.70.2 | MIT |
-| `bits-ui` | 2.18.1 | MIT |
-| `clsx` | 2.1.1 | MIT |
-| `dexie` | 4.4.3 | Apache-2.0 |
-| `dompurify` | 3.4.13 | (MPL-2.0 OR Apache-2.0) |
-| `fflate` | 0.8.3 | MIT |
-| `highlight.js` | 11.11.1 | BSD-3-Clause |
-| `lowlight` | 3.3.0 | MIT |
-| `mermaid` | 11.15.0 | MIT |
-| `mode-watcher` | 1.1.0 | MIT |
-| `pdfjs-dist` | 5.4.54 | Apache-2.0 |
-| `rehype-highlight` | 7.0.2 | MIT |
-| `rehype-katex` | 7.0.1 | MIT |
-| `rehype-stringify` | 10.0.1 | MIT |
-| `remark` | 15.0.1 | MIT |
-| `remark-breaks` | 4.0.0 | MIT |
-| `remark-gfm` | 4.0.1 | MIT |
-| `remark-math` | 6.0.0 | MIT |
-| `remark-rehype` | 11.1.2 | MIT |
-| `svelte` | 5.56.1 | MIT |
-| `svelte-sonner` | 1.1.1 | MIT |
-| `tailwind-merge` | 3.6.0 | MIT |
-| `tailwind-variants` | 3.2.2 | MIT |
-| `unified` | 11.0.5 | MIT |
-| `unist-util-visit` | 5.1.0 | MIT |
-| `unist-util-visit-parents` | 6.0.2 | MIT |
-
-Each of those packages pulls in more packages. The UI also ships a service worker built on
-`workbox` 7.4.0 (`workbox-b3c04f83.js`), and `package.json` lists `workbox-window` 7.4.1 for its
-PWA registration code (MIT per the lockfile).
-
-**GAP: the license texts and copyright notices for the UI's npm dependencies are not reproduced
-in this file.** The bundle is minified and carries no notice file, `package-lock.json` resolves
-1,213 packages (build tooling included), and the packages that actually ended up in the bundle
-cannot be read back from the shipped bytes, so listing them would be a guess. The sources of
-truth are `tools/ui/package.json` and `tools/ui/package-lock.json` at
-https://github.com/ggml-org/llama.cpp/tree/7584430716ee229751771ed0d6bbcb780d105eeb/tools/ui. One way to close the gap is the owned llama-server
-build that `docs/llama-server-provenance.md` describes, configured without the embedded UI. That
-needs `LLAMA_BUILD_UI=OFF` and also `LLAMA_USE_PREBUILT_UI=OFF`: reading `scripts/ui-assets.cmake`
-at the pinned commit, the prebuilt UI is still downloaded when only the first is off. The host
-already passes `--no-webui`, and a new build would still need a check that the helper no longer
-embeds the assets. The other way is to generate the full notice set from the lockfile.
-
-The three libraries vendored in `tools/ui/src/lib/vendors/` do have license files in llama.cpp's
-repository. Their texts, from commit `7584430716ee229751771ed0d6bbcb780d105eeb`:
-
-#### decimal.js (MIT)
-
-From `tools/ui/src/lib/vendors/decimal.js/LICENCE.md`.
-
-```text
-The MIT Licence.
-
-Copyright (c) 2025 Michael Mclaughlin
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-'Software'), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
-TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
-SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-```
-
-#### nerdamer-prime (MIT)
-
-From `tools/ui/src/lib/vendors/nerdamer-prime/LICENSE`.
-
-```text
-MIT License
-
-Copyright (c) 2023 together-science
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-`big-integer` (also vendored there) carries an Unlicense dedication, the same text as shown above for `subprocess.h`.
+The build embeds no web UI (configure reports `UI: embedded 0 assets`). The helper shipped
+before 2026-11-29 did embed one, built from npm packages whose notices it did not carry; that
+gap went away with it.
 
 ---
 

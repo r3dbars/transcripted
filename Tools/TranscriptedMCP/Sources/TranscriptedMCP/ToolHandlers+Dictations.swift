@@ -4,16 +4,17 @@ import TranscriptedCaptureKit
 
 // MARK: - list_dictations
 
-func handleListDictations(params: CallTool.Parameters, index: TranscriptIndex, dictationDirs: [URL]) throws -> CallTool.Result {
-    let count = params.arguments?["count"]?.intValue ?? 10
-    let date = params.arguments?["date"]?.stringValue
-    let dateFrom = params.arguments?["date_from"]?.stringValue ?? date
-    let dateTo = params.arguments?["date_to"]?.stringValue ?? date
+func handleListDictations(params: CallTool.Parameters, index: TranscriptIndex, dictationDirs: [URL], time: MCPTimeContext = .live()) throws -> CallTool.Result {
+    let args: ListArguments
+    do { args = try ListArguments(params, time: time) } catch { return invalidInputResult(error) }
 
-    let results = try index.listDictationDays(count: count, dateFrom: dateFrom, dateTo: dateTo)
+    var results = try index.listDictationDays(count: args.count, dateFrom: args.dates.from, dateTo: args.dates.to)
+    for i in results.indices {
+        results[i].datetime = time.dayTimestamp(stored: results[i].datetime, date: results[i].date, entryCount: results[i].entryCount)
+    }
 
     if results.isEmpty {
-        return try emptyResult(scope: .dictations, searchedDirectories: dictationDirs, index: index)
+        return try emptyResult(scope: .dictations, searchedDirectories: dictationDirs, index: index, dateRange: args.dates.echo)
     }
 
     trackAgentCaptureQueryObserved(
@@ -29,31 +30,37 @@ func handleListDictations(params: CallTool.Parameters, index: TranscriptIndex, d
 
 // MARK: - read_dictation
 
-func handleReadDictation(params: CallTool.Parameters, dictationDirs: [URL]) throws -> CallTool.Result {
-    guard let filename = params.arguments?["filename"]?.stringValue, !filename.isEmpty else {
-        return invalidAgentCaptureQueryInputResult("Missing required parameter: filename")
+func handleReadDictation(params: CallTool.Parameters, dictationDirs: [URL], meetingDirs: [URL] = [], time: MCPTimeContext = .live()) throws -> CallTool.Result {
+    let read: ReadArguments
+    do { read = try ReadArguments(params, dayFilePrefix: "Dictations_") } catch { return invalidInputResult(error) }
+    let filename = read.filename
+    let entryId = read.entryId
+    if let pointer = CaptureFileSuggestions.otherToolMessage(for: filename, kind: .dictation) {
+        return invalidAgentCaptureQueryInputResult(pointer)
+    }
+    let notFound = { () -> CallTool.Result in
+        if let pointer = CaptureFileSuggestions.otherToolMessage(for: filename, kind: .dictation, meetingDirs: meetingDirs) {
+            return invalidAgentCaptureQueryInputResult(pointer)
+        }
+        return emptyOrMissingAgentCaptureQueryResult(
+            CaptureFileSuggestions.notFoundMessage(kind: .dictation, requested: filename, in: dictationDirs),
+            isError: true
+        )
     }
 
-    let entryId = params.arguments?["entry_id"]?.stringValue
     let markdownURL: URL
     switch PathSecurity.resolveReadableFile(named: filename, appendingExtension: "md", in: dictationDirs) {
     case .valid(let url):
         markdownURL = url
     case .missing:
-        return emptyOrMissingAgentCaptureQueryResult(
-            "Dictation not found: \(filename). Use list_dictations to see available days.",
-            isError: true
-        )
+        return notFound()
     case .invalid:
         return invalidAgentCaptureQueryInputResult("Invalid filename: \(filename)")
     }
 
     guard CaptureMarkdown.captureKind(of: markdownURL) == .dictationDay,
           let (day, content) = TranscriptLoader.loadDictationDayWithContent(markdownURL) else {
-        return emptyOrMissingAgentCaptureQueryResult(
-            "Dictation not found: \(filename). Use list_dictations to see available days.",
-            isError: true
-        )
+        return notFound()
     }
 
     if let entryId {
@@ -74,7 +81,7 @@ func handleReadDictation(params: CallTool.Parameters, dictationDirs: [URL]) thro
         let result = """
         # \(entry.title)
 
-        Captured: \(entry.createdAt)
+        Captured: \(time.localTimestamp(entry.createdAt))
         Source app: \(entry.sourceAppName)
         Delivery: \(entry.delivery)
         Words: \(entry.wordCount)
@@ -84,8 +91,8 @@ func handleReadDictation(params: CallTool.Parameters, dictationDirs: [URL]) thro
         return textResult(result)
     }
 
-    let offset = max(0, params.arguments?["offset"]?.intValue ?? 0)
-    let limit = params.arguments?["limit"]?.intValue
+    let offset = read.offset
+    let limit = read.limit
     let paginationRequested = limit != nil || offset > 0
 
     if !paginationRequested, content.count <= maxUnpaginatedReadCharacters {
@@ -98,12 +105,19 @@ func handleReadDictation(params: CallTool.Parameters, dictationDirs: [URL]) thro
         return textResult(content)
     }
 
-    return try dictationDayPageResult(day: day, filename: filename, offset: offset, limit: limit)
+    return try dictationDayPageResult(day: day, filename: filename, offset: offset, limit: limit, time: time, notices: read.notices)
 }
 
 /// Bounded dictation-day read: day metadata plus one entry window and explicit
 /// pagination fields, mirroring the meeting transcript window.
-private func dictationDayPageResult(day: AgentDictationDay, filename: String, offset: Int, limit: Int?) throws -> CallTool.Result {
+private func dictationDayPageResult(
+    day: AgentDictationDay,
+    filename: String,
+    offset: Int,
+    limit: Int?,
+    time: MCPTimeContext,
+    notices: [String]
+) throws -> CallTool.Result {
     let total = day.entries.count
     let start = min(offset, total)
     let end: Int
@@ -119,7 +133,8 @@ private func dictationDayPageResult(day: AgentDictationDay, filename: String, of
         }
     }
 
-    let entries = Array(day.entries[start..<end])
+    var entries = Array(day.entries[start..<end])
+    time.localizeTimestamps(in: &entries, at: \.createdAt)
     let returned = entries.count
     let truncated = start + returned < total
     let nextOffset = truncated ? start + returned : nil
@@ -144,7 +159,8 @@ private func dictationDayPageResult(day: AgentDictationDay, filename: String, of
         truncated: truncated,
         nextOffset: nextOffset,
         hint: hint,
-        entries: entries
+        entries: entries,
+        notices: notices.isEmpty ? nil : notices
     )
 
     let json = try JSONEncoder.pretty.encode(page)

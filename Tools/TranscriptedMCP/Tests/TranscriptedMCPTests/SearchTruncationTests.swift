@@ -2,18 +2,40 @@ import XCTest
 @testable import transcripted_mcp
 
 final class SearchTruncationTests: XCTestCase {
-    func testHybridRetainsUpstreamMatchCountsAndTruncation() {
-        let group = MeetingSearchGroup(meetingTitle: "Fixture", meetingDate: "2026-04-07", meetingDateTime: "2026-04-07T09:00:00", filename: "fixture", snippets: [])
-        for (lexicalTotal, semanticTotal) in [(4, 1), (1, 5)] {
-            let result = SemanticSearchFusion.fuseGrouped(
-                lexical: GroupedSearchResult(results: [group], totalMeetingsMatched: lexicalTotal, truncated: lexicalTotal > 1),
-                semantic: GroupedSearchResult(results: [group], totalMeetingsMatched: semanticTotal, truncated: semanticTotal > 1),
-                maxMeetings: 1, snippetsPerMeeting: 3
+    func testCountsAreTheRealPoolWhicheverRankingRan() {
+        func item(_ filename: String, score: Double) -> RankedSearchItem {
+            RankedSearchItem(
+                group: ContextSearchGroup(kind: .meeting, title: filename, filename: filename, entryId: nil, date: "2026-04-07", datetime: "2026-04-07T09:00:00", snippets: []),
+                score: score, strength: 0
             )
-            XCTAssertEqual(result.results.count, 1)
-            XCTAssertEqual(result.totalMeetingsMatched, max(lexicalTotal, semanticTotal))
-            XCTAssertTrue(result.truncated)
         }
+        let words = WordSearchOutcome(items: [item("word-a", score: 1), item("word-b", score: 0.6)], presentTerms: [0])
+        let request = SemanticSearchFusion.Request(
+            query: SearchQuery("roadmap"), requestedMode: .hybrid, meaningState: .ready, kind: .meeting, speaker: nil, maxItems: 1
+        )
+        let wordsOnly = SemanticSearchFusion.reply(request, words: words, meaning: nil)
+        XCTAssertEqual(wordsOnly.results.map(\.filename), ["word-a"])
+        XCTAssertEqual(wordsOnly.totalItemsMatched, 2)
+        XCTAssertTrue(wordsOnly.truncated)
+        XCTAssertEqual(wordsOnly.modeUsed, "lexical")
+
+        // The meaning ranking hands over only the items it shows, with the
+        // size of the pool they were cut from.
+        let pool = (0..<7).map {
+            MeaningRanking.Candidate(
+                key: "meaning-\($0)", score: 0.9, strength: 0, datetime: "", position: nil, similarity: 0.9, terms: [0], word: nil
+            )
+        }
+        let ranked = SemanticSearchFusion.MeaningRun(
+            outcome: MeaningRanking.Outcome(ordered: pool, topSimilarity: 0.9, topLead: 0.01, topTerms: [0], vectorsInScope: 12),
+            items: [item("meaning-0", score: 0.9)]
+        )
+        let meaning = SemanticSearchFusion.reply(request, words: words, meaning: ranked)
+        XCTAssertEqual(meaning.results.map(\.filename), ["meaning-0"])
+        XCTAssertEqual(meaning.totalItemsMatched, 7)
+        XCTAssertTrue(meaning.truncated)
+        XCTAssertEqual(meaning.modeUsed, "hybrid")
+        XCTAssertTrue(meaning.semanticReady)
     }
 
     func testContextReportsOmittedMatchesForEveryKindAndMixedQueries() throws {

@@ -68,10 +68,15 @@ enum StorageConfirmationPolicy {
         "Your transcripts and saved voices stay, and starred meetings keep their audio. Meeting audio older than \(window.title) is deleted now, and again automatically from then on."
     }
 
+    /// The agent search model can go only while no agent uses it
+    /// (`agentSearchIsAvailable`), or as a leftover in a build without the
+    /// feature. There's no switch to name either way.
     static func freeUpSpaceMessage(
         whisperIsSelected: Bool,
         removesMeetingTitlesModel: Bool,
-        removesWritingModels: Bool = false
+        removesWritingModels: Bool = false,
+        removesAgentSearchModel: Bool = false,
+        agentSearchIsAvailable: Bool = true
     ) -> String {
         var message = whisperIsSelected
             ? "Transcripted will remove known old Parakeet folders. Whisper stays because it is selected."
@@ -81,6 +86,11 @@ enum StorageConfirmationPolicy {
         }
         if removesWritingModels {
             message += " Leftover writing autocomplete models go too; your saved writing Markdown files stay."
+        }
+        if removesAgentSearchModel {
+            message += agentSearchIsAvailable
+                ? " The agent search model goes too, since no agent is connected. It downloads again by itself when you connect one."
+                : " A leftover agent search model goes too. This version of Transcripted doesn't use it."
         }
         return message
     }

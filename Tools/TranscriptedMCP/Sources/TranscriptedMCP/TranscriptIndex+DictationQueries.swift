@@ -2,7 +2,8 @@ import Foundation
 import SQLite3
 import TranscriptedCaptureKit
 
-// Dictation read side: day lists, entry search, and the recent-entries feed.
+// Dictation read side: day lists and the recent-entries feed (entry search
+// is the shared word search in TranscriptIndex+WordSearch.swift).
 // Split out of TranscriptIndex.swift; every query keeps its own queue.sync.
 
 extension TranscriptIndex {
@@ -102,81 +103,6 @@ extension TranscriptIndex {
                     titles: titlesByDay[row.filename] ?? []
                 )
             }
-        }
-    }
-
-    func searchDictationEntries(query: String, dateFrom: String?, dateTo: String?, maxItems: Int = 10, mode: SearchMode = .lexical) throws -> [ContextSearchGroup] {
-        if mode != .lexical,
-           let store = embeddingStore,
-           let semantic = store.semanticSearchDictationEntriesIfAvailable(
-                query: query, dateFrom: dateFrom, dateTo: dateTo, maxItems: maxItems
-           ) {
-            if mode == .semantic { return semantic }
-            let lexical = try searchDictationEntries(
-                query: query, dateFrom: dateFrom, dateTo: dateTo, maxItems: maxItems, mode: .lexical
-            )
-            return SemanticSearchFusion.fuseContextGroups(
-                lexical: lexical, semantic: semantic, maxItems: maxItems
-            )
-        }
-
-        return try queue.sync {
-            let tokens = query.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
-            let ftsQuery = tokens.map { "\"\($0.replacingOccurrences(of: "\"", with: ""))\"" }.joined(separator: " ")
-
-            var sql = """
-                SELECT e.filename, e.entry_id, e.title, e.created_at, e.text, e.source_app_name, e.delivery, d.date
-                FROM dictation_entries_fts
-                JOIN dictation_entries e ON e.rowid = dictation_entries_fts.rowid
-                JOIN dictation_days d ON d.filename = e.filename
-                WHERE dictation_entries_fts MATCH ?
-            """
-            var bindings: [SQLBinding] = [.text(ftsQuery)]
-
-            if let dateFrom = dateFrom {
-                sql += " AND d.date >= ?"
-                bindings.append(.text(dateFrom))
-            }
-            if let dateTo = dateTo {
-                sql += " AND d.date <= ?"
-                bindings.append(.text(dateTo))
-            }
-
-            sql += " ORDER BY rank LIMIT 200"
-
-            var stmt: OpaquePointer?
-            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
-                throw MCPIndexError.queryFailed(dbError())
-            }
-            defer { sqlite3_finalize(stmt) }
-
-            for (i, binding) in bindings.enumerated() {
-                bind(stmt: stmt, index: Int32(i + 1), value: binding)
-            }
-
-            var results: [ContextSearchGroup] = []
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                results.append(ContextSearchGroup(
-                    kind: .dictation,
-                    title: colText(stmt, 2),
-                    filename: colText(stmt, 0),
-                    entryId: colText(stmt, 1),
-                    date: colText(stmt, 7),
-                    datetime: colText(stmt, 3),
-                    snippets: [
-                        ContextSearchSnippet(
-                            text: colText(stmt, 4),
-                            speaker: nil,
-                            speakerId: nil,
-                            timestamp: nil,
-                            sourceAppName: colText(stmt, 5),
-                            delivery: colText(stmt, 6)
-                        )
-                    ]
-                ))
-            }
-
-            return Array(results.prefix(maxItems))
         }
     }
 

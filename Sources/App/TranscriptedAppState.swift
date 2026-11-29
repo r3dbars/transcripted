@@ -108,7 +108,7 @@ class TranscriptedAppState: ObservableObject {
             sparkleUpdater.performStartupUpdateCheckIfNeeded()
         }
         if !Self.isLaunchSmokeMode, #available(macOS 14.0, *) {
-            // On-device meeting titles (opt-in) never start a job while a
+            // On-device meeting titles never start a job while a
             // meeting records or transcribes, or while dictation runs.
             let meetingTitles = MeetingTitlesController.shared
             meetingTitles.busyProvider = { [weak self] in
@@ -150,6 +150,9 @@ class TranscriptedAppState: ObservableObject {
         startAudioStorageMaintenanceIfNeeded()
         if !Self.isLaunchSmokeMode {
             startAgentHelperRefreshIfNeeded()
+            // Better search for agents: downloads its model only if an agent
+            // is in use. A no-op while the feature is switched off.
+            AgentSearchModelController.shared.launch()
         }
         // Opt-in writing capture runs only when the user turned it on (or
         // behind the debug default). Starts one main-actor turn later so

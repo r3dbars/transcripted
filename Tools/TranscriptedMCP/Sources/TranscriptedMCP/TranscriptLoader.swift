@@ -352,7 +352,6 @@ enum MCPStartupDiagnostics {
     enum Phase: String {
         case lexicalIndexReady = "lexical_index_ready"
         case transportReady = "transport_ready"
-        case semanticIndexStarted = "semantic_index_started"
         case semanticIndexReady = "semantic_index_ready"
     }
 

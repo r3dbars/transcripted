@@ -401,8 +401,9 @@ final class PackagedAppSmokeRunner {
         return .fail(check, target: relativePath, detail: "Bundled helper is missing or not executable.")
     }
 
-    /// Writing's inference helper, pinned by build-deps.sh from Tilde 0.1.0 beta 1
-    /// and re-signed by the build. Never launched here: it would start a server.
+    /// The inference helper for Meeting Titles and agent search, pinned by
+    /// build-deps.sh and re-signed by the build. Never launched here: it
+    /// would start a server.
     private func validateBundledLlamaServer() -> [PackagedAppSmokeCheck] {
         let relativePath = "Contents/Helpers/llama-server"
         let helperCheck = validateBundledHelper(relativePath: relativePath, check: "llama-server-helper")

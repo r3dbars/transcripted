@@ -17,23 +17,34 @@ final class TranscriptIndex: @unchecked Sendable {
     private let indexPath: URL
     private let reconcileLockPath: URL
 
-    /// Optional semantic-search sidecar. Nil when no embedding provider was
-    /// supplied or the provider is unavailable on this host; in that case every
-    /// search transparently runs lexical-only. Additive: it manages its own
-    /// vector tables on a separate connection to the same database file.
-    private(set) var embeddingStore: EmbeddingStore?
+    /// The meaning index (passages, vectors, ranking by meaning). Nil when no
+    /// embedder was supplied; every search is then a word search. It keeps
+    /// its own tables on its own connection to the same database file and
+    /// does nothing until the first tool call.
+    let meaning: MeaningSearch?
 
-    init(indexDir: URL, embeddingProvider: EmbeddingProvider? = nil) throws {
+    /// `meetingTitle` gives a meeting's own title (from its file) for the
+    /// meaning index's document prompt.
+    init(
+        indexDir: URL,
+        embedder: (any PassageEmbedding)? = nil,
+        meetingTitle: @escaping @Sendable (String) -> String? = { _ in nil },
+        meaningSettings: MeaningSearch.Settings = MeaningSearch.Settings(),
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) throws {
         self.indexPath = indexDir.appendingPathComponent("mcp_index.sqlite")
         self.reconcileLockPath = indexDir.appendingPathComponent("mcp_index.reconcile.lock", isDirectory: false)
+        self.meaning = embedder.map {
+            MeaningSearch(
+                indexPath: indexDir.appendingPathComponent("mcp_index.sqlite"), embedder: $0,
+                meetingTitle: meetingTitle, now: now, settings: meaningSettings
+            )
+        }
         let setupLockPath = indexDir.appendingPathComponent("mcp_index.setup.lock", isDirectory: false)
         try queue.sync {
             try Self.withExclusiveLock(at: setupLockPath) {
                 try self.openAndSetup()
             }
-        }
-        if let provider = embeddingProvider, provider.isAvailable {
-            self.embeddingStore = try EmbeddingStore(dbPath: indexPath, provider: provider)
         }
     }
 
@@ -117,8 +128,9 @@ final class TranscriptIndex: @unchecked Sendable {
     /// metadata-identified dictation days that older indexes treated as meetings;
     /// v10 reparses dictation bodies whose Markdown headings became false entries.
     /// `meeting_summary_items` stays in the v10 DDL and continues to be populated
-    /// on meeting index writes so upgrading never wipes pre-existing embeddings
-    /// or leaves stale/empty summary items for still-running older v10 helpers.
+    /// on meeting index writes so still-running older v10 helpers never see
+    /// stale or empty summary items. The meaning index has its own version
+    /// (`MeaningStore.schemaVersion`), so it can rebuild without this one.
     private static let schemaVersion: Int32 = 10
 
     /// An already-indexed meeting whose transcript mtime is unchanged is skipped
@@ -271,28 +283,18 @@ final class TranscriptIndex: @unchecked Sendable {
             }
         }
 
-        // Best-effort: embed any newly indexed rows. Never fails the reconcile —
-        // lexical search must keep working even if embedding hits a snag. Runs
-        // even when some files failed, so the files that did index still get
-        // vectors instead of waiting for the bad file to be fixed.
+        // Tell the meaning index the library changed; it catches up in the
+        // background (once a tool call has started it) and never fails the
+        // reconcile. Runs even when some files failed, so the files that did
+        // index still get passages.
         if updateEmbeddings {
-            reconcileEmbeddings()
+            meaning?.noteLibraryChanged()
         }
 
         if let firstFailure {
             log("Reconcile skipped files that failed to index (count_bucket=\(MCPLogPrivacy.countBucket(failedFileCount)))")
             throw MCPReconcileFileFailures(failedFileCount: failedFileCount, firstFailure: firstFailure)
         }
-    }
-
-    func reconcileEmbeddings() {
-        embeddingStore?.reconcileEmbeddings()
-    }
-
-    /// Retries a semantic pass that never validated the model (see
-    /// `EmbeddingStore.reconcileEmbeddingsIfModelPending`).
-    func reconcileEmbeddingsIfModelPending() {
-        embeddingStore?.reconcileEmbeddingsIfModelPending()
     }
 
     private func getIndexedModDates() throws -> [String: TimeInterval] {
@@ -528,16 +530,6 @@ final class TranscriptIndex: @unchecked Sendable {
         try bindExec("DELETE FROM writing_days WHERE filename = ?", bindings: [.text(filename)])
     }
 
-    /// Internal, not `private`, only so the TranscriptIndex+*.swift extensions
-    /// can reach it (`private` is file-scoped). Nothing outside this type should
-    /// touch it.
-    func ftsQuery(from query: String?) -> String? {
-        guard let query, !query.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-        let tokens = query.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
-        guard !tokens.isEmpty else { return nil }
-        return tokens.map { "\"\($0.replacingOccurrences(of: "\"", with: ""))\"" }.joined(separator: " ")
-    }
-
     // MARK: - SQLite Helpers
     //
     // Thin wrappers over the shared free functions in SQLiteHelpers.swift,
@@ -592,9 +584,8 @@ final class TranscriptIndex: @unchecked Sendable {
     }
 }
 
-/// Keeps the stdio attach path bounded by making the lexical index available
-/// first. Semantic vectors are additive and can finish after the client has
-/// connected without changing any read-only tool contract.
+/// Keeps the stdio attach path bounded by making the word index available
+/// first. The meaning index starts later, on the first tool call.
 enum MCPStartupIndexing {
     static func prepareForAttach(
         index: TranscriptIndex,
@@ -602,7 +593,6 @@ enum MCPStartupIndexing {
         dictationDirs: [URL],
         writingDirs: [URL] = []
     ) throws {
-        index.embeddingStore?.deferSemanticSearchUntilReconciled()
         do {
             try index.reconcile(
                 meetingDirs: meetingDirs,
@@ -615,10 +605,5 @@ enum MCPStartupIndexing {
             // reconcile already logged the count; the watcher retries on change.
             // Pre-pass errors (lock, database) still stop startup.
         }
-    }
-
-    static func completeAfterAttach(index: TranscriptIndex) {
-        defer { index.embeddingStore?.finishDeferredStartupReconciliation() }
-        index.reconcileEmbeddings()
     }
 }

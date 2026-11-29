@@ -4,28 +4,23 @@ import Foundation
 import TranscriptedCore
 #endif
 
-/// Settings > Meetings "Titles and summaries". Off by default: turning it on
-/// downloads a 3.1 GB model.
-enum MeetingTitlesPreferences {
-    static let enabledKey = "meetingTitlesOnDeviceEnabled"
-
-    static func isEnabled(userDefaults: UserDefaults = .standard) -> Bool {
-        userDefaults.bool(forKey: enabledKey)
-    }
-
-    static func setEnabled(_ enabled: Bool, userDefaults: UserDefaults = .standard) {
-        userDefaults.set(enabled, forKey: enabledKey)
-    }
-}
-
-/// Owns the opt-in, the model download, the titles queue and its helper.
-/// Transcript text, titles and summaries never leave this Mac and are never
-/// logged; nothing here reports analytics.
+/// Owns the switch, the model download, the titles queue and its helper.
+/// The feature is on unless the person turned it off, on Macs
+/// `MeetingTitlesDefault` allows (`MeetingTitlesPreferences`). While it is on
+/// only because the app turned it on, its 3.1 GB download holds back: it
+/// waits for a first meeting, for room on the disk and for a network that
+/// isn't a hotspot or Low Data Mode (`ModelStatus.waiting`), and goes again
+/// at launch, at a saved meeting and when Home or the Settings row shows.
+/// A download the person asked for (the switch, Try again, Download now)
+/// starts at once on any network. Transcript text, titles and summaries
+/// never leave this Mac and are never logged; nothing here reports analytics.
 @MainActor
 final class MeetingTitlesController: ObservableObject {
-    enum ModelStatus: Equatable {
+    enum ModelStatus: Equatable, Sendable {
         case notDownloaded
         case downloading(received: Int64, total: Int64)
+        /// A download nobody asked for is holding off.
+        case waiting(MeetingTitlesDownloadWait)
         case ready
         case failed(MeetingTitlesModelFailure)
     }
@@ -64,6 +59,13 @@ final class MeetingTitlesController: ObservableObject {
     private let meetingsDirectory: @Sendable () -> URL?
     private var downloadTask: Task<Void, Never>?
     private var downloadGeneration = 0
+    /// The running download was asked for, so "Download now" needn't replace it.
+    private var downloadWasAskedFor = false
+    /// Meetings saved while the model was still coming down, oldest first.
+    /// They go to the front of the queue once it's ready, with the title
+    /// evidence their save carried.
+    private var savedBeforeReady: [MeetingTitlesJob] = []
+    private static let savedBeforeReadyLimit = 50
     /// A download that was cancelled but may still be writing its last bytes.
     private var unwindingDownload: Task<Void, Never>?
     private var modelRemoval: Task<ModelCacheCleanupResult, Error>?
@@ -76,7 +78,7 @@ final class MeetingTitlesController: ObservableObject {
     private var libraryObserver: NSObjectProtocol?
 
     static let shared: MeetingTitlesController = {
-        let store = MeetingTitlesModelStore()
+        let store = MeetingTitlesModelStore(asset: .meetingTitles)
         let server = MeetingTitlesLlamaServer(configuration: .bundled, openModel: { try store.openVerifiedModel() })
         return MeetingTitlesController(
             store: store,
@@ -85,7 +87,13 @@ final class MeetingTitlesController: ObservableObject {
             meetingsDirectory: { MeetingStoragePaths.transcriptsFolder },
             onMeetingChanged: { url in
                 CaptureLibraryChangeBroadcaster.shared.noteArtifactsChanged(transcriptURLs: [url])
-            }
+            },
+            onByDefault: MeetingTitlesDefault.isOn(
+                physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory,
+                offerDismissed: UserDefaults.standard.bool(forKey: MeetingTitlesPreferences.offerDismissedKey),
+                isAutomatedLaunch: MeetingTitlesDefault.isAutomatedLaunch()
+            ),
+            holdsCatchUp: { MeetingTitlesPower.isOnBattery() }
         )
     }()
 
@@ -95,6 +103,8 @@ final class MeetingTitlesController: ObservableObject {
         defaults: UserDefaults,
         meetingsDirectory: @escaping @Sendable () -> URL?,
         onMeetingChanged: @escaping @MainActor (URL) -> Void = { _ in },
+        onByDefault: Bool = false,
+        holdsCatchUp: @escaping @MainActor () -> Bool = { false },
         notificationCenter: NotificationCenter = .default,
         removeModelFiles: (@Sendable () throws -> ModelCacheCleanupResult)? = nil,
         queueEnvironment: ((MeetingTitlesController) -> MeetingTitlesQueue.Environment)? = nil
@@ -106,14 +116,15 @@ final class MeetingTitlesController: ObservableObject {
         self.host = host
         self.defaults = defaults
         self.meetingsDirectory = meetingsDirectory
-        self.isEnabled = MeetingTitlesPreferences.isEnabled(userDefaults: defaults)
+        self.isEnabled = MeetingTitlesPreferences.isEnabled(userDefaults: defaults, onByDefault: onByDefault)
         self.modelStatus = store.isInstalled ? .ready : .notDownloaded
         let environment = queueEnvironment?(self) ?? MeetingTitlesQueue.Environment(
             isEnabled: { [weak self] in self?.canRunJobs ?? false },
             isBusy: { [weak self] in self?.busyProvider() ?? false },
             isAwaitingSpeakerReview: { [weak self] url, captureID in
                 self?.speakerReviewProvider(url, captureID) ?? false
-            }
+            },
+            holdsCatchUp: holdsCatchUp
         )
         queue = MeetingTitlesQueue(host: host, environment: environment)
         queue.onActivityChange = { [weak self] activity in
@@ -134,6 +145,11 @@ final class MeetingTitlesController: ObservableObject {
     /// while Free up space is removing it).
     var canRunJobs: Bool { isEnabled && modelStatus == .ready && modelRemoval == nil }
 
+    /// On because the app turned it on, not the person.
+    private var isOnWithoutAsking: Bool {
+        isEnabled && MeetingTitlesPreferences.storedChoice(userDefaults: defaults) == nil
+    }
+
     // MARK: - App lifecycle
 
     /// Called once at launch. Reaps a titles helper a crash left behind,
@@ -149,7 +165,7 @@ final class MeetingTitlesController: ObservableObject {
         if modelStatus == .ready {
             startBackfill()
         } else {
-            startDownload()
+            startDownload(askedFor: !isOnWithoutAsking)
         }
     }
 
@@ -173,7 +189,7 @@ final class MeetingTitlesController: ObservableObject {
             if modelStatus == .ready {
                 startBackfill()
             } else {
-                startDownload()
+                startDownload(askedFor: true)
             }
         } else {
             if let downloadTask {
@@ -183,21 +199,36 @@ final class MeetingTitlesController: ObservableObject {
             downloadTask = nil
             backfillTask?.cancel()
             backfillTask = nil
+            savedBeforeReady.removeAll()
             queue.cancelAll()
-            if case .downloading = modelStatus { modelStatus = .notDownloaded }
-            if case .failed = modelStatus { modelStatus = store.isInstalled ? .ready : .notDownloaded }
+            switch modelStatus {
+            case .downloading, .waiting: modelStatus = .notDownloaded
+            case .failed: modelStatus = store.isInstalled ? .ready : .notDownloaded
+            case .notDownloaded, .ready: break
+            }
         }
     }
 
-    /// "Try again": a failed download starts over (keeping what arrived);
-    /// a model that couldn't start gets another go.
+    /// "Try again" and "Download now": the download starts (keeping what
+    /// arrived) on any network, whatever an automatic one was waiting for;
+    /// a model that couldn't start gets another go. Asking for the download
+    /// is a choice, so it is saved like the switch: a later launch finishes
+    /// the download the same way instead of going back to waiting.
     func retry() {
         guard isEnabled else { return }
+        if isOnWithoutAsking { MeetingTitlesPreferences.setEnabled(true, userDefaults: defaults) }
         if modelStatus == .ready {
             queue.wake()
         } else {
-            startDownload()
+            startDownload(askedFor: true)
         }
+    }
+
+    /// Tries a held-back automatic download again. Called at a saved meeting
+    /// and when Home or the Settings row comes on screen; nothing polls.
+    func resumeWaitingDownload() {
+        guard isEnabled, case .waiting = modelStatus, downloadTask == nil else { return }
+        startDownload(askedFor: false)
     }
 
     /// Storage > Free up space, only while the feature is off: removes the
@@ -218,7 +249,12 @@ final class MeetingTitlesController: ObservableObject {
             unwindingDownload = nil
             modelStatus = store.isInstalled ? .ready : .notDownloaded
             if isEnabled {
-                if modelStatus == .ready { startBackfill() } else { startDownload() }
+                if modelStatus == .ready {
+                    enqueueSavedBeforeReady()
+                    startBackfill()
+                } else {
+                    startDownload(askedFor: !isOnWithoutAsking)
+                }
             }
         }
         return try await removal.value
@@ -272,7 +308,9 @@ final class MeetingTitlesController: ObservableObject {
         origin: SaveOrigin = .other
     ) {
         let retranscribed = retranscribeRules.removeValue(forKey: url.standardizedFileURL.path)
-        guard canRunJobs else { return }
+        guard isEnabled else { return }
+        // A first meeting is what an automatic download was waiting for.
+        resumeWaitingDownload()
         let rule: MeetingTitlesJob.TitleRule
         if titleWasGenerated {
             rule = .appMade(title)
@@ -284,7 +322,23 @@ final class MeetingTitlesController: ObservableObject {
             case .other: rule = .fromFile
             }
         }
-        queue.enqueue(MeetingTitlesJob(transcriptURL: url, titleRule: rule))
+        let job = MeetingTitlesJob(transcriptURL: url, titleRule: rule)
+        guard canRunJobs else {
+            savedBeforeReady.removeAll { $0.key == job.key }
+            savedBeforeReady.append(job)
+            if savedBeforeReady.count > Self.savedBeforeReadyLimit { savedBeforeReady.removeFirst() }
+            return
+        }
+        queue.enqueue(job)
+    }
+
+    /// The model just became ready: meetings saved meanwhile go ahead of the
+    /// rescan, newest at the front.
+    private func enqueueSavedBeforeReady() {
+        let jobs = savedBeforeReady
+        savedBeforeReady.removeAll()
+        guard canRunJobs else { return }
+        for job in jobs { queue.enqueue(job) }
     }
 
     /// Before "Transcribe again" replaces a meeting's file (which drops its
@@ -329,6 +383,8 @@ final class MeetingTitlesController: ObservableObject {
     /// `ids` are transcript paths (`CaptureLibraryChange.id`); none means the
     /// whole library.
     func libraryChanged(ids: [String]) {
+        // A meeting that arrived some other way than a save still counts as the first one.
+        if modelStatus == .waiting(.firstMeeting) { resumeWaitingDownload() }
         guard canRunJobs else { return }
         guard !ids.isEmpty else {
             startBackfill()
@@ -342,29 +398,57 @@ final class MeetingTitlesController: ObservableObject {
 
     // MARK: - Download
 
-    private func startDownload() {
+    /// `askedFor` false is the automatic download: it shows as downloading
+    /// only once bytes arrive (until then the status is `.waiting`: the
+    /// reason it last held off for, or `.checking` on the first try), and it
+    /// holds off where a requested one would start or fail. A requested
+    /// download replaces an automatic one that is still trying.
+    private func startDownload(askedFor: Bool) {
         // A removal in progress starts the download itself once it's done.
-        guard downloadTask == nil, modelRemoval == nil else { return }
-        modelStatus = .downloading(received: store.partialBytes, total: store.asset.expectedBytes)
+        guard modelRemoval == nil else { return }
+        if let running = downloadTask {
+            guard askedFor, !downloadWasAskedFor else { return }
+            running.cancel()
+            unwindingDownload = running
+            downloadTask = nil
+        }
+        if askedFor {
+            modelStatus = .downloading(received: store.partialBytes, total: store.asset.expectedBytes)
+        } else if modelStatus == .notDownloaded {
+            modelStatus = .waiting(.checking)
+        }
         let store = self.store
+        let meetingsDirectory = self.meetingsDirectory
         let throttle = ProgressThrottle()
-        let sink = ProgressSink(controller: self)
         downloadGeneration += 1
         let generation = downloadGeneration
+        let sink = ProgressSink(controller: self, generation: generation)
+        downloadWasAskedFor = askedFor
         downloadTask = Task { [weak self] in
-            let work = Task.detached(priority: .utility) { () -> Result<Void, MeetingTitlesModelFailure> in
+            let work = Task.detached(priority: .utility) { () -> ModelStatus in
+                if !askedFor, !store.isInstalled, let wait = MeetingTitlesDefault.holdBeforeDownload(
+                    hasMeeting: meetingsDirectory().map { Self.hasMeeting(in: $0) } ?? false,
+                    freeBytes: store.freeDiskSpace,
+                    remainingBytes: store.remainingBytes
+                ) {
+                    return .waiting(wait)
+                }
                 do {
-                    try await store.download { received, total in
+                    try await store.download(network: askedFor ? .any : .avoidCostly) { received, total in
                         guard throttle.shouldPublish(received: received, total: total) else { return }
                         sink.publish(received: received, total: total)
                     }
-                    return .success(())
+                    return .ready
+                } catch is PinnedModelWaitingForNetwork {
+                    return .waiting(.costlyNetwork)
                 } catch let failure as MeetingTitlesModelFailure {
-                    return .failure(failure)
+                    if !askedFor, failure == .offline { return .waiting(.offline) }
+                    if !askedFor, failure == .insufficientDiskSpace { return .waiting(.diskSpace) }
+                    return .failed(failure)
                 } catch is CancellationError {
-                    return .failure(.offline)
+                    return .failed(.offline)
                 } catch {
-                    return .failure(.installationFailed)
+                    return .failed(.installationFailed)
                 }
             }
             let result = await withTaskCancellationHandler {
@@ -375,29 +459,49 @@ final class MeetingTitlesController: ObservableObject {
             guard let self, self.downloadGeneration == generation else { return }
             self.downloadTask = nil
             guard !Task.isCancelled, self.isEnabled else { return }
-            switch result {
-            case .success:
-                self.modelStatus = .ready
+            self.modelStatus = result
+            if result == .ready {
+                self.enqueueSavedBeforeReady()
                 self.startBackfill()
-            case .failure(let failure):
-                self.modelStatus = .failed(failure)
             }
         }
     }
 
-    private func downloadProgressed(received: Int64, total: Int64) {
-        guard case .downloading = modelStatus else { return }
-        modelStatus = .downloading(received: received, total: total)
+    private func downloadProgressed(received: Int64, total: Int64, generation: Int) {
+        guard downloadTask != nil, generation == downloadGeneration else { return }
+        switch modelStatus {
+        case .downloading, .notDownloaded, .waiting:
+            modelStatus = .downloading(received: received, total: total)
+        case .ready, .failed:
+            break
+        }
+    }
+
+    /// Whether the library holds a meeting yet; stops at the first one.
+    nonisolated static func hasMeeting(in directory: URL, fileManager: FileManager = .default) -> Bool {
+        guard let urls = try? fileManager.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+        ) else { return false }
+        return urls.contains { url in
+            url.pathExtension == "md"
+                && !url.deletingPathExtension().lastPathComponent.hasSuffix(".summary")
+                && (try? TranscriptFrontmatter.readDocument(from: url))?.values["capture_type"] == "meeting"
+        }
     }
 
     private final class ProgressSink: @unchecked Sendable {
         private weak var controller: MeetingTitlesController?
+        private let generation: Int
 
-        init(controller: MeetingTitlesController) { self.controller = controller }
+        init(controller: MeetingTitlesController, generation: Int) {
+            self.controller = controller
+            self.generation = generation
+        }
 
         func publish(received: Int64, total: Int64) {
+            let generation = self.generation
             Task { @MainActor [weak controller] in
-                controller?.downloadProgressed(received: received, total: total)
+                controller?.downloadProgressed(received: received, total: total, generation: generation)
             }
         }
     }
@@ -421,7 +525,7 @@ final class MeetingTitlesController: ObservableObject {
 
     /// Rescans the meetings on every launch and every time the feature is
     /// turned on, so failed jobs, moved files and renamed speakers get
-    /// another go.
+    /// another go. These jobs wait while the Mac is on battery.
     private func startBackfill() {
         guard canRunJobs, backfillTask == nil, let directory = meetingsDirectory() else { return }
         backfillTask = Task { [weak self] in
@@ -431,8 +535,13 @@ final class MeetingTitlesController: ObservableObject {
             guard let self else { return }
             self.backfillTask = nil
             guard !Task.isCancelled, self.canRunJobs else { return }
-            self.queue.enqueueBackfill(jobs)
+            self.queue.enqueueBackfill(jobs, waitsForPower: true)
         }
+    }
+
+    /// Waits for a running download to settle (tests).
+    func waitForDownload() async {
+        while let task = downloadTask { await task.value }
     }
 
     /// Waits for a running rescan and the queue (tests).

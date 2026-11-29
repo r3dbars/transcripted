@@ -20,7 +20,66 @@ The server exposes 10 read-only tools:
 - Meetings: `list_meetings`, `read_meeting`
 - Dictations: `list_dictations`, `read_dictation`
 - Writing (opt-in): `list_writing`, `read_writing`
-- Cross-capture & lookup: `search` (meetings, dictations, and writing, with `kind` filter and on-device semantic matching), `recent_context`, `who_is`, `status`
+- Cross-capture & lookup: `search` (meetings, dictations, and writing in one ranked list; plain questions or key words; with the search model installed it ranks by meaning plus a small bonus for the query's words, so reworded questions find their capture, and without it by word matching: any content word matches, items that hold more of them together, and rarer ones, rank higher; `match_quality`, `score`, `similarity` and `missing_terms` tell a real match from a partial one; `mode: "lexical"` is words only, `mode: "semantic"` meaning only), `recent_context`, `who_is` (named meeting speakers only), `status`
+
+On `initialize` the server sends short instructions that tell an agent what
+this is and which tool fits which question. Every tool has a title and is
+marked read-only, idempotent, and closed-world.
+
+Times in JSON replies are the user's local time with an offset
+(`2026-11-27T18:23:11-06:00`); `date` is the local day. Raw Markdown replies
+keep the file's own times. `status` reports the current time, time zone,
+today's date, the newest capture of each kind, and whether meaning search is
+`ready`, `indexing` (with progress), `model_not_installed`, or `unavailable`
+(with the reason).
+
+## Meaning search
+
+Meaning search needs the search model (EmbeddingGemma 2, about 310 MB) and the
+embedding program the app installs next to this helper, under
+`~/Library/Application Support/Transcripted` (`TRANSCRIPTED_SUPPORT_ROOT`
+overrides it for tests). The app downloads the model by itself once an agent
+is connected; there is no switch. Everything runs on this Mac. Without the
+model, `search` is the word search.
+
+The helper starts building its meaning index on the first tool call, in the
+background: captures are cut into passages (windows of about 80 words of
+meeting turns, each meeting summary, dictation and writing entries split at
+about 160 words or 1,200 characters, so long text without spaces is split
+too), and each passage gets a vector. Until that is done, search still
+answers, and captures not yet indexed are found by their words; the reply
+carries `semantic_progress` (`"3100/7541"`). A capture deleted or edited since
+its passages were cut is found by its words only until it is cut again.
+
+What the reply promises when meaning search runs:
+
+- `total_items_matched` counts captures with a word match plus captures found
+  by meaning at a similarity of 0.70 or more (where a real match is
+  plausible); `truncated` says more of them exist than `count` returned.
+- `match_quality` is `strong` only when no query word is missing from every
+  capture and the top result either passes the word rule or is very close in
+  meaning while holding two of the query's words (or its only one). Made-up
+  words return nothing (`none`); off-topic questions made of real words come
+  back `weak` with loosely related results and a note.
+- With `speaker`, a meeting is ranked by meaning only on stretches that are
+  nearly all that person's words, so nobody is credited with what others said
+  to them; their other turns are found by words.
+- If the embedding process does not answer a search within 5 seconds, search
+  uses words for the next 30 seconds (`mode_used: "lexical"`, a `note`, and
+  `status` says `unavailable`) instead of waiting on every search.
+
+Date arguments take `YYYY-MM-DD`, an ISO date-time (midnight in any zone means
+the day as written), `today`, `yesterday`, a weekday name (`monday` is the most
+recent Monday, today included), `N days ago`, `last N days`, `this week` /
+`last week` (Monday to Sunday), and `this month` / `last month`. Bad input is
+an error that says what to send instead: unknown argument names, unknown
+`kind` / `mode` / `section` values, unreadable dates, reversed ranges, `count`
+below 1, and a `speaker` over 200 characters. What hosts and models often send
+is accepted: `null` or an empty string means "not given", keys starting with
+`_` (such as `_meta`) and `random_string` are ignored, `status` ignores any
+argument, and `limit` means `count` on `search`, `recent_context` and the list
+tools. Old tool names from before 1.1.78 answer with what to use now;
+`search_meetings` still works as `search` limited to meetings.
 
 ## Source Build
 
@@ -67,8 +126,8 @@ overrides, writing is read only when `TRANSCRIPTED_WRITING_DIR` is set too.
 `list_writing` and `read_writing` mirror `list_dictations` and
 `read_dictation` for `Writing_<date>.md` day files (what the user typed with
 the Transcripted keyboard). `search` and `recent_context` take
-`kind: "writing"` and include writing in `all`. Writing search is full-text
-only; the on-device embeddings cover meetings and dictations.
+`kind: "writing"` and include writing in `all`. Writing is in the meaning
+index like meetings and dictation.
 
 ## Telemetry
 
@@ -93,7 +152,9 @@ It is gated twice:
   `POSTHOG_API_KEY`/`POSTHOG_HOST`, a local override, or the bundle's
   `TranscriptedPostHogAPIKey`; source builds have none by default
 
-Transcripts and audio never leave the Mac in any mode.
+The server itself never sends transcripts or audio anywhere. Text a tool
+returns goes to whichever model the agent uses, like anything else in the
+conversation.
 
 ## MCP Bundle and Registry
 

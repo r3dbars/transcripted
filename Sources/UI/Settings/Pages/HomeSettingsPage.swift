@@ -97,7 +97,12 @@ struct HomeSettingsPage: View {
                     scrollOpenRowIntoView(openID, proxy: proxy)
                 }
         }
-        .onAppear { clock = .current() }
+        .onAppear {
+            clock = .current()
+            // A titles download that was holding off gets another go. Here,
+            // not on the line itself: the line is empty in some of those states.
+            MeetingTitlesController.shared.resumeWaitingDownload()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in
             clock = .current()
         }

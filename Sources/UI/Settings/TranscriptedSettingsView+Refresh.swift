@@ -278,6 +278,7 @@ extension TranscriptedSettingsView {
         guard !modelCacheCleanupInProgress else { return }
         let includeWhisper = !effectiveTranscriptionModel.isWhisper
         let includeMeetingTitles = !MeetingTitlesController.shared.isEnabled
+        let includeAgentSearch = !AgentSearchModelController.shared.modelIsInUse
         modelCacheCleanupInProgress = true
         modelCacheCleanupStatus = nil
         modelCacheCleanupStatusDetails = nil
@@ -290,7 +291,13 @@ extension TranscriptedSettingsView {
                 let titlesResult = includeMeetingTitles
                     ? try await MeetingTitlesController.shared.removeModelWhileOff()
                     : .empty
-                let result = cachesResult.merging(titlesResult)
+                // Serialized with the agent search download the same way, and
+                // checked again now: an agent connected since the click keeps
+                // the model.
+                let agentSearchResult = includeAgentSearch
+                    ? try await AgentSearchModelController.shared.removeModelWhileOff()
+                    : .empty
+                let result = cachesResult.merging(titlesResult).merging(agentSearchResult)
                 let snapshot = ModelCacheInventory.snapshot()
                 await MainActor.run {
                     modelCacheSnapshot = snapshot

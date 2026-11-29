@@ -438,17 +438,21 @@ struct MeetingsPageOpenState: Equatable {
     }
 }
 
-// MARK: - Titles opt-in line
+// MARK: - Titles line
 
-/// The one quiet line under the Meetings header that offers on-device titles
-/// and summaries. Turning it on uses the feature's own switch
-/// (`MeetingTitlesController.setEnabled`), the same one Settings shows.
+/// The one quiet line under the Meetings header for on-device titles and
+/// summaries. While the feature is off it is the offer; turning it on uses
+/// the feature's own switch (`MeetingTitlesController.setEnabled`), the same
+/// one Settings shows. While it is on, it says what the model's download is
+/// doing, since most people never asked for it, and lets them turn it off.
 enum MeetingTitlesOptInLine {
-    static let dismissedKey = "meetingTitlesOptInLineDismissed"
+    static let dismissedKey = MeetingTitlesPreferences.offerDismissedKey
+    static let name = "Titles and summaries"
     static let offerTitle = "Get titles and summaries"
     /// The offer when the model still has to come down.
     static let offer = "\(offerTitle) \u{00B7} \(MeetingTitlesController.downloadSizeLabel)"
     static let turnOnTitle = "Turn on"
+    static let turnOffTitle = "Turn off"
     static let dismissTitle = "Dismiss"
 
     enum State: Equatable {
@@ -456,9 +460,14 @@ enum MeetingTitlesOptInLine {
         /// Off: the offer, Turn on and Dismiss. Says the download size only
         /// when the model isn't on disk already.
         case offer(String)
-        /// On, model coming down: "Downloading 1.2 GB of 3.1 GB" and a fraction.
+        /// On, model coming down: "Titles and summaries · downloading
+        /// 1.2 GB of 3.1 GB", a fraction, and Turn off.
         case downloading(fraction: Double, text: String)
-        /// On, and the download or the model stopped: amber reason and Try again.
+        /// On, and the automatic download is holding off for something the
+        /// person can change: the reason, Download now and Turn off.
+        case waiting(String)
+        /// On, and the download or the model stopped: amber reason, Try
+        /// again and Turn off.
         case failed(String)
     }
 
@@ -481,11 +490,18 @@ enum MeetingTitlesOptInLine {
         case .ready:
             return .hidden
         case .notDownloaded:
-            return .downloading(fraction: 0, text: "Starting download\u{2026}")
+            return .downloading(fraction: 0, text: "\(name) \u{00B7} starting download\u{2026}")
         case .downloading(let received, let total):
             let fraction = total > 0 ? min(1, max(0, Double(received) / Double(total))) : 0
-            let text = "Downloading \(ModelCacheInventory.formattedByteCount(received)) of \(ModelCacheInventory.formattedByteCount(total))"
+            let text = "\(name) \u{00B7} downloading \(ModelCacheInventory.formattedByteCount(received)) of \(ModelCacheInventory.formattedByteCount(total))"
             return .downloading(fraction: fraction, text: text)
+        case .waiting(let wait):
+            switch wait {
+            // Nothing to do about these from here; Settings still says so.
+            case .checking, .firstMeeting, .offline: return .hidden
+            case .costlyNetwork: return .waiting("\(name) \u{00B7} \(MeetingTitlesController.downloadSizeLabel) paused on this network")
+            case .diskSpace: return .waiting("\(name) \u{00B7} waiting for more free space")
+            }
         case .failed(let failure):
             return .failed(MeetingTitlesSettingsCopy.message(for: failure))
         }

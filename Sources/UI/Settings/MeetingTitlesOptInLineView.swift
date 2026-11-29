@@ -1,13 +1,14 @@
 import SwiftUI
 
-/// One quiet line under the Meetings header while on-device titles are off:
+/// One quiet line under the Meetings header for on-device titles. Off:
 /// "Get titles and summaries · 3.1 GB download" (no size when the model is
 /// already on disk), Turn on, Dismiss. Turn on flips the feature's own switch
-/// (the Settings › Meetings row). The line reads only the controller's
-/// published state, so the download, a failure and its Try again show here
-/// however and wherever it was turned on, and it goes once the model is
-/// ready. Dismiss hides it for good. Never shown during automated launches.
-/// Rules: `MeetingTitlesOptInLine`.
+/// (the Settings › Meetings row). On: the model's download with Turn off, an
+/// automatic download that is holding off with Download now and Turn off, or
+/// a failure with Try again. The line reads only the controller's published
+/// state, so it agrees with Settings however the feature came on, and it
+/// goes once the model is ready. Dismiss hides it for good. Never shown
+/// during automated launches. Rules: `MeetingTitlesOptInLine`.
 struct MeetingTitlesOptInLineView: View {
     let hasMeetings: Bool
 
@@ -19,9 +20,20 @@ struct MeetingTitlesOptInLineView: View {
             isEnabled: controller.isEnabled,
             status: controller.modelStatus,
             dismissed: dismissed,
-            isAutomatedLaunch: AutomatedLaunchEnvironment.isActive(),
+            // Lab and container launches too: a Dismiss there would be saved
+            // in the real defaults and turn the feature off for the person.
+            isAutomatedLaunch: MeetingTitlesDefault.isAutomatedLaunch(),
             hasMeetings: hasMeetings
         )
+    }
+
+    /// Turns the feature off (stopping a download); the offer comes back.
+    private var turnOffButton: some View {
+        Button(MeetingTitlesOptInLine.turnOffTitle) { controller.setEnabled(false) }
+            .buttonStyle(.transcriptedQuiet)
+            .controlSize(.small)
+            .help("Turn Titles and summaries off. You can turn it back on in Settings › Meetings.")
+            .accessibilityIdentifier("transcripted.home.meeting-titles.turn-off")
     }
 
     var body: some View {
@@ -60,12 +72,29 @@ struct MeetingTitlesOptInLineView: View {
                 Text(text)
                     .monospacedDigit()
                     .foregroundStyle(LibraryTokens.ink2)
+                turnOffButton
                 Spacer(minLength: 0)
             }
             .font(LibraryTokens.meta)
             .lineLimit(1)
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("transcripted.home.meeting-titles.progress")
+        case .waiting(let text):
+            HStack(spacing: 10) {
+                Text(text)
+                    .foregroundStyle(LibraryTokens.ink2)
+                Button(MeetingTitlesSettingsCopy.downloadNowTitle) { controller.retry() }
+                    .buttonStyle(.transcriptedQuiet)
+                    .controlSize(.small)
+                    .help("Start the 3.1 GB download now")
+                    .accessibilityIdentifier("transcripted.home.meeting-titles.download-now")
+                turnOffButton
+                Spacer(minLength: 0)
+            }
+            .font(LibraryTokens.meta)
+            .lineLimit(1)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("transcripted.home.meeting-titles.waiting")
         case .failed(let reason):
             HStack(spacing: 10) {
                 Text(reason)
@@ -74,6 +103,7 @@ struct MeetingTitlesOptInLineView: View {
                     .buttonStyle(.transcriptedQuiet)
                     .controlSize(.small)
                     .accessibilityIdentifier("transcripted.home.meeting-titles.retry")
+                turnOffButton
                 Spacer(minLength: 0)
             }
             .font(LibraryTokens.meta)

@@ -8,16 +8,17 @@ import TranscriptedCaptureKit
 
 // MARK: - list_writing
 
-func handleListWriting(params: CallTool.Parameters, index: TranscriptIndex, writingDirs: [URL]) throws -> CallTool.Result {
-    let count = params.arguments?["count"]?.intValue ?? 10
-    let date = params.arguments?["date"]?.stringValue
-    let dateFrom = params.arguments?["date_from"]?.stringValue ?? date
-    let dateTo = params.arguments?["date_to"]?.stringValue ?? date
+func handleListWriting(params: CallTool.Parameters, index: TranscriptIndex, writingDirs: [URL], time: MCPTimeContext = .live()) throws -> CallTool.Result {
+    let args: ListArguments
+    do { args = try ListArguments(params, time: time) } catch { return invalidInputResult(error) }
 
-    let results = try index.listWritingDays(count: count, dateFrom: dateFrom, dateTo: dateTo)
+    var results = try index.listWritingDays(count: args.count, dateFrom: args.dates.from, dateTo: args.dates.to)
+    for i in results.indices {
+        results[i].datetime = time.dayTimestamp(stored: results[i].datetime, date: results[i].date, entryCount: results[i].entryCount)
+    }
 
     if results.isEmpty {
-        return try emptyResult(scope: .writing, searchedDirectories: writingDirs, index: index)
+        return try emptyResult(scope: .writing, searchedDirectories: writingDirs, index: index, dateRange: args.dates.echo)
     }
 
     trackAgentCaptureQueryObserved(
@@ -33,18 +34,28 @@ func handleListWriting(params: CallTool.Parameters, index: TranscriptIndex, writ
 
 // MARK: - read_writing
 
-func handleReadWriting(params: CallTool.Parameters, writingDirs: [URL]) throws -> CallTool.Result {
-    guard let filename = params.arguments?["filename"]?.stringValue, !filename.isEmpty else {
-        return invalidAgentCaptureQueryInputResult("Missing required parameter: filename")
+func handleReadWriting(params: CallTool.Parameters, writingDirs: [URL], meetingDirs: [URL] = [], time: MCPTimeContext = .live()) throws -> CallTool.Result {
+    let read: ReadArguments
+    do { read = try ReadArguments(params, dayFilePrefix: "Writing_") } catch { return invalidInputResult(error) }
+    let filename = read.filename
+    if let pointer = CaptureFileSuggestions.otherToolMessage(for: filename, kind: .writing) {
+        return invalidAgentCaptureQueryInputResult(pointer)
     }
-
-    let notFound = "Writing not found: \(filename). Use list_writing to see available days."
+    let notFound = { () -> CallTool.Result in
+        if let pointer = CaptureFileSuggestions.otherToolMessage(for: filename, kind: .writing, meetingDirs: meetingDirs) {
+            return invalidAgentCaptureQueryInputResult(pointer)
+        }
+        return emptyOrMissingAgentCaptureQueryResult(
+            CaptureFileSuggestions.notFoundMessage(kind: .writing, requested: filename, in: writingDirs),
+            isError: true
+        )
+    }
     let markdownURL: URL
     switch PathSecurity.resolveReadableFile(named: filename, appendingExtension: "md", in: writingDirs) {
     case .valid(let url):
         markdownURL = url
     case .missing:
-        return emptyOrMissingAgentCaptureQueryResult(notFound, isError: true)
+        return notFound()
     case .invalid:
         return invalidAgentCaptureQueryInputResult("Invalid filename: \(filename)")
     }
@@ -53,10 +64,10 @@ func handleReadWriting(params: CallTool.Parameters, writingDirs: [URL]) throws -
     // and dictations; only a writing day file is readable through this tool.
     guard CaptureMarkdown.captureKind(of: markdownURL) == .writingDay,
           let (day, content) = TranscriptLoader.loadWritingDayWithContent(markdownURL) else {
-        return emptyOrMissingAgentCaptureQueryResult(notFound, isError: true)
+        return notFound()
     }
 
-    if let entryId = params.arguments?["entry_id"]?.stringValue {
+    if let entryId = read.entryId {
         guard let entry = day.entries.first(where: { $0.id == entryId }) else {
             return emptyOrMissingAgentCaptureQueryResult(
                 "Entry not found: \(entryId). Use recent_context or search to inspect entry IDs.",
@@ -74,7 +85,7 @@ func handleReadWriting(params: CallTool.Parameters, writingDirs: [URL]) throws -
         let result = """
         # \(entry.title)
 
-        Captured: \(entry.createdAt)
+        Captured: \(time.localTimestamp(entry.createdAt))
         Source app: \(entry.sourceAppName)
         Words: \(entry.wordCount)
         Accepted words: \(entry.acceptedWordCount)
@@ -84,8 +95,8 @@ func handleReadWriting(params: CallTool.Parameters, writingDirs: [URL]) throws -
         return textResult(result)
     }
 
-    let offset = max(0, params.arguments?["offset"]?.intValue ?? 0)
-    let limit = params.arguments?["limit"]?.intValue
+    let offset = read.offset
+    let limit = read.limit
     let paginationRequested = limit != nil || offset > 0
 
     if !paginationRequested, content.count <= maxUnpaginatedReadCharacters {
@@ -98,11 +109,18 @@ func handleReadWriting(params: CallTool.Parameters, writingDirs: [URL]) throws -
         return textResult(content)
     }
 
-    return try writingDayPageResult(day: day, filename: filename, offset: offset, limit: limit)
+    return try writingDayPageResult(day: day, filename: filename, offset: offset, limit: limit, time: time, notices: read.notices)
 }
 
 /// Bounded writing-day read, mirroring the dictation-day window.
-private func writingDayPageResult(day: AgentWritingDay, filename: String, offset: Int, limit: Int?) throws -> CallTool.Result {
+private func writingDayPageResult(
+    day: AgentWritingDay,
+    filename: String,
+    offset: Int,
+    limit: Int?,
+    time: MCPTimeContext,
+    notices: [String]
+) throws -> CallTool.Result {
     let total = day.entries.count
     let start = min(offset, total)
     let end: Int
@@ -117,7 +135,8 @@ private func writingDayPageResult(day: AgentWritingDay, filename: String, offset
         }
     }
 
-    let entries = Array(day.entries[start..<end])
+    var entries = Array(day.entries[start..<end])
+    time.localizeTimestamps(in: &entries, at: \.createdAt)
     let returned = entries.count
     let truncated = start + returned < total
     let nextOffset = truncated ? start + returned : nil
@@ -142,7 +161,8 @@ private func writingDayPageResult(day: AgentWritingDay, filename: String, offset
         truncated: truncated,
         nextOffset: nextOffset,
         hint: hint,
-        entries: entries
+        entries: entries,
+        notices: notices.isEmpty ? nil : notices
     )
 
     let json = try JSONEncoder.pretty.encode(page)

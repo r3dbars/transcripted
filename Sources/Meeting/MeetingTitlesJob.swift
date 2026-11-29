@@ -25,6 +25,8 @@ struct MeetingTitlesJob: Equatable, Sendable {
 
     let transcriptURL: URL
     let titleRule: TitleRule
+    /// The rescan of saved meetings: it waits while the Mac is on battery.
+    var waitsForPower = false
 
     var key: String { transcriptURL.standardizedFileURL.path }
 }

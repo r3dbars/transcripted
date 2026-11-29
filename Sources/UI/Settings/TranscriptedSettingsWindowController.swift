@@ -60,6 +60,9 @@ final class TranscriptedSettingsWindowController: NSWindowController, NSWindowDe
             window.setFrame(frame, display: false)
         }
         navigationModel.isWindowOpen = true
+        // Settings opening is one of the two moments agent search checks
+        // whether an agent is in use (the other is launch).
+        AgentSearchModelController.shared.checkForAgentUse()
         speakerPeopleModel.setShown(true)
         speakerPeopleModel.refresh()
         navigationModel.present(page: page, source: source) {

@@ -191,13 +191,10 @@ final class ToolHandlersTests: XCTestCase {
         XCTAssertTrue(writingWithSpeakerPayload.hint.contains("No writing matched"))
     }
 
-    func testSearchSemanticModeMatchesParaphraseThroughHandler() throws {
+    func testSearchSemanticModeMatchesParaphraseThroughHandler() async throws {
         let semanticDir = makeTempDir()
         defer { removeTempDir(semanticDir) }
-        let semanticIndex = try TranscriptIndex(
-            indexDir: semanticDir,
-            embeddingProvider: ToolHandlerStubEmbeddingProvider()
-        )
+        let semanticIndex = try TranscriptIndex(indexDir: semanticDir, embedder: ConceptEmbedder())
         try writeFixture(
             makeFixtureJSON(
                 title: "Pricing Review",
@@ -211,6 +208,7 @@ final class ToolHandlersTests: XCTestCase {
             to: semanticDir
         )
         try semanticIndex.reconcile(meetingsDir: semanticDir, dictationsDir: semanticDir)
+        await semanticIndex.meaning?.indexNow()
 
         let lexicalResult = try handleSearch(
             params: CallTool.Parameters(
@@ -981,33 +979,5 @@ private final class RequestCapturingAgentCaptureQueryTelemetry: AgentCaptureQuer
             return
         }
         self.properties = properties.compactMapValues { $0 as? String }
-    }
-}
-
-private struct ToolHandlerStubEmbeddingProvider: EmbeddingProvider {
-    let modelID = "tool-handler-stub.v1"
-    var dimension: Int { Self.concepts.count }
-    var isAvailable: Bool { true }
-
-    private static let concepts: [[String]] = [
-        ["cost", "pricing", "price", "expensive", "balked", "pushback", "budget"],
-        ["weather", "sunny", "rain", "cloudy", "forecast"],
-    ]
-
-    func embed(_ text: String) -> [Float]? {
-        var lex: [String: Int] = [:]
-        for (idx, words) in Self.concepts.enumerated() {
-            for word in words { lex[word] = idx }
-        }
-        var vec = [Float](repeating: 0, count: Self.concepts.count)
-        var hits = 0
-        for token in text.lowercased().split(whereSeparator: { !$0.isLetter }) {
-            if let idx = lex[String(token)] {
-                vec[idx] += 1
-                hits += 1
-            }
-        }
-        guard hits > 0 else { return nil }
-        return VectorMath.normalized(vec)
     }
 }

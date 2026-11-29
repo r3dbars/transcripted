@@ -333,8 +333,27 @@ struct FastTestRunner {
         var executedFunctions = 0
 EOF
 
+# A @MainActor entry must run on the main actor. Passed to the nonisolated
+# runEntry, a synchronous one loses its isolation and runs on a pool thread,
+# where the main-actor Tasks it schedules race its own body. The attribute is
+# on the entry's line or the line above it.
+main_actor_entry() {
+    awk -v fn="$2" '
+        $0 ~ ("func[[:space:]]+" fn "[[:space:]]*\\(") {
+            if ((prev " " $0) ~ /@MainActor/) found = 1
+            exit
+        }
+        $0 !~ /^[[:space:]]*$/ { prev = $0 }
+        END { exit found ? 0 : 1 }
+    ' "Tests/$1"
+}
+
 while IFS=':' read -r test_file entry_function; do
-    printf '        await runEntry(%s)\n' "$entry_function" >> "$GENERATED_RUNNER"
+    if main_actor_entry "$test_file" "$entry_function"; then
+        printf '        await runMainActorEntry(%s)\n' "$entry_function" >> "$GENERATED_RUNNER"
+    else
+        printf '        await runEntry(%s)\n' "$entry_function" >> "$GENERATED_RUNNER"
+    fi
     printf '        executedFunctions += 1\n' >> "$GENERATED_RUNNER"
 done <<EOF
 $test_entries
@@ -392,6 +411,16 @@ cat >> "$GENERATED_RUNNER" <<'EOF'
     static func runEntry(_ entry: () async -> Void) async {
         await entry()
     }
+
+    @MainActor
+    static func runMainActorEntry(_ entry: @MainActor () -> Void) async {
+        entry()
+    }
+
+    @MainActor
+    static func runMainActorEntry(_ entry: @MainActor () async -> Void) async {
+        await entry()
+    }
 }
 EOF
 
@@ -427,6 +456,10 @@ APP_SOURCES=(
     "Sources/Support/ClaudeDesktopIntegrationInstaller.swift"
     "Sources/Support/AgentMCPConnector.swift"
     "Sources/Support/AgentMCPConnector+ClaudeCode.swift"
+    "Sources/Support/PinnedModelStore.swift"
+    "Sources/Support/AgentSearchModel.swift"
+    "Sources/Support/AgentSearchProgramSync.swift"
+    "Sources/Support/AgentSearchModelController.swift"
     "Sources/Support/LaunchAtLoginPreferences.swift"
     "Sources/Support/LaunchAtLoginController.swift"
     "Sources/Support/PermissionsOnboardingPreferences.swift"
@@ -649,6 +682,7 @@ APP_SOURCES=(
     "Sources/Meeting/MeetingTitlesJob.swift"
     "Sources/Meeting/MeetingTitlesModelStore.swift"
     "Sources/Meeting/MeetingTitlesServer.swift"
+    "Sources/Meeting/MeetingTitlesDefault.swift"
     "Sources/Meeting/MeetingTitlesController.swift"
     "Sources/UI/MenuBar/MenuBarHeaderLayoutPolicy.swift"
     "Sources/UI/MenuBar/MenuBarMeetingCapturePhase.swift"
@@ -789,6 +823,7 @@ APP_SOURCES=(
     "Sources/UI/Settings/HomeRootAlertPolicy.swift"
     "Sources/UI/Settings/StorageConfirmationPolicy.swift"
     "Sources/UI/Settings/MeetingTitlesSettingsCopy.swift"
+    "Sources/UI/Settings/AgentSearchSettingsCopy.swift"
     "Sources/UI/Settings/MicrophoneSettingsPolicy.swift"
     "Sources/UI/Settings/HomeScanWarningPolicy.swift"
     "Sources/UI/Shared/OwnFileResolver.swift"
