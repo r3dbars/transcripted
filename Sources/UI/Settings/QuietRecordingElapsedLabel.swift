@@ -16,8 +16,9 @@ struct QuietRecordingElapsedLabel: View {
                 .frame(width: 7, height: 7)
             Text("Recording")
                 .font(LibraryTokens.rowTitle)
+            // Tabular digits, so the line doesn't wobble every second.
             Text("·  \(elapsed)")
-                .font(LibraryTokens.meta)
+                .font(LibraryTokens.metaNumeric)
                 .foregroundStyle(LibraryTokens.ink2)
         }
         .accessibilityElement(children: .combine)

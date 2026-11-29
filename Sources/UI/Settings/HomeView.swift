@@ -54,6 +54,8 @@ struct HomeRowActionButtons: View {
     /// apart from the Dictations row's Copy.
     var copyAutomationIdentifier = "transcripted.home.row.copy"
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         HStack(spacing: 4) {
             if let leadingAccessory {
@@ -72,13 +74,16 @@ struct HomeRowActionButtons: View {
                     .help("More options")
             }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isCopied)
     }
 
     private func iconButton(systemName: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.secondary)
+                // Copy flips to a check; the row's copied state animates it.
+                .contentTransition(.symbolEffect(.replace))
         }
         .buttonStyle(HomeCompactIconButtonStyle())
         .help(help)
@@ -112,7 +117,8 @@ struct HomeRowMoreMenuButton: NSViewRepresentable {
         button.identifier = NSUserInterfaceItemIdentifier(automationIdentifier)
         button.setAccessibilityIdentifier(automationIdentifier)
         button.wantsLayer = true
-        button.layer?.cornerRadius = 7
+        button.layer?.cornerRadius = LibraryTokens.radiusControl
+        button.layer?.cornerCurve = .continuous
         return button
     }
 
@@ -275,6 +281,16 @@ struct HomeRowMoreMenuButton: NSViewRepresentable {
             isHovering = false
         }
 
+        // Layer colors are resolved for one appearance; redo them when the
+        // window flips between light and dark.
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            updateAppearance()
+        }
+
+        /// The same hover recipe as the SwiftUI Copy button beside it
+        /// (`HomeCompactIconButtonStyle`): `fill` on hover, `fillStrong`
+        /// while pressed, at the control radius, no stroke.
         private func updateAppearance() {
             layoutHoverBackgroundLayer()
             guard isEnabled else {
@@ -287,14 +303,14 @@ struct HomeRowMoreMenuButton: NSViewRepresentable {
             alphaValue = 1
             let color: NSColor
             if isHighlighted {
-                color = NSColor.labelColor.withAlphaComponent(0.07)
+                color = DesignTokens.NS.fillStrong
             } else if isHovering {
-                color = NSColor.labelColor.withAlphaComponent(0.04)
+                color = DesignTokens.NS.fill
             } else {
                 color = .clear
             }
             layer?.backgroundColor = NSColor.clear.cgColor
-            hoverBackgroundLayer?.backgroundColor = color.cgColor
+            hoverBackgroundLayer?.backgroundColor = menuResolvedCGColor(color)
         }
 
         private func layoutHoverBackgroundLayer() {
@@ -304,7 +320,8 @@ struct HomeRowMoreMenuButton: NSViewRepresentable {
                 backgroundLayer = hoverBackgroundLayer
             } else {
                 let createdLayer = CALayer()
-                createdLayer.cornerRadius = 7
+                createdLayer.cornerRadius = LibraryTokens.radiusControl
+                createdLayer.cornerCurve = .continuous
                 layer.insertSublayer(createdLayer, at: 0)
                 hoverBackgroundLayer = createdLayer
                 backgroundLayer = createdLayer
@@ -444,9 +461,12 @@ struct HomeFailedMeetingInlineRow: View {
                 }
 
             if isOpen {
+                // A full 40 pt target, centered where the 28 x 24 one was
+                // (title line), overhanging instead of pushing the header.
                 HomeRowMoreMenuButton(items: menuItems, automationIdentifier: "transcripted.home.failed-meeting.more")
-                    .frame(width: 28, height: 24)
-                    .padding(.top, Self.openedTopInset - 2)
+                    .frame(width: HomeHitTarget.minimum, height: HomeHitTarget.minimum)
+                    .padding(.top, Self.openedTopInset - 10)
+                    .padding(.horizontal, -(HomeHitTarget.minimum - 28) / 2)
                     .help("More options")
             }
         }
@@ -646,12 +666,8 @@ private struct HomeCompactIconButtonStyle: ButtonStyle {
             configuration.label
                 .frame(width: HomeHitTarget.compactVisibleSize, height: HomeHitTarget.compactVisibleSize)
                 .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
                         .fill(backgroundColor)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .stroke(strokeColor, lineWidth: 1)
                 )
                 .frame(width: HomeHitTarget.minimum, height: HomeHitTarget.minimum)
                 .contentShape(Rectangle())
@@ -659,18 +675,15 @@ private struct HomeCompactIconButtonStyle: ButtonStyle {
                 .onHover { isHovering = $0 }
         }
 
+        /// One hover recipe with the ⋯ beside it (`HoverMenuButton`).
         private var backgroundColor: Color {
             if configuration.isPressed {
-                return Color.primary.opacity(0.10)
+                return DesignTokens.fillStrong
             }
             if isHovering {
-                return Color.primary.opacity(0.06)
+                return LibraryTokens.rowHover
             }
             return Color.clear
-        }
-
-        private var strokeColor: Color {
-            configuration.isPressed || isHovering ? Color.primary.opacity(0.08) : Color.clear
         }
     }
 }

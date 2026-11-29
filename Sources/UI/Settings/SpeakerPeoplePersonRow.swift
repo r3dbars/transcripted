@@ -89,8 +89,12 @@ struct SpeakerPersonRow: View {
                             } label: {
                                 SpeakerStatusBadge(title: SpeakerVoiceRowMenuPolicy.sameAsTitle(for: duplicate.displayName))
                                     .underline(pattern: .dot)
+                                    // A 24 pt tall target that doesn't make the name line taller.
+                                    .frame(minHeight: 24)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .padding(.vertical, -4)
                             .help("Merge into \(SpeakerDuplicateCandidate.displayName(for: duplicate))")
                             .accessibilityIdentifier("transcripted.speakers.person.same-as")
                         } else if let badge {

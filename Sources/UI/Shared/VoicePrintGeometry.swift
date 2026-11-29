@@ -93,7 +93,7 @@ enum VoicePrintGeometry {
     /// The print grows a little under the pointer and dips while pressed,
     /// easing over `hoverDuration` (CSS `ease`).
     static let hoverScale = 1.06
-    static let pressedScale = 0.95
+    static let pressedScale = 0.96
     static let hoverDuration = 0.15
     /// A complete print's glow: a drop shadow in the person's color with this
     /// CSS blur, in design points. Core Animation's shadowRadius is half of it.

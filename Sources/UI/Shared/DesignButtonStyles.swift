@@ -32,6 +32,7 @@ struct TranscriptedButtonStyle: ButtonStyle {
         let configuration: Configuration
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.controlSize) private var controlSize
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @State private var isHovering = false
 
         var body: some View {
@@ -46,8 +47,17 @@ struct TranscriptedButtonStyle: ButtonStyle {
                 .overlay(shape.strokeBorder(border, lineWidth: 1))
                 .contentShape(shape)
                 .opacity(configuration.isPressed ? 0.78 : 1)
+                .scaleEffect(pressScale)
+                .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
                 .onHover { isHovering = $0 }
                 .animation(.easeOut(duration: 0.12), value: isHovering)
+        }
+
+        /// Filled and bordered buttons sink a little on press; quiet text
+        /// links stay put, and nothing moves under Reduce Motion.
+        private var pressScale: CGFloat {
+            guard configuration.isPressed, kind != .quiet, !reduceMotion else { return 1 }
+            return 0.96
         }
 
         private var isCompact: Bool { controlSize == .small || controlSize == .mini }

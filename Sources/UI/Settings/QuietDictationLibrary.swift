@@ -128,7 +128,7 @@ struct QuietDictationCard: View {
             if isActivePlayback {
                 DictationInlinePlayer(entryID: entry.id, playback: playback)
                     .padding(.top, 10)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6)))
             }
         }
         .padding(HomeMeetingRowLayout.cardPadding)
@@ -198,13 +198,20 @@ struct QuietDictationCard: View {
             HStack(spacing: 3) {
                 Text(isExpanded ? "Show less" : "Show more")
                 Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 8.5, weight: .semibold))
+                    .font(.system(size: 8.5, weight: .medium))
+                    .contentTransition(.symbolEffect(.replace))
             }
             .font(.system(size: 11))
             .foregroundStyle(LibraryTokens.ink3)
+            // A 24 pt tall target; the extra overhangs so the card keeps
+            // its height.
+            .padding(.vertical, 6)
+            .padding(.horizontal, 4)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .padding(.vertical, -6)
+        .padding(.horizontal, -4)
         .accessibilityIdentifier("transcripted.dictations.row.showMore")
     }
 }

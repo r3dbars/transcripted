@@ -283,8 +283,9 @@ final class NotchIslandDropView: NSView {
     }
 
     func button(_ title: String, _ style: NotchIslandButton.Style, _ action: NotchIslandAction, symbol: String? = nil, appIcon: NSImage? = nil, accessibilityLabel: String? = nil) -> NotchIslandButton {
-        // The recording footer's icons and Stop are a size smaller.
-        let height: CGFloat = style == .icon || style == .translucent ? 28 : 32
+        // The recording footer's Stop is a size smaller. Its round icons keep
+        // the full 32-point target; only their hover circle shows that size.
+        let height: CGFloat = style == .translucent ? 28 : 32
         let button = NotchIslandButton(title: title, style: style, height: height, symbolName: symbol, appIcon: appIcon)
         if let accessibilityLabel {
             button.setAccessibilityLabel(accessibilityLabel)

@@ -62,6 +62,14 @@ final class PasteLastDictationFeedbackPresenter {
 
     private var panel: PasteLastDictationFeedbackPanel?
     private var dismissTask: Task<Void, Never>?
+    /// Bumped on every `present`, so a fade-out that finishes after a newer
+    /// notice arrived never tears that notice down.
+    private var presentationGeneration = 0
+
+    /// The exit is quicker than the entrance, so a notice leaves without
+    /// lingering but still arrives softly.
+    private static let enterDuration: TimeInterval = 0.18
+    private static let exitDuration: TimeInterval = 0.15
 
     /// Internal (not private) so the fast tests can build one without the singleton.
     init() {}
@@ -69,6 +77,8 @@ final class PasteLastDictationFeedbackPresenter {
     func present(_ feedback: PasteLastDictationFeedback) {
         dismissTask?.cancel()
         dismissTask = nil
+        presentationGeneration &+= 1
+        let generation = presentationGeneration
 
         let panel = panel ?? makePanel()
         self.panel = panel
@@ -77,16 +87,16 @@ final class PasteLastDictationFeedbackPresenter {
         panel.setContentSize(PasteLastDictationFeedbackView.size)
         panel.setFrameOrigin(origin(for: PasteLastDictationFeedbackView.size))
         // Ease the notice in instead of snapping to full opacity. If it is already
-        // on screen (a back-to-back notice), keep it visible and skip the fade.
-        let wasVisible = panel.isVisible
-        panel.alphaValue = wasVisible ? 1 : 0
+        // on screen (a back-to-back notice, maybe mid fade-out), retarget the
+        // fade from wherever it is instead of jumping to full opacity.
+        if !panel.isVisible {
+            panel.alphaValue = 0
+        }
         panel.orderFrontRegardless()
-        if !wasVisible {
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.18
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                panel.animator().alphaValue = 1
-            }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = Self.enterDuration
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().alphaValue = 1
         }
         NSAccessibility.post(
             element: panel,
@@ -100,19 +110,20 @@ final class PasteLastDictationFeedbackPresenter {
             } catch {
                 return
             }
-            guard let self, let panel, self.panel === panel else { return }
+            guard let self, let panel, self.panel === panel,
+                  self.presentationGeneration == generation else { return }
             self.dismissTask = nil
             // Ease the notice out so it does not vanish mid-read.
             NSAnimationContext.runAnimationGroup({ ctx in
-                ctx.duration = 0.22
+                ctx.duration = Self.exitDuration
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 panel.animator().alphaValue = 0
             }, completionHandler: { [weak self, weak panel] in
                 Task { @MainActor [weak self, weak panel] in
                     guard let self, let panel, self.panel === panel else { return }
-                    // A newer notice re-presented during the fade restores full
-                    // opacity; only tear down if we actually faded all the way out.
-                    guard panel.alphaValue == 0 else { return }
+                    // A newer notice presented during the fade retargets it back
+                    // to full opacity; only the latest notice's own fade tears down.
+                    guard self.presentationGeneration == generation else { return }
                     panel.orderOut(nil)
                     panel.alphaValue = 1
                 }
@@ -178,19 +189,21 @@ private final class PasteLastDictationFeedbackView: NSView {
     private let titleLabel = NSTextField(labelWithString: "")
     private let detailLabel = NSTextField(labelWithString: "")
     private let indicator = NSView(frame: .zero)
+    private let tone: PasteLastDictationFeedbackTone
 
     init(feedback: PasteLastDictationFeedback) {
+        tone = feedback.tone
         super.init(frame: NSRect(origin: .zero, size: Self.size))
         wantsLayer = true
         layer?.cornerRadius = DesignTokens.Radius.surface
-        layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.96).cgColor
+        layer?.cornerCurve = .continuous
         layer?.borderWidth = 1
-        layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.32).cgColor
 
         indicator.wantsLayer = true
         indicator.layer?.cornerRadius = 4
-        indicator.layer?.backgroundColor = indicatorColor(for: feedback.tone).cgColor
+        indicator.layer?.cornerCurve = .continuous
         addSubview(indicator)
+        applyLayerColors()
 
         titleLabel.stringValue = feedback.title
         titleLabel.font = TextRole.body.nsFont(weight: .semibold)
@@ -213,6 +226,19 @@ private final class PasteLastDictationFeedbackView: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    /// Layer colors don't follow light and dark on their own; resolve them
+    /// against this view's appearance, now and whenever it changes.
+    private func applyLayerColors() {
+        layer?.backgroundColor = menuResolvedCGColor(NSColor.windowBackgroundColor.withAlphaComponent(0.96))
+        layer?.borderColor = menuResolvedCGColor(DesignTokens.NS.hairline)
+        indicator.layer?.backgroundColor = indicator.menuResolvedCGColor(indicatorColor(for: tone))
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyLayerColors()
+    }
 
     override func layout() {
         super.layout()

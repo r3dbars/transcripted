@@ -221,7 +221,7 @@ private struct SpeakerSearchRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 12, weight: .regular))
                 .foregroundStyle(.secondary)
 
             TextField("Search", text: $model.searchText)
@@ -241,11 +241,17 @@ private struct SpeakerSearchRow: View {
                 Button {
                     model.searchText = ""
                 } label: {
+                    // 24 pt target around the 12 pt glyph; the negative
+                    // padding keeps the field's height and the glyph's spot.
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .padding(.vertical, -4)
+                .padding(.trailing, -6)
                 .help("Clear search")
                 .accessibilityLabel("Clear search")
             }

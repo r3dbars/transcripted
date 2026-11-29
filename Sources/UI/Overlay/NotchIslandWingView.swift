@@ -69,6 +69,7 @@ final class NotchIslandWingView: NSView {
             let fade = CATransition()
             fade.type = .fade
             fade.duration = 0.18
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
             layer?.add(fade, forKey: "contents")
         }
         needsLayout = true
@@ -121,6 +122,56 @@ final class NotchIslandWingView: NSView {
             let height = min(bounds.height, Self.naturalHeight(of: view))
             view.frame = NSRect(x: x, y: ((bounds.height - height) / 2).rounded(), width: width, height: height)
             x += width + Self.itemGap
+        }
+        // The chips' full-height pointer columns follow them.
+        if itemViews.contains(where: { $0 is NotchIslandButton }) { window?.invalidateCursorRects(for: self) }
+    }
+
+    // MARK: Chip targets
+
+    /// A chip ("Record", "Mic only", "Open") is drawn 22 points tall in a
+    /// taller row. A click anywhere in the row's height above or below it
+    /// still counts: the wing takes it and presses the chip, so the target
+    /// is the full row without changing how the chip looks.
+    private func chip(atX x: CGFloat) -> NotchIslandButton? {
+        for view in itemViews {
+            if let chip = view as? NotchIslandButton, x >= chip.frame.minX, x <= chip.frame.maxX { return chip }
+        }
+        return nil
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        guard let event else { return super.acceptsFirstMouse(for: nil) }
+        return chip(atX: convert(event.locationInWindow, from: nil).x) != nil || super.acceptsFirstMouse(for: event)
+    }
+
+    /// Tracks a press in a chip's column like a button would: the chip shows
+    /// pressed while the pointer stays in its column, and it fires on
+    /// mouse-up only if the pointer is still there, so dragging off cancels.
+    override func mouseDown(with event: NSEvent) {
+        let local = convert(event.locationInWindow, from: nil)
+        guard !event.modifierFlags.contains(.control), let pressed = chip(atX: local.x), let window else {
+            super.mouseDown(with: event)
+            return
+        }
+        pressed.isHighlighted = true
+        var inside = true
+        while let next = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
+            let point = convert(next.locationInWindow, from: nil)
+            inside = bounds.contains(point) && chip(atX: point.x) === pressed
+            pressed.isHighlighted = inside
+            if next.type == .leftMouseUp { break }
+        }
+        pressed.isHighlighted = false
+        if inside, pressed.isEnabled, let action = pressed.action {
+            NSApp.sendAction(action, to: pressed.target, from: pressed)
+        }
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        for view in itemViews where view is NotchIslandButton {
+            addCursorRect(NSRect(x: view.frame.minX, y: 0, width: view.frame.width, height: bounds.height), cursor: .pointingHand)
         }
     }
 

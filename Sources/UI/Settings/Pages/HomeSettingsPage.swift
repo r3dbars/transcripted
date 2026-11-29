@@ -137,7 +137,7 @@ struct HomeSettingsPage: View {
                     onReveal: onRevealScanWarning,
                     onDismiss: onDismissScanWarning
                 )
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6)))
             }
 
             if let activity = transcriptionActivity {
@@ -161,7 +161,10 @@ struct HomeSettingsPage: View {
 
             homeMeetingsListSection
         }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: transcriptionActivity)
+        // Only the working row coming and going moves the page; progress
+        // ticks redraw its percent in place (`HomeMeetingSlotText`).
+        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: transcriptionActivity == nil)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: homeViewModel.scanWarning == nil)
         .contentShape(Rectangle())
         .dropDestination(for: URL.self) { urls, _ in
             // A card dragged back onto the page carries its own Markdown;
