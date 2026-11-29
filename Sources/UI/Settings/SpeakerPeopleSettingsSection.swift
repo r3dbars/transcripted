@@ -230,9 +230,10 @@ private struct SpeakerSearchRow: View {
                 .focused($isSearchFocused)
                 // Fires on first appearance and whenever ⌘F bumps the token,
                 // so "Find Speaker" focuses the field whether or not the
-                // Speakers page was already open.
+                // Speakers page was already open. Each request focuses once:
+                // showing the page or reopening the window again doesn't.
                 .task(id: model.searchFocusRequestToken) {
-                    guard model.searchFocusRequestToken > 0 else { return }
+                    guard model.takeSearchFocusRequest() else { return }
                     isSearchFocused = true
                 }
                 .accessibilityIdentifier("transcripted.speakers.search.field")

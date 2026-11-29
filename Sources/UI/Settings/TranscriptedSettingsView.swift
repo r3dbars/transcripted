@@ -83,7 +83,8 @@ struct TranscriptedSettingsView: View {
     @State var autoDetectCallsEnabled = AutoCallDetectionPreferences.isEnabled()
     @State var audioRetentionWindow = AudioStoragePreferences.deleteAudioAfter()
     @State var dictationAudioKeepWindow = AudioStoragePreferences.dictationAudioKeepWindow()
-    @StateObject var homeViewModel = HomeViewModel()
+    /// The window controller owns it, so a close turns its refresh off at once.
+    @ObservedObject var homeViewModel: HomeViewModel
     @ObservedObject var todayViewModel: TodayViewModel
     @State var homeCopiedRowID: String?
     @State var homeDeleteConfirmation: HomeDeleteConfirmation?
@@ -106,6 +107,8 @@ struct TranscriptedSettingsView: View {
     @State var homeFindFieldFocusToken = 0
     @State var homeExpandedMeetingID: String?
     @State var homeExpandedMeetingPreview: HomeMeetingPreview?
+    /// The open card's transcript changed while the window was closed.
+    @State var homeOpenCardNeedsReread = false
     /// The open Meetings card's transcript reveal; Rename carries it over.
     @State var homeMeetingOpenState = MeetingsPageOpenState()
     @ObservedObject var captureUndo = CaptureUndoManager.shared
@@ -134,11 +137,13 @@ struct TranscriptedSettingsView: View {
         navigation: TranscriptedSettingsNavigationModel,
         speakerPeopleModel: SpeakerPeopleSettingsViewModel,
         todayViewModel: TodayViewModel,
+        homeViewModel: HomeViewModel,
         actions: TranscriptedSettingsActions
     ) {
         self.navigation = navigation
         self.speakerPeopleModel = speakerPeopleModel
         self.todayViewModel = todayViewModel
+        self.homeViewModel = homeViewModel
         self.actions = actions
         self.writingController = appState.writingController
         _sttRouter = ObservedObject(wrappedValue: appState.sttRouter)
@@ -203,6 +208,7 @@ struct TranscriptedSettingsView: View {
             }
         }
         .task(id: navigation.presentationID) {
+            finishPagesLeftWhileClosed()
             if let alert = meetingSession.artifactRecoveryAlert {
                 handleMeetingArtifactRecoveryAlert(alert)
             }
@@ -439,6 +445,30 @@ struct TranscriptedSettingsView: View {
                 )
             }
         }
+    }
+
+    /// A reopen on another page than the window closed on: run the leaving
+    /// work the closed page's `onDisappear` kept back for a same-page reopen.
+    func finishPagesLeftWhileClosed() {
+        for page in navigation.takePagesLeftWhileClosed() {
+            switch page {
+            case .home:
+                endPendingHomeMeetingReveal()
+                collapseHomeMeetingExpansion()
+            case .today:
+                todayViewModel.cancel()
+            default:
+                break
+            }
+        }
+    }
+
+    /// An island Open still waiting for its meeting to load. It's for this
+    /// visit only: kept past a close, it would pop the meeting open and clear
+    /// the search on a reopen hours later.
+    func endPendingHomeMeetingReveal() {
+        homeViewModel.finishMeetingReveal(token: homeRevealConsumedToken)
+        homePendingRevealMeetingKey = nil
     }
 
     func collapseHomeMeetingExpansion(stopsPlayback: Bool = true) {

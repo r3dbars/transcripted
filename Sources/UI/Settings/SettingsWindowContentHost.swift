@@ -34,8 +34,29 @@ final class SettingsWindowContentHost: NSViewController {
         attachContent()
     }
 
+    /// Set by a close, cleared by the next attach: take the root out as soon
+    /// as the window is off screen. A close can report in while the window is
+    /// still up (its close animation, or leaving full screen first), so the
+    /// window controller asks again from later events (`detachIfHidden`).
+    private(set) var isDetachPending = false
+
+    /// The window is closing. Its root comes out once the window is hidden.
+    func windowWillClose() {
+        isDetachPending = true
+        detachIfHidden()
+    }
+
+    /// Takes the root out if a close asked for it and the window is now off
+    /// screen. Safe to call any number of times; a reopen in between cancels.
+    func detachIfHidden() {
+        guard isDetachPending, view.window?.isVisible != true else { return }
+        isDetachPending = false
+        detachContent()
+    }
+
     /// Puts the SwiftUI root back. Call before the window orders front.
     func attachContent() {
+        isDetachPending = false
         guard !isContentAttached else { return }
         if content.parent !== self {
             addChild(content)

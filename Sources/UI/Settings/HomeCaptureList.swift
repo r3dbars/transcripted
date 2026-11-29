@@ -201,6 +201,7 @@ struct HomeMeetingSearchField: View {
     var automationIdentifier: String = "transcripted.home.meeting-search.field"
 
     @FocusState private var isFocused: Bool
+    @State private var focusLatch = SettingsFocusRequestLatch()
 
     var body: some View {
         // The Meetings header field's look (`QuietHeaderSearchField`), so the
@@ -215,8 +216,9 @@ struct HomeMeetingSearchField: View {
                 .textFieldStyle(.plain)
                 .font(LibraryTokens.meta)
                 .focused($isFocused)
+                // Once per request: a reopened window restarts this task.
                 .task(id: focusRequestToken) {
-                    guard focusRequestToken > 0 else { return }
+                    guard focusLatch.take(focusRequestToken) else { return }
                     isFocused = true
                 }
                 .accessibilityIdentifier(automationIdentifier)

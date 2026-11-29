@@ -9,6 +9,9 @@ final class TranscriptedSettingsWindowController: NSWindowController, NSWindowDe
     /// Owned here, not by the view, so a closed window can hold Today's
     /// rebuilds and hand the newest one over before it shows again.
     private let todayViewModel: TodayViewModel
+    /// Owned here too: closing the window has to turn its library refresh
+    /// off right away, not whenever SwiftUI next updates the closed root.
+    private let homeViewModel: HomeViewModel
     private let hostingController: NSHostingController<TranscriptedSettingsView>
     /// Holds the SwiftUI root, and takes it out of the window while closed.
     private let contentHost: SettingsWindowContentHost
@@ -30,12 +33,15 @@ final class TranscriptedSettingsWindowController: NSWindowController, NSWindowDe
         self.navigationModel = TranscriptedSettingsNavigationModel()
         let todayViewModel = TodayViewModel()
         self.todayViewModel = todayViewModel
+        let homeViewModel = HomeViewModel()
+        self.homeViewModel = homeViewModel
         self.hostingController = NSHostingController(
             rootView: TranscriptedSettingsView(
                 appState: appState,
                 navigation: navigationModel,
                 speakerPeopleModel: speakerPeopleModel,
                 todayViewModel: todayViewModel,
+                homeViewModel: homeViewModel,
                 actions: actions
             )
         )
@@ -161,22 +167,32 @@ final class TranscriptedSettingsWindowController: NSWindowController, NSWindowDe
         SpeakerClipPlayback.stop()
         // Not a cancel: Home's search, playback and Today's data stay as they
         // are, so reopening shows the same window. Hidden work is gated on this.
-        navigationModel.isWindowOpen = false
+        navigationModel.windowDidClose()
         speakerPeopleModel.setShown(false)
+        // Here, not from the view: the root can come out of the window before
+        // SwiftUI runs its `isWindowOpen` change, and then nothing would turn
+        // the library refresh off. The reopen's presentation turns it back on.
+        homeViewModel.setShown(false)
         todayViewModel.windowDidClose()
         // A closed window that keeps its SwiftUI root still re-renders it on
         // every change, activation, wake and appearance change (APPLE-MACOS-3K).
         // Take it out once the window is off screen; `present()` puts it back.
         // Views that keep state across a close check `isWindowOpen` in
         // their `onDisappear`.
+        contentHost.windowWillClose()
         DispatchQueue.main.async { [weak self] in
-            MainActor.assumeIsolated { self?.detachContentIfClosed() }
+            MainActor.assumeIsolated { self?.contentHost.detachIfHidden() }
         }
     }
 
-    private func detachContentIfClosed() {
-        guard !navigationModel.isWindowOpen, window?.isVisible != true else { return }
-        contentHost.detachContent()
+    // A close from full screen leaves full screen first, so the window can
+    // still be up when the first try runs. Try again once it's down.
+    func windowDidExitFullScreen(_ notification: Notification) {
+        contentHost.detachIfHidden()
+    }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        contentHost.detachIfHidden()
     }
 
     /// True while the SwiftUI root is in the window (tests).
