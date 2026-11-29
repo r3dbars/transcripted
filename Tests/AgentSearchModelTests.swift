@@ -9,8 +9,8 @@ func testAgentSearchModel() async {
         fileName: "tiny-search.gguf", expectedBytes: Int64(good.count), sha256: goodHash
     )
 
-    runSuite("Agent search stays off until the bundled server can load its model") {
-        assertFalse(AgentSearchFeature.bundledServerCanLoadSearchModel)
+    runSuite("Agent search is on: the bundled server loads its model") {
+        assertTrue(AgentSearchFeature.bundledServerCanLoadSearchModel)
     }
 
     runSuite("The agent search model is pinned to one revision, size and sha256 on huggingface.co") {

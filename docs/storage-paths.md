@@ -95,8 +95,8 @@ library moves. Storage › Free up space
 removes the `meeting-titles` folder while the feature is off.
 
 The agent search model (Settings › Agent › Better search for agents, automatic
-with no switch, but off in builds whose bundled `llama-server` can't load it,
-see `AgentSearchFeature.bundledServerCanLoadSearchModel`) lives at:
+with no switch; `AgentSearchFeature.bundledServerCanLoadSearchModel` turns the
+whole feature off in code) lives at:
 `~/Library/Application Support/Transcripted/models/agent-search/embeddinggemma-2-Q8_0.gguf`
 (310 MB, owner-only, excluded from backup;
 `embeddinggemma-2-Q8_0.gguf.2188ac1deca4.partial` while downloading, named

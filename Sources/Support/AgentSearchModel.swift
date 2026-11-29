@@ -6,8 +6,10 @@ import Foundation
 /// the download, its repair, the program copy, a status row on Settings >
 /// Agent and a Storage line; the helper runs the model (`Tools/TranscriptedMCP`).
 enum AgentSearchFeature {
-    /// Flips to true when the bundled llama-server moves to the newer build that loads this model.
-    static let bundledServerCanLoadSearchModel = false
+    /// True since the bundled llama-server is the build that loads this
+    /// model (llama.cpp b11452, `docs/llama-server-provenance.md`). The one
+    /// place to turn the whole feature off again.
+    static let bundledServerCanLoadSearchModel = true
 }
 
 extension PinnedModelAsset {

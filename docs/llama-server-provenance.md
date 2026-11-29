@@ -1,12 +1,16 @@
 # llama-server provenance
 
-Writing's inference helper (`Contents/Helpers/llama-server`) is Tilde 0.1.0 beta 1's helper.
+The app's inference helper (`Contents/Helpers/llama-server`) serves Meeting Titles and agent search. Since 2026-11-29 it is an owned build of llama.cpp `b11452` with one patch and no web UI; the section "Owned build for agent search: b11452" below has its recipe and checks.
 
-- **Where build-deps gets it:** `build-deps.sh` fetches it from `Tilde.zip` on the r3dbars/tilde v0.1.0-beta.1 release (zip SHA-256 `12b7f14ae31abea7d5cecf236d2e4de3b0facad89fa580877dec391336b26a50`).
-- **How it's pinned:** by its code bytes with the signature removed, SHA-256 `3f6895ab8d077b02803761fb8cc254073d2c7b4006fbacbef4c844879333fffc`.
+- **Where build-deps gets it:** `build-deps.sh` fetches the asset `llama-server-b11452-park-arm64` from the r3dbars/tilde v0.1.0-beta.1 release (asset SHA-256 `281d6438065699bda4a5a86f8df044fdcb98023e19caff93af16715d70c60930`, ad-hoc signed). It sits on that release, next to the zip the earlier pin came from, because a new release in this repo would trigger the MCP registry workflow and become the update feed's "latest".
+- **How it's pinned:** by the asset's hash and by its code bytes with the signature removed, SHA-256 `f49f671709a9a5567870a6848873510ab25f71bd5cd21f93d5daf4c04b062ada`.
 - **Signing:** the build re-signs it with Transcripted's identity.
 
-## Verified from source (2026-09-25)
+## Earlier helper: Tilde 0.1.0 beta 1's (through 2026-11-29)
+
+Until the move, the helper was the one Tilde 0.1.0 beta 1 shipped, lifted out of `Tilde.zip` on the same release (zip SHA-256 `12b7f14ae31abea7d5cecf236d2e4de3b0facad89fa580877dec391336b26a50`) and pinned by its code bytes with the signature removed, SHA-256 `3f6895ab8d077b02803761fb8cc254073d2c7b4006fbacbef4c844879333fffc`. The rest of this section, and the two after it, are about that helper.
+
+### Verified from source (2026-09-25)
 
 The pinned bytes were rebuilt independently and matched exactly, twice, from fresh clones:
 
@@ -19,15 +23,15 @@ The pinned bytes were rebuilt independently and matched exactly, twice, from fre
 
 Conclusion: the shipped helper is upstream llama.cpp `2115b73` plus that web UI snapshot, and nothing else.
 
-## Notices (what the helper must ship with)
+### Notices (what that helper had to ship with)
 
-`THIRD_PARTY_LICENSES.md` carries the notices for this helper. At `2115b73`, llama-server is built from llama.cpp's own code plus the vendored nlohmann/json, cpp-httplib, xxHash, rotate-bits, subprocess.h, stb_image, miniaudio and base64 sources, Mozilla's llamafile `sgemm`, and YaRN-derived rotary code (see that section's table for the files and licenses). Upstream's `licenses/` directory holds only `LICENSE-jsonhpp`; the other texts sit next to their code, for example `vendor/cpp-httplib/LICENSE` and `vendor/hash/xxhash/LICENSE`.
+`THIRD_PARTY_LICENSES.md` carried the notices for that helper; it now lists the b11452 build's. At `2115b73`, llama-server is built from llama.cpp's own code plus the vendored nlohmann/json, cpp-httplib, xxHash, rotate-bits, subprocess.h, stb_image, miniaudio and base64 sources, Mozilla's llamafile `sgemm`, and YaRN-derived rotary code (see that section's table for the files and licenses). Upstream's `licenses/` directory holds only `LICENSE-jsonhpp`; the other texts sit next to their code, for example `vendor/cpp-httplib/LICENSE` and `vendor/hash/xxhash/LICENSE`.
 
 Open gap: the embedded web UI is minified JavaScript from the npm dependencies of `tools/ui` (about 1,200 packages in its lockfile, build tooling included), and the shipped bytes carry no notices for them. `THIRD_PARTY_LICENSES.md` marks this as a gap. An owned build (below) without the embedded UI would close it, but `LLAMA_BUILD_UI=OFF` alone may not be enough: at `2115b73`, llama.cpp's UI provisioning script (`ui-assets.cmake`) still downloads the prebuilt UI when `LLAMA_USE_PREBUILT_UI` stays ON, so set both to OFF and check the resulting binary for embedded assets. If the helper moves to a new llama.cpp commit or a new UI snapshot, redo the vendored-component list from `vendor/CMakeLists.txt`, `common/CMakeLists.txt` and `tools/mtmd/CMakeLists.txt` at that commit.
 
 Reproduced again on 2026-10-03 (CLT 26.6, CMake 4.4.3 from PyPI, `npm` kept off `PATH` so the UI comes from Hugging Face, `HF_UI_VERSION=b10612`, `DEVELOPER_DIR=/Library/Developer/CommandLineTools`, `-ffile-prefix-map=<src>=/var/folders/rm/99g7pxgn6d72plzypdcy18j40000gn/T/tilde-llama-static.ZlYSXG/llama.cpp` in the C, C++, ObjC and ASM flags). The normalized hash came out `3f6895ab…` again.
 
-## Owned build: parked residency heartbeat (verified, not shipped yet)
+## Owned build: parked residency heartbeat (verified on `2115b73`, never shipped)
 
 Upstream's Metal backend keeps a heartbeat thread that wakes every 5 ms for the life of the process, including after the 180 s keep-alive window has lapsed and it has nothing to do. On the idle helper that's about 145 interrupt wakeups a second, the biggest idle energy item in Transcripted's process tree.
 
@@ -49,14 +53,14 @@ Built from `2115b73` plus that patch with the same recipe as above (2026-10-03).
 
 The host's launch arguments include a RAM-tiered `--cache-ram` (no flag at 64 GiB and up, so the build's 8 GiB default; 4096 MiB at 32 GiB and up; 1024 MiB below). Small Macs avoid swap; big Macs keep today's revisit speed (a cache hit restores in 0.08-0.6 s where a re-prefill takes about 1.2 s).
 
-Pins for the owned build, once hosted (ad-hoc signed with `--digest-algorithm=sha1,sha256`, so `codesign --remove-signature` in `build-deps.sh` works on it unchanged):
+Pins that build would have had (ad-hoc signed with `--digest-algorithm=sha1,sha256`, so `codesign --remove-signature` in `build-deps.sh` works on it unchanged):
 
 - Ad-hoc signed asset: `dc5e138a9c7a0ea949084e16e92cd1c13da549d5f4f176358a8202428531f0cf`
 - Signature removed (the `LLAMA_SERVER_UNSIGNED_SHA256` value): `5ad7c05f1eb4529e48539afae09085fb156ada9beb2cc0d034953c240d90f255`
 
-What's left before `build-deps.sh` moves off Tilde's zip: the owner OKs leaving the Tilde pin, the binary goes up as an owned release asset, `download_llama_server` fetches it and both SHAs are re-pinned, and the writing-plan decision 9 and port-ledger rows get updated. The patch should also go upstream; master still polls.
+This build was never hosted: the b11452 build below carries the same patch and is the one that shipped. The patch should also go upstream; master still polls.
 
-## Owned build for agent search: b11452 (verified, not shipped yet)
+## Owned build for agent search: b11452 (the pinned helper since 2026-11-29)
 
 Agent search's embedding model, EmbeddingGemma 2, needs a newer llama.cpp. The pinned `2115b73` stops at `unknown model architecture: 'gemma-embedding2'`. Support landed in llama.cpp PR 30054 on 2026-10-06.
 
@@ -67,9 +71,9 @@ Agent search's embedding model, EmbeddingGemma 2, needs a newer llama.cpp. The p
 - **Build:** `cmake --build build --target llama-server`, then `strip -S -x`, then `codesign -s - -f -i llama-server --digest-algorithm=sha1,sha256`. The `-i` keeps the signed hash the same whatever the file is called.
 - **Reproducible:** two source trees at different paths gave the same stripped bytes. All 247 embedded source paths start with `/llama.cpp`; no local path is left in the binary.
 - **No web UI:** configure prints `UI: embedded 0 assets`, the generated asset table is empty, and `GET /` returns 404. The source tree must not have a `tools/ui/dist/` folder: `ui-assets.cmake` embeds whatever is there as stale assets. With no UI, the npm notice gap above goes away.
-- **Size:** 15,349,520 bytes signed, 15,300,472 with the signature removed. The `2115b73` helper is 13.7 MB with its UI; the new code outweighs the UI it drops.
+- **Size:** 15,349,440 bytes signed, 15,300,472 with the signature removed. The `2115b73` helper is 13.7 MB with its UI; the new code outweighs the UI it drops.
 
-Pins, once hosted:
+Pins:
 
 - Ad-hoc signed asset: `281d6438065699bda4a5a86f8df044fdcb98023e19caff93af16715d70c60930`
 - Signature removed (the `LLAMA_SERVER_UNSIGNED_SHA256` value): `f49f671709a9a5567870a6848873510ab25f71bd5cd21f93d5daf4c04b062ada`
@@ -83,8 +87,8 @@ Checked on 2026-11-28 (M5 Max, 128 GB, other builds running on the same Mac, so 
 
 The build was also run end to end by the MCP helper on 2026-11-28, with the helper's own launch arguments (`EmbeddingServerFlags` in `Tools/TranscriptedMCP/Sources/TranscriptedMCP/EmbeddingConfiguration.swift`: `-m /dev/fd/0 --embedding --host 127.0.0.1 --port N -c 2048 -b 512 -ub 512 -np 4 -ngl 99 --no-webui --no-slots -lv 1`, key in `LLAMA_API_KEY`). It loaded the model, indexed a library of about 6,100 passages in about 41 s, and answered three question sets. At `-lv 1` this build wrote nothing to stderr during those runs.
 
-What's left before `build-deps.sh` moves: the owner OKs the move, the ad-hoc signed binary goes up as a release asset, and the `build-deps.sh` change lands with both SHAs. When the pin moves, also update `THIRD_PARTY_LICENSES.md` (the llama.cpp section, whose b11452 list is already written), the llama-server rows in `docs/writing-port-ledger.md`, and decision 9 and the llama-server notes in `docs/writing-plan.md`. The `build-deps.sh` change replaces the Tilde zip download, its pins and the comment above them. `build-deps.sh` is a deps stamp input, so every worktree rebuilds its deps after that change.
+Moved on 2026-11-29: the ad-hoc signed binary went up as the release asset named at the top, and it was downloaded back and hashed (`281d6438…`). `build-deps.sh` fetches it and checks both SHAs, and `THIRD_PARTY_LICENSES.md`, the llama-server row in `docs/writing-port-ledger.md` and decision 9 in `docs/writing-plan.md` say so. `build-deps.sh` is a deps stamp input, so every worktree rebuilds its deps after that change.
 
 ## Recommendation
 
-Don't build from source in `build-deps.sh`. It would break on the next Command Line Tools update, on any machine without CLT 26.6, and whenever the web UI source can't be pinned. Ship prebuilt bytes instead: today Tilde's, and once it's hosted, the owned b11452 build above. Any later owned build should also use `LLAMA_BUILD_UI=OFF` and `LLAMA_USE_PREBUILT_UI=OFF` (the host passes `--no-webui`; see "Notices" above for why both) and pin its own hash of the stripped output.
+Don't build from source in `build-deps.sh`. It would break on the next Command Line Tools update, on any machine without CLT 26.6, and whenever the web UI source can't be pinned. Ship prebuilt bytes instead: the owned b11452 build above. Any later owned build should also use `LLAMA_BUILD_UI=OFF` and `LLAMA_USE_PREBUILT_UI=OFF` (the host passes `--no-webui`; see "Notices" above for why both) and pin its own hash of the stripped output.
