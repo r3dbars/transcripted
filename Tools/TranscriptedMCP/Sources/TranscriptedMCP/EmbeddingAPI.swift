@@ -60,6 +60,12 @@ protocol PassageEmbedding: Sendable {
     func noteModelWanted()
 }
 
+/// An embedder error that can mean "the process is still starting, ask again
+/// shortly" rather than "broken". Search pauses only briefly for it.
+protocol EmbeddingStartupSignaling: Error {
+    var isStillStarting: Bool { get }
+}
+
 enum EmbeddingLimits {
     static let documentsPerCall = 32
     /// A document longer than this many characters is cut before embedding.

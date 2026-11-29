@@ -66,6 +66,10 @@ enum EmbeddingClientError: Error, Equatable {
     case noHelperExecutable
 }
 
+extension EmbeddingClientError: EmbeddingStartupSignaling {
+    var isStillStarting: Bool { self == .stillStarting }
+}
+
 /// Starts a supervisor. Tests wrap it to count launches.
 protocol EmbeddingSupervisorLaunching: Sendable {
     func launch(layout: EmbeddingLayout, timings: EmbeddingTimings) throws -> EmbeddingProcessStamp

@@ -372,9 +372,11 @@ final class MeaningSearch: @unchecked Sendable {
         let task = Task.detached(priority: .userInitiated) { [weak self] in
             do {
                 box.set(try await embedder.embedQuery(query))
-            } catch EmbeddingClientError.stillStarting {
-                box.markStillStarting()
-            } catch {}
+            } catch {
+                if (error as? any EmbeddingStartupSignaling)?.isStillStarting == true {
+                    box.markStillStarting()
+                }
+            }
             done.signal()
             self?.queryFinished()
         }
