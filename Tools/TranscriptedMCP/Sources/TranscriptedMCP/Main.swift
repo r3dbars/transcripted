@@ -6,6 +6,10 @@ struct TranscriptedMCP {
     static let serverVersion = MCPBuildVersion.value
 
     static func main() async throws {
+        // A helper relaunched as the shared embedding process's supervisor
+        // never reaches the MCP server below.
+        EmbeddingBackend.runSupervisorIfRequested(arguments: CommandLine.arguments)
+
         let startupStartedAt = ProcessInfo.processInfo.systemUptime
 
         if CommandLine.arguments.contains("--help") || CommandLine.arguments.contains("-h") {
@@ -41,16 +45,15 @@ struct TranscriptedMCP {
         // Create and populate index
         let index: TranscriptIndex
         do {
-            // On-device semantic search. NLEmbedding ships with macOS (no bundled
-            // model, no download); when its language assets are missing the
-            // provider reports unavailable and search stays lexical-only.
-            let embeddingProvider = NLEmbeddingProvider()
-            if embeddingProvider.isAvailable {
-                log("Semantic search enabled (\(embeddingProvider.modelID), dim \(embeddingProvider.dimension))")
-            } else {
-                log("Semantic search unavailable on this host; using lexical search only")
-            }
-            index = try TranscriptIndex(indexDir: directories.indexDir, embeddingProvider: embeddingProvider)
+            // Meaning search goes through the shared embedding process. Nothing
+            // starts here: the meaning index begins on the first tool call, and
+            // only when the model and the program are installed.
+            let meetingDirs = directories.meetingDirs
+            index = try TranscriptIndex(
+                indexDir: directories.indexDir,
+                embedder: EmbeddingBackend.shared(supportRoot: supportRoot()),
+                meetingTitle: { frontmatterMeetingTitle(for: $0, meetingDirs: meetingDirs) }
+            )
         } catch {
             log("MCP startup failed during lexical index preparation")
             throw error
@@ -59,11 +62,11 @@ struct TranscriptedMCP {
         // Snapshot each directory before initial indexing. Changes during that
         // pass remain visible to the watcher's first catch-up scan.
         let watchers = directories.watchedDirectories.enumerated().map { offset, directory in
-            // One watcher retries a deferred semantic pass on its timer, so a
-            // quiet library still leaves lexical-only mode once the lock frees.
+            // One watcher's timer resumes meaning indexing that was put off
+            // (another helper held the lock, or a pass failed and backed off).
             FileWatcher(
                 directory: directory,
-                onPeriodicTick: offset == 0 ? { index.reconcileEmbeddingsIfModelPending() } : nil
+                onPeriodicTick: offset == 0 ? { index.meaning?.noteLibraryChanged() } : nil
             ) {
                 do {
                     try index.reconcile(
@@ -104,12 +107,6 @@ struct TranscriptedMCP {
             )
         )
 
-        // `status` reports meaning search as loading until the start-up pass
-        // below finishes.
-        if index.embeddingStore != nil {
-            SemanticStartupTracker.shared.begin()
-        }
-
         await registerToolHandlers(server: server, index: index, directories: directories)
 
         // Start stdio transport
@@ -119,19 +116,6 @@ struct TranscriptedMCP {
             phase: .transportReady,
             elapsedSeconds: ProcessInfo.processInfo.systemUptime - startupStartedAt
         ))
-
-        if index.embeddingStore != nil {
-            Task.detached(priority: .utility) {
-                let semanticStartedAt = ProcessInfo.processInfo.systemUptime
-                log(MCPStartupDiagnostics.message(phase: .semanticIndexStarted, elapsedSeconds: 0))
-                MCPStartupIndexing.completeAfterAttach(index: index)
-                SemanticStartupTracker.shared.finish()
-                log(MCPStartupDiagnostics.message(
-                    phase: .semanticIndexReady,
-                    elapsedSeconds: ProcessInfo.processInfo.systemUptime - semanticStartedAt
-                ))
-            }
-        }
 
         await server.waitUntilCompleted()
 
@@ -155,8 +139,22 @@ struct TranscriptedMCP {
       TRANSCRIPTED_DICTATIONS_DIR   Dictation directory override.
       TRANSCRIPTED_WRITING_DIR      Writing directory override.
       TRANSCRIPTED_INDEX_DIR        SQLite index directory override.
+      TRANSCRIPTED_SUPPORT_ROOT     Folder holding models/ and mcp/ for meaning search
+                                    (default: ~/Library/Application Support/Transcripted).
       TRANSCRIPTED_MCP_DISABLE_ANALYTICS  Set to 1 to send no anonymous query analytics.
     """
+
+    /// The app's Application Support folder, which holds the search model
+    /// and the embedding program, unless `TRANSCRIPTED_SUPPORT_ROOT` names
+    /// another (tests and harnesses).
+    static func supportRoot(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        if let override = environment["TRANSCRIPTED_SUPPORT_ROOT"]?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
+            return URL(fileURLWithPath: (override as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
+        return base.appendingPathComponent("Transcripted", isDirectory: true)
+    }
 
     private static func runSelfTest() throws {
         let directories = TranscriptedDataDirectories.resolve()

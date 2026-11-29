@@ -16,7 +16,7 @@ enum ServerInstructions {
     - Person: who_is finds the meetings with them (then read_meeting), or search with the name in the query; search's speaker keeps only that person's own words; "You" is the user (the microphone side).
     Read the capture before quoting; say when you paraphrase.
     "Speaker 2" is an unnamed voice, meaningful only in its own meeting. "Quick notes" voice memos are saved as meetings.
-    search matches any of the query's content words; items with more of them together, and rarer ones, rank higher. match_quality: strong = top result holds the query's words together; weak = only part found (see missing_terms, note); none = no match. Empty or weak does not prove it was never said: try other words, wider dates or mode "semantic" (meaning search for paraphrases, best-effort).
+    search ranks by meaning plus the query's words when the search model is installed (see status), so a paraphrase works; else by words (any content word, rarer and more together rank higher). match_quality: strong = clear match; weak = partial or loose (see note, missing_terms); none = nothing close. Empty or weak does not prove it was never said: try other words or wider dates.
     JSON times are local, with an offset (2026-11-27T18:23:11-06:00); date is the local day. Raw Markdown keeps file times: meeting turns start with **MM:SS** from the start of the recording; day files use local clock headings and UTC "Captured:" lines. Call status for today's date, time zone and freshness.
     """
 }

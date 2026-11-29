@@ -20,7 +20,7 @@ The server exposes 10 read-only tools:
 - Meetings: `list_meetings`, `read_meeting`
 - Dictations: `list_dictations`, `read_dictation`
 - Writing (opt-in): `list_writing`, `read_writing`
-- Cross-capture & lookup: `search` (meetings, dictations, and writing in one ranked list; plain questions or key words, matching any content word, with items that hold more of them together, and rarer ones, ranked higher; `match_quality`, `score` and `missing_terms` tell a real match from a partial one; the default mode ranks by word matching and `mode: "semantic"` runs the on-device meaning search instead, best-effort), `recent_context`, `who_is` (named meeting speakers only), `status`
+- Cross-capture & lookup: `search` (meetings, dictations, and writing in one ranked list; plain questions or key words; with the optional search model installed it ranks by meaning plus a small bonus for the query's words, so reworded questions find their capture, and without it by word matching: any content word matches, items that hold more of them together, and rarer ones, rank higher; `match_quality`, `score`, `similarity` and `missing_terms` tell a real match from a partial one; `mode: "lexical"` is words only, `mode: "semantic"` meaning only), `recent_context`, `who_is` (named meeting speakers only), `status`
 
 On `initialize` the server sends short instructions that tell an agent what
 this is and which tool fits which question. Every tool has a title and is
@@ -30,7 +30,26 @@ Times in JSON replies are the user's local time with an offset
 (`2026-11-27T18:23:11-06:00`); `date` is the local day. Raw Markdown replies
 keep the file's own times. `status` reports the current time, time zone,
 today's date, the newest capture of each kind, and whether meaning search is
-`ready`, `loading`, or `unavailable`.
+`ready`, `indexing` (with progress), `model_not_installed`, or `unavailable`
+(with the reason).
+
+## Meaning search
+
+Meaning search needs the search model (EmbeddingGemma 2, about 310 MB) and the
+embedding program the app installs next to this helper, under
+`~/Library/Application Support/Transcripted` (`TRANSCRIPTED_SUPPORT_ROOT`
+overrides it for tests). The app downloads the model when the user turns it
+on in Settings; that switch stays hidden until the bundled embedding program
+can load the model. Everything runs on this Mac. Without the model, `search`
+is the word search.
+
+The helper starts building its meaning index on the first tool call, in the
+background: captures are cut into passages (windows of about 80 words of
+meeting turns, each meeting summary, dictation and writing entries split at
+about 160 words), and each passage gets a vector. Until that is done, search
+still answers, and captures not yet indexed are found by their words; the
+reply carries `semantic_progress` (`"3100/7541"`). On this library size it
+takes about a minute.
 
 Date arguments take `YYYY-MM-DD`, an ISO date-time (midnight in any zone means
 the day as written), `today`, `yesterday`, a weekday name (`monday` is the most
@@ -90,9 +109,8 @@ overrides, writing is read only when `TRANSCRIPTED_WRITING_DIR` is set too.
 `list_writing` and `read_writing` mirror `list_dictations` and
 `read_dictation` for `Writing_<date>.md` day files (what the user typed with
 the Transcripted keyboard). `search` and `recent_context` take
-`kind: "writing"` and include writing in `all`. Writing is found by words
-only; the on-device embeddings cover meetings and dictations, so a semantic
-search of writing runs as a word search and says so in its `note`.
+`kind: "writing"` and include writing in `all`. Writing is in the meaning
+index like meetings and dictation.
 
 ## Telemetry
 

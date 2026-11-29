@@ -1,15 +1,20 @@
 # Hybrid search ranking: owner decision
 
-Status: decided 2026-11-28, option B (word matches first). Item TOOLS-MCP-2 in
+Status: decided 2026-11-28, option B (word matches first) for word search,
+then the same day meaning-led ranking for `hybrid` once a capable embedding
+model is installed (see "Meaning ranking" below). Item TOOLS-MCP-2 in
 REVIEW.md. Implemented in the MCP search engine (`Tools/TranscriptedMCP`):
 `SearchQuery.swift`, `SearchStopWords.swift`, `SearchRanking.swift`,
 `WordSearchScoring.swift`, `TranscriptIndex+WordSearch.swift`,
-`TranscriptIndex+Context.swift`, `SemanticSearchFusion.swift`.
+`TranscriptIndex+Context.swift`, `SemanticSearchFusion.swift`, and for
+meaning `MeaningPassages.swift`, `MeaningStore.swift`, `MeaningSearch.swift`,
+`MeaningRanking.swift`.
 
-In plain words: today the default ranking is word matching. Meaning search
-runs only when `mode: "semantic"` is asked for. `loose_matches` stays off until
-a better embedding model ships, so the default `hybrid` mode does not call the
-embedder at all and reports `mode_used: "lexical"`.
+In plain words: with the optional search model installed, the default
+`hybrid` mode ranks by meaning plus a small bonus for the query's words.
+Without it, and always in `lexical` mode, ranking is the word matching below,
+unchanged. The earlier on-device sentence embedding and `loose_matches` are
+gone.
 
 ## Behavior before the decision
 
@@ -33,7 +38,9 @@ embedder at all and reports `mode_used: "lexical"`.
       semantic-only candidates. Define exactly which lexical ordering and
       limits this protects before changing what agents see first.
 
-Owner fill-ins:
+Owner fill-ins (still the word contract; for `hybrid` with meaning vectors
+the follow-up below replaces the parts about meaning-only items, and
+`loose_matches` no longer exists):
 
 - Selected ranking contract and user-facing explanation: B. `results` holds
   word matches only in `hybrid` (still the default) and `lexical`. A word
@@ -89,16 +96,61 @@ Owner fill-ins:
   anything the on-device model produces and `loose_matches` is off. A stronger
   embedding model can lower the floor. The measurements stay with the owner.
 
+## Meaning ranking (follow-up decision, 2026-11-28)
+
+The word contract above is what `lexical` mode always runs, and what `hybrid`
+runs whenever no meaning vectors are available (model not installed, index not
+built yet for anything in scope, or the query could not be embedded).
+
+When vectors are available, `hybrid`:
+
+- cuts every capture into passages: windows of neighboring meeting turns of
+  about 80 words, as `Speaker: text` lines; each meeting summary; dictation and
+  writing entries, split at about 160 words. Passages under 30 characters get
+  no vector (word matching still finds them); passages under 80 characters lose
+  up to 0.05 similarity. A meeting's real title goes in the summary passage's
+  prompt only: on every window it pulled each window toward the meeting's
+  overall topic and reworded questions about one moment found their meeting
+  less often;
+- scores each passage `cosine - short penalty + 0.10 x the share of the query's
+  content words present in it`, scores a capture by its best passage, and ranks
+  every kind in one list under the usual kind, speaker and date filters;
+- keeps word matches that have no vector yet in the same list on their word
+  score, so nothing found by words is lost while indexing is partial;
+- shows a capture found only by meaning when it is close enough, and returns
+  nothing (`match_quality: "none"`) when no capture in scope holds any query
+  word and nothing is very close.
+
+`semantic` mode ranks by similarity alone. Every result carries `score`,
+`match` (`"words"` when the item also matched by words), `matched_terms` and
+`similarity`. `mode_used` says what ran and `semantic_ready` is true only when
+vectors were used; `semantic_progress` shows indexing. `match_quality` is
+`strong` when the word rule above holds for the top result, or when the top
+result is very close in meaning and clearly ahead of the next one; `weak` for
+any other result, with a `note` that says when the evidence is thin; `none`
+with nothing worth showing.
+
+Evidence: the same private question sets as above plus a set of reworded
+questions written to share few words with the captures. Meaning-led ranking
+held word matching's results on the first two sets and improved them in the
+top 3 and top 10, and found the right capture in the top 3 several times as
+often on the reworded set. No no-answer question came back `strong`, and
+nonsense queries return `none`. The thresholds rest on about a hundred
+questions and four no-answer ones, so re-tune them when more real no-answer
+questions exist. The measurements stay with the owner.
+
 ## Validation boundary
 
 Package tests (`Tools/TranscriptedMCP/Tests/TranscriptedMCPTests/`) pin the
-contract with invented fixtures: the reply builder's limits and loose-match
-rules on pure values, and the engine through a real index for plain
+contract with invented fixtures and a deterministic stand-in embedder: passage
+building, meaning ranking, filters, partial indexing, identity changes,
+failure fallback and the reply in each meaning state; the reply builder's
+counts on pure values; and the word engine through a real index for plain
 questions, filler-only and common-word queries, punctuated words, misspelled
 and absent words, words never said together, named speakers, FTS syntax,
 passage scoring against long recordings, count stability, real counts,
-nonsense queries, writing, cold versus warm, a hybrid search that never calls
-the embedder, and truthful mode reporting with no embedding backend. They do
+nonsense queries, writing, cold versus warm, and truthful mode reporting with
+no embedding backend. They do
 not measure ranking quality on real captures; that evidence comes from the
 private question sets above and should be re-run when the scoring rules, the
 stop words, the common-word share or the embedding model change.

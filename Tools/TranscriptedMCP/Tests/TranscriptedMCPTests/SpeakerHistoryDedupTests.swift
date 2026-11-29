@@ -57,8 +57,8 @@ func runSpeakerHistoryDedupFixture(check: (Bool, String) -> Void) throws {
         }
     }
     try withLogsSuppressed {
-        let index = try TranscriptIndex(indexDir: root, embeddingProvider: nil)
-        check(index.embeddingStore == nil, "the fixture must not initialize semantic search")
+        let index = try TranscriptIndex(indexDir: root)
+        check(index.meaning == nil, "the fixture must not initialize meaning search")
         func meeting(_ file: String, _ date: String) throws {
             try index.queue.sync {
                 try sqlBindExec(db: index.db, sql: "INSERT INTO meetings VALUES (?,?,?,?,?,?,?)",

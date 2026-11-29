@@ -25,8 +25,8 @@ class WordSearchFixtureCase: XCTestCase {
         super.tearDown()
     }
 
-    func makeIndex(embeddingProvider: EmbeddingProvider? = nil) throws -> TranscriptIndex {
-        let index = try TranscriptIndex(indexDir: indexDir, embeddingProvider: embeddingProvider)
+    func makeIndex(embedder: (any PassageEmbedding)? = nil) throws -> TranscriptIndex {
+        let index = try TranscriptIndex(indexDir: indexDir, embedder: embedder)
         try index.reconcile(meetingDirs: [captureDir], dictationDirs: [captureDir], writingDirs: [captureDir])
         return index
     }

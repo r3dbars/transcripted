@@ -35,11 +35,6 @@ func handleSearch(
 
     hydrateMeetingTitles(in: &results.results, kind: \.kind, filename: \.filename, title: \.title, meetingDirs: meetingDirs)
     time.localizeTimestamps(in: &results.results, at: \.datetime)
-    if var loose = results.looseMatches {
-        hydrateMeetingTitles(in: &loose, kind: \.kind, filename: \.filename, title: \.title, meetingDirs: meetingDirs)
-        time.localizeTimestamps(in: &loose, at: \.datetime)
-        results.looseMatches = loose
-    }
     let extras = args.replyExtras
     results.dateRange = extras.dateRange
     results.notices = extras.notices

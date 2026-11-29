@@ -333,25 +333,26 @@ struct WritingDaySummary: Codable {
     }
 }
 
-/// The `search` reply. `results` holds word matches in `hybrid` and `lexical`
-/// and meaning matches in `semantic`; `loose_matches` holds a few meaning-only
-/// items in `hybrid` when word matches are fewer than the requested count.
+/// The `search` reply. `results` is one ranked list: meaning plus words in
+/// `hybrid` when vectors exist, word matches in `lexical` (and in `hybrid`
+/// without vectors), meaning matches in `semantic`.
 struct ContextSearchResult: Codable {
     var results: [ContextSearchGroup]
     let totalItemsMatched: Int
     let truncated: Bool
     /// What actually ran: "hybrid", "lexical" or "semantic".
     var modeUsed: String = SearchMode.lexical.rawValue
-    /// False while the meaning index is loading or unavailable.
+    /// True only when meaning vectors were used for this reply.
     var semanticReady: Bool = false
-    /// "strong", "weak" or "none", judged from word matches only.
+    /// "strong", "weak" or "none": how good the top match is.
     var matchQuality: String = SearchMatchQuality.none.rawValue
     var note: String? = nil
     /// The content words that were searched.
     var queryTerms: [String] = []
     /// Query terms that appear in no capture in scope.
     var missingTerms: [String] = []
-    var looseMatches: [ContextSearchGroup]? = nil
+    /// "embedded/total" passages while the meaning index is being built.
+    var semanticProgress: String? = nil
     /// The resolved date filter, echoed when one was given.
     var dateRange: ResolvedDateRange? = nil
     /// Argument adjustments worth telling the caller about (a capped count).
@@ -369,7 +370,7 @@ struct ContextSearchResult: Codable {
         case note
         case queryTerms = "query_terms"
         case missingTerms = "missing_terms"
-        case looseMatches = "loose_matches"
+        case semanticProgress = "semantic_progress"
     }
 }
 
@@ -394,14 +395,19 @@ struct ContextSearchGroup: Codable {
     /// Rewritten to local time with an offset before the reply is encoded.
     var datetime: String
     var snippets: [ContextSearchSnippet]
-    /// 0 to 1. Word match: weighted share of the query's content words found
-    /// together in the best passage. Meaning match: cosine similarity.
+    /// 0 to 1. Word search: weighted share of the query's content words found
+    /// together in the best passage. Meaning ranking: similarity plus 0.10 x
+    /// the share of query words in the best passage (similarity alone in
+    /// `semantic`), capped at 1.
     var score: Double? = nil
     var match: SearchMatchKind? = nil
     var matchedTerms: [String]? = nil
+    /// Meaning similarity (0 to 1) of the item's best passage, when the
+    /// meaning index ranked it.
+    var similarity: Double? = nil
 
     enum CodingKeys: String, CodingKey {
-        case kind, title, filename, date, datetime, snippets, score, match
+        case kind, title, filename, date, datetime, snippets, score, match, similarity
         case entryId = "entry_id"
         case matchedTerms = "matched_terms"
     }
@@ -496,8 +502,13 @@ struct StatusResult: Codable {
     let newestMeeting: String?
     let newestDictation: String?
     let newestWriting: String?
-    /// `ready`, `loading` or `unavailable` (see `SemanticSearchState`).
+    /// `ready`, `indexing`, `model_not_installed` or `unavailable` (see
+    /// `MeaningState`).
     let semanticSearch: String
+    /// One plain sentence about meaning search.
+    var semanticSearchDetail: String? = nil
+    /// "embedded/total" passages while indexing.
+    var semanticProgress: String? = nil
     let meetingDirectories: [String]
     let dictationDirectories: [String]
     let writingDirectories: [String]
@@ -519,6 +530,8 @@ struct StatusResult: Codable {
         case newestDictation = "newest_dictation"
         case newestWriting = "newest_writing"
         case semanticSearch = "semantic_search"
+        case semanticSearchDetail = "semantic_search_detail"
+        case semanticProgress = "semantic_progress"
         case meetingDirectories = "meeting_directories"
         case dictationDirectories = "dictation_directories"
         case writingDirectories = "writing_directories"

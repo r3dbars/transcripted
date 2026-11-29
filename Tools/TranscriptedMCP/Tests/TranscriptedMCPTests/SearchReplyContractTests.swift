@@ -2,39 +2,6 @@ import MCP
 import XCTest
 @testable import transcripted_mcp
 
-/// Maps a tiny concept lexicon to axes so a paraphrase with no shared words
-/// lands on the same vector (cosine 1.0) and unrelated text gets no vector.
-private struct ConceptStubEmbeddingProvider: EmbeddingProvider {
-    let modelID = "search-reply-contract-stub.v1"
-    var dimension: Int { Self.concepts.count }
-    var isAvailable: Bool { true }
-
-    private static let concepts: [[String]] = [
-        ["cost", "pricing", "price", "expensive", "budget", "pricey"],
-        ["weather", "sunny", "rain", "cloudy", "forecast"],
-    ]
-
-    func embed(_ text: String) -> [Float]? {
-        var vector = [Float](repeating: 0, count: Self.concepts.count)
-        var hits = 0
-        for token in text.lowercased().split(whereSeparator: { !$0.isLetter }) {
-            for (axis, words) in Self.concepts.enumerated() where words.contains(String(token)) {
-                vector[axis] += 1
-                hits += 1
-            }
-        }
-        guard hits > 0 else { return nil }
-        return VectorMath.normalized(vector)
-    }
-}
-
-private struct NoBackendEmbeddingProvider: EmbeddingProvider {
-    let modelID = "no-backend"
-    var dimension: Int { 0 }
-    var isAvailable: Bool { false }
-    func embed(_ text: String) -> [Float]? { nil }
-}
-
 private final class SilentAgentCaptureQueryTelemetry: AgentCaptureQueryTelemetryRecording {
     private(set) var observations: [AgentCaptureQueryObservation] = []
     func track(_ observation: AgentCaptureQueryObservation) {
@@ -149,46 +116,50 @@ final class SearchReplyContractTests: XCTestCase {
         return try XCTUnwrap(object as? [String: Any], "search reply was not a JSON object: \(text)")
     }
 
-    // MARK: - 18. Meaning-only items stay out of hybrid results
+    // MARK: - 18. Hybrid ranks by meaning once vectors exist
 
-    func testHybridResultsHoldOnlyWordMatchesNeverMeaningOnlyItems() throws {
+    func testHybridWithVectorsRanksTheParaphraseIntoResultsAndSaysWhatRan() async throws {
         try writePricingLibrary()
-        let index = try TranscriptIndex(indexDir: indexDir, embeddingProvider: ConceptStubEmbeddingProvider())
+        let index = try TranscriptIndex(indexDir: indexDir, embedder: ConceptEmbedder())
         try reconcile(index)
+        await index.meaning?.indexNow()
 
-        // With loose matches off, hybrid is a word search and says so.
         let result = try search(index, "pricing", mode: .hybrid)
-        XCTAssertEqual(result.modeUsed, "lexical")
+        XCTAssertEqual(result.modeUsed, "hybrid")
         XCTAssertTrue(result.semanticReady)
-        let found = identities(result.results)
-        XCTAssertEqual(Set(found), wordMatches)
-        XCTAssertFalse(found.contains(paraphraseMeeting), "a meaning-only meeting must not sit in results")
-        for group in result.results {
-            XCTAssertEqual(group.match, .words)
-        }
+        let found = Set(identities(result.results))
+        XCTAssertTrue(found.isSuperset(of: wordMatches), "word matches stay: \(found)")
+        XCTAssertTrue(found.contains(paraphraseMeeting), "the paraphrase is found by meaning")
+        let paraphrase = try XCTUnwrap(result.results.first { $0.filename == paraphraseMeeting })
+        XCTAssertEqual(paraphrase.match, .meaning)
+        XCTAssertNotNil(paraphrase.similarity)
+        let wordHit = try XCTUnwrap(result.results.first { $0.filename == wordMatchMeeting })
+        XCTAssertEqual(wordHit.match, .words)
     }
 
     // MARK: - 19. Semantic mode returns meaning matches
 
-    func testSemanticModeReturnsMeaningMatchesLabeledMeaning() throws {
+    func testSemanticModeReturnsMeaningMatchesLabeledMeaning() async throws {
         try writePricingLibrary()
-        let index = try TranscriptIndex(indexDir: indexDir, embeddingProvider: ConceptStubEmbeddingProvider())
+        let index = try TranscriptIndex(indexDir: indexDir, embedder: ConceptEmbedder())
         try reconcile(index)
+        await index.meaning?.indexNow()
 
         let result = try search(index, "pricing", mode: .semantic)
         XCTAssertEqual(result.modeUsed, "semantic")
         XCTAssertTrue(identities(result.results).contains(paraphraseMeeting), "the paraphrase should be found by meaning")
-        XCTAssertFalse(result.results.isEmpty)
         for group in result.results {
             XCTAssertEqual(group.match, .meaning)
         }
     }
 
-    // MARK: - 20. Cold start equals warm for word matches
+    // MARK: - 20. Before indexing, hybrid is the word search
 
-    func testColdStartReturnsTheSameWordMatchesAsWarmAndSaysMeaningIsNotReady() throws {
+    func testBeforeAnyVectorsHybridReturnsTheWordSearchAndSaysMeaningIsNotReady() async throws {
         try writePricingLibrary()
-        let index = try TranscriptIndex(indexDir: indexDir, embeddingProvider: ConceptStubEmbeddingProvider())
+        var settings = MeaningSearch.Settings()
+        settings.lockRetryDelay = 0.01
+        let index = try TranscriptIndex(indexDir: indexDir, embedder: ConceptEmbedder(), meaningSettings: settings)
         try MCPStartupIndexing.prepareForAttach(
             index: index,
             meetingDirs: [captureDir],
@@ -196,30 +167,36 @@ final class SearchReplyContractTests: XCTestCase {
             writingDirs: [captureDir]
         )
 
+        // Another helper holds the embed lock, so nothing is indexed yet.
+        let held = try XCTUnwrap(EmbedLockHolder(indexDir: indexDir))
         let cold = try search(index, "pricing", mode: .hybrid)
+        let lexical = try search(index, "pricing", mode: .lexical)
         XCTAssertEqual(cold.modeUsed, "lexical")
         XCTAssertFalse(cold.semanticReady)
-        XCTAssertEqual(Set(identities(cold.results)), wordMatches)
+        XCTAssertEqual(identities(cold.results), identities(lexical.results))
+        XCTAssertEqual(cold.matchQuality, lexical.matchQuality)
         let coldMeaning = try search(index, "pricing", mode: .semantic)
         XCTAssertEqual(coldMeaning.modeUsed, "lexical")
-        XCTAssertTrue(coldMeaning.note?.contains("still loading") == true, coldMeaning.note ?? "no note")
+        XCTAssertTrue(coldMeaning.note?.contains("indexed") == true, coldMeaning.note ?? "no note")
 
-        MCPStartupIndexing.completeAfterAttach(index: index)
-
+        held.release()
+        await index.meaning?.waitUntilIdle()
         let warm = try search(index, "pricing", mode: .hybrid)
-        XCTAssertEqual(warm.modeUsed, "lexical", "hybrid with loose matches off is a word search, warm or cold")
+        XCTAssertEqual(warm.modeUsed, "hybrid")
         XCTAssertTrue(warm.semanticReady)
-        XCTAssertEqual(identities(warm.results), identities(cold.results))
-        XCTAssertEqual(warm.totalItemsMatched, cold.totalItemsMatched)
+        XCTAssertEqual(try search(index, "pricing", mode: .lexical).results.map(\.filename), lexical.results.map(\.filename),
+                       "lexical mode does not change once vectors exist")
     }
 
     // MARK: - 21. No embedding backend
 
-    func testUnavailableBackendFallsBackToWordSearchAndSaysSo() throws {
+    func testUnusableBackendFallsBackToWordSearchAndSaysSo() throws {
         try writePricingLibrary()
-        let index = try TranscriptIndex(indexDir: indexDir, embeddingProvider: NoBackendEmbeddingProvider())
+        let embedder = ConceptEmbedder()
+        embedder.setAvailability(.programMissing)
+        let index = try TranscriptIndex(indexDir: indexDir, embedder: embedder)
         try reconcile(index)
-        XCTAssertEqual(index.semanticSearchState, .unavailable)
+        XCTAssertEqual(index.meaningState.statusValue, "unavailable")
 
         for mode in [SearchMode.hybrid, .semantic] {
             let result = try search(index, "pricing", mode: mode)
@@ -228,13 +205,14 @@ final class SearchReplyContractTests: XCTestCase {
             if mode == .semantic { XCTAssertTrue(result.note?.contains("unavailable") == true, "mode \(mode)") }
             XCTAssertEqual(Set(identities(result.results)), wordMatches, "mode \(mode)")
         }
+        XCTAssertTrue(embedder.embeddedDocuments.isEmpty, "nothing is embedded while the backend is unusable")
     }
 
-    func testNoProviderFallsBackToWordSearchAndSaysSo() throws {
+    func testNoEmbedderFallsBackToWordSearchAndSaysSo() throws {
         try writePricingLibrary()
         let index = try TranscriptIndex(indexDir: indexDir)
         try reconcile(index)
-        XCTAssertEqual(index.semanticSearchState, .unavailable)
+        XCTAssertEqual(index.meaningState.statusValue, "unavailable")
 
         for mode in [SearchMode.hybrid, .semantic] {
             let result = try search(index, "pricing", mode: mode)
@@ -243,19 +221,6 @@ final class SearchReplyContractTests: XCTestCase {
             if mode == .semantic { XCTAssertTrue(result.note?.contains("unavailable") == true, "mode \(mode)") }
             XCTAssertEqual(Set(identities(result.results)), wordMatches, "mode \(mode)")
         }
-    }
-
-    // MARK: - 22. An index that never validated its model
-
-    func testIndexThatNeverValidatedItsModelReportsMeaningNotReady() throws {
-        try writePricingLibrary()
-        let index = try TranscriptIndex(indexDir: indexDir, embeddingProvider: ConceptStubEmbeddingProvider())
-        try reconcile(index, updateEmbeddings: false)
-
-        let result = try search(index, "pricing", mode: .hybrid)
-        XCTAssertFalse(result.semanticReady)
-        XCTAssertEqual(result.modeUsed, "lexical")
-        XCTAssertEqual(Set(identities(result.results)), wordMatches)
     }
 
     // MARK: - 23. Empty reply keeps today's fields

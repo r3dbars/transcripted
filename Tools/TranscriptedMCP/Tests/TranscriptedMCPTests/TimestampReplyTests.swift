@@ -87,22 +87,4 @@ final class TimestampReplyTests: SurfaceFixtureTestCase {
         // The fixture index has no embedding backend.
         XCTAssertEqual(payload.semanticSearch, "unavailable")
     }
-
-    func testSemanticStateIsLoadingUntilStartupFinishes() throws {
-        let dir = makeTempDir()
-        defer { removeTempDir(dir) }
-        let index = try TranscriptIndex(indexDir: dir, embeddingProvider: AlwaysAvailableEmbeddingProvider())
-        XCTAssertEqual(semanticSearchState(index: index, startupRunning: false), .loading, "no pass has validated the model yet")
-        index.reconcileEmbeddings()
-        XCTAssertEqual(semanticSearchState(index: index, startupRunning: true), .loading)
-        XCTAssertEqual(semanticSearchState(index: index, startupRunning: false), .ready)
-    }
-}
-
-private struct AlwaysAvailableEmbeddingProvider: EmbeddingProvider {
-    let modelID = "surface-test.v1"
-    let dimension = 2
-    var isAvailable: Bool { true }
-
-    func embed(_ text: String) -> [Float]? { [1, 0] }
 }
