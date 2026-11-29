@@ -12,7 +12,9 @@ model and copies the program) and the MCP helper
 (Tools/TranscriptedMCP/.../EmbeddingConfiguration.swift, which refuses any
 other file). If they drift, the helper rejects the file the app keeps
 downloading. The file name, byte count, sha256, `models/agent-search`,
-`mcp/llama-server` and `mcp/embedding-server/wanted` must match.
+`mcp/llama-server`, `mcp/embedding-server/wanted` and
+`mcp/embedding-server/model-failure.json` (the helper writes it when the
+model fails its hash; the app then hashes it again and repairs it) must match.
 
     python3 scripts/dev/check-synced-copies.py
     python3 scripts/dev/check-synced-copies.py --self-test
@@ -72,6 +74,9 @@ SYNCED_VALUES = [
             ("wanted marker", "text",
              ("app", ("regex", r'static let wantedMarkerPath = "([^"]+)"')),
              ("helper", ("layout-path", "wantedURL"))),
+            ("model failure marker", "text",
+             ("app", ("regex", r'static let modelFailurePath = "([^"]+)"')),
+             ("helper", ("layout-path", "modelFailureURL"))),
         ],
     },
 ]
@@ -224,6 +229,7 @@ SELF_TEST_APP = '''
     static let modelsFolderPath = "models/agent-search"
     static let programPath = "mcp/llama-server"
     static let wantedMarkerPath = "mcp/embedding-server/wanted"
+    static let modelFailurePath = "mcp/embedding-server/model-failure.json"
 '''
 
 SELF_TEST_HELPER = '''
@@ -243,6 +249,7 @@ SELF_TEST_HELPER = '''
     var programURL: URL { mcpDirectory.appendingPathComponent("llama-server", isDirectory: false) }
     var serverDirectory: URL { mcpDirectory.appendingPathComponent("embedding-server", isDirectory: true) }
     var wantedURL: URL { serverDirectory.appendingPathComponent("wanted", isDirectory: false) }
+    var modelFailureURL: URL { serverDirectory.appendingPathComponent("model-failure.json", isDirectory: false) }
 '''
 
 
@@ -255,6 +262,7 @@ def self_test_values() -> None:
             (root / rel).write_text(text)
         assert check_values(root, rule) == [], check_values(root, rule)
         assert layout_path(SELF_TEST_HELPER, "wantedURL") == "mcp/embedding-server/wanted"
+        assert layout_path(SELF_TEST_HELPER, "modelFailureURL") == "mcp/embedding-server/model-failure.json"
 
         def drifted(rel: str, old: str, new: str) -> list[str]:
             path = root / rel
@@ -272,6 +280,9 @@ def self_test_values() -> None:
             (AGENT_SEARCH_HELPER, '"agent-search"', '"agent-search-2"', "model folder"),
             (AGENT_SEARCH_HELPER, '"llama-server"', '"llama-server-2"', "embedding program"),
             (AGENT_SEARCH_APP, "mcp/embedding-server/wanted", "mcp/embedding/wanted", "wanted marker"),
+            (AGENT_SEARCH_HELPER, '"model-failure.json"', '"model-failed.json"', "model failure marker"),
+            (AGENT_SEARCH_APP, "embedding-server/model-failure.json", "embedding/model-failure.json",
+             "model failure marker"),
         ):
             problems = drifted(rel, old, new)
             assert len(problems) == 1 and label in problems[0], (label, problems)
@@ -280,6 +291,8 @@ def self_test_values() -> None:
         assert len(problems) == 1 and "couldn't find the embedding program" in problems[0], problems
         problems = drifted(AGENT_SEARCH_HELPER, "var wantedURL", "var otherURL")
         assert len(problems) == 1 and "couldn't find the wanted marker" in problems[0], problems
+        problems = drifted(AGENT_SEARCH_HELPER, "var modelFailureURL", "var otherFailureURL")
+        assert len(problems) == 1 and "couldn't find the model failure marker" in problems[0], problems
         (root / AGENT_SEARCH_HELPER).unlink()
         assert any("missing" in p for p in check_values(root, rule))
 

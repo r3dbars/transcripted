@@ -29,7 +29,7 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
     let meetingTitlesModelIsReclaimable: Bool
     /// Better search for agents exists in this build (its line always shows).
     var agentSearchIsAvailable = false
-    /// Better search for agents is off (or not in this build), so its model can go.
+    /// No agent uses the agent search model (or this build doesn't), so it can go.
     var agentSearchModelIsReclaimable = true
 
     let onChooseCaptureLibrary: () -> Void
@@ -38,8 +38,6 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
     let onCopyCapturesThenSwitchLibrary: (PendingCaptureLibraryChoice) -> Void
     let onSwitchLibraryWithoutCopying: (PendingCaptureLibraryChoice) -> Void
     let onRemoveReclaimableModelCaches: () -> Void
-    /// Removes the agent search model while it's in use, turning its switch off.
-    var onRemoveAgentSearchModel: () -> Void = {}
     let onLoadModelCacheSnapshot: () -> Void
     let onRefreshModelCacheSnapshot: () -> Void
     let onApplyAudioRetentionWindow: (AudioRetentionWindow) -> Void
@@ -49,7 +47,6 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
     /// Pending meeting and dictation audio windows, one slot each.
     @State private var retentionPrompts = StorageRetentionPrompts()
     @State private var showReclaimableCacheCleanupConfirmation = false
-    @State private var showAgentSearchRemovalConfirmation = false
     @State private var showsModelBreakdown = false
 
     var body: some View {
@@ -343,35 +340,16 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
         .frame(width: 300, alignment: .leading)
     }
 
-    /// Same shape as Meeting titles. While in use it has its own Remove,
-    /// which asks first, like Free up space, and turns Better search for
-    /// agents off.
+    /// Same shape as Meeting titles: its size, then in use or can go. No
+    /// Remove of its own, since a model in use downloads again by itself.
     @ViewBuilder
     private func agentSearchLine(_ snapshot: ModelCacheSnapshot) -> some View {
-        let line = AgentSearchSettingsCopy.storageLine(
+        if let value = AgentSearchSettingsCopy.storageLine(
             bytes: snapshot.agentSearchModelBytes,
             featureAvailable: agentSearchIsAvailable,
             isReclaimable: agentSearchModelIsReclaimable
-        )
-        if let line {
-            VStack(alignment: .leading, spacing: 4) {
-                breakdownLine(AgentSearchSettingsCopy.storageTitle, line.value)
-                if line.offersRemove {
-                    SettingsInlineActionButton(
-                        title: modelCacheCleanupInProgress ? "Removing…" : "Remove",
-                        tone: .destructive,
-                        automationIdentifier: "transcripted.settings.storage.agent-search.remove"
-                    ) {
-                        // Same as Free up space: close the panel, then ask.
-                        showsModelBreakdown = false
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                            showAgentSearchRemovalConfirmation = true
-                        }
-                    }
-                    .disabled(modelCacheCleanupInProgress || modelCacheLoading)
-                    .help(AgentSearchSettingsCopy.storageRemoveHelp)
-                }
-            }
+        ) {
+            breakdownLine(AgentSearchSettingsCopy.storageTitle, value)
         }
     }
 
@@ -424,8 +402,7 @@ private extension StorageSettingsPage {
         retentionPrompts.states(
             hasCaptureLibraryChoice: captureLibraryChoicePromptBinding.wrappedValue
                 && pendingCaptureLibraryChoice != nil,
-            wantsFreeUpSpace: showReclaimableCacheCleanupConfirmation,
-            wantsAgentSearchRemoval: showAgentSearchRemovalConfirmation
+            wantsFreeUpSpace: showReclaimableCacheCleanupConfirmation
         )
     }
 
@@ -453,8 +430,6 @@ private extension StorageSettingsPage {
                     retentionPrompts.dismiss(slot)
                 case .freeUpSpace:
                     showReclaimableCacheCleanupConfirmation = false
-                case .removeAgentSearchModel:
-                    showAgentSearchRemovalConfirmation = false
                 }
             }
         )
@@ -504,12 +479,6 @@ private extension StorageSettingsPage {
             }
             Button("Cancel", role: .cancel) {}
                 .keyboardShortcut(.defaultAction)
-        case .removeAgentSearchModel:
-            Button("Remove", role: .destructive) {
-                onRemoveAgentSearchModel()
-            }
-            Button("Cancel", role: .cancel) {}
-                .keyboardShortcut(.defaultAction)
         }
     }
 
@@ -530,10 +499,8 @@ private extension StorageSettingsPage {
                 removesWritingModels: (modelCacheSnapshot?.writingModelBytes ?? 0) > 0,
                 removesAgentSearchModel: agentSearchModelIsReclaimable
                     && (modelCacheSnapshot?.agentSearchModelBytes ?? 0) > 0,
-                agentSearchSwitchIsShown: agentSearchIsAvailable
+                agentSearchIsAvailable: agentSearchIsAvailable
             ))
-        case .removeAgentSearchModel:
-            Text(StorageConfirmationPolicy.agentSearchRemovalMessage)
         }
     }
 }

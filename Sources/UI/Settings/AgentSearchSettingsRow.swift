@@ -1,8 +1,8 @@
 // AgentSearchSettingsRow.swift
-// Settings > Agent "Better search for agents" (`AgentSearchModelController`,
-// on by default). Shown only in builds whose llama-server can load the
-// model. Opening it checks whether an agent is in use, which may start the
-// 310 MB download.
+// Settings > Agent "Better search for agents" (`AgentSearchModelController`).
+// A status row, not a switch: the model downloads by itself once an agent
+// is in use. Shown only in builds whose llama-server can load the model,
+// and only once an agent is in use or a download or the model exists.
 
 import SwiftUI
 
@@ -10,7 +10,12 @@ struct AgentSearchSettingsRow: View {
     @ObservedObject var controller: AgentSearchModelController = .shared
 
     var body: some View {
-        if controller.isFeatureAvailable {
+        if AgentSearchSettingsCopy.showsRow(
+            featureAvailable: controller.isFeatureAvailable,
+            isEnabled: controller.isEnabled,
+            status: controller.modelStatus,
+            agentInUse: controller.agentInUse
+        ) {
             SettingsCard {
                 HStack(spacing: 10) {
                     GeneralTitleLabel(
@@ -21,34 +26,19 @@ struct AgentSearchSettingsRow: View {
                     Spacer(minLength: 10)
 
                     status
-
-                    Toggle(AgentSearchSettingsCopy.title, isOn: Binding(
-                        get: { controller.isEnabled },
-                        set: { controller.setEnabled($0) }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.regular)
-                    .disabled(controller.isRemovingModel)
-                    .help(AgentSearchSettingsCopy.help(isEnabled: controller.isEnabled, status: controller.modelStatus))
-                    .accessibilityLabel(Text(AgentSearchSettingsCopy.title))
-                    .accessibilityValue(Text(controller.isEnabled ? "On" : "Off"))
-                    .accessibilityIdentifier("transcripted.settings.agent.search-model")
                 }
                 .padding(.horizontal, 14)
                 .frame(minHeight: 44)
             }
-            .onAppear { controller.checkForAgentUse() }
+            .frame(maxWidth: 620, alignment: .leading)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("transcripted.settings.agent.search-model")
         }
     }
 
     @ViewBuilder
     private var status: some View {
-        switch AgentSearchSettingsCopy.state(
-            isEnabled: controller.isEnabled,
-            status: controller.modelStatus,
-            agentInUse: controller.agentInUse
-        ) {
+        switch AgentSearchSettingsCopy.state(status: controller.modelStatus) {
         case .caption(let text):
             Text(text)
                 .font(LibraryTokens.meta)

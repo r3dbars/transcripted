@@ -1,15 +1,13 @@
 import Foundation
 
-/// Meaning search for agents: an optional embedding model the MCP helper
-/// uses to match a question to captures worded differently. The app's part
-/// is the download, the program copy, one Settings switch and a Storage
-/// line; the helper runs the model (`Tools/TranscriptedMCP`).
+/// Meaning search for agents: an embedding model the MCP helper uses to
+/// match a question to captures worded differently. It's automatic: the app
+/// downloads it once an agent is in use, with no switch. The app's part is
+/// the download, its repair, the program copy, a status row on Settings >
+/// Agent and a Storage line; the helper runs the model (`Tools/TranscriptedMCP`).
 enum AgentSearchFeature {
     /// Flips to true when the bundled llama-server moves to the newer build that loads this model.
     static let bundledServerCanLoadSearchModel = false
-
-    /// Shown next to the switch before the model is on disk.
-    static let downloadSizeLabel = "310 MB download"
 }
 
 extension PinnedModelAsset {
@@ -31,12 +29,13 @@ extension PinnedModelAsset {
 /// Support folder in use, a temp folder in tests). The MCP helper reads the
 /// same paths (`EmbeddingLayout` in `Tools/TranscriptedMCP`), so they change
 /// in lockstep with it; `scripts/dev/check-synced-copies.py` compares these
-/// three literals with the helper's.
+/// four literals with the helper's.
 struct AgentSearchPaths: Equatable, Sendable {
     /// Relative to the support root.
     static let modelsFolderPath = "models/agent-search"
     static let programPath = "mcp/llama-server"
     static let wantedMarkerPath = "mcp/embedding-server/wanted"
+    static let modelFailurePath = "mcp/embedding-server/model-failure.json"
 
     let supportRoot: URL
 
@@ -73,6 +72,13 @@ struct AgentSearchPaths: Equatable, Sendable {
         supportRoot.appendingPathComponent(Self.wantedMarkerPath, isDirectory: false)
     }
 
+    /// The helper writes this when the model on disk failed its hash. Only
+    /// its existence matters to the app, which then hashes the model again
+    /// itself (`AgentSearchModelController`); the app never reads it.
+    var modelFailureURL: URL {
+        supportRoot.appendingPathComponent(Self.modelFailurePath, isDirectory: false)
+    }
+
     /// The store for the pinned model, laid out as the helper expects:
     /// the file sits directly in `models/agent-search/`. Its partial file
     /// carries the pin (`PinnedModelStore.pinnedPartialFileName`).
@@ -96,17 +102,15 @@ struct AgentSearchPaths: Equatable, Sendable {
     }
 }
 
-/// Settings > Agent "Better search for agents". On by default; the download
-/// still waits until an agent is actually in use.
+/// A support-only off switch with no UI. Missing means on. Setting it to
+/// false (`defaults write <bundle id> agentSearchModelEnabled -bool false`)
+/// stops a download and removes the model at the next launch or Settings
+/// open, and nothing downloads again until the key is deleted.
 enum AgentSearchPreferences {
     static let enabledKey = "agentSearchModelEnabled"
 
     static func isEnabled(userDefaults: UserDefaults = .standard) -> Bool {
         userDefaults.object(forKey: enabledKey) as? Bool ?? true
-    }
-
-    static func setEnabled(_ enabled: Bool, userDefaults: UserDefaults = .standard) {
-        userDefaults.set(enabled, forKey: enabledKey)
     }
 }
 

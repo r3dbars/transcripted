@@ -31,6 +31,7 @@ func testAgentSearchModel() async {
         assertEqual(paths.programURL.path, "/tmp/fictional-support-root/mcp/llama-server")
         assertEqual(paths.installedHelperURL.path, "/tmp/fictional-support-root/mcp/transcripted-mcp")
         assertEqual(paths.wantedMarkerURL.path, "/tmp/fictional-support-root/mcp/embedding-server/wanted")
+        assertEqual(paths.modelFailureURL.path, "/tmp/fictional-support-root/mcp/embedding-server/model-failure.json")
         let store = paths.modelStore(asset: .agentSearch)
         assertEqual(store.modelURL, paths.modelURL, "the store installs the model at the helper's path")
         assertEqual(store.partialURL.deletingLastPathComponent(), paths.modelsDirectory, "the partial stays in the feature's folder")
@@ -99,13 +100,15 @@ func testAgentSearchModel() async {
         assertTrue(resumed.isInstalled)
     }
 
-    runSuite("Better search for agents is on unless someone turned it off") {
+    runSuite("Better search for agents is on unless support turned it off with defaults write") {
         let suite = "agent-search-prefs-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         assertTrue(AgentSearchPreferences.isEnabled(userDefaults: defaults))
-        AgentSearchPreferences.setEnabled(false, userDefaults: defaults)
+        defaults.set(false, forKey: "agentSearchModelEnabled")
         assertFalse(AgentSearchPreferences.isEnabled(userDefaults: defaults))
+        defaults.removeObject(forKey: "agentSearchModelEnabled")
+        assertTrue(AgentSearchPreferences.isEnabled(userDefaults: defaults), "deleting the key turns it back on")
     }
 
     runSuite("An agent counts as in use only after the helper is installed or a helper asked for the model") {
@@ -210,73 +213,69 @@ func testAgentSearchModel() async {
         assertTrue(FileManager.default.fileExists(atPath: precious.path))
     }
 
-    runSuite("Storage lists the agent search model as in use with its own Remove, or as able to go") {
+    runSuite("Storage lists the agent search model with its size, as in use or able to go") {
         assertNil(AgentSearchSettingsCopy.storageLine(bytes: 0, featureAvailable: false, isReclaimable: true),
                   "a build without the feature and nothing on disk shows no line")
-        assertEqual(AgentSearchSettingsCopy.storageLine(bytes: 0, featureAvailable: true, isReclaimable: false)?.value, "None")
-        let inUse = AgentSearchSettingsCopy.storageLine(bytes: 309_855_456, featureAvailable: true, isReclaimable: false)
-        assertTrue(inUse?.value.hasSuffix(", in use") == true)
-        assertEqual(inUse?.offersRemove, true)
-        let off = AgentSearchSettingsCopy.storageLine(bytes: 309_855_456, featureAvailable: true, isReclaimable: true)
-        assertTrue(off?.value.hasSuffix(", can go") == true)
-        assertEqual(off?.offersRemove, false, "Free up space takes it then")
-        let leftover = AgentSearchSettingsCopy.storageLine(bytes: 1_024, featureAvailable: false, isReclaimable: true)
-        assertTrue(leftover?.value.hasSuffix(", can go") == true, "an old download in a build without the feature can go")
+        assertEqual(AgentSearchSettingsCopy.storageLine(bytes: 0, featureAvailable: true, isReclaimable: false), "None")
+        let size = ModelCacheInventory.formattedByteCount(309_855_456)
+        assertEqual(AgentSearchSettingsCopy.storageLine(bytes: 309_855_456, featureAvailable: true, isReclaimable: false),
+                    "\(size), in use")
+        assertEqual(AgentSearchSettingsCopy.storageLine(bytes: 309_855_456, featureAvailable: true, isReclaimable: true),
+                    "\(size), can go")
+        assertEqual(AgentSearchSettingsCopy.storageLine(bytes: 1_024, featureAvailable: false, isReclaimable: true),
+                    "\(ModelCacheInventory.formattedByteCount(1_024)), can go", "an old download in a build without the feature can go")
     }
 
-    runSuite("Free up space says the agent search model goes only when it does") {
+    runSuite("Free up space says the agent search model goes only when it does, and never points at a switch") {
         let with = StorageConfirmationPolicy.freeUpSpaceMessage(
             whisperIsSelected: false, removesMeetingTitlesModel: false, removesAgentSearchModel: true
         )
-        assertTrue(with.contains("agent search model goes too"))
+        assertTrue(with.hasSuffix(" The agent search model goes too, since no agent is connected. It downloads again by itself when you connect one."))
         let without = StorageConfirmationPolicy.freeUpSpaceMessage(whisperIsSelected: false, removesMeetingTitlesModel: false)
         assertFalse(without.contains("agent search"))
-    }
-
-    runSuite("In a build with the switch hidden, Free up space doesn't point at a switch nobody can see") {
-        let hidden = StorageConfirmationPolicy.freeUpSpaceMessage(
+        let leftover = StorageConfirmationPolicy.freeUpSpaceMessage(
             whisperIsSelected: false, removesMeetingTitlesModel: false,
-            removesAgentSearchModel: true, agentSearchSwitchIsShown: false
+            removesAgentSearchModel: true, agentSearchIsAvailable: false
         )
-        assertTrue(hidden.contains("A leftover agent search model goes too. This version of Transcripted doesn't use it."))
-        assertFalse(hidden.contains("Better search for agents"))
-    }
-
-    runSuite("Storage's own Remove for the agent search model asks first") {
-        let states = StorageConfirmationStates(wantsAgentSearchRemoval: true)
-        assertEqual(StorageConfirmationPolicy.activeSlot(states), .removeAgentSearchModel)
-        assertEqual(StorageConfirmationPolicy.title(for: .removeAgentSearchModel, states: states), "Remove the agent search model?")
-        assertTrue(StorageConfirmationPolicy.agentSearchRemovalMessage.contains("turns Better search for agents off"))
-        assertEqual(
-            StorageConfirmationPolicy.activeSlot(StorageConfirmationStates(wantsFreeUpSpace: true, wantsAgentSearchRemoval: true)),
-            .freeUpSpace,
-            "one prompt at a time"
-        )
-        assertEqual(StorageRetentionPrompts().states(wantsAgentSearchRemoval: true), states)
-    }
-
-    runSuite("The switch says when it waits for an agent, how far the download is, and why it failed") {
-        assertEqual(
-            AgentSearchSettingsCopy.state(isEnabled: true, status: .notDownloaded, agentInUse: false),
-            .caption("Starts when you connect an agent")
-        )
-        assertEqual(
-            AgentSearchSettingsCopy.state(isEnabled: true, status: .notDownloaded, agentInUse: true),
-            .caption("310 MB download")
-        )
-        assertEqual(AgentSearchSettingsCopy.state(isEnabled: false, status: .notDownloaded, agentInUse: true), .caption("310 MB download"))
-        assertEqual(AgentSearchSettingsCopy.state(isEnabled: true, status: .ready, agentInUse: true), .caption("On"))
-        if case .progress(let fraction, _) = AgentSearchSettingsCopy.state(
-            isEnabled: true, status: .downloading(received: 50, total: 200), agentInUse: true
-        ) {
-            assertEqual(fraction, 0.25)
-        } else {
-            assertTrue(false, "a download shows progress")
+        assertTrue(leftover.hasSuffix(" A leftover agent search model goes too. This version of Transcripted doesn't use it."))
+        for message in [with, leftover] {
+            assertFalse(message.contains("Better search for agents"))
+            assertFalse(message.contains("turn"), "no switch to turn on or off")
         }
-        assertEqual(
-            AgentSearchSettingsCopy.state(isEnabled: true, status: .failed(.insufficientDiskSpace), agentInUse: true),
-            .failed("Not enough disk space")
-        )
+    }
+
+    runSuite("The status row says how far the download is, that it's waiting or on, and why it failed") {
+        assertEqual(AgentSearchSettingsCopy.state(status: .downloading(received: 124_000_000, total: 309_855_456)),
+                    .progress(Double(124_000_000) / Double(309_855_456), "124 MB of 310 MB"))
+        assertEqual(AgentSearchSettingsCopy.state(status: .downloading(received: 0, total: 309_855_456)),
+                    .progress(0, "0 MB of 310 MB"))
+        assertEqual(AgentSearchSettingsCopy.state(status: .waitingForNetwork), .caption("Waiting for Wi-Fi"))
+        assertEqual(AgentSearchSettingsCopy.state(status: .ready), .caption("On for your agents"))
+        assertEqual(AgentSearchSettingsCopy.state(status: .notDownloaded), .caption("Not downloaded yet"))
+        assertEqual(AgentSearchSettingsCopy.state(status: .failed(.insufficientDiskSpace)), .failed("Not enough disk space"))
+        assertEqual(AgentSearchSettingsCopy.state(status: .failed(.checksumMismatch)), .failed("Download was damaged"))
+    }
+
+    runSuite("The status row shows only once an agent is in use or a download or the model exists") {
+        func shows(_ status: AgentSearchModelController.ModelStatus, agent: Bool, enabled: Bool = true, feature: Bool = true) -> Bool {
+            AgentSearchSettingsCopy.showsRow(featureAvailable: feature, isEnabled: enabled, status: status, agentInUse: agent)
+        }
+        assertFalse(shows(.notDownloaded, agent: false), "nobody connected an agent")
+        assertTrue(shows(.notDownloaded, agent: true))
+        assertTrue(shows(.downloading(received: 1, total: 2), agent: false))
+        assertTrue(shows(.ready, agent: false), "the model is on disk")
+        assertTrue(shows(.failed(.offline), agent: true))
+        assertTrue(shows(.waitingForNetwork, agent: true))
+        assertFalse(shows(.ready, agent: true, enabled: false), "the support-only setting is never shown")
+        assertFalse(shows(.ready, agent: true, feature: false), "a build without the feature shows nothing")
+    }
+
+    runSuite("The row's words describe an automatic download, not a choice") {
+        let info = AgentSearchSettingsCopy.info
+        assertTrue(info.contains("310 MB"))
+        assertTrue(info.contains("by itself"))
+        assertTrue(info.contains("runs on this Mac"))
+        assertFalse(info.contains("Turning"), "nothing to turn on or off")
     }
 }
 

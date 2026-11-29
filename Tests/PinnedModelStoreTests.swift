@@ -97,6 +97,123 @@ func testPinnedModelStore() async {
         let laterTitles = MeetingTitlesModelStore(asset: asset, rootDirectory: root, fetcher: HeldFetcher(body: good, holds: false))
         assertEqual(laterTitles.partialURL.lastPathComponent, "model.gguf.\(goodHash.prefix(12)).partial", "a later titles pin gets its own name")
     }
+
+    await runSuite("A download nobody asked for stays off hotspot and Low Data Mode networks; others may use any network") {
+        let root = temporaryModelsRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fetcher = NetworkFetcher(body: good, onlyCostlyNetwork: false)
+        let automatic = PinnedModelStore(
+            asset: asset, rootDirectory: root.appendingPathComponent("automatic", isDirectory: true),
+            modelDirectory: root.appendingPathComponent("automatic", isDirectory: true), modelFileName: asset.fileName,
+            fetcher: fetcher, availableDiskSpace: { _ in nil }, retryDelays: []
+        )
+        try? await automatic.download(network: .avoidCostly) { _, _ in }
+        assertEqual(fetcher.requestFlags, [NetworkFlags(expensive: false, constrained: false)])
+
+        let titles = MeetingTitlesModelStore(
+            asset: asset, rootDirectory: root.appendingPathComponent("titles", isDirectory: true), fetcher: fetcher,
+            availableDiskSpace: { _ in nil }, retryDelays: []
+        )
+        try? await titles.download { _, _ in }
+        assertEqual(fetcher.requestFlags.last, NetworkFlags(expensive: true, constrained: true),
+                    "a meeting titles download may use any network, as before")
+        assertTrue(titles.isInstalled)
+    }
+
+    await runSuite("On a hotspot or Low Data Mode, a download nobody asked for waits and keeps its partial; one someone asked for doesn't wait") {
+        let root = temporaryModelsRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fetcher = NetworkFetcher(body: good, onlyCostlyNetwork: true)
+        let store = PinnedModelStore(
+            asset: asset, rootDirectory: root, modelDirectory: root, modelFileName: asset.fileName,
+            fetcher: fetcher, availableDiskSpace: { _ in nil }, retryDelays: [.zero, .zero]
+        )
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try? good.prefix(1_000).write(to: store.partialURL)
+
+        var waited = false
+        do { try await store.download(network: .avoidCostly) { _, _ in } } catch is PinnedModelWaitingForNetwork {
+            waited = true
+        } catch {
+            assertTrue(false, "expected a wait, got \(error)")
+        }
+        assertTrue(waited, "it waits for another network")
+        assertEqual(fetcher.requestFlags.count, 1, "no retries on a network it may not use")
+        assertEqual(store.partialBytes, 1_000, "the partial stays for next time")
+
+        do { try await store.download(network: .any) { _, _ in } } catch { assertTrue(false, "download failed: \(error)") }
+        assertTrue(store.isInstalled, "the same network is fine when someone asked")
+    }
+
+    await runSuite("Hashing an installed model again keeps a good file and deletes a damaged one") {
+        let root = temporaryModelsRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = store(asset: asset, root: root, fetcher: HeldFetcher(body: good, holds: false), waits: WaitLog())
+        assertNil(store.verifyInstalledModelAgain(), "nothing to check")
+
+        try? await store.download { _, _ in }
+        assertEqual(store.verifyInstalledModelAgain(), .valid)
+        assertEqual(try? Data(contentsOf: store.modelURL), good, "a good file stays")
+
+        var damaged = good
+        damaged[500] ^= 0xFF
+        try? damaged.write(to: store.modelURL)
+        assertTrue(store.isInstalled, "same size, so it still looks installed")
+        assertEqual(store.verifyInstalledModelAgain(), .checksumMismatch)
+        assertFalse(FileManager.default.fileExists(atPath: store.modelURL.path), "a damaged file goes")
+    }
+}
+
+struct NetworkFlags: Equatable {
+    let expensive: Bool
+    let constrained: Bool
+}
+
+/// Serves `body`, and records which networks each request allowed. With
+/// `onlyCostlyNetwork`, the only network is a hotspot: a request that
+/// refuses expensive networks fails the way URLSession fails it.
+final class NetworkFetcher: PinnedModelFetching, @unchecked Sendable {
+    private let body: Data
+    private let lock = NSLock()
+    private var flags: [NetworkFlags] = []
+    private var costlyOnly: Bool
+
+    init(body: Data, onlyCostlyNetwork: Bool) {
+        self.body = body
+        self.costlyOnly = onlyCostlyNetwork
+    }
+
+    var requestFlags: [NetworkFlags] { lock.withLock { flags } }
+    var onlyCostlyNetwork: Bool {
+        get { lock.withLock { costlyOnly } }
+        set { lock.withLock { costlyOnly = newValue } }
+    }
+
+    func fetch(
+        _ request: URLRequest,
+        onResponse: @escaping @Sendable (Int, [String: String]) throws -> Void,
+        onData: @escaping @Sendable (Data) throws -> Void
+    ) async throws {
+        let refused: Bool = lock.withLock {
+            flags.append(NetworkFlags(
+                expensive: request.allowsExpensiveNetworkAccess,
+                constrained: request.allowsConstrainedNetworkAccess
+            ))
+            return costlyOnly && !request.allowsExpensiveNetworkAccess
+        }
+        if refused {
+            throw URLError(.notConnectedToInternet, userInfo: [
+                NSURLErrorNetworkUnavailableReasonKey: URLError.NetworkUnavailableReason.expensive.rawValue,
+            ])
+        }
+        if let range = request.value(forHTTPHeaderField: "Range"), let start = Int(range.dropFirst("bytes=".count).dropLast()) {
+            try onResponse(206, ["Content-Range": "bytes \(start)-\(body.count - 1)/\(body.count)"])
+            try onData(body.subdata(in: start..<body.count))
+        } else {
+            try onResponse(200, [:])
+            try onData(body)
+        }
+    }
 }
 
 private func temporaryModelsRoot() -> URL {

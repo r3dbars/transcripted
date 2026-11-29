@@ -28,6 +28,20 @@ enum PinnedModelFailure: Error, Equatable, Sendable {
     case installationFailed
 }
 
+/// Which networks one download may use. `.any` is what Meeting titles and
+/// every user-started download use. `.avoidCostly` is for downloads nobody
+/// asked for: it skips networks the system marks expensive (a personal
+/// hotspot, cellular) or constrained (Low Data Mode), and the download then
+/// fails with `PinnedModelWaitingForNetwork` instead of retrying.
+enum PinnedModelNetworkAccess: Equatable, Sendable {
+    case any
+    case avoidCostly
+}
+
+/// The only network the system offers is one an `.avoidCostly` download
+/// may not use. Not a failure: the partial stays for next time.
+struct PinnedModelWaitingForNetwork: Error, Equatable, Sendable {}
+
 enum PinnedModelNetworkPolicy {
     /// Downloads and redirects may only reach the model host and its CDN.
     static func allows(_ url: URL) -> Bool {
@@ -124,9 +138,12 @@ final class PinnedModelStore: @unchecked Sendable {
     /// Cancelling the task stops it and keeps the partial for next time.
     /// Calls run one at a time: a download started right after a cancelled
     /// one waits until that one has let go of the partial file.
-    func download(progress: @escaping @Sendable (_ received: Int64, _ total: Int64) -> Void) async throws {
+    func download(
+        network: PinnedModelNetworkAccess = .any,
+        progress: @escaping @Sendable (_ received: Int64, _ total: Int64) -> Void
+    ) async throws {
         try await downloadGate.serialize { [self] in
-            try await downloadOnce(progress: progress)
+            try await downloadOnce(network: network, progress: progress)
         }
     }
 
@@ -151,13 +168,16 @@ final class PinnedModelStore: @unchecked Sendable {
         }
     }
 
-    private func downloadOnce(progress: @escaping @Sendable (_ received: Int64, _ total: Int64) -> Void) async throws {
+    private func downloadOnce(
+        network: PinnedModelNetworkAccess,
+        progress: @escaping @Sendable (_ received: Int64, _ total: Int64) -> Void
+    ) async throws {
         if isInstalled { return }
         try ensureDirectory()
         try await withDownloadLock(progress: progress) {
             // Another process may have installed it while this one waited.
             if isInstalled { return }
-            try await downloadVerifyAndInstall(progress: progress)
+            try await downloadVerifyAndInstall(network: network, progress: progress)
         }
     }
 
@@ -183,11 +203,14 @@ final class PinnedModelStore: @unchecked Sendable {
         try await body()
     }
 
-    private func downloadVerifyAndInstall(progress: @escaping @Sendable (_ received: Int64, _ total: Int64) -> Void) async throws {
+    private func downloadVerifyAndInstall(
+        network: PinnedModelNetworkAccess,
+        progress: @escaping @Sendable (_ received: Int64, _ total: Int64) -> Void
+    ) async throws {
         var attempt = 0
         while true {
             do {
-                try await downloadRemaining(progress: progress)
+                try await downloadRemaining(network: network, progress: progress)
                 break
             } catch let failure as PinnedModelFailure where failure == .offline && attempt < retryDelays.count {
                 try await Task.sleep(for: retryDelays[attempt])
@@ -240,6 +263,25 @@ final class PinnedModelStore: @unchecked Sendable {
         return handle
     }
 
+    /// Hashes the installed model in full again, ignoring what this process
+    /// verified before (something outside the app reported it damaged). A
+    /// file that fails is deleted; the partial is left alone. Nil when no
+    /// model is there to check. Slow: call it off the main thread.
+    func verifyInstalledModelAgain() -> Verification? {
+        guard let handle = FileHandle(forReadingAtPath: modelURL.path) else { return nil }
+        defer { try? handle.close() }
+        lock.withLock { verifiedFingerprint = nil }
+        guard let result = try? verify(handle) else { return nil }
+        if result == .valid {
+            if let fingerprint = fingerprint(of: handle) {
+                lock.withLock { verifiedFingerprint = fingerprint }
+            }
+        } else {
+            try? FileManager.default.removeItem(at: modelURL)
+        }
+        return result
+    }
+
     /// Removes the model and any partial. Only touches this asset's folder.
     func remove() throws {
         lock.withLock { verifiedFingerprint = nil }
@@ -252,7 +294,10 @@ final class PinnedModelStore: @unchecked Sendable {
 
     private enum ResponseMode { case append, restart }
 
-    private func downloadRemaining(progress: @escaping @Sendable (Int64, Int64) -> Void) async throws {
+    private func downloadRemaining(
+        network: PinnedModelNetworkAccess,
+        progress: @escaping @Sendable (Int64, Int64) -> Void
+    ) async throws {
         var offset = partialBytes
         if offset > asset.expectedBytes {
             try? FileManager.default.removeItem(at: partialURL)
@@ -274,6 +319,10 @@ final class PinnedModelStore: @unchecked Sendable {
         request.httpMethod = "GET"
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         if offset > 0 { request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range") }
+        if network == .avoidCostly {
+            request.allowsExpensiveNetworkAccess = false
+            request.allowsConstrainedNetworkAccess = false
+        }
 
         let writer = PartialWriter(handle: handle, offset: offset, expected: asset.expectedBytes, progress: progress)
         let expected = asset.expectedBytes
@@ -291,6 +340,7 @@ final class PinnedModelStore: @unchecked Sendable {
             throw failure
         } catch {
             if Task.isCancelled { throw CancellationError() }
+            if network == .avoidCostly, Self.isCostlyNetworkRefusal(error) { throw PinnedModelWaitingForNetwork() }
             throw Self.isOutOfSpace(error) ? PinnedModelFailure.insufficientDiskSpace : .offline
         }
         try? handle.synchronize()
@@ -472,6 +522,16 @@ final class PinnedModelStore: @unchecked Sendable {
         return values?.volumeAvailableCapacityForImportantUsage
     }
 
+    /// URLSession's answer when the only network is one the request may not
+    /// use: the error says the network was expensive or constrained.
+    static func isCostlyNetworkRefusal(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        guard nsError.domain == NSURLErrorDomain,
+              let raw = (nsError.userInfo[NSURLErrorNetworkUnavailableReasonKey] as? NSNumber)?.intValue,
+              let reason = URLError.NetworkUnavailableReason(rawValue: raw) else { return false }
+        return reason == .expensive || reason == .constrained || reason == .cellular
+    }
+
     private static func isOutOfSpace(_ error: Error) -> Bool {
         let nsError = error as NSError
         if nsError.code == NSFileWriteOutOfSpaceError || nsError.code == Int(ENOSPC) { return true }
@@ -480,19 +540,30 @@ final class PinnedModelStore: @unchecked Sendable {
 }
 
 /// Production fetcher: a URLSession data task whose delegate writes each
-/// chunk as it arrives, so a multi-GB body never sits in memory.
+/// chunk as it arrives, so a multi-GB body never sits in memory. A request
+/// that may not use expensive or constrained networks
+/// (`PinnedModelNetworkAccess.avoidCostly`) goes through a second session
+/// whose configuration refuses them too; every other request uses the
+/// first session, unchanged.
 struct URLSessionPinnedModelFetcher: PinnedModelFetching {
-    private static let session: URLSession = {
+    private static let session = makeSession(allowsCostlyNetworks: true)
+    private static let avoidCostlySession = makeSession(allowsCostlyNetworks: false)
+
+    private static func makeSession(allowsCostlyNetworks: Bool) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.urlCache = nil
         configuration.httpShouldSetCookies = false
         configuration.httpCookieStorage = nil
+        if !allowsCostlyNetworks {
+            configuration.allowsExpensiveNetworkAccess = false
+            configuration.allowsConstrainedNetworkAccess = false
+        }
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
         queue.name = "Transcripted.PinnedModel.Download"
         return URLSession(configuration: configuration, delegate: nil, delegateQueue: queue)
-    }()
+    }
 
     func fetch(
         _ request: URLRequest,
@@ -503,7 +574,10 @@ struct URLSessionPinnedModelFetcher: PinnedModelFetching {
             throw PinnedModelFailure.serverRejectedRequest
         }
         let delegate = FetchDelegate(onResponse: onResponse, onData: onData)
-        let task = Self.session.dataTask(with: request)
+        let session = request.allowsExpensiveNetworkAccess && request.allowsConstrainedNetworkAccess
+            ? Self.session
+            : Self.avoidCostlySession
+        let task = session.dataTask(with: request)
         task.delegate = delegate
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in

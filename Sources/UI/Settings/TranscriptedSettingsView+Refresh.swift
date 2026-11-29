@@ -292,8 +292,8 @@ extension TranscriptedSettingsView {
                     ? try await MeetingTitlesController.shared.removeModelWhileOff()
                     : .empty
                 // Serialized with the agent search download the same way, and
-                // checked again now: turning the switch on since the click
-                // keeps the model and the switch.
+                // checked again now: an agent connected since the click keeps
+                // the model.
                 let agentSearchResult = includeAgentSearch
                     ? try await AgentSearchModelController.shared.removeModelWhileOff()
                     : .empty
@@ -315,32 +315,6 @@ extension TranscriptedSettingsView {
                     modelCacheCleanupStatus = SettingsActionFailureCopy.modelCacheRemoval
                     modelCacheCleanupStatusDetails = error.localizedDescription
                 }
-            }
-        }
-    }
-
-    /// Storage's own Remove on the agent search line, while that model is in
-    /// use: turns Better search for agents off and removes its model.
-    func removeAgentSearchModel() {
-        guard !modelCacheCleanupInProgress else { return }
-        modelCacheCleanupInProgress = true
-        modelCacheCleanupStatus = nil
-        modelCacheCleanupStatusDetails = nil
-
-        Task { @MainActor in
-            do {
-                let result = try await AgentSearchModelController.shared.removeModel()
-                let snapshot = await Task.detached(priority: .utility) { ModelCacheInventory.snapshot() }.value
-                modelCacheSnapshot = snapshot
-                modelCacheCleanupInProgress = false
-                let size = ModelCacheInventory.formattedByteCount(result.removedBytes)
-                modelCacheCleanupStatus = result.removedNames.isEmpty
-                    ? "No reclaimable model cache needed removal."
-                    : "Removed \(size) from \(result.removedNames.joined(separator: ", "))."
-            } catch {
-                modelCacheCleanupInProgress = false
-                modelCacheCleanupStatus = SettingsActionFailureCopy.modelCacheRemoval
-                modelCacheCleanupStatusDetails = error.localizedDescription
             }
         }
     }

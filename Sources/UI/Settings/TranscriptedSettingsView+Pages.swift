@@ -670,9 +670,6 @@ extension TranscriptedSettingsView {
             onRemoveReclaimableModelCaches: {
                 removeReclaimableModelCaches()
             },
-            onRemoveAgentSearchModel: {
-                removeAgentSearchModel()
-            },
             onLoadModelCacheSnapshot: {
                 refreshModelCacheSnapshot()
             },
