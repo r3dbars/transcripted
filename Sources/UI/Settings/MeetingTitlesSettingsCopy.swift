@@ -5,8 +5,12 @@ enum MeetingTitlesSettingsCopy {
     enum State: Equatable {
         case caption(String)
         case progress(Double, String)
+        /// An automatic download holding off: the reason and "Download now".
+        case waiting(String)
         case failed(String)
     }
+
+    static let downloadNowTitle = "Download now"
 
     static func state(
         isEnabled: Bool,
@@ -23,10 +27,13 @@ enum MeetingTitlesSettingsCopy {
             let fraction = total > 0 ? min(1, max(0, Double(received) / Double(total))) : 0
             let text = "\(ModelCacheInventory.formattedByteCount(received)) of \(ModelCacheInventory.formattedByteCount(total))"
             return .progress(fraction, text)
+        case .waiting(let wait):
+            return .waiting(message(for: wait))
         case .ready:
             switch activity {
             case .labeling: return .caption("Writing titles…")
             case .waitingForBusy: return .caption("Waiting until you're done")
+            case .waitingForPower: return .caption("Catching up when plugged in")
             case .engineUnavailable: return .failed("Couldn't start the model")
             case .idle: return .caption("On")
             }
@@ -45,9 +52,19 @@ enum MeetingTitlesSettingsCopy {
         }
     }
 
+    static func message(for wait: MeetingTitlesDownloadWait) -> String {
+        switch wait {
+        case .firstMeeting: return "Downloads after your first meeting"
+        case .diskSpace: return "Waiting for free space"
+        case .costlyNetwork: return "Paused on this network"
+        case .offline: return "Waiting for a connection"
+        }
+    }
+
     static func help(isEnabled: Bool, status: MeetingTitlesController.ModelStatus) -> String {
         guard isEnabled else { return "Meetings keep their usual titles." }
         if case .downloading = status { return "Downloading the titles model." }
+        if case .waiting = status { return "The titles model downloads by itself when it can." }
         return "New meetings get a title, a one-line takeaway and a short summary."
     }
 }

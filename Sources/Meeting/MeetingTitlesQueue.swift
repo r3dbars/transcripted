@@ -12,8 +12,10 @@ import TranscriptedCore
 /// front. The helper (about 3.5 GB) starts again only after `quietPeriod`
 /// with nothing busy, so a burst of dictations doesn't load and kill it each
 /// time. A meeting whose speaker review still waits for answers is held and
-/// tried again later. Turning the feature off cancels everything for good.
-/// The engine stops whenever the queue runs dry.
+/// tried again later. The rescan's jobs (`waitsForPower`) stay queued while
+/// `holdsCatchUp` (on battery); anything else queued goes ahead of them.
+/// Turning the feature off cancels everything for good. The engine stops
+/// whenever the queue runs dry.
 @MainActor
 final class MeetingTitlesQueue {
     struct Environment {
@@ -33,11 +35,18 @@ final class MeetingTitlesQueue {
         var quietPeriod: Duration = .seconds(45)
         /// How often meetings held for a speaker review are looked at again.
         var reviewPollInterval: Duration = .seconds(30)
+        /// True while the rescan of saved meetings should wait (on battery
+        /// or in Low Power Mode). Only asked while such a job is queued.
+        var holdsCatchUp: @MainActor () -> Bool = { false }
+        /// How often a waiting rescan asks again.
+        var powerPollInterval: Duration = .seconds(30)
     }
 
     enum Activity: Equatable {
         case idle
         case waitingForBusy
+        /// Only the rescan is left and the Mac is on battery.
+        case waitingForPower
         case labeling
         case engineUnavailable
     }
@@ -92,11 +101,19 @@ final class MeetingTitlesQueue {
     /// already waiting; files already queued or held are left where they are.
     /// A file whose job is running right now is queued again (it may have
     /// changed under the job) with what that job knew about the title.
-    func enqueueBackfill(_ jobs: [MeetingTitlesJob]) {
+    /// `waitsForPower` marks the whole-library rescan, which holds off on
+    /// battery. A recheck of named files doesn't, and it frees a file the
+    /// rescan already queued.
+    func enqueueBackfill(_ jobs: [MeetingTitlesJob], waitsForPower: Bool = false) {
         guard environment.isEnabled() else { return }
         var queued = Set(pending.map(\.key) + held.map(\.key))
-        for job in jobs where queued.insert(job.key).inserted {
-            pending.append(keepingKnownTitleRule(job))
+        for var job in jobs {
+            if queued.insert(job.key).inserted {
+                job.waitsForPower = waitsForPower
+                pending.append(keepingKnownTitleRule(job))
+            } else if !waitsForPower, let index = pending.firstIndex(where: { $0.key == job.key }) {
+                pending[index].waitsForPower = false
+            }
         }
         wake()
     }
@@ -110,7 +127,9 @@ final class MeetingTitlesQueue {
         let known = (pending + held + [running].compactMap { $0 })
             .first { $0.key == job.key && $0.titleRule != .fromFile }
         guard let known else { return job }
-        return MeetingTitlesJob(transcriptURL: job.transcriptURL, titleRule: known.titleRule)
+        return MeetingTitlesJob(
+            transcriptURL: job.transcriptURL, titleRule: known.titleRule, waitsForPower: job.waitsForPower
+        )
     }
 
     func wake() {
@@ -227,7 +246,18 @@ final class MeetingTitlesQueue {
                 }
                 continue
             }
-            let job = pending.removeFirst()
+            // On battery the rescan waits; anything else queued goes first.
+            let holding = pending.contains(where: \.waitsForPower) && environment.holdsCatchUp()
+            guard let next = pending.firstIndex(where: { !(holding && $0.waitsForPower) }) else {
+                activity = .waitingForPower
+                await stopEngine()
+                await environment.sleep(environment.powerPollInterval)
+                // Meetings held for a speaker review get their look too.
+                pending.insert(contentsOf: held.filter { job in !pending.contains { $0.key == job.key } }, at: 0)
+                held.removeAll()
+                continue
+            }
+            let job = pending.remove(at: next)
             activity = .labeling
             let result = await runWatched(job)
             onJobFinished?(job, result)

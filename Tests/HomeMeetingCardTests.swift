@@ -353,7 +353,7 @@ func testHomeMeetingCard() {
         assertEqual(P.spokenDuration(start: start, end: start.addingTimeInterval(20)), "less than a minute")
     }
 
-    runSuite("The titles opt-in line follows the titles controller wherever it was turned on") {
+    runSuite("The titles line follows the titles controller however the feature came on") {
         typealias Line = MeetingTitlesOptInLine
         func state(
             enabled: Bool = false,
@@ -374,11 +374,22 @@ func testHomeMeetingCard() {
         assertEqual(state(hasMeetings: false), .hidden, "an empty library has its own first-run words")
         if case .downloading(let fraction, let text) = state(enabled: true, status: .downloading(received: 50, total: 200)) {
             assertEqual(fraction, 0.25)
-            assertTrue(text.hasPrefix("Downloading "), "says it is downloading")
+            assertTrue(text.hasPrefix("Titles and summaries \u{00B7} downloading "),
+                       "says what is downloading: most people never asked for it")
         } else {
             assertTrue(false, "on and downloading: the line shows the download, wherever it was turned on")
         }
-        assertEqual(state(enabled: true, status: .notDownloaded), .downloading(fraction: 0, text: "Starting download\u{2026}"))
+        assertEqual(state(enabled: true, status: .notDownloaded),
+                    .downloading(fraction: 0, text: "Titles and summaries \u{00B7} starting download\u{2026}"))
+        assertEqual(state(enabled: true, status: .waiting(.costlyNetwork)),
+                    .waiting("Titles and summaries \u{00B7} 3.1 GB download paused on this network"),
+                    "a hotspot: say so, with Download now and Turn off")
+        assertEqual(state(enabled: true, status: .waiting(.diskSpace)),
+                    .waiting("Titles and summaries \u{00B7} waiting for free space"))
+        assertEqual(state(enabled: true, status: .waiting(.offline)), .hidden,
+                    "nothing to do about no connection from here")
+        assertEqual(state(enabled: true, status: .waiting(.firstMeeting)), .hidden)
+        assertEqual(state(enabled: true, status: .waiting(.costlyNetwork), dismissed: true), .hidden)
         assertEqual(state(enabled: true, status: .failed(.offline)), .failed("Download stopped"),
                     "a failure shows here too, not only in Settings")
         assertEqual(state(enabled: true, status: .ready), .hidden, "ready: it goes")

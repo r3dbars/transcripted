@@ -1,0 +1,401 @@
+import CryptoKit
+import Foundation
+
+/// Titles and summaries is on unless someone turned it off, and the download
+/// nobody asked for holds back where a requested one wouldn't.
+@MainActor
+func testMeetingTitlesDefault() async {
+    runSuite("It starts on only where the Mac can carry it and nobody said no") {
+        typealias Default = MeetingTitlesDefault
+        let gigabyte: UInt64 = 1_073_741_824
+        assertTrue(Default.isOn(physicalMemoryBytes: 16 * gigabyte, offerDismissed: false, isAutomatedLaunch: false))
+        assertTrue(Default.isOn(physicalMemoryBytes: 64 * gigabyte, offerDismissed: false, isAutomatedLaunch: false))
+        assertFalse(Default.isOn(physicalMemoryBytes: 8 * gigabyte, offerDismissed: false, isAutomatedLaunch: false),
+                    "the helper holds about 3.5 GB: on a small Mac it stays an offer")
+        assertFalse(Default.isOn(physicalMemoryBytes: 32 * gigabyte, offerDismissed: true, isAutomatedLaunch: false),
+                    "someone who dismissed the offer already said no")
+        assertFalse(Default.isOn(physicalMemoryBytes: 32 * gigabyte, offerDismissed: false, isAutomatedLaunch: true),
+                    "a harness launch never downloads 3.1 GB")
+    }
+
+    runSuite("The switch's saved choice always beats the default") {
+        let suite = "meeting-titles-default-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        assertNil(MeetingTitlesPreferences.storedChoice(userDefaults: defaults))
+        assertTrue(MeetingTitlesPreferences.isEnabled(userDefaults: defaults, onByDefault: true))
+        assertFalse(MeetingTitlesPreferences.isEnabled(userDefaults: defaults, onByDefault: false))
+        MeetingTitlesPreferences.setEnabled(false, userDefaults: defaults)
+        assertFalse(MeetingTitlesPreferences.isEnabled(userDefaults: defaults, onByDefault: true), "turned off stays off")
+        MeetingTitlesPreferences.setEnabled(true, userDefaults: defaults)
+        assertTrue(MeetingTitlesPreferences.isEnabled(userDefaults: defaults, onByDefault: false), "turned on stays on")
+    }
+
+    runSuite("An automatic download waits for a meeting and for room to spare") {
+        typealias Default = MeetingTitlesDefault
+        let remaining: Int64 = 3_000_000_000
+        assertEqual(Default.holdBeforeDownload(hasMeeting: false, freeBytes: nil, remainingBytes: remaining), .firstMeeting)
+        assertEqual(
+            Default.holdBeforeDownload(hasMeeting: true, freeBytes: remaining + Default.diskHeadroomBytes - 1, remainingBytes: remaining),
+            .diskSpace, "it would leave less than the headroom free"
+        )
+        assertNil(Default.holdBeforeDownload(hasMeeting: true, freeBytes: remaining + Default.diskHeadroomBytes, remainingBytes: remaining))
+        assertNil(Default.holdBeforeDownload(hasMeeting: true, freeBytes: nil, remainingBytes: remaining),
+                  "a volume that won't say how much is free holds nothing")
+    }
+
+    runSuite("Battery and Low Power Mode both hold the rescan of saved meetings") {
+        assertFalse(MeetingTitlesPower.holdsCatchUp(onBattery: false, lowPowerMode: false))
+        assertTrue(MeetingTitlesPower.holdsCatchUp(onBattery: true, lowPowerMode: false))
+        assertTrue(MeetingTitlesPower.holdsCatchUp(onBattery: false, lowPowerMode: true))
+    }
+
+    await runSuite("On by default with no meeting yet: nothing downloads until the first one is saved, and that meeting gets its title") {
+        let fixture = DefaultFixture()
+        defer { fixture.tearDown() }
+        let controller = fixture.controller
+        assertTrue(controller.isEnabled, "on without anyone touching the switch")
+        controller.launch()
+        await controller.waitForDownload()
+        assertEqual(controller.modelStatus, .waiting(.firstMeeting))
+        assertEqual(fixture.fetcher.requests, [], "no meeting, no download")
+
+        // "Weekly thing" isn't a title the file alone shows the app made,
+        // so only the evidence the save carried lets the model replace it.
+        let first = fixture.meeting("first.md", title: "Weekly thing")
+        controller.noteSavedMeeting(at: first, title: "Weekly thing", titleWasGenerated: true, origin: .recording)
+        await controller.waitForDownload()
+        assertEqual(controller.modelStatus, .ready)
+        assertEqual(fixture.fetcher.requests, [.avoidingCostly],
+                    "the automatic download refuses hotspot and Low Data Mode networks")
+        await controller.waitUntilIdle()
+        assertEqual(fixture.values(first)["ai_title"], "Vendor contract renewal",
+                    "the meeting saved while the model came down keeps what its save knew")
+    }
+
+    await runSuite("On a hotspot the automatic download waits, and Download now uses the hotspot anyway") {
+        let fixture = DefaultFixture(onlyCostlyNetwork: true)
+        defer { fixture.tearDown() }
+        let controller = fixture.controller
+        fixture.meeting("a.md", title: "Meeting with Priya")
+        controller.launch()
+        await controller.waitForDownload()
+        assertEqual(controller.modelStatus, .waiting(.costlyNetwork))
+        assertFalse(fixture.store.isInstalled)
+
+        controller.retry()
+        await controller.waitForDownload()
+        assertEqual(controller.modelStatus, .ready)
+        assertEqual(fixture.fetcher.requests.last, .anyNetwork)
+    }
+
+    await runSuite("Back on an ordinary network, the next look picks the waiting download up") {
+        let fixture = DefaultFixture(onlyCostlyNetwork: true)
+        defer { fixture.tearDown() }
+        let controller = fixture.controller
+        fixture.meeting("a.md", title: "Meeting with Priya")
+        controller.launch()
+        await controller.waitForDownload()
+        assertEqual(controller.modelStatus, .waiting(.costlyNetwork))
+
+        fixture.fetcher.onlyCostlyNetwork = false
+        controller.resumeWaitingDownload()
+        await controller.waitForDownload()
+        assertEqual(controller.modelStatus, .ready)
+        assertEqual(fixture.fetcher.requests.last, .avoidingCostly,
+                    "still an automatic download: it only went because the network changed")
+    }
+
+    await runSuite("With little room on the disk the automatic download waits; someone who asks gets it") {
+        let fixture = DefaultFixture()
+        defer { fixture.tearDown() }
+        let controller = fixture.controller
+        fixture.meeting("a.md", title: "Meeting with Priya")
+        // Room for the model itself, not for the headroom on top.
+        fixture.freeSpace.bytes = Int64(DefaultFixture.modelBytes.count) + 1_000
+        controller.launch()
+        await controller.waitForDownload()
+        assertEqual(controller.modelStatus, .waiting(.diskSpace))
+        assertEqual(fixture.fetcher.requests, [], "it never touched the network")
+
+        controller.retry()
+        await controller.waitForDownload()
+        assertEqual(controller.modelStatus, .ready, "Download now needs only room for the model")
+    }
+
+    await runSuite("Offline, the automatic download waits quietly; one someone asked for says it stopped") {
+        let fixture = DefaultFixture(offline: true)
+        defer { fixture.tearDown() }
+        let controller = fixture.controller
+        fixture.meeting("a.md", title: "Meeting with Priya")
+        controller.launch()
+        await controller.waitForDownload()
+        assertEqual(controller.modelStatus, .waiting(.offline))
+
+        controller.retry()
+        await controller.waitForDownload()
+        assertEqual(controller.modelStatus, .failed(.offline))
+    }
+
+    await runSuite("Someone who turned it on themselves downloads at once on any network, as before") {
+        let fixture = DefaultFixture(onByDefault: false, storedChoice: true, onlyCostlyNetwork: true)
+        defer { fixture.tearDown() }
+        let controller = fixture.controller
+        fixture.freeSpace.bytes = Int64(DefaultFixture.modelBytes.count) + 1_000
+        controller.launch()
+        await controller.waitForDownload()
+        assertEqual(controller.modelStatus, .ready, "no meeting, a hotspot and little room: it downloads all the same")
+        assertEqual(fixture.fetcher.requests, [.anyNetwork])
+    }
+
+    await runSuite("Turned off stays off whatever the default says, and turning it off stops a waiting download") {
+        let off = DefaultFixture(storedChoice: false)
+        defer { off.tearDown() }
+        off.meeting("a.md", title: "Meeting with Priya")
+        assertFalse(off.controller.isEnabled)
+        off.controller.launch()
+        await off.controller.waitForDownload()
+        assertEqual(off.controller.modelStatus, .notDownloaded)
+        assertEqual(off.fetcher.requests, [])
+
+        let waiting = DefaultFixture(onlyCostlyNetwork: true)
+        defer { waiting.tearDown() }
+        waiting.meeting("a.md", title: "Meeting with Priya")
+        waiting.controller.launch()
+        await waiting.controller.waitForDownload()
+        assertEqual(waiting.controller.modelStatus, .waiting(.costlyNetwork))
+        waiting.controller.setEnabled(false)
+        assertEqual(waiting.controller.modelStatus, .notDownloaded)
+        assertEqual(MeetingTitlesPreferences.storedChoice(userDefaults: waiting.defaults), false, "the choice is saved")
+        let requests = waiting.fetcher.requests.count
+        waiting.fetcher.onlyCostlyNetwork = false
+        waiting.controller.resumeWaitingDownload()
+        await waiting.controller.waitForDownload()
+        assertEqual(waiting.fetcher.requests.count, requests, "off: nothing picks the download up again")
+    }
+
+    await runSuite("On battery the rescan of saved meetings waits; a just-saved meeting and a recheck of named files don't") {
+        let directory = MeetingTitlesFixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func job(_ name: String) -> MeetingTitlesJob {
+            let url = MeetingTitlesFixtures.writeMeeting(
+                MeetingTitlesFixtures.meetingMarkdown(title: "Meeting with Priya and Marcus"), named: name, in: directory
+            )
+            return MeetingTitlesJob(transcriptURL: url, titleRule: .fromFile)
+        }
+        let power = PowerSwitch()
+        let clock = TitlesTestClock()
+        let powerPoll: Duration = .seconds(7)
+        let queue = MeetingTitlesQueue(host: FakeTitlesHost(), environment: .init(
+            isEnabled: { true },
+            isBusy: { false },
+            sleep: { interval in
+                // The queue asking again about power is the moment the Mac gets plugged in.
+                if interval == powerPoll { power.plugIn() }
+                await clock.sleep(interval)
+            },
+            now: { clock.now },
+            holdsCatchUp: { power.isOnBattery },
+            powerPollInterval: powerPoll
+        ))
+        var finished: [String] = []
+        var activities: [MeetingTitlesQueue.Activity] = []
+        queue.onJobFinished = { job, _ in
+            finished.append("\(job.transcriptURL.lastPathComponent) on \(power.isOnBattery ? "battery" : "power")")
+        }
+        queue.onActivityChange = { activities.append($0) }
+        queue.enqueueBackfill([job("old-1.md"), job("old-2.md"), job("old-3.md")], waitsForPower: true)
+        queue.enqueue(job("fresh.md"))
+        // A speaker was renamed in two meetings, one of them already in the rescan.
+        queue.enqueueBackfill([job("old-2.md"), job("renamed-speaker.md")])
+        await queue.waitUntilIdle()
+        assertEqual(finished, [
+            "fresh.md on battery",
+            "old-2.md on battery",
+            "renamed-speaker.md on battery",
+            "old-1.md on power",
+            "old-3.md on power",
+        ])
+        assertTrue(activities.contains(.waitingForPower), "the row can say why the old meetings are waiting")
+    }
+
+    await runSuite("The launch rescan is what waits for power") {
+        let power = PowerSwitch()
+        let fixture = DefaultFixture(installed: true, power: power)
+        defer { fixture.tearDown() }
+        let old = fixture.meeting("old.md", title: "Meeting with Priya and Marcus")
+        fixture.controller.launch()
+        await fixture.controller.waitUntilIdle()
+        assertEqual(fixture.values(old)["ai_summary_version"], "1")
+        assertEqual(fixture.changes.entries, ["old.md on power"], "it was labeled only once the Mac was plugged in")
+    }
+}
+
+/// A Mac on battery until `plugIn`.
+private final class PowerSwitch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var battery = true
+    var isOnBattery: Bool { lock.withLock { battery } }
+    func plugIn() { lock.withLock { battery = false } }
+}
+
+private final class FreeSpace: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Int64?
+    var bytes: Int64? {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
+    }
+}
+
+private final class ChangeLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [String] = []
+    var entries: [String] { lock.withLock { items } }
+    func append(_ entry: String) { lock.withLock { items.append(entry) } }
+}
+
+/// Which networks one request said it may use.
+private enum NetworkUse: Equatable {
+    case anyNetwork
+    case avoidingCostly
+}
+
+/// Serves the model and records which networks each request allowed. With
+/// `onlyCostlyNetwork` the only network is a hotspot: a request that refuses
+/// expensive networks fails the way URLSession fails it.
+private final class TitlesNetwork: PinnedModelFetching, @unchecked Sendable {
+    private let body: Data
+    private let lock = NSLock()
+    private var seen: [NetworkUse] = []
+    private var costlyOnly: Bool
+
+    init(body: Data, onlyCostlyNetwork: Bool) {
+        self.body = body
+        self.costlyOnly = onlyCostlyNetwork
+    }
+
+    var requests: [NetworkUse] { lock.withLock { seen } }
+    var onlyCostlyNetwork: Bool {
+        get { lock.withLock { costlyOnly } }
+        set { lock.withLock { costlyOnly = newValue } }
+    }
+
+    func fetch(
+        _ request: URLRequest,
+        onResponse: @escaping @Sendable (Int, [String: String]) throws -> Void,
+        onData: @escaping @Sendable (Data) throws -> Void
+    ) async throws {
+        let allowsCostly = request.allowsExpensiveNetworkAccess && request.allowsConstrainedNetworkAccess
+        let refused: Bool = lock.withLock {
+            seen.append(allowsCostly ? .anyNetwork : .avoidingCostly)
+            return costlyOnly && !allowsCostly
+        }
+        if refused {
+            throw URLError(.notConnectedToInternet, userInfo: [
+                NSURLErrorNetworkUnavailableReasonKey: URLError.NetworkUnavailableReason.expensive.rawValue,
+            ])
+        }
+        try onResponse(200, [:])
+        try onData(body)
+    }
+}
+
+/// Always fails the way URLSession does with no connection.
+private struct OfflineFetcher: PinnedModelFetching {
+    func fetch(
+        _ request: URLRequest,
+        onResponse: @escaping @Sendable (Int, [String: String]) throws -> Void,
+        onData: @escaping @Sendable (Data) throws -> Void
+    ) async throws {
+        throw URLError(.notConnectedToInternet)
+    }
+}
+
+/// A titles controller over a tiny real model file, a fake network and a
+/// fake helper. On by default unless told otherwise.
+@MainActor
+private final class DefaultFixture {
+    static let modelBytes = Data("GGUF".utf8) + Data((0..<4_092).map { UInt8($0 % 199) })
+
+    let directory = MeetingTitlesFixtures.temporaryDirectory("meeting-titles-default")
+    let suite = "meeting-titles-default-\(UUID().uuidString)"
+    let defaults: UserDefaults
+    let fetcher: TitlesNetwork
+    let freeSpace = FreeSpace()
+    let changes = ChangeLog()
+    let store: MeetingTitlesModelStore
+    let meetings: URL
+    let controller: MeetingTitlesController
+
+    init(
+        onByDefault: Bool = true,
+        storedChoice: Bool? = nil,
+        onlyCostlyNetwork: Bool = false,
+        offline: Bool = false,
+        installed: Bool = false,
+        power: PowerSwitch? = nil
+    ) {
+        defaults = UserDefaults(suiteName: suite)!
+        if let storedChoice { MeetingTitlesPreferences.setEnabled(storedChoice, userDefaults: defaults) }
+        let body = Self.modelBytes
+        let asset = MeetingTitlesModelAsset(
+            identifier: "tiny-default", repository: "example/tiny", revision: "abc123", fileName: "tiny.gguf",
+            expectedBytes: Int64(body.count),
+            sha256: SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined()
+        )
+        fetcher = TitlesNetwork(body: body, onlyCostlyNetwork: onlyCostlyNetwork)
+        let freeSpace = self.freeSpace
+        let network: any MeetingTitlesModelFetching = offline ? OfflineFetcher() : fetcher
+        store = MeetingTitlesModelStore(
+            asset: asset, rootDirectory: directory.appendingPathComponent("models", isDirectory: true),
+            fetcher: network, availableDiskSpace: { _ in freeSpace.bytes }, retryDelays: []
+        )
+        if installed {
+            try? FileManager.default.createDirectory(at: store.modelDirectory, withIntermediateDirectories: true)
+            try? body.write(to: store.modelURL)
+        }
+        meetings = directory.appendingPathComponent("meetings", isDirectory: true)
+        try? FileManager.default.createDirectory(at: meetings, withIntermediateDirectories: true)
+        let meetingsFolder = meetings
+        let changes = self.changes
+        let clock = TitlesTestClock()
+        let powerPoll: Duration = .seconds(7)
+        controller = MeetingTitlesController(
+            store: store, host: FakeTitlesHost(), defaults: defaults, meetingsDirectory: { meetingsFolder },
+            onMeetingChanged: { url in
+                changes.append("\(url.lastPathComponent) on \(power?.isOnBattery == true ? "battery" : "power")")
+            },
+            onByDefault: onByDefault,
+            notificationCenter: NotificationCenter(),
+            queueEnvironment: { controller in
+                MeetingTitlesQueue.Environment(
+                    isEnabled: { [weak controller] in controller?.canRunJobs ?? false },
+                    isBusy: { false },
+                    sleep: { interval in
+                        if interval == powerPoll { power?.plugIn() }
+                        await clock.sleep(interval)
+                    },
+                    now: { clock.now },
+                    holdsCatchUp: { power?.isOnBattery ?? false },
+                    powerPollInterval: powerPoll
+                )
+            }
+        )
+    }
+
+    @discardableResult
+    func meeting(_ name: String, title: String) -> URL {
+        MeetingTitlesFixtures.writeMeeting(MeetingTitlesFixtures.meetingMarkdown(title: title), named: name, in: meetings)
+    }
+
+    func values(_ url: URL) -> [String: String] {
+        TranscriptFrontmatter.values(in: (try? String(contentsOf: url, encoding: .utf8)) ?? "") ?? [:]
+    }
+
+    func tearDown() {
+        controller.setEnabled(false)
+        defaults.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: directory)
+    }
+}

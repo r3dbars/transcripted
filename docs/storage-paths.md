@@ -84,7 +84,8 @@ library moves:
   rolled to `writing-diagnostics.log.1` at 4 MB (one old generation kept)
 
 The on-device meeting titles model (Settings › Meetings › Titles and
-summaries, off by default) lives at:
+summaries, on by default on Macs with 16 GB of memory or more, where it
+downloads by itself after the first meeting) lives at:
 `~/Library/Application Support/Transcripted/models/meeting-titles/gemma-4-e2b-it-q4km/model.gguf`
 (3.1 GB, owner-only, excluded from backup; `model.gguf.partial` while
 downloading, and `model.gguf.lock`, which two copies of the app running at
