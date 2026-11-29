@@ -130,6 +130,12 @@ final class PinnedModelStore: @unchecked Sendable {
 
     var partialBytes: Int64 { fileSize(at: partialURL) ?? 0 }
 
+    /// Bytes still to come down, and the free space where they would land
+    /// (nil when the volume won't say), for a caller that wants more room
+    /// left over than the download itself needs.
+    var remainingBytes: Int64 { max(0, asset.expectedBytes - partialBytes) }
+    var freeDiskSpace: Int64? { availableDiskSpace(modelDirectory) }
+
     /// Bytes on disk for this feature (model plus any partial), for the
     /// model-cache inventory.
     var bytesOnDisk: Int64 { (fileSize(at: modelURL) ?? 0) + (fileSize(at: partialURL) ?? 0) }

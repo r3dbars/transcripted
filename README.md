@@ -44,7 +44,7 @@
 - **Notices when a call starts.** Offers to start recording when a call begins, and can remind you before meetings on your calendar.
 - **Knows who's talking.** Splits calls by speaker and uses call-app speaker hints to speed up naming. Name someone once and Transcripted suggests them next time. For in-person meetings, turn on **People in the room** under **Settings → Advanced → Meetings**.
 - **Click any line to hear it back.** Meetings expand in place with retained audio playback, speed controls, and track isolation.
-- **Optional on-device titles & summaries.** Turn on **Titles and summaries** in Settings to generate a title, takeaway, and short summary locally on your Mac—no cloud API required.
+- **On-device titles & summaries.** Each meeting gets a title, takeaway, and short summary written locally on your Mac—no cloud API required. It's on by default on Macs with 16 GB of memory or more, and you can turn it off (or on, on a smaller Mac) with **Titles and summaries** in Settings.
 - **Dictate anywhere with one key.** Hold **Right Option** to talk (or tap to keep listening, tap again to paste). Your words land right where you were typing, and audio stays available for 30 days so you can replay or re-transcribe a take.
 - **AirPods-safe by default.** Automatically uses your Mac's microphone when you're on AirPods so your headphones don't drop into garbled call mode.
 - **Transcribes audio and video files.** Drop in recordings from the Meetings page or run the bundled command-line tool.
@@ -143,7 +143,7 @@ Once open:
 - **Record a meeting:** Click the menu bar icon and choose **Record** (or accept the call-detection prompt).
 - **Dictate:** Hold **Right Option** and speak, or tap once to keep listening and tap again to paste.
 
-> Turning on optional on-device **Titles and summaries** in Settings downloads a 3.1 GB local model once and runs it entirely on your Mac.
+> On-device **Titles and summaries** downloads a 3.1 GB local model once and runs it entirely on your Mac. On Macs with 16 GB of memory or more the download starts by itself after your first meeting, and waits if you're on a personal hotspot or in Low Data Mode. Turn it off in Settings and nothing is downloaded.
 
 ## Privacy
 
@@ -161,7 +161,7 @@ Full storage layout: [docs/storage-paths.md](docs/storage-paths.md).
 Otter and Fireflies join your calls with a bot and store your meetings in their cloud. Granola skips the bot, but your meetings still go to their servers. Transcripted transcribes everything locally on your Mac as plain Markdown, and it's free and open source. More comparisons (including MacWhisper and Meetily): [transcripted.app/compare](https://transcripted.app/compare).
 
 **Does it write summaries?**
-Yes, if you want it to. By default Transcripted saves the full transcript and lets you ask your connected AI for summaries, decisions, or action items. If you want automatic summaries built in, turn on **Titles and summaries** in Settings—it downloads a 3.1 GB local model and generates titles and summaries completely on-device.
+Yes. Transcripted saves the full transcript, and **Titles and summaries** adds a title, a one-line takeaway and a short summary to each meeting, written completely on-device by a 3.1 GB local model. It's on by default on Macs with 16 GB of memory or more; on a smaller Mac you can turn it on in Settings. You can also ask your connected AI for summaries, decisions, or action items.
 
 **Does it work offline?**
 Yes. Recording, transcription, speaker labeling, and on-device summaries work with no internet connection. The app only goes online to check for updates, download optional models, and send anonymous crash/usage telemetry (if enabled).

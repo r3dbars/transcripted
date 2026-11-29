@@ -240,8 +240,9 @@ Older files may contain `auto_summary_*`, `local_summary_*`, or other summary
 frontmatter and trailing sections. These are legacy data: current meeting
 writers leave them untouched.
 
-On-device title and summary (optional; only with Settings › Meetings ›
-**Titles and summaries** on). After a meeting is transcribed, imported or
+On-device title and summary (only with Settings › Meetings › **Titles and
+summaries** on, which it is by default on Macs with 16 GB of memory or
+more). After a meeting is transcribed, imported or
 transcribed again, a small model on the Mac (Gemma 4 E2B instruct) reads the
 transcript and the app appends these flat keys. It never changes `title:` or
 the filename. The body gets two readable mirrors: the summary as a

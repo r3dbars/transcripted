@@ -682,6 +682,7 @@ APP_SOURCES=(
     "Sources/Meeting/MeetingTitlesJob.swift"
     "Sources/Meeting/MeetingTitlesModelStore.swift"
     "Sources/Meeting/MeetingTitlesServer.swift"
+    "Sources/Meeting/MeetingTitlesDefault.swift"
     "Sources/Meeting/MeetingTitlesController.swift"
     "Sources/UI/MenuBar/MenuBarHeaderLayoutPolicy.swift"
     "Sources/UI/MenuBar/MenuBarMeetingCapturePhase.swift"

@@ -49,6 +49,13 @@ func testMeetingTitlesDisplay() {
         assertEqual(Copy.state(isEnabled: false, status: .notDownloaded, activity: .idle), .caption("3.1 GB download"))
         assertEqual(Copy.state(isEnabled: true, status: .ready, activity: .idle), .caption("On"))
         assertEqual(Copy.state(isEnabled: true, status: .ready, activity: .waitingForBusy), .caption("Waiting until you're done"))
+        assertEqual(Copy.state(isEnabled: true, status: .ready, activity: .waitingForPower), .caption("Catching up when plugged in"))
+        assertEqual(Copy.state(isEnabled: true, status: .waiting(.firstMeeting), activity: .idle), .waiting("Downloads after your first meeting"))
+        assertEqual(Copy.state(isEnabled: true, status: .waiting(.diskSpace), activity: .idle), .waiting("Waiting for more free space"))
+        assertEqual(Copy.state(isEnabled: true, status: .waiting(.checking), activity: .idle), .caption("3.1 GB download"),
+                    "the first automatic try: nothing to act on yet")
+        assertEqual(Copy.state(isEnabled: true, status: .waiting(.costlyNetwork), activity: .idle), .waiting("Paused on this network"))
+        assertEqual(Copy.state(isEnabled: true, status: .waiting(.offline), activity: .idle), .waiting("Waiting for a connection"))
         if case .progress(let fraction, _) = Copy.state(isEnabled: true, status: .downloading(received: 50, total: 200), activity: .idle) {
             assertEqual(fraction, 0.25)
         } else {

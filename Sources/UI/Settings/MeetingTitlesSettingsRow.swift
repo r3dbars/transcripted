@@ -1,7 +1,8 @@
 // MeetingTitlesSettingsRow.swift
-// Settings > Meetings "Titles and summaries" (`MeetingTitlesController`,
-// off by default). Turning it on downloads the 3.1 GB on-device model, then
-// labels new meetings and, once, the ones already saved.
+// Settings > Meetings "Titles and summaries" (`MeetingTitlesController`).
+// On unless turned off, on Macs with 16 GB of memory or more: the 3.1 GB
+// on-device model downloads by itself, then new meetings are labeled and,
+// once, the ones already saved.
 
 import SwiftUI
 
@@ -17,7 +18,7 @@ struct MeetingTitlesSettingsRow: View {
                 title: Self.title,
                 info: GeneralInfo(
                     title: Self.title,
-                    message: "After a meeting is transcribed and its speakers are named, a small model on this Mac names it and writes a one-line takeaway and a short summary into the meeting's Markdown, so you and your agents can find it later. Nothing leaves this Mac. A name you give a meeting always wins, and so does a calendar event's title, unless it reads like a title the app makes itself, such as \"Meeting at 3:00 PM\". Turning it on downloads a 3.1 GB model and then goes through your saved meetings too, newest first, one at a time, never while you record or dictate."
+                    message: "After a meeting is transcribed and its speakers are named, a small model on this Mac names it and writes a one-line takeaway and a short summary into the meeting's Markdown, so you and your agents can find it later. Nothing leaves this Mac. A name you give a meeting always wins, and so does a calendar event's title, unless it reads like a title the app makes itself, such as \"Meeting at 3:00 PM\". It uses a 3.1 GB model that downloads once. Unless you start the download yourself, it waits for your first meeting and holds off on a hotspot, in Low Data Mode, or when it would leave less than 10 GB free. It goes through your saved meetings too, newest first, one at a time, never while you record or dictate, and only while your Mac is plugged in. It starts on if your Mac has 16 GB of memory or more."
                 )
             )
 
@@ -44,6 +45,7 @@ struct MeetingTitlesSettingsRow: View {
                 Divider()
             }
         }
+        .onAppear { controller.resumeWaitingDownload() }
     }
 
     @ViewBuilder
@@ -65,6 +67,16 @@ struct MeetingTitlesSettingsRow: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("transcripted.settings.general.meeting-titles.progress")
+        case .waiting(let text):
+            HStack(spacing: 8) {
+                Text(text)
+                    .font(LibraryTokens.meta)
+                    .foregroundStyle(LibraryTokens.ink2)
+                SettingsInlineActionButton(title: MeetingTitlesSettingsCopy.downloadNowTitle, symbolName: "arrow.down.circle") {
+                    controller.retry()
+                }
+                .accessibilityIdentifier("transcripted.settings.general.meeting-titles.download-now")
+            }
         case .failed(let text):
             HStack(spacing: 8) {
                 Text(text)
