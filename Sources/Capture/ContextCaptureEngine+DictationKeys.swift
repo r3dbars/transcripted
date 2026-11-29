@@ -9,6 +9,10 @@ extension ContextCaptureEngine {
         guard isHotkeyRoutingActive else { return }
         let frontApp = NSWorkspace.shared.frontmostApplication
         guard let session = sessionController else { return }
+        // Skip frontApp.localizedName / bundleIdentifier here: both keys are
+        // dropped/redacted by observability sanitizers anyway, and reading
+        // them synchronously on @MainActor on key press risks blocking
+        // dictation start on LaunchServices XPC.
         DiagnosticsTrail.record(
             logger: session.appState?.logger,
             engine: "capture",
@@ -16,8 +20,6 @@ extension ContextCaptureEngine {
             message: "Dictation push-to-talk trigger pressed",
             context: [
                 "trigger": "physical_key",
-                "source_app_name": frontApp?.localizedName ?? "",
-                "source_app_bundle_id": frontApp?.bundleIdentifier ?? "",
                 "session_state": dictationSessionStateName(session),
                 "overlay_state": overlayStateName(session.overlayController?.state)
             ]
@@ -118,6 +120,10 @@ extension ContextCaptureEngine {
     func routeHandsFreeToggle(sourceApp: NSRunningApplication?) {
         let trigger = DictationTrigger.physicalKey
         guard isHotkeyRoutingActive, let session = sessionController else { return }
+        // Skip sourceApp.localizedName / bundleIdentifier here: both keys are
+        // dropped/redacted by observability sanitizers anyway, and reading
+        // them synchronously on @MainActor on key press risks blocking
+        // dictation start on LaunchServices XPC.
         DiagnosticsTrail.record(
             logger: session.appState?.logger,
             engine: "capture",
@@ -125,8 +131,6 @@ extension ContextCaptureEngine {
             message: "Dictation toggle requested",
             context: [
                 "trigger": trigger.rawValue,
-                "source_app_name": sourceApp?.localizedName ?? "",
-                "source_app_bundle_id": sourceApp?.bundleIdentifier ?? "",
                 "session_state": dictationSessionStateName(session),
                 "overlay_state": overlayStateName(session.overlayController?.state)
             ]

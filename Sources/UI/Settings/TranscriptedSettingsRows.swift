@@ -7,24 +7,23 @@ struct AutoEnterAppCandidate: Identifiable, Equatable {
 
     var id: String { bundleID }
 
-    static func runningApps() -> [AutoEnterAppCandidate] {
-        let transcriptedBundleID = Bundle.main.bundleIdentifier
-        let candidates = NSWorkspace.shared.runningApplications.compactMap { app -> AutoEnterAppCandidate? in
-            guard app.activationPolicy == .regular,
-                  let bundleID = app.bundleIdentifier,
-                  bundleID != transcriptedBundleID else {
-                return nil
-            }
+    static func runningApps() async -> [AutoEnterAppCandidate] {
+        let apps = await RunningApplicationsReader.regularApplicationsWithNames(
+            excludingBundleID: Bundle.main.bundleIdentifier
+        )
+        return candidates(from: apps)
+    }
 
-            return AutoEnterAppCandidate(
-                bundleID: bundleID,
-                name: app.localizedName ?? bundleID
-            )
-        }
-
+    static func candidates(from apps: [RunningApplicationDisplayInfo]) -> [AutoEnterAppCandidate] {
         var seen = Set<String>()
-        return candidates
-            .filter { seen.insert($0.bundleID).inserted }
+        return apps
+            .compactMap { app -> AutoEnterAppCandidate? in
+                guard seen.insert(app.bundleIdentifier).inserted else { return nil }
+                return AutoEnterAppCandidate(
+                    bundleID: app.bundleIdentifier,
+                    name: app.localizedName ?? app.bundleIdentifier
+                )
+            }
             .sorted { lhs, rhs in
                 lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
             }

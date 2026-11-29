@@ -2,8 +2,7 @@
   "blocking-system-api-outside-owner": {
     "Sources/Support/CallAppMicrophoneSharingMonitor.swift": 1,
     "Sources/Support/SingleInstanceGuard.swift": 1,
-    "Sources/TranscriptedWriting/Runtime/KeyboardInstaller.swift": 1,
-    "Sources/UI/Settings/TranscriptedSettingsRows.swift": 1
+    "Sources/TranscriptedWriting/Runtime/KeyboardInstaller.swift": 1
   },
   "coreaudio-default-input-owner": {
     "Sources/Meeting/MicActivityMonitor.swift": 1
