@@ -19,6 +19,16 @@ struct RunningApplicationInfo: Sendable {
     let isRegularApp: Bool
 }
 
+struct RunningApplicationDisplayInfo: Sendable {
+    let bundleIdentifier: String
+    let localizedName: String?
+}
+
+struct RunningApplicationIdentity: Sendable {
+    let localizedName: String?
+    let bundleIdentifier: String?
+}
+
 enum RunningApplicationsReader {
     private static let readQueue = DispatchQueue(
         label: "com.transcripted.running-applications",
@@ -50,6 +60,78 @@ enum RunningApplicationsReader {
         await withCheckedContinuation { continuation in
             readQueue.async {
                 continuation.resume(returning: app.bundleIdentifier)
+            }
+        }
+    }
+
+    /// One running process's LaunchServices display name, read off the main
+    /// thread. `NSRunningApplication.localizedName` can trigger synchronous
+    /// LaunchServices XPC (`_LSCopyApplicationInformation`), which hung the
+    /// main thread for 5+ seconds when polled during Secure Keyboard Entry
+    /// (Sentry APPLE-MACOS-7F).
+    static func localizedName(forProcessID pid: pid_t) async -> String? {
+        guard pid > 0 else { return nil }
+        return await withCheckedContinuation { continuation in
+            readQueue.async {
+                continuation.resume(returning: NSRunningApplication(processIdentifier: pid)?.localizedName)
+            }
+        }
+    }
+
+    /// One running process's LaunchServices display name and bundle ID, read
+    /// off the main thread.
+    static func identity(forProcessID pid: pid_t) async -> RunningApplicationIdentity {
+        guard pid > 0 else { return RunningApplicationIdentity(localizedName: nil, bundleIdentifier: nil) }
+        return await withCheckedContinuation { continuation in
+            readQueue.async {
+                let app = NSRunningApplication(processIdentifier: pid)
+                continuation.resume(returning: RunningApplicationIdentity(
+                    localizedName: app?.localizedName,
+                    bundleIdentifier: app?.bundleIdentifier
+                ))
+            }
+        }
+    }
+
+    /// Foreground-capable running apps and their display names for Settings
+    /// pickers, read off the main thread.
+    static func regularApplicationsWithNames(
+        excludingBundleID excludedBundleID: String?
+    ) async -> [RunningApplicationDisplayInfo] {
+        await withCheckedContinuation { continuation in
+            readQueue.async {
+                let apps = NSWorkspace.shared.runningApplications.compactMap { app -> RunningApplicationDisplayInfo? in
+                    guard app.activationPolicy == .regular,
+                          let bundleID = app.bundleIdentifier,
+                          bundleID != excludedBundleID else {
+                        return nil
+                    }
+                    return RunningApplicationDisplayInfo(
+                        bundleIdentifier: bundleID,
+                        localizedName: app.localizedName
+                    )
+                }
+                continuation.resume(returning: apps)
+            }
+        }
+    }
+
+    /// Installed app display names for bundle identifiers not currently
+    /// running. `NSWorkspace.urlForApplication(withBundleIdentifier:)` queries
+    /// LaunchServices synchronously, so keep it off the main thread.
+    static func installedApplicationNames(
+        forBundleIdentifiers bundleIDs: [String]
+    ) async -> [String: String] {
+        guard !bundleIDs.isEmpty else { return [:] }
+        return await withCheckedContinuation { continuation in
+            readQueue.async {
+                var names: [String: String] = [:]
+                for id in bundleIDs {
+                    if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+                        names[id] = url.deletingPathExtension().lastPathComponent
+                    }
+                }
+                continuation.resume(returning: names)
             }
         }
     }

@@ -182,9 +182,12 @@ struct DictationPasteTarget: Equatable {
         guard let frontmostApp = NSWorkspace.shared.frontmostApplication else {
             return false
         }
+        // Compare PID first so hot paste-activation polls never trigger a
+        // synchronous LaunchServices bundleIdentifier lookup when PID already
+        // decides the match.
         return matches(
             processIdentifier: frontmostApp.processIdentifier,
-            bundleIdentifier: frontmostApp.bundleIdentifier
+            readBundleIdentifier: { frontmostApp.bundleIdentifier }
         )
     }
 
@@ -207,10 +210,20 @@ struct DictationPasteTarget: Equatable {
     }
 
     func matches(processIdentifier currentProcessIdentifier: pid_t?, bundleIdentifier currentBundleIdentifier: String?) -> Bool {
+        matches(
+            processIdentifier: currentProcessIdentifier,
+            readBundleIdentifier: { currentBundleIdentifier }
+        )
+    }
+
+    func matches(
+        processIdentifier currentProcessIdentifier: pid_t?,
+        readBundleIdentifier: () -> String?
+    ) -> Bool {
         if let processIdentifier, let currentProcessIdentifier {
             return processIdentifier == currentProcessIdentifier
         }
-        if let bundleIdentifier, let currentBundleIdentifier {
+        if let bundleIdentifier, let currentBundleIdentifier = readBundleIdentifier() {
             return bundleIdentifier == currentBundleIdentifier
         }
         return false

@@ -14,12 +14,17 @@ extension ContextCaptureEngine {
 
         let monitor = SecureKeyboardEntryMonitor(
             source: LiveSecureEventInputSource(),
-            namer: LiveSecureEventInputProcessNamer()
+            namer: LiveSecureEventInputProcessNamer(),
+            asyncNameResolver: { pid in
+                await LiveSecureEventInputProcessNamer.resolveDisplayNameOffMain(forProcessID: pid)
+            }
         )
-        monitor.onNoticeChange = { [weak self] text in
-            self?.secureKeyboardEntryNotice = text
+        monitor.onNoticeChange = { [weak self, weak monitor] text in
+            guard let self, let monitor, self.secureKeyboardEntryMonitor === monitor else { return }
+            self.secureKeyboardEntryNotice = text
         }
-        monitor.onLog = { event in
+        monitor.onLog = { [weak self, weak monitor] event in
+            guard let self, let monitor, self.secureKeyboardEntryMonitor === monitor else { return }
             EventReporter.shared.capture(
                 level: event.isEnabled ? .warning : .info,
                 engine: "capture",

@@ -112,13 +112,21 @@ extension DictationSessionController {
         delivery: DictationDelivery,
         recovery: DictationStoppedAudioRecovery?
     ) -> Task<DictationTranscriptPersistenceResult, Never> {
-        let sourceAppName = sessionSourceApp?.localizedName ?? "Unknown"
-        let sourceBundleID = sessionSourceApp?.bundleIdentifier
+        let sourcePID = sessionSourceApp?.processIdentifier
+        let fallbackBundleID = sessionPasteTarget?.bundleIdentifier
         let keepWindow = AudioStoragePreferences.dictationAudioKeepWindow()
 
         return Task.detached(priority: .utility) {
+            let identity: RunningApplicationIdentity
+            if let sourcePID {
+                identity = await RunningApplicationsReader.identity(forProcessID: sourcePID)
+            } else {
+                identity = RunningApplicationIdentity(localizedName: nil, bundleIdentifier: nil)
+            }
+            let sourceAppName = identity.localizedName ?? "Unknown"
+            let sourceBundleID = identity.bundleIdentifier ?? fallbackBundleID
             // Retire (or keep) only this writer's checkpoint, even if a new session has started.
-            DictationStoppedAudioRecoveryStore.saveTranscriptAndRetire(
+            return DictationStoppedAudioRecoveryStore.saveTranscriptAndRetire(
                 recovery: recovery,
                 keepWindow: keepWindow,
                 currentKeepWindow: { AudioStoragePreferences.dictationAudioKeepWindow() }

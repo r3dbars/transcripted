@@ -420,7 +420,30 @@ extension TranscriptedSettingsView {
     }
 
     func refreshAutoEnterAppCandidates() {
-        autoEnterAppCandidates = AutoEnterAppCandidate.runningApps()
+        autoEnterCandidatesRefreshTask?.cancel()
+        let token = autoEnterCandidatesRefreshGeneration.begin()
+        let allowedBundleIDs = Array(autoEnterAllowedBundleIDs)
+        autoEnterCandidatesRefreshTask = Task { @MainActor in
+            let candidates = await AutoEnterAppCandidate.runningApps()
+            let runningBundleIDs = Set(candidates.map(\.bundleID))
+            let nonRunningAllowed = allowedBundleIDs.filter { !runningBundleIDs.contains($0) }
+            let installedNames = await RunningApplicationsReader.installedApplicationNames(
+                forBundleIdentifiers: nonRunningAllowed
+            )
+            guard !Task.isCancelled,
+                  autoEnterCandidatesRefreshGeneration.finishIfCurrent(token) else {
+                return
+            }
+            autoEnterCandidatesRefreshTask = nil
+            autoEnterAppCandidates = candidates
+            var mergedInstalledNames = autoEnterInstalledAppNames.filter {
+                autoEnterAllowedBundleIDs.contains($0.key)
+            }
+            for (bundleID, name) in installedNames {
+                mergedInstalledNames[bundleID] = name
+            }
+            autoEnterInstalledAppNames = mergedInstalledNames
+        }
     }
 
     func refreshAutoEnterPreferences(includeCandidates: Bool) {
@@ -449,6 +472,7 @@ extension TranscriptedSettingsView {
             return
         }
 
+        autoEnterInstalledAppNames[bundleID] = url.deletingPathExtension().lastPathComponent
         setAutoEnterApp(bundleID, isAllowed: true, page: page)
         refreshAutoEnterAppCandidates()
     }
@@ -457,12 +481,7 @@ extension TranscriptedSettingsView {
         AutoEnterDisplayNameResolver.resolve(
             bundleID: bundleID,
             candidateNames: autoEnterAppCandidates.map { ($0.bundleID, $0.name) },
-            workspaceLookup: { id in
-                guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else {
-                    return nil
-                }
-                return url.deletingPathExtension().lastPathComponent
-            }
+            workspaceLookup: { autoEnterInstalledAppNames[$0] }
         )
     }
 

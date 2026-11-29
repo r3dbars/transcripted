@@ -55,6 +55,9 @@ struct TranscriptedSettingsView: View {
     @State var autoEnterKey = DictationAutoSendPreferences.sendKey()
     @State var autoEnterAllowedBundleIDs = DictationAutoSendPreferences.allowedBundleIDs()
     @State var autoEnterAppCandidates: [AutoEnterAppCandidate] = []
+    @State var autoEnterInstalledAppNames: [String: String] = [:]
+    @State var autoEnterCandidatesRefreshTask: Task<Void, Never>?
+    @State var autoEnterCandidatesRefreshGeneration = SupersessionEpoch()
     @State var crashReportingEnabled = CrashReportingPreferences.isEnabled()
     @State var anonymousAnalyticsEnabled = AnalyticsPreferences.isEnabled()
     @State var diagnosticsActionStatus: String?

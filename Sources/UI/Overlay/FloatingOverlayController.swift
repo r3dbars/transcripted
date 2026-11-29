@@ -121,6 +121,7 @@ class FloatingOverlayController {
         loadingTimerTask?.cancel()
         successDismissTask?.cancel()
         escapeConfirmResetTask?.cancel()
+        islandSourceAppNameTask?.cancel()
     }
 
     var sttRouter: STTRouter?
@@ -135,7 +136,10 @@ class FloatingOverlayController {
         }
     }
     /// The app the words go to, for the island's "Inserting into" line.
-    private var islandSourceApp: NSRunningApplication?
+    var islandSourceApp: NSRunningApplication?
+    var islandSourceAppName: String?
+    var islandSourceAppNameTask: Task<Void, Never>?
+    var islandSourceAppNameEpoch = SupersessionEpoch()
 
     private var isIslandMode: Bool {
         island != nil
@@ -174,7 +178,7 @@ class FloatingOverlayController {
 
     // MARK: - State → Island Push
 
-    private func pushStateToIsland() {
+    func pushStateToIsland() {
         guard let island else { return }
         guard isIslandMode, isVisible else {
             island.updateDictation(nil, targetApp: nil)
@@ -234,7 +238,7 @@ class FloatingOverlayController {
         return NotchIslandDictationContent(
             phase: phase,
             notice: listeningNotice,
-            targetAppName: islandSourceApp?.localizedName
+            targetAppName: islandSourceAppName
         )
     }
 
@@ -274,7 +278,7 @@ class FloatingOverlayController {
         successDismissTask?.cancel()
         successDismissTask = nil
 
-        islandSourceApp = sourceApp
+        setIslandSourceApp(sourceApp)
         isVisible = true
         pushStateToIsland()
         installEscapeMonitor()
@@ -675,7 +679,7 @@ class FloatingOverlayController {
         discardActionableMessageIfNeeded()
         listeningNotice = ""
         loadingPresentation = .initial
-        islandSourceApp = nil
+        setIslandSourceApp(nil)
     }
 
     // MARK: - System Wake Recovery & Periodic AG Refresh
