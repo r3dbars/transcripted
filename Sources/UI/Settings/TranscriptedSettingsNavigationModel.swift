@@ -20,6 +20,13 @@ final class TranscriptedSettingsNavigationModel {
     /// True from `present()` until the window closes (not minimized or hidden).
     /// Work done for a window nobody can see is gated on it.
     var isWindowOpen = false
+    /// The page the window closed on, until the next presentation.
+    @ObservationIgnored private var pageAtClose: TranscriptedSettingsPage?
+    /// Pages the window closed on and then reopened somewhere else. A close
+    /// fires the page's `onDisappear`, which keeps its state for a reopen;
+    /// reopening on another page never fires it again, so the shell runs
+    /// that page's leaving work from here (`takePagesLeftWhileClosed`).
+    @ObservationIgnored private var pagesLeftWhileClosed: Set<TranscriptedSettingsPage> = []
     /// When `present()` last ran. The app activation it causes would only
     /// repeat reads the presentation's full refresh already does.
     @ObservationIgnored var lastPresentedAt: Date?
@@ -70,9 +77,29 @@ final class TranscriptedSettingsNavigationModel {
         }
     }
 
+    /// The window closed (not minimized or hidden). Its page is kept so a
+    /// reopen on another page knows what it left.
+    func windowDidClose() {
+        isWindowOpen = false
+        pageAtClose = selectedPage
+    }
+
+    /// Pages left while the window was closed, once: each still owes its
+    /// leaving work (stop playback, end a pending reveal, stop Stats scans).
+    func takePagesLeftWhileClosed() -> Set<TranscriptedSettingsPage> {
+        defer { pagesLeftWhileClosed = [] }
+        return pagesLeftWhileClosed
+    }
+
     /// One explicit window presentation owns one page view, regardless of render callbacks.
     func present(page requested: TranscriptedSettingsPage, source: String, beforePageView: () -> Void = {}) {
         let page = requested.redirected
+        if let closedOn = pageAtClose {
+            pageAtClose = nil
+            pagesLeftWhileClosed.insert(closedOn)
+        }
+        // Back on that page: its state was kept for exactly this.
+        pagesLeftWhileClosed.remove(page)
         presentedPage = page
         updateSelection(page, source: ProductUsageTelemetry.NavigationSource(rawValue: source) ?? .unknown)
         presentationSource = source

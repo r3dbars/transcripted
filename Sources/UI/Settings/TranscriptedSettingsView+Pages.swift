@@ -396,12 +396,17 @@ extension TranscriptedSettingsView {
             if isComplete { todaySetupRetired = true }
         }
         .onDisappear {
-            homeViewModel.finishMeetingReveal(token: homeRevealConsumedToken)
-            homePendingRevealMeetingKey = nil
+            // A pending reveal ends with a close too (its wait was cancelled).
+            endPendingHomeMeetingReveal()
+            // A window close isn't leaving Meetings: the open meeting and
+            // its playback stay for the reopen. A reopen elsewhere collapses
+            // it then (`finishPagesLeftWhileClosed`).
+            guard navigation.isWindowOpen else { return }
             collapseHomeMeetingExpansion()
         }
         .onAppear {
             homeViewModel.updateMeetingSearch(query: homeMeetingSearchQuery, starredOnly: homeStarredOnly)
+            rereadOpenMeetingCardIfChangedWhileClosed()
         }
         .onChange(of: homeMeetingSearchQuery) { _, query in
             homeViewModel.updateMeetingSearch(query: query, starredOnly: homeStarredOnly)
@@ -451,7 +456,21 @@ extension TranscriptedSettingsView {
                   openTranscriptURL: preview.transcriptURL,
                   affectedIDs: affectedIDs
               ) else { return }
+        // A closed window reads nothing; the card reads it when Meetings
+        // shows again.
+        guard navigation.isWindowOpen else {
+            homeOpenCardNeedsReread = true
+            return
+        }
         reloadExpandedMeetingPreview(preview)
+    }
+
+    func rereadOpenMeetingCardIfChangedWhileClosed() {
+        guard homeOpenCardNeedsReread else { return }
+        homeOpenCardNeedsReread = false
+        if let preview = homeExpandedMeetingPreview {
+            reloadExpandedMeetingPreview(preview)
+        }
     }
 
     private static func homeRevealKey(for transcriptURL: URL) -> String {
@@ -506,7 +525,8 @@ extension TranscriptedSettingsView {
                     message: message,
                     retry: retry
                 )
-            }
+            },
+            windowIsOpen: { [navigation] in navigation.isWindowOpen }
         )
         .task(id: navigation.dictationRevealToken) {
             guard navigation.dictationRevealToken > dictationRevealConsumedToken,
