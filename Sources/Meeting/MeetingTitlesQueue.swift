@@ -35,8 +35,8 @@ final class MeetingTitlesQueue {
         var quietPeriod: Duration = .seconds(45)
         /// How often meetings held for a speaker review are looked at again.
         var reviewPollInterval: Duration = .seconds(30)
-        /// True while the rescan of saved meetings should wait (on battery
-        /// or in Low Power Mode). Only asked while such a job is queued.
+        /// True while the rescan of saved meetings should wait (the Mac is
+        /// on battery). Only asked while such a job is queued.
         var holdsCatchUp: @MainActor () -> Bool = { false }
         /// How often a waiting rescan asks again.
         var powerPollInterval: Duration = .seconds(30)
@@ -76,6 +76,9 @@ final class MeetingTitlesQueue {
     /// Set once a job passed the quiet period and may have started the
     /// helper; cleared whenever the queue stops it.
     private var engineMayBeRunning = false
+    /// The pause between looks at the power source while only the rescan
+    /// is left. Anything newly queued ends it early.
+    private var powerWait: Task<Void, Never>?
 
     init(host: any MeetingTitlesEngineHost, environment: Environment, jobRunner: JobRunner? = nil) {
         self.host = host
@@ -133,6 +136,7 @@ final class MeetingTitlesQueue {
     }
 
     func wake() {
+        powerWait?.cancel()
         guard drainTask == nil, !(pending.isEmpty && held.isEmpty), environment.isEnabled() else { return }
         drainTask = Task { [weak self] in
             await self?.drain()
@@ -145,6 +149,7 @@ final class MeetingTitlesQueue {
         pending.removeAll()
         held.removeAll()
         runningJob?.cancel()
+        powerWait?.cancel()
     }
 
     /// Waits for the current drain to end (tests and the lab check).
@@ -251,7 +256,14 @@ final class MeetingTitlesQueue {
             guard let next = pending.firstIndex(where: { !(holding && $0.waitsForPower) }) else {
                 activity = .waitingForPower
                 await stopEngine()
-                await environment.sleep(environment.powerPollInterval)
+                // Something that needn't wait was queued while the helper stopped.
+                if pending.contains(where: { !$0.waitsForPower }) { continue }
+                let sleep = environment.sleep
+                let interval = environment.powerPollInterval
+                let wait = Task { await sleep(interval) }
+                powerWait = wait
+                await wait.value
+                powerWait = nil
                 // Meetings held for a speaker review get their look too.
                 pending.insert(contentsOf: held.filter { job in !pending.contains { $0.key == job.key } }, at: 0)
                 held.removeAll()
@@ -275,7 +287,12 @@ final class MeetingTitlesQueue {
                 // job's title evidence.
                 if environment.isEnabled() {
                     if let index = pending.firstIndex(where: { $0.key == job.key }) {
-                        if pending[index].titleRule == .fromFile { pending[index] = job }
+                        if pending[index].titleRule == .fromFile {
+                            // The copy may be one that needn't wait for power.
+                            var kept = job
+                            kept.waitsForPower = job.waitsForPower && pending[index].waitsForPower
+                            pending[index] = kept
+                        }
                     } else {
                         pending.insert(job, at: 0)
                     }

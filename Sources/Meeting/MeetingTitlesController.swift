@@ -91,9 +91,9 @@ final class MeetingTitlesController: ObservableObject {
             onByDefault: MeetingTitlesDefault.isOn(
                 physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory,
                 offerDismissed: UserDefaults.standard.bool(forKey: MeetingTitlesPreferences.offerDismissedKey),
-                isAutomatedLaunch: AutomatedLaunchEnvironment.isActive()
+                isAutomatedLaunch: MeetingTitlesDefault.isAutomatedLaunch()
             ),
-            holdsCatchUp: { MeetingTitlesPower.holdsCatchUpNow() }
+            holdsCatchUp: { MeetingTitlesPower.isOnBattery() }
         )
     }()
 
@@ -211,9 +211,12 @@ final class MeetingTitlesController: ObservableObject {
 
     /// "Try again" and "Download now": the download starts (keeping what
     /// arrived) on any network, whatever an automatic one was waiting for;
-    /// a model that couldn't start gets another go.
+    /// a model that couldn't start gets another go. Asking for the download
+    /// is a choice, so it is saved like the switch: a later launch finishes
+    /// the download the same way instead of going back to waiting.
     func retry() {
         guard isEnabled else { return }
+        if isOnWithoutAsking { MeetingTitlesPreferences.setEnabled(true, userDefaults: defaults) }
         if modelStatus == .ready {
             queue.wake()
         } else {
@@ -380,6 +383,8 @@ final class MeetingTitlesController: ObservableObject {
     /// `ids` are transcript paths (`CaptureLibraryChange.id`); none means the
     /// whole library.
     func libraryChanged(ids: [String]) {
+        // A meeting that arrived some other way than a save still counts as the first one.
+        if modelStatus == .waiting(.firstMeeting) { resumeWaitingDownload() }
         guard canRunJobs else { return }
         guard !ids.isEmpty else {
             startBackfill()
@@ -393,10 +398,11 @@ final class MeetingTitlesController: ObservableObject {
 
     // MARK: - Download
 
-    /// `askedFor` false is the automatic download: it changes nothing on
-    /// screen until bytes arrive, and holds off (`ModelStatus.waiting`)
-    /// where a requested one would start or fail. A requested download
-    /// replaces an automatic one that is still trying.
+    /// `askedFor` false is the automatic download: it shows as downloading
+    /// only once bytes arrive (until then the status is `.waiting`: the
+    /// reason it last held off for, or `.checking` on the first try), and it
+    /// holds off where a requested one would start or fail. A requested
+    /// download replaces an automatic one that is still trying.
     private func startDownload(askedFor: Bool) {
         // A removal in progress starts the download itself once it's done.
         guard modelRemoval == nil else { return }
@@ -408,6 +414,8 @@ final class MeetingTitlesController: ObservableObject {
         }
         if askedFor {
             modelStatus = .downloading(received: store.partialBytes, total: store.asset.expectedBytes)
+        } else if modelStatus == .notDownloaded {
+            modelStatus = .waiting(.checking)
         }
         let store = self.store
         let meetingsDirectory = self.meetingsDirectory

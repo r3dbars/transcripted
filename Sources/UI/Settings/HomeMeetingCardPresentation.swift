@@ -466,7 +466,8 @@ enum MeetingTitlesOptInLine {
         /// On, and the automatic download is holding off for something the
         /// person can change: the reason, Download now and Turn off.
         case waiting(String)
-        /// On, and the download or the model stopped: amber reason and Try again.
+        /// On, and the download or the model stopped: amber reason, Try
+        /// again and Turn off.
         case failed(String)
     }
 
@@ -497,9 +498,9 @@ enum MeetingTitlesOptInLine {
         case .waiting(let wait):
             switch wait {
             // Nothing to do about these from here; Settings still says so.
-            case .firstMeeting, .offline: return .hidden
+            case .checking, .firstMeeting, .offline: return .hidden
             case .costlyNetwork: return .waiting("\(name) \u{00B7} \(MeetingTitlesController.downloadSizeLabel) paused on this network")
-            case .diskSpace: return .waiting("\(name) \u{00B7} waiting for free space")
+            case .diskSpace: return .waiting("\(name) \u{00B7} waiting for more free space")
             }
         case .failed(let failure):
             return .failed(MeetingTitlesSettingsCopy.message(for: failure))

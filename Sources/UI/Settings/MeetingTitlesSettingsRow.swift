@@ -18,7 +18,7 @@ struct MeetingTitlesSettingsRow: View {
                 title: Self.title,
                 info: GeneralInfo(
                     title: Self.title,
-                    message: "After a meeting is transcribed and its speakers are named, a small model on this Mac names it and writes a one-line takeaway and a short summary into the meeting's Markdown, so you and your agents can find it later. Nothing leaves this Mac. A name you give a meeting always wins, and so does a calendar event's title, unless it reads like a title the app makes itself, such as \"Meeting at 3:00 PM\". It uses a 3.1 GB model that Transcripted downloads once, by itself, though not on a hotspot or in Low Data Mode. It goes through your saved meetings too, newest first, one at a time, never while you record or dictate, and only while your Mac is plugged in. It starts on if your Mac has 16 GB of memory or more."
+                    message: "After a meeting is transcribed and its speakers are named, a small model on this Mac names it and writes a one-line takeaway and a short summary into the meeting's Markdown, so you and your agents can find it later. Nothing leaves this Mac. A name you give a meeting always wins, and so does a calendar event's title, unless it reads like a title the app makes itself, such as \"Meeting at 3:00 PM\". It uses a 3.1 GB model that downloads once. Unless you start the download yourself, it waits for your first meeting and holds off on a hotspot, in Low Data Mode, or when it would leave less than 10 GB free. It goes through your saved meetings too, newest first, one at a time, never while you record or dictate, and only while your Mac is plugged in. It starts on if your Mac has 16 GB of memory or more."
                 )
             )
 

@@ -32,10 +32,26 @@ enum MeetingTitlesDefault {
     /// Free space an automatic download leaves on the disk.
     static let diskHeadroomBytes: Int64 = 10_000_000_000
 
-    /// Off for a harness launch, for someone who dismissed the offer while
-    /// it was still an offer, and on a Mac under `minimumMemoryBytes`.
+    /// Off for a launch that isn't a person's own, for someone who dismissed
+    /// the offer while it was still an offer, and on a Mac under
+    /// `minimumMemoryBytes`.
     static func isOn(physicalMemoryBytes: UInt64, offerDismissed: Bool, isAutomatedLaunch: Bool) -> Bool {
         !isAutomatedLaunch && !offerDismissed && physicalMemoryBytes >= minimumMemoryBytes
+    }
+
+    /// The lab's control folder and the container override: launches the
+    /// labs and benches make without the harness flag, so the app behaves
+    /// like a real one. They still must not download a model or label the
+    /// lab's meetings unasked.
+    static let labEnvironmentKeys = ["TRANSCRIPTED_LAB_CONTROL_DIR", "TRANSCRIPTED_CONTAINER_DIR"]
+
+    /// A harness, lab or bench launch. A saved switch choice still wins, so
+    /// a lab that wants titles turns them on.
+    static func isAutomatedLaunch(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        AutomatedLaunchEnvironment.isActive(environment: environment)
+            || labEnvironmentKeys.contains { !(environment[$0] ?? "").isEmpty }
     }
 
     /// What holds an automatic download back before it touches the network:
@@ -55,6 +71,9 @@ enum MeetingTitlesDefault {
 /// Why a download nobody asked for is holding off. Not a failure: it goes
 /// again by itself, and "Download now" starts it regardless.
 enum MeetingTitlesDownloadWait: Equatable, Sendable {
+    /// The first automatic try of this launch is finding out; nothing has
+    /// arrived yet.
+    case checking
     /// The library has no meeting to title yet.
     case firstMeeting
     /// The download would leave less than `MeetingTitlesDefault.diskHeadroomBytes` free.
@@ -66,16 +85,10 @@ enum MeetingTitlesDownloadWait: Equatable, Sendable {
 }
 
 /// The rescan of saved meetings can be hundreds of jobs on a first run, so
-/// it waits on battery and in Low Power Mode. A just-saved meeting doesn't.
+/// it waits while the Mac runs on battery. A just-saved meeting doesn't.
+/// Low Power Mode alone holds nothing: a Mac that keeps it on while plugged
+/// in would never catch up.
 enum MeetingTitlesPower {
-    static func holdsCatchUp(onBattery: Bool, lowPowerMode: Bool) -> Bool {
-        onBattery || lowPowerMode
-    }
-
-    static func holdsCatchUpNow() -> Bool {
-        holdsCatchUp(onBattery: isOnBattery(), lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled)
-    }
-
     /// False on a desktop Mac and whenever the system won't say.
     static func isOnBattery() -> Bool {
         guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),

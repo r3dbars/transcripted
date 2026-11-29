@@ -25,12 +25,12 @@ struct MeetingTitlesOptInLineView: View {
         )
     }
 
-    /// Stops the download and turns the feature off; the offer comes back.
+    /// Turns the feature off (stopping a download); the offer comes back.
     private var turnOffButton: some View {
         Button(MeetingTitlesOptInLine.turnOffTitle) { controller.setEnabled(false) }
             .buttonStyle(.transcriptedQuiet)
             .controlSize(.small)
-            .help("Stop the download and keep the usual meeting titles. You can turn it back on in Settings › Meetings.")
+            .help("Turn Titles and summaries off. You can turn it back on in Settings › Meetings.")
             .accessibilityIdentifier("transcripted.home.meeting-titles.turn-off")
     }
 
@@ -84,7 +84,7 @@ struct MeetingTitlesOptInLineView: View {
                 Button(MeetingTitlesSettingsCopy.downloadNowTitle) { controller.retry() }
                     .buttonStyle(.transcriptedQuiet)
                     .controlSize(.small)
-                    .help("Download the titles model on this network")
+                    .help("Start the 3.1 GB download now")
                     .accessibilityIdentifier("transcripted.home.meeting-titles.download-now")
                 turnOffButton
                 Spacer(minLength: 0)
@@ -101,6 +101,7 @@ struct MeetingTitlesOptInLineView: View {
                     .buttonStyle(.transcriptedQuiet)
                     .controlSize(.small)
                     .accessibilityIdentifier("transcripted.home.meeting-titles.retry")
+                turnOffButton
                 Spacer(minLength: 0)
             }
             .font(LibraryTokens.meta)

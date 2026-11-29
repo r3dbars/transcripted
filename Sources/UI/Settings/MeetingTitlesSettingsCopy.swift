@@ -27,6 +27,8 @@ enum MeetingTitlesSettingsCopy {
             let fraction = total > 0 ? min(1, max(0, Double(received) / Double(total))) : 0
             let text = "\(ModelCacheInventory.formattedByteCount(received)) of \(ModelCacheInventory.formattedByteCount(total))"
             return .progress(fraction, text)
+        case .waiting(.checking):
+            return .caption(MeetingTitlesController.downloadSizeLabel)
         case .waiting(let wait):
             return .waiting(message(for: wait))
         case .ready:
@@ -54,8 +56,9 @@ enum MeetingTitlesSettingsCopy {
 
     static func message(for wait: MeetingTitlesDownloadWait) -> String {
         switch wait {
+        case .checking: return "Starting download\u{2026}"
         case .firstMeeting: return "Downloads after your first meeting"
-        case .diskSpace: return "Waiting for free space"
+        case .diskSpace: return "Waiting for more free space"
         case .costlyNetwork: return "Paused on this network"
         case .offline: return "Waiting for a connection"
         }

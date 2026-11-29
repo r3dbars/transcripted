@@ -385,7 +385,9 @@ func testHomeMeetingCard() {
                     .waiting("Titles and summaries \u{00B7} 3.1 GB download paused on this network"),
                     "a hotspot: say so, with Download now and Turn off")
         assertEqual(state(enabled: true, status: .waiting(.diskSpace)),
-                    .waiting("Titles and summaries \u{00B7} waiting for free space"))
+                    .waiting("Titles and summaries \u{00B7} waiting for more free space"))
+        assertEqual(state(enabled: true, status: .waiting(.checking)), .hidden,
+                    "the first automatic try shows nothing until bytes arrive or it knows why not")
         assertEqual(state(enabled: true, status: .waiting(.offline)), .hidden,
                     "nothing to do about no connection from here")
         assertEqual(state(enabled: true, status: .waiting(.firstMeeting)), .hidden)
