@@ -39,11 +39,7 @@ final class CrashReporter: @unchecked Sendable {
 
         var options = Options()
         options.dsn = dsn
-        SentrySDKOptionsBuilder.apply(
-            to: &options,
-            onboardingCompleted: PermissionsOnboardingPreferences.hasCompleted(),
-            crashReportingEnabled: CrashReportingPreferences.isEnabled()
-        )
+        SentrySDKOptionsBuilder.apply(to: &options)
         options.enableCrashHandler = true
         options.enableUncaughtNSExceptionReporting = true
         options.enableAppHangTracking = SentryRuntimeConfiguration.appHangTrackingEnabled()

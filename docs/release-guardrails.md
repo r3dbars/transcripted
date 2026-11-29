@@ -63,14 +63,18 @@ Defaults (all overridable by flag or env, see `--help`):
 - `--stats-period 24h` (`SENTRY_STATS_PERIOD`) — lookback window.
 
 Release Health session tracking starts after onboarding when crash reporting is
-enabled, and follows later Settings changes. Returning opted-in launches also
-turn on the Sentry SDK's auto session tracker (one-day background interval, so
-a menu-bar app is not chopped into 30-second sessions); the app rotator still
-starts a session while the process is a menu-bar accessory and ends one on
-sleep, opt-out, and Quit. Existing releases may still report no session data
-if they shipped before that wiring or if users opted out, so a live run can
-remain `yellow`/`unknown` until a later release has enough opted-in production
-sessions. That is the correct safe posture: the gate blocks rather than
+enabled, and follows later Settings changes. `SentrySessionRotator` is the sole
+owner of session starts and ends (all off the main thread: starting after
+onboarding/wake, rotating daily, and ending on sleep, opt-out, and Quit); the
+SDK's automatic session tracker stays off, while `SentryCrashIntegration` still
+closes a crashed session on the next launch. That manual wiring has shipped in
+every release since 1.1.72, yet as of 2026-11-29 Sentry shows no session data for
+any release, even ones with opted-in users sending crash events. The client
+creates and sends sessions (a live `session.current` exists and the envelope
+queue drains), so the loss is somewhere after the client: a sessions-category
+drop or rate limit, an inbound filter, or the health query. Cause unknown until
+someone checks the Sessions category in Sentry Stats. Until then a live run stays
+`yellow`/`unknown`. That is the correct safe posture: the gate blocks rather than
 false-greening.
 
 ## After publishing: new vs previous release
