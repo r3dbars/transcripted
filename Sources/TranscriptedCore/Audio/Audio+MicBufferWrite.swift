@@ -311,8 +311,9 @@ extension Audio {
     /// timer keeps counting while no mic audio is being saved. The common
     /// full-disk cause is already caught by the 30s disk-space check in
     /// `startTimer()`; this covers the non-disk-full stalls (permission/sandbox
-    /// loss, file deleted under the handle). Returns true when this failure
-    /// tripped the cap. Runs on `micAudioFileQueue`.
+    /// loss, file deleted under the handle). The failure that trips the cap
+    /// keeps its code for telemetry (`mic_write_status`). Returns true when
+    /// this failure tripped the cap. Runs on `micAudioFileQueue`.
     @discardableResult
     func recordMicWriteFailure(
         _ error: Error,
@@ -329,6 +330,7 @@ extension Audio {
             AppLogger.audioMic.error("Write failed", ["error": error.localizedDescription, "consecutive": "\(count)"])
         }
         guard count >= maxConsecutiveWriteErrors else { return false }
+        recordMicWriteCapStatus(error, generation: generation)
         AppLogger.audioMic.error("Too many consecutive write errors, stopping mic writes")
         surfaceWriteFailureAndStop(generation: generation)
         return true

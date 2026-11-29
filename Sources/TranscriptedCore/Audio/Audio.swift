@@ -460,10 +460,10 @@ public class Audio: ObservableObject, @unchecked Sendable {
         return body()
     }
 
-    // Write errors are generation-scoped. A fast successor can begin while the
-    // previous recording's bounded tail is still draining, so an old write must
-    // never increment, reset, or trip the successor's failure counter.
+    // Write errors are generation-scoped: an old tail still draining must never
+    // increment, reset, or trip the successor's failure counter.
     var micWriteErrorsByGeneration: [UInt64: Int] = [:]
+    var micWriteFailureHealth = MicWriteFailureHealth()
     var systemWriteErrorsByGeneration: [UInt64: Int] = [:]
     let writeErrorLock = NSLock()
     let maxConsecutiveWriteErrors = 10

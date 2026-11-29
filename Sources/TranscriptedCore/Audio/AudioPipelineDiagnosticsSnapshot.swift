@@ -128,6 +128,10 @@ public struct AudioPipelineDiagnosticsSnapshot: Equatable, Sendable {
     // Mic graph rebuilds because the input format moved (AirPods call
     // profile), start and recovery combined.
     public var micFormatRebuildCount: Int = 0
+    // Code of the mic write failure that hit the consecutive-write cap
+    // (`MicWriteFailureStatus`, e.g. `posix_5`), "none" when no streak did.
+    // Defaulted so existing fixtures keep compiling.
+    public var micWriteStatus: String = "none"
     /// Which recorder captures the meeting mic: `pinnedMicBackend` while
     /// `PinnedMicrophoneCapture` owns it, `engineMicBackend` otherwise. Always
     /// one of those two strings. Defaulted so existing fixtures keep compiling.
@@ -158,6 +162,7 @@ public struct AudioPipelineDiagnosticsSnapshot: Equatable, Sendable {
             "mic_processed_peak": micProcessedPeak,
             "mic_raw_peak": micRawPeak,
             "mic_format_rebuilds": "\(micFormatRebuildCount)",
+            "mic_write_status": micWriteStatus,
             "mic_recovering": boolString(micRecovering),
             "output_device_class": outputDeviceClass,
             "output_rate_hz": outputRateHz,
@@ -274,6 +279,7 @@ extension Audio {
         let tapCapture = recordingSystemCapture as? CoreAudioSystemAudioCapture
         let tapFailure = tapCapture?.lastHardwareFailure ?? .none
         let tapDiagnostics = tapCapture?.diagnostics ?? .empty
+        let micWriteHealth = micWriteFailureHealthSnapshot
         // Take the reference under the graph lock, then read the counters
         // (a hop onto the capture's own queue) after releasing it.
         let pinnedCapture = graphState?.pinnedCapture
@@ -325,6 +331,7 @@ extension Audio {
             systemTapFailedStatus: tapFailure.status,
             systemTap: tapDiagnostics,
             micFormatRebuildCount: micFormatRebuildCount,
+            micWriteStatus: micWriteHealth.capStatus,
             micBackend: recordsThroughPinnedMicrophone
                 ? AudioPipelineDiagnosticsSnapshot.pinnedMicBackend
                 : AudioPipelineDiagnosticsSnapshot.engineMicBackend,

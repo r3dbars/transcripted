@@ -126,9 +126,11 @@ extension Audio {
 
         // A preflight failure can end an attempt before the async start path
         // reaches prepareForNewRecordingStart(). Clear the previous attempt's
-        // typed stage before any validation can return.
+        // typed stage and mic write-failure health before any validation can
+        // return.
         startFailureStage = .unknown
         microphoneStartPermissionExplicitlyDenied = false
+        resetMicWriteFailureHealth()
 
         let startIntentId = beginStartIntent()
         let paths = paths
