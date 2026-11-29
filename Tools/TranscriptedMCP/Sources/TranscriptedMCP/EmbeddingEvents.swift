@@ -1,0 +1,145 @@
+import Darwin
+import Foundation
+
+/// A small kqueue wrapper for the supervisor and the guard: they sleep in
+/// the kernel until a signal, a process exit, a change to the model file or
+/// their one timer, so a quiet supervisor causes no wakeups of its own.
+final class EmbeddingEventQueue {
+    enum Event: Equatable {
+        case signal(Int32)
+        case processExit(Int32)
+        case modelChanged
+        case timer
+    }
+
+    private let descriptor: Int32
+    private static let timerIdentifier: UInt = 1
+
+    init?() {
+        descriptor = kqueue()
+        guard descriptor >= 0 else { return nil }
+        _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
+    }
+
+    deinit { close(descriptor) }
+
+    /// Ignores the signal's default action and reports it as an event.
+    func watchSignal(_ signalNumber: Int32) {
+        signal(signalNumber, SIG_IGN)
+        register(ident: UInt(signalNumber), filter: EVFILT_SIGNAL, flags: EV_ADD, fflags: 0, data: 0)
+    }
+
+    /// False when the process is already gone.
+    @discardableResult
+    func watchExit(_ pid: Int32) -> Bool {
+        register(ident: UInt(pid), filter: EVFILT_PROC, flags: EV_ADD | EV_ONESHOT, fflags: NOTE_EXIT, data: 0)
+    }
+
+    /// Reports the file behind `fileDescriptor` being deleted, renamed,
+    /// replaced (its last link removed) or written to.
+    func watchFile(_ fileDescriptor: Int32) {
+        let fflags = UInt32(NOTE_DELETE | NOTE_WRITE | NOTE_EXTEND | NOTE_RENAME | NOTE_REVOKE | NOTE_LINK)
+        register(ident: UInt(fileDescriptor), filter: EVFILT_VNODE, flags: EV_ADD | EV_CLEAR, fflags: fflags, data: 0)
+    }
+
+    /// Fires once after `seconds`; setting it again replaces it.
+    func setTimer(seconds: TimeInterval) {
+        let milliseconds = Int(min(max(seconds, 0.001), 86_400) * 1_000)
+        register(ident: Self.timerIdentifier, filter: EVFILT_TIMER, flags: EV_ADD | EV_ONESHOT, fflags: 0, data: max(1, milliseconds))
+    }
+
+    /// Blocks until at least one event (or the timeout, when given).
+    func wait(timeout: TimeInterval?) -> [Event] {
+        var received = Array(repeating: kevent(), count: 8)
+        let capacity = Int32(received.count)
+        let count: Int32
+        if let timeout {
+            var wait = timespec(embeddingSeconds: timeout)
+            count = kevent(descriptor, nil, 0, &received, capacity, &wait)
+        } else {
+            count = kevent(descriptor, nil, 0, &received, capacity, nil)
+        }
+        guard count > 0 else { return [] }
+        return received.prefix(Int(count)).compactMap { event in
+            switch Int32(event.filter) {
+            case EVFILT_SIGNAL: return .signal(Int32(event.ident))
+            case EVFILT_PROC: return .processExit(Int32(event.ident))
+            case EVFILT_VNODE: return .modelChanged
+            case EVFILT_TIMER: return .timer
+            default: return nil
+            }
+        }
+    }
+
+    @discardableResult
+    private func register(ident: UInt, filter: Int32, flags: Int32, fflags: UInt32, data: Int) -> Bool {
+        var change = kevent(
+            ident: ident, filter: Int16(filter), flags: UInt16(flags),
+            fflags: fflags, data: data, udata: nil
+        )
+        return kevent(descriptor, &change, 1, nil, 0, nil) == 0
+    }
+}
+
+/// When the supervisor should stop the idle server.
+enum EmbeddingIdleDecision: Equatable {
+    case stop
+    case checkAgain(after: TimeInterval)
+}
+
+enum EmbeddingIdlePolicy {
+    /// `lastUsed` is the `last-used` file's time (wall clock, written by
+    /// clients). `unchangedFor` is how long, on the supervisor's monotonic
+    /// clock, that time has not moved: it stops a server whose idle window
+    /// would otherwise stretch when the wall clock is set back.
+    static func decide(now: Date, lastUsed: Date?, unchangedFor: TimeInterval, idle: TimeInterval) -> EmbeddingIdleDecision {
+        guard let lastUsed else { return .stop }
+        if unchangedFor >= idle { return .stop }
+        let elapsed = now.timeIntervalSince(lastUsed)
+        if elapsed >= idle { return .stop }
+        let wallRemaining = elapsed < 0 ? idle : idle - elapsed
+        return .checkAgain(after: max(0.001, min(wallRemaining, idle - unchangedFor)))
+    }
+}
+
+/// A plain blocking GET /health over a loopback socket, for the supervisor
+/// while it waits for the server (no URLSession threads in that process).
+enum EmbeddingHealthProbe {
+    static func isHealthy(port: Int, key: String, timeout: TimeInterval) -> Bool {
+        let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { return false }
+        defer { close(descriptor) }
+        var on: Int32 = 1
+        setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        var limit = timeval(tv_sec: Int(timeout), tv_usec: Int32((timeout - floor(timeout)) * 1_000_000))
+        setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = in_port_t(UInt16(port).bigEndian)
+        address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        let connected = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard connected == 0 else { return false }
+        let request = "GET /health HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nAuthorization: Bearer \(key)\r\nConnection: close\r\n\r\n"
+        let sent = request.utf8CString.withUnsafeBufferPointer { buffer in
+            send(descriptor, buffer.baseAddress, buffer.count - 1, 0)
+        }
+        guard sent == request.utf8.count else { return false }
+        var response = [UInt8]()
+        var chunk = [UInt8](repeating: 0, count: 2_048)
+        while response.count < 16_384 {
+            let count = recv(descriptor, &chunk, chunk.count, 0)
+            guard count > 0 else { break }
+            response.append(contentsOf: chunk.prefix(count))
+        }
+        let text = String(decoding: response, as: UTF8.self)
+        guard text.hasPrefix("HTTP/1.1 200") || text.hasPrefix("HTTP/1.0 200"),
+              let bodyStart = text.range(of: "\r\n\r\n") else { return false }
+        return text[bodyStart.upperBound...].contains("ok")
+    }
+}
