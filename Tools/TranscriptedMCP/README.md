@@ -39,9 +39,8 @@ Meaning search needs the search model (EmbeddingGemma 2, about 310 MB) and the
 embedding program the app installs next to this helper, under
 `~/Library/Application Support/Transcripted` (`TRANSCRIPTED_SUPPORT_ROOT`
 overrides it for tests). The app downloads the model by itself once an agent
-is connected; there is no switch. That stays off until the bundled embedding
-program can load the model. Everything runs on this Mac. Without the model,
-`search` is the word search.
+is connected; there is no switch. Everything runs on this Mac. Without the
+model, `search` is the word search.
 
 The helper starts building its meaning index on the first tool call, in the
 background: captures are cut into passages (windows of about 80 words of

@@ -32,7 +32,7 @@ python3 ~/tilde-port/parity-diff.py --ledger docs/writing-port-ledger.md --repo 
 | helper launched with no API key and its web UI on | a fresh 32-byte random key per launch, passed as `LLAMA_API_KEY` in the child's environment (not argv), plus `--no-webui`. Every app request to the helper sends `Authorization: Bearer <key>`. The key lives only in `LlamaServerAccessKey` in memory. Deliberate security divergence: loopback TCP isn't scoped to a user, and `/completion` returns `timings.cache_n`, so without a key any local process or web page could prefix-probe the last prompt (typed text plus Screen Memory text). `/health` stays public in this llama-server build. |
 | `TILDE_ALLOW_UNSIGNED_LOCAL_PEER` (DEBUG) | `TRANSCRIPTED_WRITING_ALLOW_UNSIGNED_LOCAL_PEER` (DEBUG) |
 | other `TILDE_*` overrides | removed |
-| `llama-server` helper | Tilde's shipped build. Code bytes with the signature removed: SHA-256 `3f6895ab8d077b02803761fb8cc254073d2c7b4006fbacbef4c844879333fffc`. Re-signed by Transcripted's build (team `XG6WL66WUQ`, same as Tilde). |
+| `llama-server` helper | Was Tilde's shipped build (code bytes with the signature removed: SHA-256 `3f6895ab8d077b02803761fb8cc254073d2c7b4006fbacbef4c844879333fffc`). Since 2026-11-29 it is an owned build of llama.cpp `b11452` with the parked-heartbeat patch and no web UI (signature removed: SHA-256 `f49f671709a9a5567870a6848873510ab25f71bd5cd21f93d5daf4c04b062ada`), because agent search's model needs it; Writing's own inference was spun out before that, so the helper now serves Meeting Titles and agent search. Re-signed by Transcripted's build (team `XG6WL66WUQ`, same as Tilde). See `docs/llama-server-provenance.md`. |
 
 ## Sources
 
