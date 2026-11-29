@@ -25,11 +25,7 @@ final class DictationSearchModel: ObservableObject {
     private var needsRerun = false
     private let readLibrary: @Sendable (Int) -> [SavedDictationEntry]
 
-    init(
-        readLibrary: @escaping @Sendable (Int) -> [SavedDictationEntry] = { limit in
-            DictationTranscriptStore.recentSavedDictations(limit: limit)
-        }
-    ) {
+    init(readLibrary: @escaping @Sendable (Int) -> [SavedDictationEntry] = readSavedDictationLibrary) {
         self.readLibrary = readLibrary
     }
 
@@ -134,4 +130,10 @@ final class DictationSearchModel: ObservableObject {
         sections = HomeViewModel.groupByDay(visible, dateForItem: \.createdAt)
         canLoadMore = matches.count > limit
     }
+}
+
+/// The real library read. Runs inside the search's detached task, never on
+/// the main actor; tests pass their own reader.
+private let readSavedDictationLibrary: @Sendable (Int) -> [SavedDictationEntry] = { limit in
+    DictationTranscriptStore.recentSavedDictations(limit: limit)
 }
