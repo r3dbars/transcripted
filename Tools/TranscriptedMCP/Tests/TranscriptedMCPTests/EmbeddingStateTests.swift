@@ -421,7 +421,7 @@ final class EmbeddingStateTests: XCTestCase {
         let model = try XCTUnwrap(EmbeddingFileStamp.of(root.layout.modelURL))
         root.store.rememberModelFailure(EmbeddingModelFailure(model: model))
         guard case .unusable(let reason) = try root.embedder().availability() else { return XCTFail("expected unusable") }
-        XCTAssertTrue(reason.contains("Settings"), "it tells the user how to fetch the model again")
+        XCTAssertTrue(reason.contains("downloads it again"), "it says the app fetches the model again by itself")
         XCTAssertFalse(reason.contains("/"))
 
         try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(30)],

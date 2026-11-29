@@ -221,7 +221,7 @@ final class EmbeddingSharedServerTests: XCTestCase {
         XCTAssertEqual(root.serverStarts, 0)
         XCTAssertTrue(FileManager.default.fileExists(atPath: root.layout.modelURL.path), "the app owns the file")
         guard case .unusable(let reason) = embedder.availability() else { return XCTFail("expected unusable") }
-        XCTAssertTrue(reason.contains("Settings"))
+        XCTAssertTrue(reason.contains("downloads it again"), "it says the app fetches the model again by itself")
         do {
             _ = try await embedder.embedQuery("still bad")
             XCTFail("expected a throw")

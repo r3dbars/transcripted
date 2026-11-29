@@ -48,7 +48,7 @@ final class MeaningStatusTests: MeaningFixtureCase {
         XCTAssertEqual(try hybrid(reader, "flight").semanticProgress, payload.semanticProgress, "search and status agree")
     }
 
-    func testModelNotInstalledSaysWhereToTurnItOn() throws {
+    func testModelNotInstalledSaysItDownloadsByItself() throws {
         try writeLibrary()
         embedder.setAvailability(.modelMissing)
         let index = try makeMeaningIndex()
@@ -56,7 +56,8 @@ final class MeaningStatusTests: MeaningFixtureCase {
         let payload = try status(index)
         XCTAssertEqual(payload.semanticSearch, "model_not_installed")
         let detail = try XCTUnwrap(payload.semanticSearchDetail)
-        XCTAssertTrue(detail.contains("Settings"), detail)
+        XCTAssertTrue(detail.contains("downloads it by itself"), detail)
+        XCTAssertFalse(detail.contains("Settings"), "there is no switch to point at")
         XCTAssertTrue(detail.contains("words only"), detail)
     }
 
