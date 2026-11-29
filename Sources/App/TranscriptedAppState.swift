@@ -150,6 +150,9 @@ class TranscriptedAppState: ObservableObject {
         startAudioStorageMaintenanceIfNeeded()
         if !Self.isLaunchSmokeMode {
             startAgentHelperRefreshIfNeeded()
+            // Better search for agents: downloads its model only if an agent
+            // is in use. A no-op while the feature is switched off.
+            AgentSearchModelController.shared.launch()
         }
         // Opt-in writing capture runs only when the user turned it on (or
         // behind the debug default). Starts one main-actor turn later so

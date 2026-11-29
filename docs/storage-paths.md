@@ -90,6 +90,19 @@ summaries, off by default) lives at:
 downloading). It stays when the capture library moves. Storage › Free up space
 removes the `meeting-titles` folder while the feature is off.
 
+The agent search model (Settings › Agent › Better search for agents, on by
+default but switched off in builds whose bundled `llama-server` can't load it,
+see `AgentSearchFeature.bundledServerCanLoadSearchModel`) lives at:
+`~/Library/Application Support/Transcripted/models/agent-search/embeddinggemma-2-Q8_0.gguf`
+(310 MB, owner-only, excluded from backup; `embeddinggemma-2-Q8_0.gguf.partial`
+while downloading). The app downloads it only once an agent is in use: the
+helper below is installed, or a helper left `mcp/embedding-server/wanted`.
+The file present at its pinned size is the whole signal; there is no manifest,
+and the helper checks the sha256 itself before it starts the model. Turning
+the switch off removes the `agent-search` folder. Storage › Free up space
+removes it while the switch is off, and its own Remove there turns the switch
+off. It stays when the capture library moves.
+
 Closed, secret-scrubbed writing waiting for its day-file save is owned by
 `~/Library/Application Support/Transcripted/writing/Pending Entries/pending-writing.json`.
 This private 0600 journal in a 0700 folder stays local when the capture library
@@ -148,6 +161,13 @@ App-owned meeting state is stored separately under:
 Claude Desktop integration installs the bundled read-only MCP helper under:
 
 - MCP helper: `~/Library/Application Support/Transcripted/mcp/transcripted-mcp`
+- embedding program: `~/Library/Application Support/Transcripted/mcp/llama-server`, copied
+  from `Contents/Helpers/llama-server` by every path that installs or refreshes the helper,
+  on the same rule (missing or different bytes), only while agent search is switched on in
+  the build
+- embedding server state: `~/Library/Application Support/Transcripted/mcp/embedding-server/`
+  (owned by the helper: its lock, `state.json`, last-used time, and the `wanted` marker the
+  app reads)
 - MCP directory manifest: `~/Library/Application Support/Transcripted/mcp-directories.json`
 
 On launch, the app also removes any leftover `~/Library/Application Support/Transcripted/companion/`

@@ -71,7 +71,8 @@ enum StorageConfirmationPolicy {
     static func freeUpSpaceMessage(
         whisperIsSelected: Bool,
         removesMeetingTitlesModel: Bool,
-        removesWritingModels: Bool = false
+        removesWritingModels: Bool = false,
+        removesAgentSearchModel: Bool = false
     ) -> String {
         var message = whisperIsSelected
             ? "Transcripted will remove known old Parakeet folders. Whisper stays because it is selected."
@@ -81,6 +82,9 @@ enum StorageConfirmationPolicy {
         }
         if removesWritingModels {
             message += " Leftover writing autocomplete models go too; your saved writing Markdown files stay."
+        }
+        if removesAgentSearchModel {
+            message += " The agent search model goes too, since Better search for agents is off. Agents go back to matching your exact words."
         }
         return message
     }

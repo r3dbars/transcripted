@@ -1,0 +1,114 @@
+import Foundation
+
+/// Meaning search for agents: an optional embedding model the MCP helper
+/// uses to match a question to captures worded differently. The app's part
+/// is the download, the program copy, one Settings switch and a Storage
+/// line; the helper runs the model (`Tools/TranscriptedMCP`).
+enum AgentSearchFeature {
+    /// Flips to true when the bundled llama-server moves to the newer build that loads this model.
+    static let bundledServerCanLoadSearchModel = false
+
+    /// Shown next to the switch before the model is on disk.
+    static let downloadSizeLabel = "310 MB download"
+}
+
+extension PinnedModelAsset {
+    /// EmbeddingGemma 2, Q8_0 (Apache-2.0, not gated). The helper checks the
+    /// same size and sha256 before it starts the model.
+    static let agentSearch = PinnedModelAsset(
+        identifier: "embeddinggemma-2-q8_0",
+        repository: "ggml-org/embeddinggemma-2-GGUF",
+        revision: "6ea3e3a309d12a4779cfda98b8c19800d2d5da71",
+        fileName: "embeddinggemma-2-Q8_0.gguf",
+        expectedBytes: 309_855_456,
+        sha256: "2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09135"
+    )
+}
+
+/// Agent search's files under one support root (the real Application
+/// Support folder in use, a temp folder in tests). The MCP helper reads the
+/// same paths, so they change in lockstep with it.
+struct AgentSearchPaths: Equatable, Sendable {
+    let supportRoot: URL
+
+    init(supportRoot: URL = FileManager.default.transcriptedAppSupportRootURL) {
+        self.supportRoot = supportRoot
+    }
+
+    /// `models/agent-search`: the folder the model-cache inventory measures
+    /// and removes.
+    var modelsDirectory: URL {
+        ModelCacheInventory.agentSearchModelsDirectory(
+            in: supportRoot.appendingPathComponent("models", isDirectory: true)
+        )
+    }
+
+    /// `models/agent-search/embeddinggemma-2-Q8_0.gguf`. Present with the
+    /// pinned size means the helper may use it.
+    var modelURL: URL {
+        modelsDirectory.appendingPathComponent(PinnedModelAsset.agentSearch.fileName, isDirectory: false)
+    }
+
+    var mcpDirectory: URL { supportRoot.appendingPathComponent("mcp", isDirectory: true) }
+
+    /// The helper the app installs for every agent client.
+    var installedHelperURL: URL {
+        mcpDirectory.appendingPathComponent(ClaudeDesktopIntegrationInstaller.helperBinaryName, isDirectory: false)
+    }
+
+    /// The embedding program, copied next to the helper.
+    var programURL: URL {
+        mcpDirectory.appendingPathComponent(AgentSearchProgramSync.programName, isDirectory: false)
+    }
+
+    /// The helper touches this when a search ran without the model.
+    var wantedMarkerURL: URL {
+        mcpDirectory
+            .appendingPathComponent("embedding-server", isDirectory: true)
+            .appendingPathComponent("wanted", isDirectory: false)
+    }
+
+    /// The store for the pinned model, laid out as the helper expects:
+    /// the file sits directly in `models/agent-search/`.
+    func modelStore(
+        asset: PinnedModelAsset = .agentSearch,
+        fetcher: any PinnedModelFetching = URLSessionPinnedModelFetcher(),
+        availableDiskSpace: @escaping @Sendable (URL) -> Int64? = PinnedModelStore.defaultDiskSpace,
+        retryDelays: [Duration] = [.seconds(2), .seconds(8), .seconds(30)]
+    ) -> PinnedModelStore {
+        PinnedModelStore(
+            asset: asset,
+            rootDirectory: modelsDirectory,
+            modelDirectory: modelsDirectory,
+            modelFileName: asset.fileName,
+            fetcher: fetcher,
+            availableDiskSpace: availableDiskSpace,
+            retryDelays: retryDelays
+        )
+    }
+}
+
+/// Settings > Agent "Better search for agents". On by default; the download
+/// still waits until an agent is actually in use.
+enum AgentSearchPreferences {
+    static let enabledKey = "agentSearchModelEnabled"
+
+    static func isEnabled(userDefaults: UserDefaults = .standard) -> Bool {
+        userDefaults.object(forKey: enabledKey) as? Bool ?? true
+    }
+
+    static func setEnabled(_ enabled: Bool, userDefaults: UserDefaults = .standard) {
+        userDefaults.set(enabled, forKey: enabledKey)
+    }
+}
+
+/// When the model is worth downloading: only for someone who uses an agent.
+enum AgentSearchUsePolicy {
+    /// True when the app installed the helper for an agent client, or a
+    /// helper left the marker saying a search ran without the model. Two
+    /// file checks; nothing is read.
+    static func agentIsInUse(paths: AgentSearchPaths, fileManager: FileManager = .default) -> Bool {
+        fileManager.fileExists(atPath: paths.installedHelperURL.path)
+            || fileManager.fileExists(atPath: paths.wantedMarkerURL.path)
+    }
+}

@@ -20,6 +20,7 @@
 - Keep General-page row styling in `TranscriptedSettingsGeneralControls.swift` so editors stay aligned. Row explanations live in each row's ⓘ `GeneralInfo` popover, not in captions.
 - Agent setup stays in `AgentConnectionSettingsPage.swift` and shares copy through `AgentConnectionGuide`; don't duplicate prompt text.
 - No transcript parsing, speaker database work, or retained-audio cleanup here. Use `Sources/Meeting/`, `Sources/TranscriptedCore/`, or `Sources/UI/Shared/`.
+- "Better search for agents" (`AgentSearchSettingsRow.swift`, words in `AgentSearchSettingsCopy.swift`) sits on the Agent page under the agent list, driven by `AgentSearchModelController` in `Sources/Support/`. It shows only while `AgentSearchFeature.bundledServerCanLoadSearchModel` is true. Its Storage line (Free up space › Review…) has its own Remove while the model is in use; that turns the switch off.
 - Writing capture controls live on the Agent page (`WritingCaptureSettingsCard.swift`) driven by `WritingCaptureCardModel` in `Sources/Writing/`; runtime changes go through `WritingController`, never from a view.
 - Run `python3 scripts/dev/check-source-pins.py --changed-only` before moving code; it resolves the current source-text assertions and their targets. Do not rely on a hand-kept list of pinned Settings files.
 - Redraw gate: anything new the shell reads from `meetingSession` in its body must be added to `SettingsMeetingShellState.swift`, or the window won't redraw.

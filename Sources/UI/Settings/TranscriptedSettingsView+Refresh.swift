@@ -278,6 +278,7 @@ extension TranscriptedSettingsView {
         guard !modelCacheCleanupInProgress else { return }
         let includeWhisper = !effectiveTranscriptionModel.isWhisper
         let includeMeetingTitles = !MeetingTitlesController.shared.isEnabled
+        let includeAgentSearch = !AgentSearchModelController.shared.modelIsInUse
         modelCacheCleanupInProgress = true
         modelCacheCleanupStatus = nil
         modelCacheCleanupStatusDetails = nil
@@ -290,7 +291,11 @@ extension TranscriptedSettingsView {
                 let titlesResult = includeMeetingTitles
                     ? try await MeetingTitlesController.shared.removeModelWhileOff()
                     : .empty
-                let result = cachesResult.merging(titlesResult)
+                // Serialized with the agent search download the same way.
+                let agentSearchResult = includeAgentSearch
+                    ? try await AgentSearchModelController.shared.removeModel()
+                    : .empty
+                let result = cachesResult.merging(titlesResult).merging(agentSearchResult)
                 let snapshot = ModelCacheInventory.snapshot()
                 await MainActor.run {
                     modelCacheSnapshot = snapshot
@@ -308,6 +313,32 @@ extension TranscriptedSettingsView {
                     modelCacheCleanupStatus = SettingsActionFailureCopy.modelCacheRemoval
                     modelCacheCleanupStatusDetails = error.localizedDescription
                 }
+            }
+        }
+    }
+
+    /// Storage's own Remove on the agent search line, while that model is in
+    /// use: turns Better search for agents off and removes its model.
+    func removeAgentSearchModel() {
+        guard !modelCacheCleanupInProgress else { return }
+        modelCacheCleanupInProgress = true
+        modelCacheCleanupStatus = nil
+        modelCacheCleanupStatusDetails = nil
+
+        Task { @MainActor in
+            do {
+                let result = try await AgentSearchModelController.shared.removeModel()
+                let snapshot = await Task.detached(priority: .utility) { ModelCacheInventory.snapshot() }.value
+                modelCacheSnapshot = snapshot
+                modelCacheCleanupInProgress = false
+                let size = ModelCacheInventory.formattedByteCount(result.removedBytes)
+                modelCacheCleanupStatus = result.removedNames.isEmpty
+                    ? "No reclaimable model cache needed removal."
+                    : "Removed \(size) from \(result.removedNames.joined(separator: ", "))."
+            } catch {
+                modelCacheCleanupInProgress = false
+                modelCacheCleanupStatus = SettingsActionFailureCopy.modelCacheRemoval
+                modelCacheCleanupStatusDetails = error.localizedDescription
             }
         }
     }

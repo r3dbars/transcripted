@@ -253,6 +253,7 @@ enum AgentMCPConnector {
         installedBinaryURL: URL = ClaudeDesktopIntegrationInstaller.installedMCPBinaryURL,
         observabilityConfigURL: URL = ClaudeDesktopIntegrationInstaller.mcpObservabilityConfigURL,
         infoDictionary: [String: Any]? = Bundle.main.infoDictionary,
+        agentSearchProgramEnabled: Bool = AgentSearchFeature.bundledServerCanLoadSearchModel,
         fileManager: FileManager = .default
     ) throws -> AgentMCPHelperInstallResult {
         guard let bundledBinaryURL,
@@ -277,6 +278,12 @@ enum AgentMCPConnector {
         try ClaudeDesktopIntegrationInstaller.writeMCPObservabilityConfigIfAvailable(
             configURL: observabilityConfigURL,
             infoDictionary: infoDictionary,
+            fileManager: fileManager
+        )
+        AgentSearchProgramSync.sync(
+            bundledHelperURL: bundledBinaryURL,
+            installedHelperURL: installedBinaryURL,
+            featureAvailable: agentSearchProgramEnabled,
             fileManager: fileManager
         )
         return AgentMCPHelperInstallResult(helperURL: installedBinaryURL, action: action)
