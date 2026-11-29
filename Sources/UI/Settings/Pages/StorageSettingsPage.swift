@@ -27,6 +27,10 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
     let effectiveTranscriptionModelIsWhisper: Bool
     /// Titles and summaries is off, so its downloaded model can go.
     let meetingTitlesModelIsReclaimable: Bool
+    /// Better search for agents exists in this build (its line always shows).
+    var agentSearchIsAvailable = false
+    /// No agent uses the agent search model (or this build doesn't), so it can go.
+    var agentSearchModelIsReclaimable = true
 
     let onChooseCaptureLibrary: () -> Void
     let onResetCaptureLibrary: () -> Void
@@ -229,13 +233,23 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
                 } else if let snapshot = modelCacheSnapshot {
                     let reclaimableBytes = snapshot.reclaimableBytes(
                         includeWhisper: includeWhisperInCleanup,
-                        includeMeetingTitles: meetingTitlesModelIsReclaimable
+                        includeMeetingTitles: meetingTitlesModelIsReclaimable,
+                        includeAgentSearch: agentSearchModelIsReclaimable
                     )
-                    Text(reclaimableBytes > 0
-                        ? "\(snapshot.formattedReclaimableSize(includeWhisper: includeWhisperInCleanup, includeMeetingTitles: meetingTitlesModelIsReclaimable)) can go"
-                        : "Nothing to clean up")
-                        .font(LibraryTokens.meta)
-                        .foregroundStyle(LibraryTokens.ink2)
+                    // Both cleanups close the Review… panel first, so the
+                    // row itself says a removal is running.
+                    if modelCacheCleanupInProgress {
+                        ProgressView().controlSize(.small)
+                        Text("Removing…")
+                            .font(LibraryTokens.meta)
+                            .foregroundStyle(LibraryTokens.ink2)
+                    } else {
+                        Text(reclaimableBytes > 0
+                            ? "\(ModelCacheInventory.formattedByteCount(reclaimableBytes)) can go"
+                            : "Nothing to clean up")
+                            .font(LibraryTokens.meta)
+                            .foregroundStyle(LibraryTokens.ink2)
+                    }
 
                     SettingsInlineActionButton(
                         title: "Review…",
@@ -264,7 +278,8 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
     private func modelBreakdown(_ snapshot: ModelCacheSnapshot) -> some View {
         let reclaimableBytes = snapshot.reclaimableBytes(
             includeWhisper: includeWhisperInCleanup,
-            includeMeetingTitles: meetingTitlesModelIsReclaimable
+            includeMeetingTitles: meetingTitlesModelIsReclaimable,
+            includeAgentSearch: agentSearchModelIsReclaimable
         )
         return VStack(alignment: .leading, spacing: 10) {
             Text("Voice models on this Mac")
@@ -294,6 +309,7 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
                 if snapshot.writingModelBytes > 0 {
                     breakdownLine("Old writing models", "\(snapshot.formattedWritingModelSize), can go")
                 }
+                agentSearchLine(snapshot)
             }
 
             HStack(spacing: 8) {
@@ -322,6 +338,19 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
         }
         .padding(16)
         .frame(width: 300, alignment: .leading)
+    }
+
+    /// Same shape as Meeting titles: its size, then in use or can go. No
+    /// Remove of its own, since a model in use downloads again by itself.
+    @ViewBuilder
+    private func agentSearchLine(_ snapshot: ModelCacheSnapshot) -> some View {
+        if let value = AgentSearchSettingsCopy.storageLine(
+            bytes: snapshot.agentSearchModelBytes,
+            featureAvailable: agentSearchIsAvailable,
+            isReclaimable: agentSearchModelIsReclaimable
+        ) {
+            breakdownLine(AgentSearchSettingsCopy.storageTitle, value)
+        }
     }
 
     private func breakdownLine(_ title: String, _ value: String) -> some View {
@@ -467,7 +496,10 @@ private extension StorageSettingsPage {
                 whisperIsSelected: effectiveTranscriptionModelIsWhisper,
                 removesMeetingTitlesModel: meetingTitlesModelIsReclaimable
                     && (modelCacheSnapshot?.meetingTitlesModelBytes ?? 0) > 0,
-                removesWritingModels: (modelCacheSnapshot?.writingModelBytes ?? 0) > 0
+                removesWritingModels: (modelCacheSnapshot?.writingModelBytes ?? 0) > 0,
+                removesAgentSearchModel: agentSearchModelIsReclaimable
+                    && (modelCacheSnapshot?.agentSearchModelBytes ?? 0) > 0,
+                agentSearchIsAvailable: agentSearchIsAvailable
             ))
         }
     }

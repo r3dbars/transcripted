@@ -76,7 +76,7 @@ final class MeetingTitlesController: ObservableObject {
     private var libraryObserver: NSObjectProtocol?
 
     static let shared: MeetingTitlesController = {
-        let store = MeetingTitlesModelStore()
+        let store = MeetingTitlesModelStore(asset: .meetingTitles)
         let server = MeetingTitlesLlamaServer(configuration: .bundled, openModel: { try store.openVerifiedModel() })
         return MeetingTitlesController(
             store: store,

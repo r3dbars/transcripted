@@ -49,13 +49,9 @@ enum SearchSnippetWindow {
         return (cut, true)
     }
 
-    /// Cuts every over-long snippet in a reply, in `results` and `loose_matches`.
+    /// Cuts every over-long snippet in a reply's results.
     static func apply(to reply: inout ContextSearchResult, words: [String]) {
         trim(&reply.results, words: words)
-        if var loose = reply.looseMatches {
-            trim(&loose, words: words)
-            reply.looseMatches = loose
-        }
     }
 
     private static func trim(_ groups: inout [ContextSearchGroup], words: [String]) {

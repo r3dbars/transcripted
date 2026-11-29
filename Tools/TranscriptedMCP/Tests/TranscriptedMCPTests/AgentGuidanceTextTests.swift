@@ -49,9 +49,10 @@ final class AgentGuidanceTextTests: XCTestCase {
     func testSearchIsDescribedTheWayItRanks() {
         let search = description("search")
         for needle in [
+            "rank by meaning plus a small bonus for the query's words", "search model installed", "reworded questions",
             "any of the query's content words", "rarer ones, rank higher", "missing_terms", "does not sink the rest",
-            "strong = the top result holds the query's words together", "weak = only part of the query was found",
-            "none = nothing matched", "mode \"semantic\"", "best-effort", "mode_used", "semantic_ready",
+            "strong = a clear match", "weak = partial or loosely related", "none = nothing close", "similarity",
+            "mode \"lexical\" ranks by words only", "mode \"semantic\" by meaning alone", "mode_used", "semantic_ready",
             "\"1.1.78\"", "\"follow-up\"", "apostrophes",
         ] {
             XCTAssertTrue(search.contains(needle), "search description should say \(needle)")

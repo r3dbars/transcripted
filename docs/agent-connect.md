@@ -73,13 +73,22 @@ Current `transcripted-mcp` saved-context and diagnostic tools:
 
 `status` reports the current date, time and time zone, how fresh the library is
 (the newest meeting, dictation and writing), whether meaning search is ready,
-plus the helper version, resolved directories, and index counts.
+still indexing, not installed or unavailable (and why), plus the helper
+version, resolved directories, and index counts.
+
+`search` takes plain questions or key words. With the search model
+installed, it ranks by meaning plus a small bonus for the query's words, so an
+agent finds a meeting even when it words the question differently from what
+was said. Without the model it matches words. The model and the program that
+runs it stay on this Mac; the helper starts indexing on its first tool call
+and keeps answering by words while that runs, or for a moment when the model's
+process does not answer. With a `speaker`, only that person's own words count.
 
 Agents can read what you wrote, too, if **Capture my writing** is on.
 `list_writing` and `read_writing` open the daily `Writing_<date>.md` files.
 `search` and `recent_context` include writing by default; pass
-`kind: "writing"` to get only writing. Writing search is full text only, not
-semantic.
+`kind: "writing"` to get only writing. Writing is searched the same way as
+meetings and dictation.
 
 These tools are read-only, but they are not redacted. `read_meeting`,
 `read_dictation`, and `read_writing` can return local transcript or writing

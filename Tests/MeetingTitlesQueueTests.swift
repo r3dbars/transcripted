@@ -425,7 +425,7 @@ func testMeetingTitlesQueue() async {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let host = FakeTitlesHost()
-        let store = MeetingTitlesModelStore(rootDirectory: directory.appendingPathComponent("models"), fetcher: NeverFetcher())
+        let store = MeetingTitlesModelStore(asset: .meetingTitles, rootDirectory: directory.appendingPathComponent("models"), fetcher: NeverFetcher())
         let controller = MeetingTitlesController(store: store, host: host, defaults: defaults, meetingsDirectory: { directory })
         assertFalse(controller.isEnabled, "off by default")
         let url = MeetingTitlesFixtures.writeMeeting(MeetingTitlesFixtures.meetingMarkdown(), named: "a.md", in: directory)

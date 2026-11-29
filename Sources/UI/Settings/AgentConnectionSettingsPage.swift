@@ -46,6 +46,7 @@ struct AgentConnectionSettingsPage: View {
                 agentListSection
             }
             .frame(maxWidth: 620, alignment: .leading)
+            AgentSearchSettingsRow()
             WritingCaptureSettingsCard(controller: writingController)
             advancedSection
         }
@@ -487,6 +488,8 @@ struct AgentConnectionSettingsPage: View {
 
                 rowPhases[agent] = .connected
                 connectedAgents.insert(agent)
+                // The helper is installed now, so an agent is in use.
+                AgentSearchModelController.shared.checkForAgentUse()
                 if agent == .claudeDesktop {
                     claudeDesktopSelfTest = outcome.selfTest
                     AgentSetupLifecycleTelemetry.track(

@@ -10,7 +10,7 @@ func testMeetingTitlesModelStore() async {
     )
 
     runSuite("The pinned production model is an immutable revision with size and sha256") {
-        let production = MeetingTitlesModelAsset.production
+        let production = MeetingTitlesModelAsset.meetingTitles
         assertEqual(production.expectedBytes, 3_106_738_272)
         assertEqual(production.sha256.count, 64)
         assertEqual(production.revision.count, 40)

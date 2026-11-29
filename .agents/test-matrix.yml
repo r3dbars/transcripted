@@ -507,10 +507,14 @@ rules:
       - "python3 scripts/dev/check-build-source-lists.py"
   # Synced copies: CaptureLibraryPathSafety.swift lives as three real files, one
   # per build unit that can't share a module. They must stay byte-identical.
+  # The agent search model's pin and paths are copied by hand between the app
+  # and the MCP helper; they must match.
   - paths:
       - "Sources/Support/CaptureLibraryPathSafety.swift"
       - "Sources/TranscriptedCore/Services/CaptureLibraryPathSafety.swift"
       - "Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/CaptureLibraryPathSafety.swift"
+      - "Sources/Support/AgentSearchModel.swift"
+      - "Tools/TranscriptedMCP/Sources/TranscriptedMCP/EmbeddingConfiguration.swift"
       - "scripts/dev/check-synced-copies.py"
     checks:
       - "python3 scripts/dev/check-synced-copies.py --self-test"

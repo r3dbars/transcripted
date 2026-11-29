@@ -18,9 +18,17 @@ struct ModelCacheSnapshot: Equatable {
     /// Leftover GGUF models under `models/writing/` from older builds that
     /// offered local writing autocomplete. Always reclaimable.
     var writingModelBytes: Int64 = 0
+    /// The agent search model (Settings > Agent > Better search for agents),
+    /// plus any partial download.
+    var agentSearchModelBytes: Int64 = 0
 
     var totalKnownBytes: Int64 {
         fluidAudioModelsBytes + transcriptedCacheBytes + meetingTitlesModelBytes + writingModelBytes
+            + agentSearchModelBytes
+    }
+
+    var formattedAgentSearchModelSize: String {
+        ModelCacheInventory.formattedByteCount(agentSearchModelBytes)
     }
 
     var formattedMeetingTitlesModelSize: String {
@@ -52,18 +60,32 @@ struct ModelCacheSnapshot: Equatable {
     }
 
     /// `includeMeetingTitles` is true while Titles and summaries is off, so
-    /// its downloaded model is no longer needed. Any leftover writing
-    /// autocomplete models are always reclaimable.
-    func reclaimableBytes(includeWhisper: Bool, includeMeetingTitles: Bool = false) -> Int64 {
+    /// its downloaded model is no longer needed; `includeAgentSearch` the
+    /// same for Better search for agents. Any leftover writing autocomplete
+    /// models are always reclaimable.
+    func reclaimableBytes(
+        includeWhisper: Bool,
+        includeMeetingTitles: Bool = false,
+        includeAgentSearch: Bool = false
+    ) -> Int64 {
         staleFluidAudioModelBytes
             + (includeWhisper ? whisperModelsBytes : staleWhisperModelBytes)
             + (includeMeetingTitles ? meetingTitlesModelBytes : 0)
+            + (includeAgentSearch ? agentSearchModelBytes : 0)
             + writingModelBytes
     }
 
-    func formattedReclaimableSize(includeWhisper: Bool, includeMeetingTitles: Bool = false) -> String {
+    func formattedReclaimableSize(
+        includeWhisper: Bool,
+        includeMeetingTitles: Bool = false,
+        includeAgentSearch: Bool = false
+    ) -> String {
         ModelCacheInventory.formattedByteCount(
-            reclaimableBytes(includeWhisper: includeWhisper, includeMeetingTitles: includeMeetingTitles)
+            reclaimableBytes(
+                includeWhisper: includeWhisper,
+                includeMeetingTitles: includeMeetingTitles,
+                includeAgentSearch: includeAgentSearch
+            )
         )
     }
 
@@ -145,6 +167,7 @@ enum ModelCacheInventory {
         whisperModelsDirectory: URL = defaultWhisperModelsDirectory(),
         meetingTitlesModelsDirectory: URL = defaultMeetingTitlesModelsDirectory(),
         writingModelsDirectory: URL = defaultWritingModelsDirectory(),
+        agentSearchModelsDirectory: URL = defaultAgentSearchModelsDirectory(),
         userDefaults: UserDefaults = .standard
     ) -> ModelCacheSnapshot {
         let staleEntries = staleFluidAudioModelDirectories(userDefaults: userDefaults)
@@ -175,7 +198,8 @@ enum ModelCacheInventory {
             staleWhisperModelBytes: staleWhisperEntries.reduce(0) { $0 + $1.1 },
             staleWhisperModelNames: staleWhisperEntries.map { URL(fileURLWithPath: $0.0).lastPathComponent },
             meetingTitlesModelBytes: directorySize(at: meetingTitlesModelsDirectory, fileManager: fileManager),
-            writingModelBytes: directorySize(at: writingModelsDirectory, fileManager: fileManager)
+            writingModelBytes: directorySize(at: writingModelsDirectory, fileManager: fileManager),
+            agentSearchModelBytes: directorySize(at: agentSearchModelsDirectory, fileManager: fileManager)
         )
     }
 
@@ -482,6 +506,39 @@ enum ModelCacheInventory {
         let bytes = directorySize(at: directory, fileManager: fileManager)
         try fileManager.removeItem(at: directory)
         return ModelCacheCleanupResult(removedBytes: bytes, removedNames: ["meeting titles model"])
+    }
+
+    /// Where the agent search model lives. The path's one home is
+    /// `AgentSearchPaths.modelsFolderPath`, which the helper shares.
+    static func defaultAgentSearchModelsDirectory() -> URL {
+        agentSearchModelsDirectory(in: defaultLocalModelsDirectory())
+    }
+
+    static func agentSearchModelsDirectory(in modelsRoot: URL) -> URL {
+        modelsRoot.appendingPathComponent(
+            (AgentSearchPaths.modelsFolderPath as NSString).lastPathComponent,
+            isDirectory: true
+        )
+    }
+
+    /// Removes only `<models>/agent-search`, and only when neither it nor
+    /// the models folder is a link that points somewhere else.
+    static func removeAgentSearchModels(
+        fileManager: FileManager = .default,
+        modelsRootDirectory: URL = defaultLocalModelsDirectory()
+    ) throws -> ModelCacheCleanupResult {
+        let root = modelsRootDirectory.standardizedFileURL
+        let directory = agentSearchModelsDirectory(in: root).standardizedFileURL
+        guard !isSymbolicLink(at: root, fileManager: fileManager),
+              !isSymbolicLink(at: directory, fileManager: fileManager),
+              directory.resolvingSymlinksInPath().path.hasPrefix(root.resolvingSymlinksInPath().path + "/"),
+              fileManager.fileExists(atPath: directory.path)
+        else {
+            return .empty
+        }
+        let bytes = directorySize(at: directory, fileManager: fileManager)
+        try fileManager.removeItem(at: directory)
+        return ModelCacheCleanupResult(removedBytes: bytes, removedNames: ["agent search model"])
     }
 
     static func directorySize(at url: URL, fileManager: FileManager = .default) -> Int64 {

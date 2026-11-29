@@ -7,8 +7,8 @@ import SQLite3
 // TranscriptIndex.swift (already a hotspot). The shape mirrors the dictation
 // day code there: `writing_days` + `writing_entries` + FTS5 (tables in
 // TranscriptIndex+Schema.swift). Writing is found by the shared word search
-// (TranscriptIndex+WordSearch.swift); EmbeddingStore only vectors utterances
-// and dictation entries, so writing never has meaning matches.
+// (TranscriptIndex+WordSearch.swift) and, like the other kinds, by the
+// meaning index (MeaningStore cuts its entries into passages).
 //
 // Everything here runs on `queue` against `db`, the same serial queue and
 // connection the rest of TranscriptIndex uses; statements go through the shared
