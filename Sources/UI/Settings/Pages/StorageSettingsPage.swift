@@ -49,6 +49,7 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
     /// Pending meeting and dictation audio windows, one slot each.
     @State private var retentionPrompts = StorageRetentionPrompts()
     @State private var showReclaimableCacheCleanupConfirmation = false
+    @State private var showAgentSearchRemovalConfirmation = false
     @State private var showsModelBreakdown = false
 
     var body: some View {
@@ -238,11 +239,20 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
                         includeMeetingTitles: meetingTitlesModelIsReclaimable,
                         includeAgentSearch: agentSearchModelIsReclaimable
                     )
-                    Text(reclaimableBytes > 0
-                        ? "\(ModelCacheInventory.formattedByteCount(reclaimableBytes)) can go"
-                        : "Nothing to clean up")
-                        .font(LibraryTokens.meta)
-                        .foregroundStyle(LibraryTokens.ink2)
+                    // Both cleanups close the Review… panel first, so the
+                    // row itself says a removal is running.
+                    if modelCacheCleanupInProgress {
+                        ProgressView().controlSize(.small)
+                        Text("Removing…")
+                            .font(LibraryTokens.meta)
+                            .foregroundStyle(LibraryTokens.ink2)
+                    } else {
+                        Text(reclaimableBytes > 0
+                            ? "\(ModelCacheInventory.formattedByteCount(reclaimableBytes)) can go"
+                            : "Nothing to clean up")
+                            .font(LibraryTokens.meta)
+                            .foregroundStyle(LibraryTokens.ink2)
+                    }
 
                     SettingsInlineActionButton(
                         title: "Review…",
@@ -334,7 +344,8 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
     }
 
     /// Same shape as Meeting titles. While in use it has its own Remove,
-    /// which turns Better search for agents off.
+    /// which asks first, like Free up space, and turns Better search for
+    /// agents off.
     @ViewBuilder
     private func agentSearchLine(_ snapshot: ModelCacheSnapshot) -> some View {
         let line = AgentSearchSettingsCopy.storageLine(
@@ -351,8 +362,11 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
                         tone: .destructive,
                         automationIdentifier: "transcripted.settings.storage.agent-search.remove"
                     ) {
+                        // Same as Free up space: close the panel, then ask.
                         showsModelBreakdown = false
-                        onRemoveAgentSearchModel()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            showAgentSearchRemovalConfirmation = true
+                        }
                     }
                     .disabled(modelCacheCleanupInProgress || modelCacheLoading)
                     .help(AgentSearchSettingsCopy.storageRemoveHelp)
@@ -410,7 +424,8 @@ private extension StorageSettingsPage {
         retentionPrompts.states(
             hasCaptureLibraryChoice: captureLibraryChoicePromptBinding.wrappedValue
                 && pendingCaptureLibraryChoice != nil,
-            wantsFreeUpSpace: showReclaimableCacheCleanupConfirmation
+            wantsFreeUpSpace: showReclaimableCacheCleanupConfirmation,
+            wantsAgentSearchRemoval: showAgentSearchRemovalConfirmation
         )
     }
 
@@ -438,6 +453,8 @@ private extension StorageSettingsPage {
                     retentionPrompts.dismiss(slot)
                 case .freeUpSpace:
                     showReclaimableCacheCleanupConfirmation = false
+                case .removeAgentSearchModel:
+                    showAgentSearchRemovalConfirmation = false
                 }
             }
         )
@@ -487,6 +504,12 @@ private extension StorageSettingsPage {
             }
             Button("Cancel", role: .cancel) {}
                 .keyboardShortcut(.defaultAction)
+        case .removeAgentSearchModel:
+            Button("Remove", role: .destructive) {
+                onRemoveAgentSearchModel()
+            }
+            Button("Cancel", role: .cancel) {}
+                .keyboardShortcut(.defaultAction)
         }
     }
 
@@ -506,8 +529,11 @@ private extension StorageSettingsPage {
                     && (modelCacheSnapshot?.meetingTitlesModelBytes ?? 0) > 0,
                 removesWritingModels: (modelCacheSnapshot?.writingModelBytes ?? 0) > 0,
                 removesAgentSearchModel: agentSearchModelIsReclaimable
-                    && (modelCacheSnapshot?.agentSearchModelBytes ?? 0) > 0
+                    && (modelCacheSnapshot?.agentSearchModelBytes ?? 0) > 0,
+                agentSearchSwitchIsShown: agentSearchIsAvailable
             ))
+        case .removeAgentSearchModel:
+            Text(StorageConfirmationPolicy.agentSearchRemovalMessage)
         }
     }
 }

@@ -31,9 +31,33 @@ func testAgentSearchModel() async {
         assertEqual(paths.programURL.path, "/tmp/fictional-support-root/mcp/llama-server")
         assertEqual(paths.installedHelperURL.path, "/tmp/fictional-support-root/mcp/transcripted-mcp")
         assertEqual(paths.wantedMarkerURL.path, "/tmp/fictional-support-root/mcp/embedding-server/wanted")
-        let store = paths.modelStore()
+        let store = paths.modelStore(asset: .agentSearch)
         assertEqual(store.modelURL, paths.modelURL, "the store installs the model at the helper's path")
         assertEqual(store.partialURL.deletingLastPathComponent(), paths.modelsDirectory, "the partial stays in the feature's folder")
+    }
+
+    await runSuite("A partial left by an older agent search pin is never resumed, and goes once the new pin is in") {
+        let root = temporarySupportRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = AgentSearchPaths(supportRoot: root)
+        let older = Data("GGUF".utf8) + Data((0..<4_092).map { UInt8(($0 * 7) % 233) })
+        let olderAsset = PinnedModelAsset(
+            identifier: "tiny-search", repository: "example/tiny", revision: "old111",
+            fileName: "tiny-search.gguf", expectedBytes: Int64(older.count),
+            sha256: SHA256.hash(data: older).map { String(format: "%02x", $0) }.joined()
+        )
+        let cutOff = paths.modelStore(asset: olderAsset, fetcher: SearchServingFetcher(body: older.prefix(1_500)), retryDelays: [])
+        try? await cutOff.download { _, _ in }
+        assertEqual(cutOff.partialBytes, 1_500, "the older pin left half a download")
+
+        let fetcher = SearchServingFetcher(body: good)
+        let current = paths.modelStore(asset: tinyAsset, fetcher: fetcher, retryDelays: [])
+        assertEqual(current.partialBytes, 0, "the new pin doesn't see the older pin's bytes")
+        do { try await current.download { _, _ in } } catch { assertTrue(false, "download failed: \(error)") }
+        assertEqual(fetcher.rangeHeaders, [], "it starts from the first byte")
+        assertTrue(current.isInstalled)
+        assertEqual(try? current.openVerifiedModel().readToEnd(), good)
+        assertFalse(FileManager.default.fileExists(atPath: cutOff.partialURL.path), "the older pin's partial is gone")
     }
 
     await runSuite("An agent search download is checked before it is moved into place") {
@@ -88,14 +112,44 @@ func testAgentSearchModel() async {
         let root = temporarySupportRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let paths = AgentSearchPaths(supportRoot: root)
-        assertFalse(AgentSearchUsePolicy.agentIsInUse(paths: paths), "nobody connected an agent")
+        let bundledHelper = writeBundledProgram(in: root, text: "program v1")
+        func inUse() -> Bool {
+            AgentSearchUsePolicy.agentIsInUse(paths: paths, bundledHelperURL: bundledHelper, featureAvailable: true)
+        }
+        assertFalse(inUse(), "nobody connected an agent")
 
         touch(paths.wantedMarkerURL)
-        assertTrue(AgentSearchUsePolicy.agentIsInUse(paths: paths), "a helper searched without the model")
+        assertTrue(inUse(), "a helper searched without the model")
         try? FileManager.default.removeItem(at: paths.wantedMarkerURL)
 
         touch(paths.installedHelperURL)
-        assertTrue(AgentSearchUsePolicy.agentIsInUse(paths: paths), "the app installed the helper")
+        assertTrue(inUse(), "the app installed the helper")
+    }
+
+    runSuite("A helper the app never installed gets the program before its request counts") {
+        let root = temporarySupportRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = AgentSearchPaths(supportRoot: root)
+        let bundledHelper = writeBundledProgram(in: root, text: "program v1")
+        touch(paths.wantedMarkerURL)
+        assertFalse(FileManager.default.fileExists(atPath: paths.installedHelperURL.path), "no installed helper")
+
+        assertTrue(AgentSearchUsePolicy.agentIsInUse(paths: paths, bundledHelperURL: bundledHelper, featureAvailable: true))
+        assertEqual(try? String(contentsOf: paths.programURL, encoding: .utf8), "program v1", "the program is where the helper runs it")
+        assertTrue(AgentSearchProgramSync.helperCanRun(paths.programURL))
+    }
+
+    runSuite("A helper's request alone doesn't count when the program can't be put where the helper runs it") {
+        let root = temporarySupportRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = AgentSearchPaths(supportRoot: root)
+        touch(paths.wantedMarkerURL)
+        let helperWithoutProgram = root.appendingPathComponent("Bundle/Contents/Helpers/transcripted-mcp")
+        assertFalse(AgentSearchUsePolicy.agentIsInUse(paths: paths, bundledHelperURL: helperWithoutProgram, featureAvailable: true),
+                    "this build has no program")
+        assertFalse(AgentSearchUsePolicy.agentIsInUse(paths: paths, bundledHelperURL: nil, featureAvailable: true),
+                    "no bundled helper at all")
+        assertFalse(FileManager.default.fileExists(atPath: paths.programURL.path))
     }
 
     runSuite("The model cache inventory measures the agent search model and counts it as reclaimable only when asked") {
@@ -179,6 +233,28 @@ func testAgentSearchModel() async {
         assertFalse(without.contains("agent search"))
     }
 
+    runSuite("In a build with the switch hidden, Free up space doesn't point at a switch nobody can see") {
+        let hidden = StorageConfirmationPolicy.freeUpSpaceMessage(
+            whisperIsSelected: false, removesMeetingTitlesModel: false,
+            removesAgentSearchModel: true, agentSearchSwitchIsShown: false
+        )
+        assertTrue(hidden.contains("A leftover agent search model goes too. This version of Transcripted doesn't use it."))
+        assertFalse(hidden.contains("Better search for agents"))
+    }
+
+    runSuite("Storage's own Remove for the agent search model asks first") {
+        let states = StorageConfirmationStates(wantsAgentSearchRemoval: true)
+        assertEqual(StorageConfirmationPolicy.activeSlot(states), .removeAgentSearchModel)
+        assertEqual(StorageConfirmationPolicy.title(for: .removeAgentSearchModel, states: states), "Remove the agent search model?")
+        assertTrue(StorageConfirmationPolicy.agentSearchRemovalMessage.contains("turns Better search for agents off"))
+        assertEqual(
+            StorageConfirmationPolicy.activeSlot(StorageConfirmationStates(wantsFreeUpSpace: true, wantsAgentSearchRemoval: true)),
+            .freeUpSpace,
+            "one prompt at a time"
+        )
+        assertEqual(StorageRetentionPrompts().states(wantsAgentSearchRemoval: true), states)
+    }
+
     runSuite("The switch says when it waits for an agent, how far the download is, and why it failed") {
         assertEqual(
             AgentSearchSettingsCopy.state(isEnabled: true, status: .notDownloaded, agentInUse: false),
@@ -209,6 +285,17 @@ private func temporarySupportRoot() -> URL {
         .appendingPathComponent("agent-search-\(UUID().uuidString)", isDirectory: true)
     try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
+}
+
+/// A fake app bundle's `Contents/Helpers` with an executable program; returns
+/// the bundled helper's URL (the helper itself isn't needed).
+private func writeBundledProgram(in root: URL, text: String) -> URL {
+    let helpers = root.appendingPathComponent("Bundle/Contents/Helpers", isDirectory: true)
+    try? FileManager.default.createDirectory(at: helpers, withIntermediateDirectories: true)
+    let program = helpers.appendingPathComponent("llama-server")
+    try? text.write(to: program, atomically: true, encoding: .utf8)
+    try? FileManager.default.setAttributes([.posixPermissions: NSNumber(value: 0o755)], ofItemAtPath: program.path)
+    return helpers.appendingPathComponent("transcripted-mcp")
 }
 
 private func touch(_ url: URL) {

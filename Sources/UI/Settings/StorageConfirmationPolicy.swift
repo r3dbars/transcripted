@@ -12,6 +12,8 @@ enum StorageConfirmationSlot: String, Equatable {
     case meetingAudio
     case dictationAudio
     case freeUpSpace
+    /// The agent search line's own Remove (while the model is in use).
+    case removeAgentSearchModel
 }
 
 /// Which Storage confirmation states are currently set.
@@ -20,6 +22,7 @@ struct StorageConfirmationStates: Equatable {
     var pendingMeetingAudioWindow: AudioRetentionWindow? = nil
     var pendingDictationAudioWindow: DictationAudioKeepWindow? = nil
     var wantsFreeUpSpace: Bool = false
+    var wantsAgentSearchRemoval: Bool = false
 }
 
 /// Routing and copy for the single Storage presenter. Foundation-pure so the
@@ -34,6 +37,7 @@ enum StorageConfirmationPolicy {
         if states.pendingMeetingAudioWindow != nil { return .meetingAudio }
         if states.pendingDictationAudioWindow != nil { return .dictationAudio }
         if states.wantsFreeUpSpace { return .freeUpSpace }
+        if states.wantsAgentSearchRemoval { return .removeAgentSearchModel }
         return nil
     }
 
@@ -59,6 +63,8 @@ enum StorageConfirmationPolicy {
                 : "Delete old dictation audio?"
         case .freeUpSpace:
             return "Free up space?"
+        case .removeAgentSearchModel:
+            return "Remove the agent search model?"
         }
     }
 
@@ -68,11 +74,14 @@ enum StorageConfirmationPolicy {
         "Your transcripts and saved voices stay, and starred meetings keep their audio. Meeting audio older than \(window.title) is deleted now, and again automatically from then on."
     }
 
+    /// `agentSearchSwitchIsShown` is false in a build where Better search
+    /// for agents is hidden, so the copy doesn't name a switch nobody can see.
     static func freeUpSpaceMessage(
         whisperIsSelected: Bool,
         removesMeetingTitlesModel: Bool,
         removesWritingModels: Bool = false,
-        removesAgentSearchModel: Bool = false
+        removesAgentSearchModel: Bool = false,
+        agentSearchSwitchIsShown: Bool = true
     ) -> String {
         var message = whisperIsSelected
             ? "Transcripted will remove known old Parakeet folders. Whisper stays because it is selected."
@@ -84,10 +93,15 @@ enum StorageConfirmationPolicy {
             message += " Leftover writing autocomplete models go too; your saved writing Markdown files stay."
         }
         if removesAgentSearchModel {
-            message += " The agent search model goes too, since Better search for agents is off. Agents go back to matching your exact words."
+            message += agentSearchSwitchIsShown
+                ? " The agent search model goes too, since Better search for agents is off. Agents go back to matching your exact words."
+                : " A leftover agent search model goes too. This version of Transcripted doesn't use it."
         }
         return message
     }
+
+    /// Body copy for the agent search line's own Remove.
+    static let agentSearchRemovalMessage = "This turns Better search for agents off and deletes its model, so agents go back to matching your exact words. You can turn it back on from the Agent page."
 
     static func dictationAudioMessage(for window: DictationAudioKeepWindow) -> String {
         window == .off
@@ -163,7 +177,7 @@ struct StorageRetentionPrompts: Equatable {
             return pendingMeeting.map(StorageRetentionEffect.applyMeeting) ?? .none
         case .dictationAudio:
             return pendingDictation.map(StorageRetentionEffect.applyDictation) ?? .none
-        case .captureLibrary, .freeUpSpace:
+        case .captureLibrary, .freeUpSpace, .removeAgentSearchModel:
             return .none
         }
     }
@@ -175,18 +189,23 @@ struct StorageRetentionPrompts: Equatable {
             pendingMeeting = nil
         case .dictationAudio:
             pendingDictation = nil
-        case .captureLibrary, .freeUpSpace:
+        case .captureLibrary, .freeUpSpace, .removeAgentSearchModel:
             break
         }
     }
 
     /// The presenter's view of these prompts, merged with the page's others.
-    func states(hasCaptureLibraryChoice: Bool = false, wantsFreeUpSpace: Bool = false) -> StorageConfirmationStates {
+    func states(
+        hasCaptureLibraryChoice: Bool = false,
+        wantsFreeUpSpace: Bool = false,
+        wantsAgentSearchRemoval: Bool = false
+    ) -> StorageConfirmationStates {
         StorageConfirmationStates(
             hasCaptureLibraryChoice: hasCaptureLibraryChoice,
             pendingMeetingAudioWindow: pendingMeeting,
             pendingDictationAudioWindow: pendingDictation,
-            wantsFreeUpSpace: wantsFreeUpSpace
+            wantsFreeUpSpace: wantsFreeUpSpace,
+            wantsAgentSearchRemoval: wantsAgentSearchRemoval
         )
     }
 }

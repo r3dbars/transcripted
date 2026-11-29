@@ -14,7 +14,9 @@ enum AgentSearchFeature {
 
 extension PinnedModelAsset {
     /// EmbeddingGemma 2, Q8_0 (Apache-2.0, not gated). The helper checks the
-    /// same size and sha256 before it starts the model.
+    /// same size and sha256 before it starts the model; its copy is
+    /// `EmbeddingModelPin.embeddingGemma2`, and
+    /// `scripts/dev/check-synced-copies.py` fails when the two drift.
     static let agentSearch = PinnedModelAsset(
         identifier: "embeddinggemma-2-q8_0",
         repository: "ggml-org/embeddinggemma-2-GGUF",
@@ -27,8 +29,15 @@ extension PinnedModelAsset {
 
 /// Agent search's files under one support root (the real Application
 /// Support folder in use, a temp folder in tests). The MCP helper reads the
-/// same paths, so they change in lockstep with it.
+/// same paths (`EmbeddingLayout` in `Tools/TranscriptedMCP`), so they change
+/// in lockstep with it; `scripts/dev/check-synced-copies.py` compares these
+/// three literals with the helper's.
 struct AgentSearchPaths: Equatable, Sendable {
+    /// Relative to the support root.
+    static let modelsFolderPath = "models/agent-search"
+    static let programPath = "mcp/llama-server"
+    static let wantedMarkerPath = "mcp/embedding-server/wanted"
+
     let supportRoot: URL
 
     init(supportRoot: URL = FileManager.default.transcriptedAppSupportRootURL) {
@@ -38,9 +47,7 @@ struct AgentSearchPaths: Equatable, Sendable {
     /// `models/agent-search`: the folder the model-cache inventory measures
     /// and removes.
     var modelsDirectory: URL {
-        ModelCacheInventory.agentSearchModelsDirectory(
-            in: supportRoot.appendingPathComponent("models", isDirectory: true)
-        )
+        supportRoot.appendingPathComponent(Self.modelsFolderPath, isDirectory: true)
     }
 
     /// `models/agent-search/embeddinggemma-2-Q8_0.gguf`. Present with the
@@ -56,25 +63,25 @@ struct AgentSearchPaths: Equatable, Sendable {
         mcpDirectory.appendingPathComponent(ClaudeDesktopIntegrationInstaller.helperBinaryName, isDirectory: false)
     }
 
-    /// The embedding program, copied next to the helper.
+    /// The embedding program the helper runs, copied there by the app.
     var programURL: URL {
-        mcpDirectory.appendingPathComponent(AgentSearchProgramSync.programName, isDirectory: false)
+        supportRoot.appendingPathComponent(Self.programPath, isDirectory: false)
     }
 
     /// The helper touches this when a search ran without the model.
     var wantedMarkerURL: URL {
-        mcpDirectory
-            .appendingPathComponent("embedding-server", isDirectory: true)
-            .appendingPathComponent("wanted", isDirectory: false)
+        supportRoot.appendingPathComponent(Self.wantedMarkerPath, isDirectory: false)
     }
 
     /// The store for the pinned model, laid out as the helper expects:
-    /// the file sits directly in `models/agent-search/`.
+    /// the file sits directly in `models/agent-search/`. Its partial file
+    /// carries the pin (`PinnedModelStore.pinnedPartialFileName`).
     func modelStore(
-        asset: PinnedModelAsset = .agentSearch,
+        asset: PinnedModelAsset,
         fetcher: any PinnedModelFetching = URLSessionPinnedModelFetcher(),
         availableDiskSpace: @escaping @Sendable (URL) -> Int64? = PinnedModelStore.defaultDiskSpace,
-        retryDelays: [Duration] = [.seconds(2), .seconds(8), .seconds(30)]
+        retryDelays: [Duration] = [.seconds(2), .seconds(8), .seconds(30)],
+        waitForOtherDownload: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1)) }
     ) -> PinnedModelStore {
         PinnedModelStore(
             asset: asset,
@@ -83,7 +90,8 @@ struct AgentSearchPaths: Equatable, Sendable {
             modelFileName: asset.fileName,
             fetcher: fetcher,
             availableDiskSpace: availableDiskSpace,
-            retryDelays: retryDelays
+            retryDelays: retryDelays,
+            waitForOtherDownload: waitForOtherDownload
         )
     }
 }
@@ -102,13 +110,31 @@ enum AgentSearchPreferences {
     }
 }
 
-/// When the model is worth downloading: only for someone who uses an agent.
+/// When the model is worth downloading: only for someone who uses an agent,
+/// and only once the helper will be able to run it.
 enum AgentSearchUsePolicy {
-    /// True when the app installed the helper for an agent client, or a
-    /// helper left the marker saying a search ran without the model. Two
-    /// file checks; nothing is read.
-    static func agentIsInUse(paths: AgentSearchPaths, fileManager: FileManager = .default) -> Bool {
-        fileManager.fileExists(atPath: paths.installedHelperURL.path)
-            || fileManager.fileExists(atPath: paths.wantedMarkerURL.path)
+    /// True when the app installed the helper for an agent client (the
+    /// install and refresh paths copy the program), or a helper left the
+    /// marker saying a search ran without the model. The marker alone can
+    /// come from a helper the app never installed (an agent pointed by hand
+    /// at the app bundle's helper or a development build), so then the
+    /// program is copied to `mcp/llama-server` first, with the same checked
+    /// copy the install makes, and the agent counts only if that copy is in
+    /// place. Otherwise the model would download and never be used.
+    static func agentIsInUse(
+        paths: AgentSearchPaths,
+        bundledHelperURL: URL?,
+        featureAvailable: Bool = AgentSearchFeature.bundledServerCanLoadSearchModel,
+        fileManager: FileManager = .default
+    ) -> Bool {
+        if fileManager.fileExists(atPath: paths.installedHelperURL.path) { return true }
+        guard fileManager.fileExists(atPath: paths.wantedMarkerURL.path) else { return false }
+        let outcome = AgentSearchProgramSync.sync(
+            bundledHelperURL: bundledHelperURL,
+            programURL: paths.programURL,
+            featureAvailable: featureAvailable,
+            fileManager: fileManager
+        )
+        return outcome == .installed || outcome == .unchanged
     }
 }

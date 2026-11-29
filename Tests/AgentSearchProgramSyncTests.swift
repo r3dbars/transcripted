@@ -21,6 +21,38 @@ func testAgentSearchProgramSync() {
         assertFalse(leftovers.contains { $0.hasPrefix(".llama-server.install-") }, "no staged copies left behind")
     }
 
+    runSuite("A copy with the right bytes that others can write to is replaced with one the helper will run") {
+        let layout = ProgramLayout()
+        defer { layout.cleanUp() }
+        layout.writeBundledProgram("program v1")
+        assertEqual(layout.sync(), .installed)
+        try? FileManager.default.setAttributes([.posixPermissions: NSNumber(value: 0o775)], ofItemAtPath: layout.installedProgram.path)
+        assertFalse(AgentSearchProgramSync.helperCanRun(layout.installedProgram), "group-writable: the helper refuses it")
+
+        assertEqual(layout.sync(), .installed)
+        assertTrue(AgentSearchProgramSync.helperCanRun(layout.installedProgram))
+        assertEqual(layout.installedMode, 0o755)
+        assertEqual(layout.installedProgramText, "program v1")
+        assertEqual(layout.sync(), .unchanged, "and then it's left alone")
+    }
+
+    runSuite("A link to a file with the right bytes is replaced with a real copy, and the link's target is left alone") {
+        let layout = ProgramLayout()
+        defer { layout.cleanUp() }
+        layout.writeBundledProgram("program v1")
+        let elsewhere = layout.root.appendingPathComponent("elsewhere/llama-server")
+        try? FileManager.default.createDirectory(at: elsewhere.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.copyItem(at: layout.bundledProgram, to: elsewhere)
+        try? FileManager.default.createDirectory(at: layout.mcp, withIntermediateDirectories: true)
+        try? FileManager.default.createSymbolicLink(at: layout.installedProgram, withDestinationURL: elsewhere)
+        assertFalse(AgentSearchProgramSync.helperCanRun(layout.installedProgram), "a link: the helper refuses it")
+
+        assertEqual(layout.sync(), .installed)
+        assertTrue(AgentSearchProgramSync.helperCanRun(layout.installedProgram), "now a regular file")
+        assertEqual(layout.installedProgramText, "program v1")
+        assertEqual(try? String(contentsOf: elsewhere, encoding: .utf8), "program v1", "the link's target is untouched")
+    }
+
     runSuite("With the feature switched off, the program is never copied") {
         let layout = ProgramLayout()
         defer { layout.cleanUp() }
@@ -177,6 +209,10 @@ private struct ProgramLayout {
     }
 
     var installedProgramText: String? { try? String(contentsOf: installedProgram, encoding: .utf8) }
+
+    var installedMode: Int? {
+        (try? FileManager.default.attributesOfItem(atPath: installedProgram.path)[.posixPermissions] as? NSNumber)?.intValue
+    }
 
     @discardableResult
     func sync(featureAvailable: Bool = true) -> AgentSearchProgramSync.Outcome {

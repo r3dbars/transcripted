@@ -47,43 +47,65 @@ protocol PinnedModelFetching: Sendable {
 }
 
 /// Owns one downloaded model under Application Support, owner-only and
-/// excluded from backup. A download lands in `<model file>.partial`
-/// (resumable) and is promoted only after its size, GGUF magic and sha256
-/// check out. `rootDirectory` is the feature's own folder (what the
-/// model-cache inventory measures and removes); the model file sits in
-/// `modelDirectory`, which is that folder or a folder inside it.
+/// excluded from backup. A download lands in a resumable partial file named
+/// for the pin (`<model file>.<first 12 of sha256>.partial`, so bytes from an
+/// older pin are never resumed) and is promoted only after its size, GGUF
+/// magic and sha256 check out. `rootDirectory` is the feature's own folder
+/// (what the model-cache inventory measures and removes); the model file
+/// sits in `modelDirectory`, which is that folder or a folder inside it.
+///
+/// Two copies of the app (a development build next to the release) can run
+/// at once, so the download and install hold an exclusive `flock` on
+/// `<model file>.lock` in `modelDirectory`: the second one waits, then finds
+/// the model installed.
 final class PinnedModelStore: @unchecked Sendable {
     let asset: PinnedModelAsset
     let rootDirectory: URL
     let modelDirectory: URL
     let modelFileName: String
+    let partialFileName: String
     var modelURL: URL { modelDirectory.appendingPathComponent(modelFileName, isDirectory: false) }
-    var partialURL: URL { modelDirectory.appendingPathComponent(modelFileName + ".partial", isDirectory: false) }
+    var partialURL: URL { modelDirectory.appendingPathComponent(partialFileName, isDirectory: false) }
+    var downloadLockURL: URL { modelDirectory.appendingPathComponent(modelFileName + ".lock", isDirectory: false) }
 
     private let fetcher: any PinnedModelFetching
     private let availableDiskSpace: @Sendable (URL) -> Int64?
     private let retryDelays: [Duration]
+    private let waitForOtherDownload: @Sendable () async throws -> Void
     private let lock = NSLock()
     /// The file identity last fully hashed in this process. A matching
     /// identity skips the multi-second rehash before each helper launch.
     private var verifiedFingerprint: FileFingerprint?
 
+    /// `partialFileName` nil means the pin-named default
+    /// (`pinnedPartialFileName`). `waitForOtherDownload` runs between tries
+    /// for the lock while another process downloads (tests inject it).
     init(
         asset: PinnedModelAsset,
         rootDirectory: URL,
         modelDirectory: URL,
         modelFileName: String,
+        partialFileName: String? = nil,
         fetcher: any PinnedModelFetching = URLSessionPinnedModelFetcher(),
         availableDiskSpace: @escaping @Sendable (URL) -> Int64? = PinnedModelStore.defaultDiskSpace,
-        retryDelays: [Duration] = [.seconds(2), .seconds(8), .seconds(30)]
+        retryDelays: [Duration] = [.seconds(2), .seconds(8), .seconds(30)],
+        waitForOtherDownload: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1)) }
     ) {
         self.asset = asset
         self.rootDirectory = rootDirectory
         self.modelDirectory = modelDirectory
         self.modelFileName = modelFileName
+        self.partialFileName = partialFileName
+            ?? Self.pinnedPartialFileName(modelFileName: modelFileName, asset: asset)
         self.fetcher = fetcher
         self.availableDiskSpace = availableDiskSpace
         self.retryDelays = retryDelays
+        self.waitForOtherDownload = waitForOtherDownload
+    }
+
+    /// `<model file>.<first 12 hex of the pin's sha256>.partial`.
+    static func pinnedPartialFileName(modelFileName: String, asset: PinnedModelAsset) -> String {
+        "\(modelFileName).\(asset.sha256.lowercased().prefix(12)).partial"
     }
 
     /// Cheap check: a regular file of exactly the pinned size. The hash runs
@@ -132,6 +154,36 @@ final class PinnedModelStore: @unchecked Sendable {
     private func downloadOnce(progress: @escaping @Sendable (_ received: Int64, _ total: Int64) -> Void) async throws {
         if isInstalled { return }
         try ensureDirectory()
+        try await withDownloadLock(progress: progress) {
+            // Another process may have installed it while this one waited.
+            if isInstalled { return }
+            try await downloadVerifyAndInstall(progress: progress)
+        }
+    }
+
+    /// Holds an exclusive `flock` on `downloadLockURL` around `body`. While
+    /// another process holds it, waits (cancellable) and shows that
+    /// process's progress. The kernel drops the lock if a holder dies.
+    private func withDownloadLock(
+        progress: @escaping @Sendable (Int64, Int64) -> Void,
+        _ body: () async throws -> Void
+    ) async throws {
+        let descriptor = open(downloadLockURL.path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard descriptor >= 0 else { throw PinnedModelFailure.installationFailed }
+        defer { close(descriptor) }
+        while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+            let reason = errno
+            if reason == EINTR { continue }
+            guard reason == EWOULDBLOCK else { throw PinnedModelFailure.installationFailed }
+            progress(partialBytes, asset.expectedBytes)
+            try await waitForOtherDownload()
+            try Task.checkCancellation()
+        }
+        defer { flock(descriptor, LOCK_UN) }
+        try await body()
+    }
+
+    private func downloadVerifyAndInstall(progress: @escaping @Sendable (_ received: Int64, _ total: Int64) -> Void) async throws {
         var attempt = 0
         while true {
             do {
@@ -159,6 +211,7 @@ final class PinnedModelStore: @unchecked Sendable {
         if let fingerprint = fingerprint(of: handle) {
             lock.withLock { verifiedFingerprint = fingerprint }
         }
+        removeStalePartials()
     }
 
     /// An open read handle on the installed model, verified against the pin.
@@ -382,6 +435,19 @@ final class PinnedModelStore: @unchecked Sendable {
             throw PinnedModelFailure.installationFailed
         }
         excludeFromBackup(modelURL)
+    }
+
+    /// Once this pin is installed, partial files another pin left for the
+    /// same model file (`<model file>.*.partial`, or the old unnamed
+    /// `<model file>.partial`) can never be used, so they go. Regular files
+    /// in this asset's own folder only.
+    private func removeStalePartials() {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: modelDirectory.path) else { return }
+        for name in names
+        where name != partialFileName && name.hasPrefix(modelFileName + ".") && name.hasSuffix(".partial") {
+            let url = modelDirectory.appendingPathComponent(name, isDirectory: false)
+            if fileSize(at: url) != nil { try? FileManager.default.removeItem(at: url) }
+        }
     }
 
     private func excludeFromBackup(_ url: URL) {

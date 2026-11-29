@@ -31,9 +31,10 @@ extension PinnedModelStore {
         ModelCacheInventory.defaultMeetingTitlesModelsDirectory()
     }
 
-    /// The titles layout: `<root>/<identifier>/model.gguf`.
+    /// The titles layout: `<root>/<identifier>/model.gguf`. The asset is
+    /// always named by the caller (`.meetingTitles` in the app).
     convenience init(
-        asset: MeetingTitlesModelAsset = .meetingTitles,
+        asset: MeetingTitlesModelAsset,
         rootDirectory: URL = MeetingTitlesModelStore.meetingTitlesRootDirectory,
         fetcher: any MeetingTitlesModelFetching = URLSessionMeetingTitlesModelFetcher(),
         availableDiskSpace: @escaping @Sendable (URL) -> Int64? = MeetingTitlesModelStore.defaultDiskSpace,
@@ -44,9 +45,22 @@ extension PinnedModelStore {
             rootDirectory: rootDirectory,
             modelDirectory: rootDirectory.appendingPathComponent(asset.identifier, isDirectory: true),
             modelFileName: "model.gguf",
+            partialFileName: Self.meetingTitlesPartialFileName(for: asset),
             fetcher: fetcher,
             availableDiskSpace: availableDiskSpace,
             retryDelays: retryDelays
         )
+    }
+
+    /// The pin every titles download so far used, when partials were all
+    /// called `model.gguf.partial`. That pin keeps the old name, so a
+    /// half-finished 3 GB download still resumes after an update; any later
+    /// pin gets a pin-named partial like agent search's.
+    static let meetingTitlesUnnamedPartialSHA256 = "740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8"
+
+    static func meetingTitlesPartialFileName(for asset: MeetingTitlesModelAsset) -> String {
+        asset.sha256.lowercased() == meetingTitlesUnnamedPartialSHA256
+            ? "model.gguf.partial"
+            : pinnedPartialFileName(modelFileName: "model.gguf", asset: asset)
     }
 }

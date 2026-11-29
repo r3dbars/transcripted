@@ -242,7 +242,7 @@
     },
     {
       "id": "synced-copies-identical",
-      "enforces": "the three CaptureLibraryPathSafety.swift copies stay byte-identical",
+      "enforces": "the three CaptureLibraryPathSafety.swift copies stay byte-identical, and the agent search model pin and paths match between the app and the MCP helper",
       "enforcer": "python3 scripts/dev/check-synced-copies.py",
       "level": "lint",
       "owner_doc": "Sources/Support/AGENTS.md",

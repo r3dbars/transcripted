@@ -114,6 +114,81 @@ func testAgentSearchModelController() async {
         assertEqual(fixture.fetcher.requestCount, 1, "it doesn't come back on its own")
     }
 
+    await runSuite("An agent pointed by hand at a helper the app never installed gets the program, then the model") {
+        let fixture = ControllerFixture(asset: tinyAsset, fetcher: ControllerFetcher(body: good))
+        defer { fixture.cleanUp() }
+        fixture.writeBundledProgram()
+        fixture.helperAskedForModel()
+        let controller = fixture.controller()
+        controller.launch()
+        await controller.waitUntilIdle()
+        assertTrue(AgentSearchProgramSync.helperCanRun(fixture.paths.programURL), "the program is where the helper runs it")
+        assertEqual(fixture.fetcher.requestCount, 1)
+        assertEqual(controller.modelStatus, .ready)
+    }
+
+    await runSuite("A helper's request never downloads a model when this build has no program to go with it") {
+        let fixture = ControllerFixture(asset: tinyAsset, fetcher: ControllerFetcher(body: good))
+        defer { fixture.cleanUp() }
+        fixture.helperAskedForModel()
+        let controller = fixture.controller()
+        controller.launch()
+        controller.checkForAgentUse()
+        await controller.waitUntilIdle()
+        assertEqual(fixture.fetcher.requestCount, 0, "a model the helper could never run isn't downloaded")
+        assertEqual(controller.modelStatus, .notDownloaded)
+        assertFalse(controller.agentInUse)
+    }
+
+    await runSuite("Free up space keeps the model and the switch when the switch went back on after the click") {
+        let fetcher = ControllerFetcher(body: good, stallsFirstFetch: true)
+        let fixture = ControllerFixture(asset: tinyAsset, fetcher: fetcher)
+        defer { fixture.cleanUp() }
+        fixture.useAgent()
+        let controller = fixture.controller()
+        controller.setEnabled(false)
+        await controller.waitUntilIdle()
+        // Free up space is clicked here, while the switch is off...
+        assertFalse(controller.modelIsInUse)
+        // ...and the switch goes back on before its removal starts.
+        controller.setEnabled(true)
+        while !fetcher.hasStalled { try? await Task.sleep(for: .milliseconds(2)) }
+        let result = try? await controller.removeModelWhileOff()
+        assertEqual(result, .empty, "nothing is removed")
+        assertTrue(controller.isEnabled, "the switch stays on")
+        assertTrue(AgentSearchPreferences.isEnabled(userDefaults: fixture.defaults))
+        if case .downloading = controller.modelStatus {} else { assertTrue(false, "the download keeps going") }
+        assertTrue(fixture.store.partialBytes > 0, "the partial download stays")
+        controller.setEnabled(false)
+        await controller.waitUntilIdle()
+    }
+
+    await runSuite("Free up space removes an old download in a build without the switch and leaves the hidden switch alone") {
+        let fixture = ControllerFixture(asset: tinyAsset, fetcher: ControllerFetcher(body: good), featureAvailable: false)
+        defer { fixture.cleanUp() }
+        try? FileManager.default.createDirectory(at: fixture.paths.modelsDirectory, withIntermediateDirectories: true)
+        try? good.write(to: fixture.store.modelURL)
+        let controller = fixture.controller()
+        let result = try? await controller.removeModelWhileOff()
+        assertEqual(result?.removedBytes, Int64(good.count))
+        assertFalse(FileManager.default.fileExists(atPath: fixture.store.modelURL.path))
+        assertTrue(AgentSearchPreferences.isEnabled(userDefaults: fixture.defaults), "the hidden switch doesn't change")
+        assertEqual(fixture.fetcher.requestCount, 0)
+    }
+
+    await runSuite("Free up space leaves the model alone while the switch is on") {
+        let fixture = ControllerFixture(asset: tinyAsset, fetcher: ControllerFetcher(body: good))
+        defer { fixture.cleanUp() }
+        fixture.useAgent()
+        let controller = fixture.controller()
+        controller.launch()
+        await controller.waitUntilIdle()
+        let result = try? await controller.removeModelWhileOff()
+        assertEqual(result, .empty)
+        assertTrue(fixture.store.isInstalled)
+        assertTrue(controller.isEnabled)
+    }
+
     await runSuite("A failed download shows why, waits for Try again in Settings, and tries again at launch") {
         let fetcher = ControllerFetcher(body: good, status: 403)
         let fixture = ControllerFixture(asset: tinyAsset, fetcher: fetcher)
@@ -176,16 +251,39 @@ private final class ControllerFixture {
         FileManager.default.createFile(atPath: paths.installedHelperURL.path, contents: Data("#!/bin/sh\n".utf8))
     }
 
+    /// A helper the app didn't install searched without the model.
+    func helperAskedForModel() {
+        try? FileManager.default.createDirectory(
+            at: paths.wantedMarkerURL.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        FileManager.default.createFile(atPath: paths.wantedMarkerURL.path, contents: Data())
+    }
+
+    /// A fake app bundle's helper folder: the helper's URL, with or without
+    /// the program next to it (`writeBundledProgram`).
+    var bundledHelper: URL { root.appendingPathComponent("Bundle/Contents/Helpers/transcripted-mcp") }
+
+    func writeBundledProgram() {
+        let program = AgentSearchProgramSync.bundledProgramURL(besideBundledHelper: bundledHelper)
+        try? FileManager.default.createDirectory(at: program.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? "#!/bin/sh\n".write(to: program, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: NSNumber(value: 0o755)], ofItemAtPath: program.path)
+    }
+
     func controller() -> AgentSearchModelController {
         let paths = self.paths
         let checks = useChecks
+        let bundledHelper = self.bundledHelper
+        let featureAvailable = self.featureAvailable
         return AgentSearchModelController(
             store: store,
             defaults: defaults,
             isFeatureAvailable: featureAvailable,
             agentIsInUse: {
                 checks.count += 1
-                return AgentSearchUsePolicy.agentIsInUse(paths: paths)
+                return AgentSearchUsePolicy.agentIsInUse(
+                    paths: paths, bundledHelperURL: bundledHelper, featureAvailable: featureAvailable
+                )
             }
         )
     }

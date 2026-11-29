@@ -37,12 +37,15 @@ final class AgentSearchModelController: ObservableObject {
     static let shared: AgentSearchModelController = {
         let paths = AgentSearchPaths()
         return AgentSearchModelController(
-            store: paths.modelStore(),
+            store: paths.modelStore(asset: .agentSearch),
             defaults: .standard,
             isFeatureAvailable: AgentSearchFeature.bundledServerCanLoadSearchModel,
             // Harness launches never count as someone using an agent.
             agentIsInUse: {
-                !AutomatedLaunchEnvironment.isActive() && AgentSearchUsePolicy.agentIsInUse(paths: paths)
+                !AutomatedLaunchEnvironment.isActive() && AgentSearchUsePolicy.agentIsInUse(
+                    paths: paths,
+                    bundledHelperURL: ClaudeDesktopIntegrationInstaller.bundledMCPBinaryURL()
+                )
             }
         )
     }()
@@ -124,9 +127,19 @@ final class AgentSearchModelController: ObservableObject {
         startDownload()
     }
 
-    /// Storage removing the model: turns the switch off (so it doesn't come
-    /// back), cancels a download, waits for it to let go of the partial
-    /// file, then removes `models/agent-search`.
+    /// Storage › Free up space: removes `models/agent-search` only if the
+    /// model still isn't in use when the removal starts (the switch may have
+    /// gone on since the click), and never touches the switch. Turning it on
+    /// during the removal starts the download once the removal is done.
+    func removeModelWhileOff() async throws -> ModelCacheCleanupResult {
+        guard !modelIsInUse else { return .empty }
+        cancelDownload()
+        return try await startRemoval().value
+    }
+
+    /// Storage's own Remove on the agent search line: turns the switch off
+    /// (so it doesn't come back), cancels a download, waits for it to let go
+    /// of the partial file, then removes `models/agent-search`.
     @discardableResult
     func removeModel() async throws -> ModelCacheCleanupResult {
         if isFeatureAvailable, isEnabled {

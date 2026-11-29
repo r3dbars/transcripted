@@ -207,7 +207,7 @@ check "debug control release self-test" "python3 scripts/dev/check-debug-control
 check "debug control release (channel compiled out of beta/release)" "python3 scripts/dev/check-debug-control-release.py"
 check "debug control CLI self-test" "python3 scripts/dev/transcripted-debug.py --self-test"
 check "synced copies self-test" "python3 scripts/dev/check-synced-copies.py --self-test"
-check "synced copies (CaptureLibraryPathSafety stays byte-identical)" "python3 scripts/dev/check-synced-copies.py"
+check "synced copies (CaptureLibraryPathSafety byte-identical, agent search pin matches the helper)" "python3 scripts/dev/check-synced-copies.py"
 check "test shape self-test" "python3 scripts/dev/check-test-shape.py --self-test"
 check "test shape (no new source-text or wall-clock tests)" "python3 scripts/dev/check-test-shape.py"
 check "module boundaries self-test" "python3 scripts/dev/check-module-boundaries.py --self-test"

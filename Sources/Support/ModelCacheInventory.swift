@@ -508,14 +508,17 @@ enum ModelCacheInventory {
         return ModelCacheCleanupResult(removedBytes: bytes, removedNames: ["meeting titles model"])
     }
 
-    /// Where the agent search model lives. `AgentSearchPaths` reads this
-    /// too, so the path has one home.
+    /// Where the agent search model lives. The path's one home is
+    /// `AgentSearchPaths.modelsFolderPath`, which the helper shares.
     static func defaultAgentSearchModelsDirectory() -> URL {
         agentSearchModelsDirectory(in: defaultLocalModelsDirectory())
     }
 
     static func agentSearchModelsDirectory(in modelsRoot: URL) -> URL {
-        modelsRoot.appendingPathComponent("agent-search", isDirectory: true)
+        modelsRoot.appendingPathComponent(
+            (AgentSearchPaths.modelsFolderPath as NSString).lastPathComponent,
+            isDirectory: true
+        )
     }
 
     /// Removes only `<models>/agent-search`, and only when neither it nor

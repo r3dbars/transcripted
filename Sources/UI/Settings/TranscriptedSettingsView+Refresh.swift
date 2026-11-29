@@ -291,9 +291,11 @@ extension TranscriptedSettingsView {
                 let titlesResult = includeMeetingTitles
                     ? try await MeetingTitlesController.shared.removeModelWhileOff()
                     : .empty
-                // Serialized with the agent search download the same way.
+                // Serialized with the agent search download the same way, and
+                // checked again now: turning the switch on since the click
+                // keeps the model and the switch.
                 let agentSearchResult = includeAgentSearch
-                    ? try await AgentSearchModelController.shared.removeModel()
+                    ? try await AgentSearchModelController.shared.removeModelWhileOff()
                     : .empty
                 let result = cachesResult.merging(titlesResult).merging(agentSearchResult)
                 let snapshot = ModelCacheInventory.snapshot()
