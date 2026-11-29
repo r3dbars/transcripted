@@ -64,6 +64,10 @@ enum LibraryTokens {
     static let body = Font.system(size: 13)
     /// Meta text: durations, counts, the header sentence.
     static let meta = Font.system(size: 12)
+    /// Meta numbers that change in place (live timers, playback clocks,
+    /// sizes, percents): the meta size with tabular digits, so the text
+    /// keeps its width as digits change.
+    static let metaNumeric = TextRole.meta.font().monospacedDigit()
     /// Footnotes and captions.
     static let small = Font.system(size: 11)
     /// Whisper labels (TRANSCRIPT, NEEDS A NAME): the mono label. Apply

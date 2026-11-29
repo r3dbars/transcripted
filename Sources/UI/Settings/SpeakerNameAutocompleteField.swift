@@ -22,6 +22,7 @@ struct SpeakerNameAutocompleteField: View {
     var onCancel: (() -> Void)? = nil
 
     @StateObject private var session = SpeakerNameAutocompleteSession()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let suggestions = speakerNameFieldSuggestions(
@@ -65,7 +66,9 @@ struct SpeakerNameAutocompleteField: View {
             Image(systemName: session.isBrowsingAll ? "chevron.up" : "chevron.down")
                 .font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(LibraryTokens.ink3)
-                .frame(width: 22, height: 28)
+                .contentTransition(.symbolEffect(.replace))
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: session.isBrowsingAll)
+                .frame(width: 24, height: 28)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -402,7 +405,8 @@ struct SpeakerNameSuggestionList: View {
                 }
             }
         }
-        .padding(.vertical, 4)
+        // Rows sit 4 pt inside the card, so their highlight's corners nest inside its 12 pt ones.
+        .padding(SpeakerNameSuggestionList.inset)
         .background(
             RoundedRectangle(cornerRadius: LibraryTokens.radiusRaised, style: .continuous)
                 .fill(LibraryTokens.raisedFill)
@@ -415,6 +419,10 @@ struct SpeakerNameSuggestionList: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(listIdentifier)
     }
+
+    static let inset: CGFloat = 4
+    /// Concentric with the card: outer radius minus the inset.
+    static let rowHighlightRadius: CGFloat = LibraryTokens.radiusRaised - inset
 
     private var listIdentifier: String {
         if let accessibilityIdentifier, !accessibilityIdentifier.isEmpty {
@@ -443,7 +451,10 @@ private struct SpeakerNameSuggestionRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(isHighlighted ? LibraryTokens.rowHover : Color.clear)
+            .background(
+                RoundedRectangle(cornerRadius: SpeakerNameSuggestionList.rowHighlightRadius, style: .continuous)
+                    .fill(isHighlighted ? LibraryTokens.rowHover : Color.clear)
+            )
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)

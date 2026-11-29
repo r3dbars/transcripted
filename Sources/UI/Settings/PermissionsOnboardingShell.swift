@@ -10,6 +10,8 @@ import AppKit
 struct OnboardingWindowShell<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let canGoBack: Bool
+    /// True while the step change came from Back, so the screens slide the other way.
+    let movingBack: Bool
     let primaryTitle: String
     let primaryDisabled: Bool
     let secondaryTitle: String?
@@ -20,6 +22,7 @@ struct OnboardingWindowShell<Content: View>: View {
 
     init(
         canGoBack: Bool,
+        movingBack: Bool = false,
         primaryTitle: String,
         primaryDisabled: Bool,
         secondaryTitle: String?,
@@ -29,6 +32,7 @@ struct OnboardingWindowShell<Content: View>: View {
         @ViewBuilder content: () -> Content
     ) {
         self.canGoBack = canGoBack
+        self.movingBack = movingBack
         self.primaryTitle = primaryTitle
         self.primaryDisabled = primaryDisabled
         self.secondaryTitle = secondaryTitle
@@ -42,7 +46,7 @@ struct OnboardingWindowShell<Content: View>: View {
         VStack(spacing: 0) {
             ZStack {
                 content
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .trailing)))
+                    .transition(stepTransition)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
@@ -59,6 +63,19 @@ struct OnboardingWindowShell<Content: View>: View {
         }
         .background(LibraryTokens.contentBackground)
         .transcriptedRootTint()
+    }
+
+    /// A short nudge, not a full-width slide: the new step comes in 24 pt from
+    /// the side it's heading from, the old one drifts 12 pt the other way.
+    /// Back reverses both. Reduce Motion keeps only the fade.
+    private var stepTransition: AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        let insertionOffset: CGFloat = movingBack ? -24 : 24
+        let removalOffset: CGFloat = movingBack ? 12 : -12
+        return .asymmetric(
+            insertion: .opacity.combined(with: .offset(x: insertionOffset)),
+            removal: .opacity.combined(with: .offset(x: removalOffset))
+        )
     }
 }
 
@@ -210,6 +227,7 @@ struct DoneStage: View {
                     }
                     Text(statusLine)
                         .textRole(.body, weight: .medium)
+                        .monospacedDigit()
                         .foregroundStyle(LibraryTokens.ink)
                 }
             }

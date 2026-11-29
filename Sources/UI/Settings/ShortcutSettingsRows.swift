@@ -254,7 +254,10 @@ struct ShortcutKeyRow<Footer: View>: View {
                     Button {
                         recorder.reset(target)
                     } label: {
+                        // 24 pt target; the keycap beside it is 28 tall, so the row doesn't grow.
                         Image(systemName: "arrow.counterclockwise")
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
                     .foregroundStyle(.secondary)
@@ -266,12 +269,12 @@ struct ShortcutKeyRow<Footer: View>: View {
                     recorder.toggleRecording(target)
                 } label: {
                     Text(recorder.displayText(for: target))
-                        .font(.system(.callout, design: .rounded).weight(.medium))
+                        .font(TextRole.label.font())
+                        .foregroundStyle(isRecording ? LibraryTokens.attention : LibraryTokens.ink)
                         .frame(minWidth: 72)
                 }
                 .controlSize(.regular)
-                .tint(isRecording ? LibraryTokens.attention : nil)
-                .buttonStyle(.bordered)
+                .buttonStyle(.transcriptedSecondary)
                 .help(isRecording ? "Press the new shortcut, or Esc to cancel." : "Click, then press a new shortcut.")
                 .accessibilityLabel(Text(target.rowTitle))
                 .accessibilityValue(Text(recorder.displayText(for: target)))

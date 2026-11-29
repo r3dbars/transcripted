@@ -91,7 +91,7 @@ struct CorrectionEditorRow: View {
                     .foregroundStyle(.secondary)
                     .frame(width: LibraryTokens.minimumHitTarget, height: LibraryTokens.minimumHitTarget)
             }
-            .buttonStyle(SettingsHoverButtonStyle(tone: .destructive, cornerRadius: 7))
+            .buttonStyle(SettingsHoverButtonStyle(tone: .destructive))
             .accessibilityLabel(Text("Remove correction"))
             .help("Remove this correction.")
         }

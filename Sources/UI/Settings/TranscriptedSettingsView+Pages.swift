@@ -184,7 +184,7 @@ extension TranscriptedSettingsView {
                     guard let target else { return }
                     Task { @MainActor in
                         await Task.yield()
-                        withAnimation(.snappy(duration: 0.22)) {
+                        withAnimation(Self.homeRowAnimation) {
                             proxy.scrollTo(target, anchor: .top)
                         }
                         settingsScrollTargetID = nil
@@ -275,13 +275,15 @@ extension TranscriptedSettingsView {
                 }
             },
             onToggleFind: {
-                withAnimation(.snappy(duration: 0.18)) {
+                withAnimation(AccessibilityDisplayPolicy.reduceMotion ? nil : .snappy(duration: 0.18)) {
                     homeFindIsVisible.toggle()
-                    if homeFindIsVisible {
-                        homeFindFieldFocusToken += 1
-                    } else {
-                        homeMeetingSearchQuery = ""
-                    }
+                }
+                // Outside the animation: only the field slides, the list
+                // refill after clearing the query just swaps.
+                if homeFindIsVisible {
+                    homeFindFieldFocusToken += 1
+                } else {
+                    homeMeetingSearchQuery = ""
                 }
             },
             onRetryScanWarning: {

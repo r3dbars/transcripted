@@ -44,10 +44,16 @@ enum DesignTokens {
         static let live = dynamic(dark: liveOnDark, light: rgb(0x1F8A66))
         /// Capture green on an always-dark surface (the island, the Writing card).
         static let liveOnDark = rgb(0x2EBD8C)
+        /// Capture green on an always-light surface (an ink-filled button in
+        /// dark mode, where the ink fill is light). The same value as `live`'s light side.
+        static let liveOnLight = rgb(0x1F8A66)
         /// Failed or needs-action states.
         static let attention = dynamic(dark: rgb(0xE0A33E), light: rgb(0xB07E1F))
         /// Attention amber on an always-dark surface (the island).
         static let attentionOnDark = rgb(0xE0A33E)
+        /// Attention amber on an always-light surface. The same value as
+        /// `attention`'s light side.
+        static let attentionOnLight = rgb(0xB07E1F)
         /// The truly destructive confirm, and nothing else. Recording is
         /// live, so its dot is `live` green.
         static let danger = NSColor.systemRed

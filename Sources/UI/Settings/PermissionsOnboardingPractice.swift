@@ -141,6 +141,7 @@ struct OnboardingPracticeStage: View {
                     }
                     Text(status)
                         .textRole(.meta)
+                        .monospacedDigit()
                         .foregroundStyle(isDone ? LibraryTokens.ink : LibraryTokens.ink2)
                         .fixedSize(horizontal: false, vertical: true)
                 }

@@ -40,7 +40,9 @@ enum NotchIslandGeometry {
     /// when the island appears (and only grows if an island needs more), so
     /// the window never resizes under a moving shape.
     static let envelopeMinimumSize = CGSize(width: 720, height: 380)
-    static let dropCornerRadius: CGFloat = 26
+    /// Concentric with the drop-down's bottom-trailing 32-point pill: its
+    /// 16-point radius plus the drop-down's 18-point bottom inset.
+    static let dropCornerRadius: CGFloat = 34
 
     /// Rounds up to a 4-point step so a timer ticking from 9:59 to 10:00
     /// does not nudge the island.
@@ -240,11 +242,15 @@ enum NotchIslandMotion {
         }
     }
 
-    /// Growing out of the notch and between states: quick, with a small
-    /// Dynamic Island overshoot.
+    /// Growing out of the notch when the island first appears: quick, with a
+    /// small Dynamic Island overshoot.
     static let grow = Spring.response(0.34, dampingRatio: 0.74)
-    /// Swelling out of the top edge of a display without a notch: a touch
-    /// softer, so it pours out instead of snapping.
+    /// Resizing while already up (a new state, the hover drop-down opening
+    /// or closing): quick and without a bounce, so frequent changes don't
+    /// wobble. The overshoot is kept for the first appear only.
+    static let resize = Spring.response(0.3, dampingRatio: 1)
+    /// Swelling out of the top edge of a display without a notch on first
+    /// appear: a touch softer, so it pours out instead of snapping.
     static let growFromEdge = Spring.response(0.42, dampingRatio: 0.8)
     /// Pulling back into the notch: quick and without a bounce.
     static let shrink = Spring.response(0.26, dampingRatio: 1)

@@ -103,6 +103,8 @@ struct HomeMeetingSlotText: View {
     var actionIdentifier: String? = nil
     var showsSpinner = true
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         switch slot {
         case .summary(let text), .fallback(let text):
@@ -120,9 +122,13 @@ struct HomeMeetingSlotText: View {
                 Text(text)
                     .foregroundStyle(LibraryTokens.ink2)
                 if let percent {
+                    // Digits roll in place; the page no longer animates on
+                    // every progress tick, only this number does.
                     Text("\(percent)%")
                         .monospacedDigit()
                         .foregroundStyle(LibraryTokens.ink3)
+                        .contentTransition(.numericText())
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: percent)
                 }
             }
             .font(LibraryTokens.body)
@@ -542,9 +548,10 @@ struct HomeCardIconButton: View {
                 .foregroundStyle(isHovering ? LibraryTokens.ink : LibraryTokens.ink2)
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: 27, height: 27)
+                // The same hover as the ⋯ beside it (`HoverMenuButton`).
                 .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(isHovering ? DesignTokens.fillStrong : Color.clear)
+                    RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
+                        .fill(isHovering ? LibraryTokens.rowHover : Color.clear)
                 )
                 .contentShape(Rectangle())
         }

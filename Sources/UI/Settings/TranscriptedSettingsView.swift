@@ -293,7 +293,7 @@ struct TranscriptedSettingsView: View {
     func scrollToSpeakerInbox(using proxy: ScrollViewProxy) {
         Task { @MainActor in
             await Task.yield()
-            withAnimation(.snappy(duration: 0.22)) {
+            withAnimation(Self.homeRowAnimation) {
                 proxy.scrollTo(SpeakerPeopleSettingsSection.ScrollTarget.reviewQueue, anchor: .top)
             }
         }

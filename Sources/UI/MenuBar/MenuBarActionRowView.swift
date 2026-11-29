@@ -110,14 +110,30 @@ final class MenuBarActionRowView: NSControl {
         currentHeight = resolvedHeight()
 
         if let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: title) {
+            // The glyph's weight matches its title: regular beside a utility
+            // row's regular title, medium beside a button's medium one.
             symbolView.image = image.withSymbolConfiguration(
-                NSImage.SymbolConfiguration(pointSize: size == .utility ? 12 : 14, weight: .semibold)
+                NSImage.SymbolConfiguration(
+                    pointSize: size == .utility ? 12 : 14,
+                    weight: size == .utility ? .regular : .medium
+                )
             )
         }
 
         invalidateIntrinsicContentSize()
         needsLayout = true
         updateAppearance()
+    }
+
+    /// Swaps only the trailing text (the meeting button's live timer) and
+    /// re-lays out this row, so the once-a-second tick doesn't rebuild the
+    /// whole popover.
+    func updateTrailingText(_ text: String) {
+        guard text != fullTrailingText else { return }
+        fullTrailingText = text
+        trailingLabel.stringValue = text
+        trailingLabel.isHidden = text.isEmpty
+        needsLayout = true
     }
 
     func setAutomationIdentifier(_ rawValue: String) {
@@ -136,10 +152,12 @@ final class MenuBarActionRowView: NSControl {
 
         wantsLayer = true
         layer?.cornerRadius = MenuTokens.cardCornerRadius
+        layer?.cornerCurve = .continuous
 
         addSubview(symbolWellView)
 
-        symbolView.imageScaling = .scaleProportionallyDown
+        // Symbols draw at their natural size (see `layoutSymbol(centeredIn:)`).
+        symbolView.imageScaling = .scaleNone
         symbolWellView.addSubview(symbolView)
 
         titleLabel.textColor = MenuTokens.textPrimaryNS
@@ -181,7 +199,7 @@ final class MenuBarActionRowView: NSControl {
             // Hover and press only soften the ink.
             let fillAlpha: CGFloat = isPressing ? 0.78 : (isHovering ? 0.88 : 1)
             backgroundColor = MenuTokens.buttonBackgroundNS.withAlphaComponent(fillAlpha)
-            iconTint = rowTone == .standard ? MenuTokens.buttonTextNS : toneColors().normal
+            iconTint = onFillToneColor()
             titleColor = MenuTokens.buttonTextNS
             detailColor = MenuTokens.buttonTextNS
             trailingColor = MenuTokens.buttonTextNS
@@ -215,6 +233,19 @@ final class MenuBarActionRowView: NSControl {
 
     private var isFilledButton: Bool { rowSize == .button || restsFilled }
 
+    /// The tone mark on an ink-filled button. The fill flips light and dark
+    /// against the popover, so the hue flips with it and keeps its contrast.
+    private func onFillToneColor() -> NSColor {
+        switch rowTone {
+        case .standard:
+            return MenuTokens.buttonTextNS
+        case .warning:
+            return MenuTokens.statusOrangeOnFillNS
+        case .recording:
+            return MenuTokens.statusRecordingOnFillNS
+        }
+    }
+
     private func toneColors() -> (normal: NSColor, pressed: NSColor) {
         switch rowTone {
         case .standard:
@@ -240,7 +271,6 @@ final class MenuBarActionRowView: NSControl {
         // starts where the button titles do.
         let padX = Self.buttonPadX
         let iconWidth = Self.buttonSymbolSize
-        let symbolSize: CGFloat = rowSize == .primary ? 14 : 12
         let trailingWidth: CGFloat = trailingLabel.isHidden ? 0 : (rowSize == .primary ? 76 : 64)
         let trailingSpacing: CGFloat = trailingWidth > 0 ? 8 : 0
         let contentWidth = bounds.width - (padX * 2) - iconWidth - Self.buttonIconGap - trailingWidth - trailingSpacing
@@ -248,18 +278,13 @@ final class MenuBarActionRowView: NSControl {
 
         updateTypography()
 
-        symbolWellView.frame = NSRect(x: padX, y: floor((bounds.height - iconWidth) / 2), width: iconWidth, height: iconWidth)
-        symbolView.frame = NSRect(
-            x: floor((iconWidth - symbolSize) / 2),
-            y: floor((iconWidth - symbolSize) / 2),
-            width: symbolSize,
-            height: symbolSize
-        )
+        let iconSlot = NSRect(x: padX, y: floor((bounds.height - iconWidth) / 2), width: iconWidth, height: iconWidth)
+        layoutSymbol(centeredIn: iconSlot)
 
         // Line heights come from the fonts (title 13, detail and trailing 11),
         // so the text never clips when a role's size changes. Two lines fit
         // the 40/42 pt rows: about 16 + 1 + 14.
-        let textX = symbolWellView.frame.maxX + Self.buttonIconGap
+        let textX = iconSlot.maxX + Self.buttonIconGap
         let titleHeight = Self.lineHeight(of: titleLabel)
         let trailingHeight = Self.lineHeight(of: trailingLabel)
         if !hasDetail {
@@ -293,10 +318,10 @@ final class MenuBarActionRowView: NSControl {
         let padX = Self.buttonPadX
         let symbolSize = Self.buttonSymbolSize
         let gap = Self.buttonIconGap
-        symbolWellView.frame = NSRect(x: padX, y: floor((bounds.height - symbolSize) / 2), width: symbolSize, height: symbolSize)
-        symbolView.frame = NSRect(x: 0, y: 0, width: symbolSize, height: symbolSize)
+        let iconSlot = NSRect(x: padX, y: floor((bounds.height - symbolSize) / 2), width: symbolSize, height: symbolSize)
+        layoutSymbol(centeredIn: iconSlot)
 
-        let textX = symbolWellView.frame.maxX + gap
+        let textX = iconSlot.maxX + gap
         let available = max(0, bounds.width - textX - padX)
         let titleWidth = Self.drawnWidth(of: titleLabel)
         // The shortcut shows only when it fits beside the title; otherwise
@@ -324,6 +349,24 @@ final class MenuBarActionRowView: NSControl {
         } else {
             trailingLabel.frame = .zero
         }
+    }
+
+    /// Centers the symbol at its natural size on the icon slot. Squeezing it
+    /// into a point-size square shrank wide glyphs more than narrow ones, so
+    /// they read at uneven sizes. The slot still sets where the text starts,
+    /// so the columns line up as before; the invisible well just grows to
+    /// fit the glyph.
+    private func layoutSymbol(centeredIn slot: NSRect) {
+        let natural = symbolView.image?.size ?? slot.size
+        let width = ceil(natural.width)
+        let height = ceil(natural.height)
+        symbolWellView.frame = NSRect(
+            x: floor(slot.midX - width / 2),
+            y: floor(slot.midY - height / 2),
+            width: width,
+            height: height
+        )
+        symbolView.frame = symbolWellView.bounds
     }
 
     /// One line of a label's font, rounded up, so frames never clip
@@ -380,6 +423,10 @@ final class MenuBarActionRowView: NSControl {
             fade.toValue = color
             fade.duration = duration
             layer.add(fade, forKey: "backgroundFade")
+        } else if layer.backgroundColor != color {
+            // A press (or a Reduce Motion change) snaps: drop a hover fade
+            // still in flight so it doesn't keep easing over the new color.
+            layer.removeAnimation(forKey: "backgroundFade")
         }
         layer.backgroundColor = color
     }

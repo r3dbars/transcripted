@@ -71,7 +71,7 @@ enum SettingsInteractionTone {
 
 enum SettingsInteractionPalette {
     static let animation = Animation.easeOut(duration: 0.12)
-    static let pressAnimation = Animation.easeOut(duration: 0.08)
+    static let pressAnimation = Animation.easeOut(duration: 0.1)
 
     static func hoverFill(for tone: SettingsInteractionTone) -> Color {
         switch tone {
@@ -125,7 +125,7 @@ struct SettingsHoverButtonStyle: ButtonStyle {
 
     init(
         tone: SettingsInteractionTone = .neutral,
-        cornerRadius: CGFloat = 10,
+        cornerRadius: CGFloat = DesignTokens.Radius.control,
         normalFill: Color = .clear,
         normalStroke: Color = .clear,
         hoverFill: Color? = nil,
@@ -172,15 +172,11 @@ struct SettingsHoverButtonStyle: ButtonStyle {
         @State private var isHovering = false
 
         var body: some View {
+            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             configuration.label
-                .background(
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .fill(fillColor)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .stroke(strokeColor, lineWidth: lineWidth)
-                )
+                .background(shape.fill(fillColor))
+                .overlay(shape.stroke(strokeColor, lineWidth: lineWidth))
+                .contentShape(shape)
                 .opacity(isEnabled ? 1 : 0.55)
                 .onHover { isHovering = $0 }
                 .animation(SettingsInteractionPalette.animation, value: isHovering)
@@ -217,18 +213,30 @@ struct SettingsInlineActionButton: View {
     var automationIdentifier: String? = nil
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         Button(action: action) {
             if let symbolName {
-                Label(title, systemImage: symbolName)
-                    .labelStyle(.titleAndIcon)
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                Label {
+                    Text(title)
+                } icon: {
+                    // Copy → check and the like swap in place, not with a jump.
+                    Image(systemName: symbolName)
+                        .contentTransition(.symbolEffect(.replace))
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: symbolName)
+                }
+                .labelStyle(.titleAndIcon)
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .lineLimit(1)
+                // Optically even: the symbol side reads heavier, so it gets less.
+                .padding(.leading, 8)
+                .padding(.trailing, 10)
+                .padding(.vertical, 6)
             } else {
+                // Tabular digits, so counts like "Choose apps (12)" don't jitter.
                 Text(title)
-                    .font(.caption.weight(.semibold))
+                    .font(.caption.weight(.semibold).monospacedDigit())
                     .lineLimit(1)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
@@ -236,12 +244,11 @@ struct SettingsInlineActionButton: View {
         }
         .buttonStyle(SettingsHoverButtonStyle(
             tone: tone,
-            cornerRadius: 8,
             normalFill: normalFill,
             normalStroke: normalStroke
         ))
         .frame(minHeight: LibraryTokens.minimumHitTarget)
-        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous))
         .settingsAutomationIdentifier(automationIdentifier)
     }
 
@@ -343,7 +350,6 @@ struct SettingsStatusCard: View {
                 }
                 .buttonStyle(SettingsHoverButtonStyle(
                     tone: statusActionTone,
-                    cornerRadius: 8,
                     normalFill: Color.primary.opacity(0.025),
                     normalStroke: Color.primary.opacity(0.06)
                 ))
@@ -472,7 +478,6 @@ struct PermissionStatusRow: View {
             }
             .buttonStyle(SettingsHoverButtonStyle(
                 tone: granted ? .neutral : .warning,
-                cornerRadius: 8,
                 normalFill: Color.primary.opacity(0.025),
                 normalStroke: Color.primary.opacity(0.06)
             ))

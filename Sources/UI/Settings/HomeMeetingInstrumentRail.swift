@@ -355,6 +355,7 @@ private struct HomeRailPlayDisc: View {
     let isPlaying: Bool
 
     @ObservedObject private var playback = MeetingAudioPlayback.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
 
     private var selectedChoice: MeetingAudioPlaybackChoice? {
@@ -378,16 +379,15 @@ private struct HomeRailPlayDisc: View {
                 Circle()
                     .strokeBorder(isPlaying ? Color.clear : HomeMeetingCardSurface.playIdleBorder, lineWidth: 1)
                 Image(systemName: isUnavailable ? "exclamationmark" : (isPlaying ? "pause.fill" : "play.fill"))
-                    .font(.system(size: 10, weight: .bold))
-                    .offset(x: isPlaying || isUnavailable ? 0 : 1)
+                    .playDiscGlyph(showingPlay: !isPlaying && !isUnavailable)
                     .foregroundStyle(isUnavailable ? LibraryTokens.attention : (isPlaying ? HomeMeetingCardSurface.onAccent : LibraryTokens.ink))
             }
             .frame(width: 26, height: 26)
             .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScaleButtonStyle())
         .onHover { isHovering = $0 }
-        .animation(.easeOut(duration: 0.18), value: isPlaying)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isPlaying)
         .help(help)
         .accessibilityLabel(Text(help))
         .accessibilityIdentifier("transcripted.home.meeting.play")

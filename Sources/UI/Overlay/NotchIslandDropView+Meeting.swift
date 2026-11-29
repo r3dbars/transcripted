@@ -96,7 +96,7 @@ extension NotchIslandDropView {
     /// off" turns it on), else a quiet label.
     private func warningPill(_ warning: NotchIslandMeetingWarning) -> NSView {
         if let action = warning.action {
-            let pill = NotchIslandButton(title: warning.text, style: .warning, height: 24, fontSize: 11.5)
+            let pill = NotchIslandButton(title: warning.text, style: .warning, height: 24, fontSize: TextRole.small.size)
             pill.onPress = { [weak self] in self?.onAction?(action) }
             pill.toolTip = warning.toolTip
             if let tip = warning.toolTip { pill.setAccessibilityLabel("\(warning.text). \(tip)") }
@@ -104,7 +104,7 @@ extension NotchIslandDropView {
             pill.setContentCompressionResistancePriority(.required, for: .horizontal)
             return pill
         }
-        let label = NotchIslandPalette.label(warning.text, font: .systemFont(ofSize: 11.5, weight: .semibold),
+        let label = NotchIslandPalette.label(warning.text, font: TextRole.small.nsFont(weight: .semibold),
                                              color: NotchIslandPalette.warning)
         label.translatesAutoresizingMaskIntoConstraints = false
         let pill = NSView()

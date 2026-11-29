@@ -91,6 +91,7 @@ final class VoicePrintView: NSView {
             CATransaction.setDisableActions(true)
             wellLayer.isHidden = !isPlayable
             glyphLayer.isHidden = !isPlayable
+            pauseGlyphLayer.isHidden = !isPlayable
             CATransaction.commit()
             window?.invalidateCursorRects(for: self)
         }
@@ -102,7 +103,9 @@ final class VoicePrintView: NSView {
     let printLayer = CALayer()
     let ringLayers: [CAShapeLayer]
     let wellLayer = CAShapeLayer()
+    /// The play triangle; `pauseGlyphLayer` holds the bars. They cross-fade.
     let glyphLayer = CAShapeLayer()
+    private let pauseGlyphLayer = CAShapeLayer()
     /// Zero-sized, at the print's center; the cascade's squares live here,
     /// above the print and unaffected by the hover scale.
     let effectsLayer = CALayer()
@@ -116,6 +119,10 @@ final class VoicePrintView: NSView {
     private static let rippleKey = "voicePrint.ripple"
     private static let pressKey = "voicePrint.press"
     private static let wellFadeKey = "voicePrint.wellFade"
+    private static let glyphFadeKey = "voicePrint.glyphFade"
+    private static let glyphScaleKey = "voicePrint.glyphScale"
+    /// Play and pause swap with a short fade and grow (fade only under Reduce Motion).
+    private static let glyphSwapDuration = 0.2
 
     init(diameter: CGFloat = 42, model: Model) {
         self.diameter = diameter
@@ -167,7 +174,7 @@ final class VoicePrintView: NSView {
         let backingScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for shape in ringLayers + [wellLayer, glyphLayer] {
+        for shape in ringLayers + [wellLayer, glyphLayer, pauseGlyphLayer] {
             shape.contentsScale = backingScale
         }
         CATransaction.commit()
@@ -220,10 +227,13 @@ final class VoicePrintView: NSView {
         wellLayer.path = CGPath(ellipseIn: CGRect(x: center.x - wellRadius, y: center.y - wellRadius, width: wellRadius * 2, height: wellRadius * 2), transform: nil)
         wellLayer.contentsScale = backingScale
         printLayer.addSublayer(wellLayer)
-        glyphLayer.frame = side
-        glyphLayer.fillColor = VoicePrintInk.glyph.cgColor
-        glyphLayer.contentsScale = backingScale
-        printLayer.addSublayer(glyphLayer)
+        for (glyph, path) in [(glyphLayer, playGlyphPath), (pauseGlyphLayer, pauseGlyphPath)] {
+            glyph.frame = side
+            glyph.path = path
+            glyph.fillColor = VoicePrintInk.glyph.cgColor
+            glyph.contentsScale = backingScale
+            printLayer.addSublayer(glyph)
+        }
         // Zero-sized, so square positions are offsets from the print's center.
         effectsLayer.bounds = .zero
         effectsLayer.masksToBounds = false
@@ -308,13 +318,43 @@ final class VoicePrintView: NSView {
             wellLayer.add(fade, forKey: Self.wellFadeKey)
         }
         wellLayer.fillColor = fill
-        glyphLayer.path = isPlaying ? pauseGlyphPath : playGlyphPath
+        let incoming = isPlaying ? pauseGlyphLayer : glyphLayer
+        let outgoing = isPlaying ? glyphLayer : pauseGlyphLayer
+        if animated {
+            swapGlyph(incoming, show: true)
+            swapGlyph(outgoing, show: false)
+        }
+        incoming.opacity = 1
+        outgoing.opacity = 0
         CATransaction.commit()
         if isPlaying {
             startRipple()
         } else {
             stopRipple()
         }
+    }
+
+    /// Fades a glyph in (growing from a quarter size) or out (shrinking),
+    /// from wherever it is now. Opacity only under Reduce Motion.
+    private func swapGlyph(_ glyph: CAShapeLayer, show: Bool) {
+        let ease = CAMediaTimingFunction(name: .easeOut)
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = glyph.presentation()?.opacity ?? glyph.opacity
+        fade.toValue = show ? 1 : 0
+        fade.duration = Self.glyphSwapDuration
+        fade.timingFunction = ease
+        glyph.add(fade, forKey: Self.glyphFadeKey)
+        guard !AccessibilityDisplayPolicy.reduceMotion else { return }
+        let grow = CABasicAnimation(keyPath: "transform.scale")
+        // Start from where a swap in flight left it, so a quick re-toggle
+        // doesn't jump the glyph back to full size.
+        let inFlight = glyph.animation(forKey: Self.glyphScaleKey) != nil
+        let current = inFlight ? (glyph.presentation()?.value(forKeyPath: "transform.scale") as? NSNumber)?.doubleValue : nil
+        grow.fromValue = current ?? (show ? 0.25 : 1)
+        grow.toValue = show ? 1 : 0.25
+        grow.duration = Self.glyphSwapDuration
+        grow.timingFunction = ease
+        glyph.add(grow, forKey: Self.glyphScaleKey)
     }
 
     /// The rings pulse outward on a loop; it replaces a running dissolve.
@@ -337,10 +377,23 @@ final class VoicePrintView: NSView {
         CATransaction.commit()
     }
 
+    /// Each ring settles from wherever the pulse left it instead of
+    /// snapping back to full strength.
     private func stopRipple() {
-        for ring in ringLayers {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for ring in ringLayers where ring.animation(forKey: Self.rippleKey) != nil {
+            let current = ring.presentation()?.opacity ?? ring.opacity
             ring.removeAnimation(forKey: Self.rippleKey)
+            guard !AccessibilityDisplayPolicy.reduceMotion else { continue }
+            let settle = CABasicAnimation(keyPath: "opacity")
+            settle.fromValue = current
+            settle.toValue = ring.opacity
+            settle.duration = 0.15
+            settle.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            ring.add(settle, forKey: Self.rippleKey)
         }
+        CATransaction.commit()
     }
 
     // MARK: - Pointer
@@ -399,7 +452,7 @@ final class VoicePrintView: NSView {
         if inside { onPlay?() }
     }
 
-    /// 1.06 under the pointer, 0.95 while pressed, easing like the mockup.
+    /// 1.06 under the pointer, 0.96 while pressed, easing like the mockup.
     private func updatePressScale() {
         let target = CGFloat(isPressed ? VoicePrintGeometry.pressedScale : (isHovered ? VoicePrintGeometry.hoverScale : 1))
         let transform = CATransform3DMakeScale(target, target, 1)

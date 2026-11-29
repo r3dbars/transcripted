@@ -441,7 +441,7 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
             fromRadius: islandView.shapeCornerRadius,
             to: frame,
             radius: radius,
-            spring: animated ? growSpring(screen) : nil
+            spring: animated ? NotchIslandMotion.resize : nil
         )
         pointerMoved()
     }

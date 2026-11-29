@@ -65,18 +65,22 @@ struct OnboardingStatusLine: View {
     let text: String
     var worked = false
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             if worked {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(LibraryTokens.accent)
                     .accessibilityHidden(true)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.25)))
             }
             Text(text)
                 .textRole(.meta)
                 .foregroundStyle(worked ? LibraryTokens.ink : LibraryTokens.ink2)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .animation(.easeOut(duration: 0.2), value: worked)
         .accessibilityElement(children: .combine)
     }
 }
@@ -84,6 +88,13 @@ struct OnboardingStatusLine: View {
 // MARK: - Welcome
 
 struct OnboardingWelcomeStage: View {
+    /// The welcome eases in (icon, name, line) the first time it shows in
+    /// this run of setup only; coming Back to it doesn't replay it.
+    nonisolated(unsafe) private static var hasStaged = false
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var revealed = OnboardingWelcomeStage.hasStaged
+
     var body: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
@@ -92,18 +103,41 @@ struct OnboardingWelcomeStage: View {
                     .resizable()
                     .frame(width: 64, height: 64)
                     .accessibilityHidden(true)
+                    .modifier(WelcomeStagger(hidden: isHidden, order: 0))
                 Text("Transcripted")
                     .textRole(.display)
                     .foregroundStyle(LibraryTokens.ink)
+                    .modifier(WelcomeStagger(hidden: isHidden, order: 1))
                 Text("Talk instead of type, in any app. Meetings too.")
                     .textRole(.body)
                     .foregroundStyle(LibraryTokens.ink2)
                     .multilineTextAlignment(.center)
+                    .modifier(WelcomeStagger(hidden: isHidden, order: 2))
             }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 56)
+        .onAppear {
+            Self.hasStaged = true
+            revealed = true
+        }
+    }
+
+    /// Reduce Motion shows everything at once.
+    private var isHidden: Bool { !revealed && !reduceMotion }
+}
+
+/// One welcome element: 8 pt low and clear until revealed, each 0.1 s after the last.
+private struct WelcomeStagger: ViewModifier {
+    let hidden: Bool
+    let order: Int
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(hidden ? 0 : 1)
+            .offset(y: hidden ? 8 : 0)
+            .animation(.easeOut(duration: 0.3).delay(0.1 * Double(order)), value: hidden)
     }
 }
 
@@ -155,11 +189,13 @@ struct OnboardingAccessibilityStage: View {
                     pane: "Privacy & Security › Accessibility",
                     row: "Transcripted"
                 )
-                if granted {
-                    OnboardingStatusLine(text: "Paste access is on.", worked: true)
-                } else {
-                    OnboardingStatusLine(text: "Without it, your words go to the clipboard and you start from the menu bar.")
-                }
+                // One line that changes in place, so the check can ease in.
+                OnboardingStatusLine(
+                    text: granted
+                        ? "Paste access is on."
+                        : "Without it, your words go to the clipboard and you start from the menu bar.",
+                    worked: granted
+                )
             }
         }
     }
