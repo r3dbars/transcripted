@@ -693,6 +693,21 @@ func testSentryEventPolicy() {
         )
     }
 
+    runSuite("Unexpected capture-stop Sentry events name the mic write failure code") {
+        let tags = SentryEventPolicy.diagnosticTags(
+            forEngine: "meeting",
+            event: "meeting_capture_stopped_under_controller",
+            context: ["stop_cause": "mic_write_failed", "mic_write_status": "posix_5"]
+        )
+        assertEqual(tags["mic_write_status"], "posix_5", "the failing code must be searchable")
+        let junk = SentryEventPolicy.diagnosticTags(
+            forEngine: "meeting",
+            event: "meeting_capture_stopped_under_controller",
+            context: ["mic_write_status": "Input/output error on /Users/example"]
+        )
+        assertEqual(junk["mic_write_status"], "unknown", "raw error text is never a tag")
+    }
+
     runSuite("Unexpected capture-stop Sentry events keep stop_cause on tags and extras") {
         let tags = SentryEventPolicy.diagnosticTags(
             forEngine: "meeting",

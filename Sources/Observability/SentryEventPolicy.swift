@@ -34,7 +34,7 @@ struct SentryEventPolicy: Equatable {
         }
 
         // Reasons must be codes, never a shortened excerpt of a raw error.
-        for key in ["reason", "finalization_reason", "review_mode"] {
+        for key in ["reason", "finalization_reason", "review_mode", "mic_write_status"] {
             if let value = tags[key], PayloadSanitizationCore.category(value) == nil {
                 tags[key] = "unknown"
             }
@@ -89,6 +89,10 @@ struct SentryEventPolicy: Equatable {
         "mic_boost_prompt",
         "mic_file_available",
         "mic_format_rebuilds_bucket",
+        // Code of the mic write failure that hit the consecutive-write cap
+        // (`posix_5`, `osstatus_neg36`, `none`), so `stop_cause=mic_write_failed`
+        // can be split by what failed.
+        "mic_write_status",
         "output_ducking_detected",
         "pending_stage",
         // Coarse reason a stopped dictation's recovery WAV wasn't saved
