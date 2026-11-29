@@ -56,6 +56,33 @@ Pins for the owned build, once hosted (ad-hoc signed with `--digest-algorithm=sh
 
 What's left before `build-deps.sh` moves off Tilde's zip: the owner OKs leaving the Tilde pin, the binary goes up as an owned release asset, `download_llama_server` fetches it and both SHAs are re-pinned, and the writing-plan decision 9 and port-ledger rows get updated. The patch should also go upstream; master still polls.
 
+## Owned build for agent search: b11452 (verified, not shipped yet)
+
+Agent search's embedding model, EmbeddingGemma 2, needs a newer llama.cpp. The pinned `2115b73` stops at `unknown model architecture: 'gemma-embedding2'`. Support landed in llama.cpp PR 30054 on 2026-10-06.
+
+- **Source:** `ggml-org/llama.cpp` tag `b11452`, commit `4fbc76dec51d0add466f0210855c0596589b60d4` (2026-10-06, "model: support embeddinggemma2 (text+vision+audio) (#30054)"). It's the PR's own merge commit and the oldest tag that loads the model. Clone with full history (`--filter=blob:none` is fine). The build number in the binary comes from `git rev-list --count HEAD`, so a shallow clone gives other bytes. `--version` reads `0.6.0-dev (build 11452, commit 4fbc76dec)`.
+- **Patch:** [`ggml-metal-rsets-park.patch`](llama-server-patches/ggml-metal-rsets-park.patch) applies to this commit unchanged (`git apply`, all six hunks at offsets of 383-422 lines). No rebase needed. The heartbeat code it touches is the same as at `2115b73`. Upstream has since added `GGML_METAL_RESIDENCY_KEEP_ALIVE_S` (the window length, 180 s by default); leave it unset.
+- **Toolchain:** Command Line Tools 26.6 (AppleClang 21.0.0.21000101, ld-1267, macOS SDK 26.5), CMake 4.4.4, `DEVELOPER_DIR=/Library/Developer/CommandLineTools`.
+- **Configure:** `cmake -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF -DCMAKE_OSX_DEPLOYMENT_TARGET=26.0`, with `-ffile-prefix-map=<src>=/llama.cpp` in the C, C++, ObjC and ASM flags.
+- **Build:** `cmake --build build --target llama-server`, then `strip -S -x`, then `codesign -s - -f -i llama-server --digest-algorithm=sha1,sha256`. The `-i` keeps the signed hash the same whatever the file is called.
+- **Reproducible:** two source trees at different paths gave the same stripped bytes. All 247 embedded source paths start with `/llama.cpp`; no local path is left in the binary.
+- **No web UI:** configure prints `UI: embedded 0 assets`, the generated asset table is empty, and `GET /` returns 404. The source tree must not have a `tools/ui/dist/` folder: `ui-assets.cmake` embeds whatever is there as stale assets. With no UI, the npm notice gap above goes away.
+- **Size:** 15,349,520 bytes signed, 15,300,472 with the signature removed. The `2115b73` helper is 13.7 MB with its UI; the new code outweighs the UI it drops.
+
+Pins, once hosted:
+
+- Ad-hoc signed asset: `281d6438065699bda4a5a86f8df044fdcb98023e19caff93af16715d70c60930`
+- Signature removed (the `LLAMA_SERVER_UNSIGNED_SHA256` value): `f49f671709a9a5567870a6848873510ab25f71bd5cd21f93d5daf4c04b062ada`
+
+Checked on 2026-11-28 (M5 Max, 128 GB, other builds running on the same Mac, so speeds are rough):
+
+- **Embeddings:** loads `embeddinggemma-2-Q8_0.gguf` (SHA-256 `2188ac1d…`) from `/dev/fd/0` with `--embedding -c 2048 -ub 512 -np 1`. `/v1/embeddings` returns 768 finite values of length 1.0. Two paraphrase pairs score 0.807 and 0.814; the unrelated pairs score 0.618 and 0.581. A warm single query takes about 5 ms; 32 short documents take about 0.37 s. Ready in 0.75-0.9 s, with an occasional 4 s first launch on either build. RSS about 500-630 MB, footprint about 110 MB. A request without the key gets 401.
+- **Meeting Titles:** the app's own launch arguments (`-m /dev/fd/0 --host 127.0.0.1 --port N -c 40960 -np 1 -ngl 99 -fa on --jinja --no-webui`, key in `LLAMA_API_KEY`) and request bodies, Gemma 4 E2B Q4_K_M, four fictional transcripts (120 to 4,319 tokens), three passes each, five launches per build, against the `2115b73` helper. Every flag is still accepted. `--no-webui` is a deprecated alias of `--no-ui` in both builds. `/tokenize` counts, prompt and completion token counts and all 120 replies are byte-identical across both builds. `scripts/dev/meeting-titles-live-check.sh` gives the same title, line and summary with both. Speed is about the same: median decode 150 vs 155 tokens/s, short replies 0.70 vs 0.67 s, the long one 1.78 vs 1.75 s. RSS 3.58 GB vs 3.54 GB. Ready time swung from 0.8 to 9 s on both builds as the 3.1 GB model fell in and out of the page cache.
+- **Shutdown:** SIGTERM exits with status 0 in under 0.13 s, inside the window and after it lapsed, for both patched and unpatched builds.
+- **Idle wakeups,** embedding flags, one request, then 320 s idle: 142/s unpatched, 1.3/s patched (two patched processes, same number). While armed, both run at about 142/s. One more request re-arms the patched heartbeat (141/s) and embeds normally. At 195 s both builds were still armed: each heartbeat loop takes about 7 ms, not 5, so the 180 s window lasts about 250 s of wall time. Measure past that.
+
+What's left before `build-deps.sh` moves: the owner OKs the move, the ad-hoc signed binary goes up as a release asset, and the `build-deps.sh` change lands with both SHAs. When the pin moves, also update `THIRD_PARTY_LICENSES.md` (the llama.cpp section, whose b11452 list is already written), the llama-server rows in `docs/writing-port-ledger.md`, and decision 9 and the llama-server notes in `docs/writing-plan.md`. The `build-deps.sh` change replaces the Tilde zip download, its pins and the comment above them. `build-deps.sh` is a deps stamp input, so every worktree rebuilds its deps after that change.
+
 ## Recommendation
 
-Don't build from source in `build-deps.sh`. It would break on the next Command Line Tools update, on any machine without CLT 26.6, and whenever the web UI source can't be pinned. Ship prebuilt bytes instead: today Tilde's, and once it's hosted, the owned build above. Any later owned build should also use `LLAMA_BUILD_UI=OFF` and `LLAMA_USE_PREBUILT_UI=OFF` (the host passes `--no-webui`; see "Notices" above for why both) and pin its own hash of the stripped output.
+Don't build from source in `build-deps.sh`. It would break on the next Command Line Tools update, on any machine without CLT 26.6, and whenever the web UI source can't be pinned. Ship prebuilt bytes instead: today Tilde's, and once it's hosted, the owned b11452 build above. Any later owned build should also use `LLAMA_BUILD_UI=OFF` and `LLAMA_USE_PREBUILT_UI=OFF` (the host passes `--no-webui`; see "Notices" above for why both) and pin its own hash of the stripped output.

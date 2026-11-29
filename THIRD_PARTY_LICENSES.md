@@ -2024,6 +2024,42 @@ SOFTWARE.
 
 `big-integer` (also vendored there) carries an Unlicense dedication, the same text as shown above for `subprocess.h`.
 
+### Next helper build: llama.cpp b11452 (not shipped yet)
+
+The helper is due to move to an owned build of llama.cpp tag `b11452`, commit
+`4fbc76dec51d0add466f0210855c0596589b60d4` (2026-10-06), with one local patch to its Metal
+backend and no embedded web UI. `docs/llama-server-provenance.md` has the recipe. Until
+`build-deps.sh` pins that build, the shipped helper is still the `2115b73` one above.
+
+The vendored-component list was redone from the same CMake files at `4fbc76dec`. It is the
+table above without the web UI row, and with one file moved:
+
+| Component | Where in llama.cpp at `4fbc76dec` | License | Text |
+| --- | --- | --- | --- |
+| ggml and llama.cpp | repository root | MIT | License text, above |
+| nlohmann/json | `vendor/nlohmann/`, `licenses/LICENSE-jsonhpp` | MIT | above |
+| cpp-httplib | `vendor/cpp-httplib/` | MIT | above |
+| llamafile `sgemm` (Mozilla Foundation) | `ggml/src/ggml-cpu/llamafile/sgemm.cpp` | MIT | above |
+| YaRN rotary-embedding code | `ggml/src/ggml-cpu/ops.cpp`, `ggml/src/ggml-metal/kernels/rope.metal` | MIT | above |
+| xxHash | `vendor/hash/xxhash/` | BSD-2-Clause | above |
+| rotate-bits | `vendor/hash/rotate-bits/` | MIT | above |
+| subprocess.h, base64.hpp | `vendor/sheredom/`, `common/base64.hpp` | Unlicense (public domain) | above |
+| stb_image (v2.30) | `vendor/stb/` | MIT or public domain, at the user's choice | above |
+| miniaudio (v0.11.25) | `vendor/miniaudio/` | public domain or MIT-0, at the user's choice | above |
+| SHA-1 (Steve Reid), SHA-256 (Igor Pavlov) | `vendor/hash/sha1/`, `vendor/hash/sha256/` | public domain | no text required |
+
+Every license text above is the same at `4fbc76dec`: the license files are byte-identical, and
+no license header changed in the vendored sources, `sgemm.cpp` or `base64.hpp`. The Metal
+shaders were split out of `ggml-metal.metal` into `ggml/src/ggml-metal/kernels/`, so the YaRN
+notice now sits in `kernels/rope.metal`. The files added since `2115b73` that this build
+compiles (`common/parsers/`, `common/json.cpp`, `common/json-schema.cpp`,
+`tools/server/server-decision.cpp`, new model and shader files) are llama.cpp's own code with
+no other license header. The Arm KleidiAI code in `ggml/src/ggml-cpu/kleidiai/` (MIT) is in
+the tree but off by default and not built.
+
+The build embeds no web UI (configure reports `UI: embedded 0 assets`), so the "Embedded web
+UI" section and its gap don't apply to it. Both go away when the pin moves.
+
 ---
 
 ## NVIDIA Nemotron 3 Diarization
