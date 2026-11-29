@@ -28,6 +28,22 @@ func testAnalyticsPayloadSanitizer() {
             )
         }
     }
+    runSuite("The mic write failure code reaches capture-stop analytics, and only as a code") {
+        for event in ["meeting_capture_stopped_under_controller", "meeting_capture_health_snapshot", "meeting_recording_stopped"] {
+            let allowed = AnalyticsEventPolicy.policy(forEvent: event)?.allowedProperties ?? []
+            let sanitized = AnalyticsPayloadSanitizer.sanitizeProperties(
+                ["mic_write_status": "osstatus_neg50", "mic_write_reopens_bucket": "1"],
+                allowedKeys: allowed
+            )
+            assertEqual(sanitized["mic_write_status"], "osstatus_neg50", "the code must remain visible for \(event)")
+            assertEqual(sanitized["mic_write_reopens_bucket"], "1", "reopens must remain visible for \(event)")
+            let raw = AnalyticsPayloadSanitizer.sanitizeProperties(
+                ["mic_write_status": "The operation couldn't be completed /Users/example/mic.wav"],
+                allowedKeys: allowed
+            )
+            assertNil(raw["mic_write_status"], "raw error text never leaves the device for \(event)")
+        }
+    }
     runSuite("Meeting measurement scope survives the real analytics policy") {
         for event in ["meeting_recording_started", "meeting_recording_stopped", "meeting_recording_start_failed", "meeting_recording_cancelled", "meeting_capture_health_snapshot", "meeting_capture_stopped_under_controller", "meeting_transcript_failed", "meeting_transcript_skipped"] {
             let scope = MeetingCaptureVolumeDiagnostics.measurementScope

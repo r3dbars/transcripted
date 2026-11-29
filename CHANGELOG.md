@@ -14,6 +14,12 @@ force-installed by Sparkle so existing users recover from a regression.
 ## Post-1.1.50 Rollup (see GitHub Releases for per-version notes)
 
 ### Fixed
+- A meeting no longer ends just because mic audio stops saving for a moment.
+  When ten mic writes in a row fail, Transcripted reopens the mic on a fresh
+  file segment (up to twice per meeting) and keeps recording. If it still
+  can't save mic audio but call audio is being saved, the meeting goes on
+  with call audio; it only stops when nothing else is being saved. Stop
+  reports now name the failing write code (`mic_write_status`).
 - Meeting recording start no longer dies just because the selected or default
   mic is a Bluetooth headset that isn't ready yet. Transcripted waits a moment
   for the route to settle, retries the device list, uses a USB or built-in mic

@@ -128,6 +128,11 @@ public struct AudioPipelineDiagnosticsSnapshot: Equatable, Sendable {
     // Mic graph rebuilds because the input format moved (AirPods call
     // profile), start and recovery combined.
     public var micFormatRebuildCount: Int = 0
+    // The last mic write failure as a code (`MicWriteFailureStatus`, "none"
+    // when every write landed) and how many times the write path reopened
+    // the mic on a new segment this recording (`MicWriteFailureCapPolicy`).
+    public var micWriteStatus: String = MicWriteFailureStatus.none
+    public var micWriteReopenCount: Int = 0
     /// Which recorder captures the meeting mic: `pinnedMicBackend` while
     /// `PinnedMicrophoneCapture` owns it, `engineMicBackend` otherwise. Always
     /// one of those two strings. Defaulted so existing fixtures keep compiling.
@@ -158,6 +163,8 @@ public struct AudioPipelineDiagnosticsSnapshot: Equatable, Sendable {
             "mic_processed_peak": micProcessedPeak,
             "mic_raw_peak": micRawPeak,
             "mic_format_rebuilds": "\(micFormatRebuildCount)",
+            "mic_write_reopens": "\(micWriteReopenCount)",
+            "mic_write_status": micWriteStatus,
             "mic_recovering": boolString(micRecovering),
             "output_device_class": outputDeviceClass,
             "output_rate_hz": outputRateHz,
@@ -274,6 +281,7 @@ extension Audio {
         let tapCapture = recordingSystemCapture as? CoreAudioSystemAudioCapture
         let tapFailure = tapCapture?.lastHardwareFailure ?? .none
         let tapDiagnostics = tapCapture?.diagnostics ?? .empty
+        let micWriteHealth = micWriteFailureHealthSnapshot
         // Take the reference under the graph lock, then read the counters
         // (a hop onto the capture's own queue) after releasing it.
         let pinnedCapture = graphState?.pinnedCapture
@@ -325,6 +333,8 @@ extension Audio {
             systemTapFailedStatus: tapFailure.status,
             systemTap: tapDiagnostics,
             micFormatRebuildCount: micFormatRebuildCount,
+            micWriteStatus: micWriteHealth.lastStatus,
+            micWriteReopenCount: micWriteHealth.segmentReopens,
             micBackend: recordsThroughPinnedMicrophone
                 ? AudioPipelineDiagnosticsSnapshot.pinnedMicBackend
                 : AudioPipelineDiagnosticsSnapshot.engineMicBackend,

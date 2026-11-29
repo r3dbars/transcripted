@@ -41,6 +41,27 @@ extension Audio {
         writeErrorLock.withLock {
             micWriteErrorsByGeneration[generation] = 0
             systemWriteErrorsByGeneration[generation] = 0
+            micWriteFailureHealth = MicWriteFailureHealth(generation: generation)
+        }
+    }
+
+    /// The last recording's mic write-failure health (kept after Stop).
+    var micWriteFailureHealthSnapshot: MicWriteFailureHealth {
+        writeErrorLock.withLock { micWriteFailureHealth }
+    }
+
+    func recordMicWriteFailureStatus(_ error: Error, generation: UInt64) {
+        let status = MicWriteFailureStatus.code(for: error)
+        writeErrorLock.withLock {
+            guard micWriteFailureHealth.generation == generation else { return }
+            micWriteFailureHealth.lastStatus = status
+        }
+    }
+
+    func recordMicWriteSegmentReopen(generation: UInt64) {
+        writeErrorLock.withLock {
+            guard micWriteFailureHealth.generation == generation else { return }
+            micWriteFailureHealth.segmentReopens += 1
         }
     }
 
