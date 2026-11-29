@@ -463,8 +463,13 @@ private final class TitlesNetwork: PinnedModelFetching, @unchecked Sendable {
                 NSURLErrorNetworkUnavailableReasonKey: URLError.NetworkUnavailableReason.expensive.rawValue,
             ])
         }
+        // Only being cancelled ends the stall early. The cap turns a
+        // takeover that never comes into a failed check, not a hang.
+        var waits = 0
         while stallsAutomatic, !allowsCostly {
             try await Task.sleep(for: .milliseconds(2))
+            waits += 1
+            if waits > 2_500 { throw URLError(.timedOut) }
         }
         try onResponse(200, [:])
         try onData(body)

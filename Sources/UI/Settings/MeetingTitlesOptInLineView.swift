@@ -20,7 +20,9 @@ struct MeetingTitlesOptInLineView: View {
             isEnabled: controller.isEnabled,
             status: controller.modelStatus,
             dismissed: dismissed,
-            isAutomatedLaunch: AutomatedLaunchEnvironment.isActive(),
+            // Lab and container launches too: a Dismiss there would be saved
+            // in the real defaults and turn the feature off for the person.
+            isAutomatedLaunch: MeetingTitlesDefault.isAutomatedLaunch(),
             hasMeetings: hasMeetings
         )
     }

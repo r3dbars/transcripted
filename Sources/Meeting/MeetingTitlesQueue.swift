@@ -256,8 +256,11 @@ final class MeetingTitlesQueue {
             guard let next = pending.firstIndex(where: { !(holding && $0.waitsForPower) }) else {
                 activity = .waitingForPower
                 await stopEngine()
-                // Something that needn't wait was queued while the helper stopped.
-                if pending.contains(where: { !$0.waitsForPower }) { continue }
+                // While the helper stopped: the queue was emptied, the feature
+                // went off, or something that needn't wait was queued.
+                if pending.isEmpty || !environment.isEnabled() || pending.contains(where: { !$0.waitsForPower }) {
+                    continue
+                }
                 let sleep = environment.sleep
                 let interval = environment.powerPollInterval
                 let wait = Task { await sleep(interval) }
