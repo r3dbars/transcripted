@@ -35,7 +35,7 @@ final class NotchIslandNameField: NSTextField {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    static let titleFont = NSFont.systemFont(ofSize: 15, weight: .semibold)
+    static let titleFont = TextRole.heading.nsFont(weight: .semibold)
 
     /// "Who's this?" in white at `alpha` (brighter on hover, fainter while typing).
     func setPlaceholder(alpha: CGFloat) {
@@ -80,7 +80,8 @@ final class NotchIslandTitleField: NSView {
     static let leadingBleed: CGFloat = 9
 
     let field = NotchIslandNameField()
-    private let pencil = NotchIslandPencilView()
+    /// The small pencil shown on hover (SF `pencil`, the title's weight).
+    private let pencil = NotchIslandPassThroughImageView()
     private var hoverArea: NSTrackingArea?
     private var isHovered = false
     private(set) var isFocused = false
@@ -94,6 +95,11 @@ final class NotchIslandTitleField: NSView {
         layer?.cornerRadius = 9
         layer?.borderWidth = 1
         field.translatesAutoresizingMaskIntoConstraints = false
+        pencil.image = NSImage(systemSymbolName: "pencil", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+        pencil.contentTintColor = .white
+        pencil.setAccessibilityElement(false)
+        pencil.imageScaling = .scaleProportionallyDown
         pencil.translatesAutoresizingMaskIntoConstraints = false
         addSubview(field)
         addSubview(pencil)
@@ -191,26 +197,6 @@ final class NotchIslandTitleField: NSView {
     }
 }
 
-/// The small pencil inside a hovered name field (the mockup's 12 pt path).
-@MainActor
-final class NotchIslandPencilView: NSView {
-    override var isFlipped: Bool { true }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath()
-        path.move(to: NSPoint(x: 8.2, y: 1.8))
-        path.line(to: NSPoint(x: 10.2, y: 3.8))
-        path.line(to: NSPoint(x: 4.2, y: 9.8))
-        path.line(to: NSPoint(x: 1.6, y: 10.4))
-        path.line(to: NSPoint(x: 2.2, y: 7.8))
-        path.close()
-        path.lineWidth = 1.2
-        path.lineJoinStyle = .round
-        NSColor.white.setStroke()
-        path.stroke()
-    }
-}
-
 /// A one-tap name under a focused name field: an invitee, or "Me". A click
 /// doesn't take the keyboard from the field, so the field keeps its caret
 /// and the chips stay put until one is picked.
@@ -255,7 +241,10 @@ final class NotchIslandChipButton: NSButton {
     }
 
     override var isHighlighted: Bool {
-        didSet { updateBackground() }
+        didSet {
+            updateBackground()
+            if isHighlighted != oldValue { NotchIslandButton.applyPressScale(isHighlighted, to: layer) }
+        }
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -302,8 +291,8 @@ final class NotchIslandSuggestionButton: NSButton {
         translatesAutoresizingMaskIntoConstraints = false
         widthAnchor.constraint(equalToConstant: width).isActive = true
         heightAnchor.constraint(equalToConstant: 34).isActive = true
-        let name = NotchIslandPalette.label(title, font: .systemFont(ofSize: 14, weight: .semibold), color: NotchIslandPalette.primaryText)
-        let note = NotchIslandPalette.label(detail, font: .systemFont(ofSize: 12), color: NotchIslandPalette.secondaryText)
+        let name = NotchIslandPalette.label(title, font: TextRole.body.nsFont(weight: .semibold), color: NotchIslandPalette.primaryText)
+        let note = NotchIslandPalette.label(detail, font: TextRole.meta.nsFont(), color: NotchIslandPalette.secondaryText)
         let row = NSStackView(views: [name, NSView(), note])
         row.orientation = .horizontal
         row.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
@@ -342,7 +331,7 @@ final class NotchIslandDiscardControl: NSStackView {
         spacing = 6
         let label = NotchIslandPalette.label(
             NotchIslandSpeakerReviewPolicy.discardTooltip,
-            font: .systemFont(ofSize: 11, weight: .medium),
+            font: TextRole.small.nsFont(weight: .medium),
             color: NotchIslandPalette.primaryText
         )
         label.translatesAutoresizingMaskIntoConstraints = false
@@ -360,18 +349,17 @@ final class NotchIslandDiscardControl: NSStackView {
         ])
         tip.isHidden = true
 
-        if let image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 10, weight: .bold)) {
-            x.image = image
-        }
+        // The same round-capped ✕ as the print's answer button, so the two
+        // discard marks match.
+        x.image = NotchIslandRoundIconButton.crossImage()
         x.imagePosition = .imageOnly
         x.isBordered = false
         x.wantsLayer = true
-        x.layer?.cornerRadius = 12
+        x.layer?.cornerRadius = 14
         x.contentTintColor = NotchIslandPalette.secondaryText
         x.translatesAutoresizingMaskIntoConstraints = false
-        x.widthAnchor.constraint(equalToConstant: 24).isActive = true
-        x.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        x.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        x.heightAnchor.constraint(equalToConstant: 28).isActive = true
         x.onPress = onPress
         x.onHover = { [weak self] inside in self?.setHovered(inside) }
         x.setAccessibilityLabel(NotchIslandSpeakerReviewPolicy.discardTitle(discarded: false))
@@ -434,4 +422,10 @@ final class NotchIslandHoverButton: NSButton {
     }
 
     @objc private func pressed() { onPress?() }
+}
+
+/// A decorative image that never takes the click: the hover pencil sits over
+/// the title field, and a press on it should reach the field and start a rename.
+final class NotchIslandPassThroughImageView: NSImageView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

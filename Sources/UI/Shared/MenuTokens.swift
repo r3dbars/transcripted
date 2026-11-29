@@ -30,6 +30,17 @@ enum MenuTokens {
     static let statusOrangeNS = DesignTokens.NS.attention
     /// The recording mark. Recording is live, so it is the same green.
     static let statusRecordingNS = DesignTokens.NS.live
+    /// Tone marks on an ink-filled button (the Stop button's recording mark).
+    /// The ink fill is light in dark mode and dark in light mode, so the hue
+    /// flips with it: `live` itself would sit at about 2.2:1 on the light fill.
+    static let statusRecordingOnFillNS = DesignTokens.dynamic(
+        dark: DesignTokens.NS.liveOnLight,
+        light: DesignTokens.NS.liveOnDark
+    )
+    static let statusOrangeOnFillNS = DesignTokens.dynamic(
+        dark: DesignTokens.NS.attentionOnLight,
+        light: DesignTokens.NS.attentionOnDark
+    )
     static let textPrimaryNS = DesignTokens.NS.ink
     static let textSecondaryNS = DesignTokens.dynamic(
         dark: NSColor(calibratedWhite: 0.74, alpha: 1.0),
@@ -70,7 +81,8 @@ enum MenuTokens {
         // Monospaced digits so the live recording timer doesn't jitter.
         static let rowTrailingPrimary = NSFont.monospacedDigitSystemFont(ofSize: TextRole.small.size, weight: .medium)
         static let rowTrailingUtility = NSFont.monospacedDigitSystemFont(ofSize: TextRole.small.size, weight: .regular)
-        static let headerStatus = TextRole.meta.nsFont(weight: .medium)
+        // Monospaced digits so "Transcribing 42%" doesn't jitter as it counts.
+        static let headerStatus = NSFont.monospacedDigitSystemFont(ofSize: TextRole.meta.size, weight: .medium)
         static let headerDetail = TextRole.small.nsFont()
     }
 }

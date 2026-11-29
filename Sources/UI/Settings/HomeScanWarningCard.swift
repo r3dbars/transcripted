@@ -13,14 +13,15 @@ struct HomeScanWarningCard: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(LibraryTokens.attention)
                     .frame(width: 34, height: 34)
-                    .background(LibraryTokens.attention.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(LibraryTokens.attention.opacity(0.12), in: RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(model.title)
-                        .font(.headline)
+                        .textRole(.heading)
+                        .foregroundStyle(LibraryTokens.ink)
                     Text(model.detail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(LibraryTokens.meta)
+                        .foregroundStyle(LibraryTokens.ink2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -29,7 +30,7 @@ struct HomeScanWarningCard: View {
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(LibraryTokens.ink3)
                         .frame(width: 40, height: 40)
                         .contentShape(Rectangle())
                 }
@@ -55,15 +56,17 @@ struct HomeScanWarningCard: View {
                 .accessibilityIdentifier("transcripted.home.scan-warning.reveal")
             }
         }
-        .padding(18)
+        // The library card (the Meetings cards' fill, radius and padding),
+        // with an amber edge for the warning state.
+        .padding(HomeMeetingRowLayout.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.88))
+            RoundedRectangle(cornerRadius: LibraryTokens.radiusRaised, style: .continuous)
+                .fill(HomeMeetingCardSurface.fill)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(LibraryTokens.attention.opacity(0.28), lineWidth: 1)
+            RoundedRectangle(cornerRadius: LibraryTokens.radiusRaised, style: .continuous)
+                .strokeBorder(LibraryTokens.attention.opacity(0.28), lineWidth: 1)
         )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("transcripted.home.scan-warning")

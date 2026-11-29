@@ -56,10 +56,12 @@ enum NotchIslandPalette {
         }
     }
 
+    /// Wing text carries numbers that tick ("28s left", "Transcribing 42%"),
+    /// so its digits are tabular and the wing doesn't twitch.
     static func font(for style: NotchIslandTextStyle) -> NSFont {
         switch style {
-        case .title, .warning: return TextRole.meta.nsFont(weight: .semibold)
-        case .secondary: return TextRole.meta.nsFont(weight: .medium)
+        case .title, .warning: return NSFont.monospacedDigitSystemFont(ofSize: TextRole.meta.size, weight: .semibold)
+        case .secondary: return NSFont.monospacedDigitSystemFont(ofSize: TextRole.meta.size, weight: .medium)
         }
     }
 
@@ -374,6 +376,7 @@ final class NotchIslandView: NSView {
                     view.alphaValue = 0
                     NSAnimationContext.runAnimationGroup { context in
                         context.duration = 0.16
+                        context.timingFunction = CAMediaTimingFunction(name: .easeOut)
                         view.animator().alphaValue = 1
                     }
                 }
@@ -466,7 +469,7 @@ final class NotchIslandView: NSView {
         animation.fromValue = start
         animation.toValue = end
         animation.duration = duration
-        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak view] in
             // A sharp view carries no filter, so it costs nothing at rest.

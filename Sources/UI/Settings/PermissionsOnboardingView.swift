@@ -27,8 +27,8 @@ struct PermissionsOnboardingView: View {
 
     static let preferredSize = NSSize(width: 640, height: 560)
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var currentStepIndex: Int
+    @State private var stepMovingBack = false
     @State private var micGranted = false
     @State private var accessibilityGranted = false
     @State private var systemAudioGranted = false
@@ -96,6 +96,7 @@ struct PermissionsOnboardingView: View {
     var body: some View {
         OnboardingWindowShell(
             canGoBack: navigation.previousStep != nil,
+            movingBack: stepMovingBack,
             primaryTitle: navigation.primaryTitle,
             primaryDisabled: navigation.primaryDisabled,
             secondaryTitle: navigation.secondaryTitle,
@@ -259,8 +260,18 @@ struct PermissionsOnboardingView: View {
 
     private func move(to step: OnboardingStepKind) {
         stopPermissionRevalidation()
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-            currentStepIndex = OnboardingNavigation.index(of: step)
+        let targetIndex = OnboardingNavigation.index(of: step)
+        let movingBack = targetIndex < currentStepIndex
+        // Reduce Motion still gets the cross-fade; the shell drops the offset.
+        guard movingBack != stepMovingBack else {
+            withAnimation(.easeOut(duration: 0.2)) { currentStepIndex = targetIndex }
+            return
+        }
+        // The outgoing step leaves with the transition it last rendered, so
+        // flip the direction first and change step on the next turn.
+        stepMovingBack = movingBack
+        Task { @MainActor in
+            withAnimation(.easeOut(duration: 0.2)) { currentStepIndex = targetIndex }
         }
     }
 

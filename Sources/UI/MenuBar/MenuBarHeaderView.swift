@@ -2,6 +2,7 @@
 // Top status zone for the menubar popover.
 
 import AppKit
+import QuartzCore
 
 struct MenuBarHeaderSmokeSnapshot: Codable, Equatable {
     let statusText: String
@@ -21,7 +22,14 @@ final class MenuBarHeaderView: NSView {
     // Clear button over the warning row, so the warning is clickable (and
     // one VoiceOver element) when it has a fix to open. It is not in the
     // popover's Tab loop, which FocusOrderContract keeps to the action rows.
-    private let warningButton = NSButton(title: "", target: nil, action: nil)
+    private let warningButton = MenuBarWarningButton(frame: .zero)
+    // The warning's hover and press fill, behind its icon and text. A plain
+    // view the header owns, so the fill never depends on how AppKit draws
+    // a borderless button.
+    private let warningFillView = NSView()
+    /// How far the fill reaches past the warning text, so the text doesn't
+    /// touch its edge. The popover's inner padding has room for it.
+    private static let warningFillOutset = NSSize(width: 6, height: 2)
 
     /// Runs the warning's fix (open Accessibility settings).
     var onWarningAction: ((MenuBarShortcutWarningPresentation.Action) -> Void)?
@@ -43,6 +51,15 @@ final class MenuBarHeaderView: NSView {
     override var isFlipped: Bool { true }
 
     private func setupViews() {
+        // The warning fill reaches a few points past the header's edges.
+        clipsToBounds = false
+
+        warningFillView.wantsLayer = true
+        warningFillView.layer?.cornerRadius = MenuTokens.cardCornerRadius
+        warningFillView.layer?.cornerCurve = .continuous
+        warningFillView.isHidden = true
+        addSubview(warningFillView)
+
         statusDot.wantsLayer = true
         statusDot.layer?.cornerRadius = MenuTokens.statusDotSize / 2
         addSubview(statusDot)
@@ -60,6 +77,8 @@ final class MenuBarHeaderView: NSView {
         detailLabel.font = MenuTokens.Font.headerDetail
         detailLabel.textColor = MenuTokens.textSecondaryNS
         detailLabel.maximumNumberOfLines = 2
+        // End a cut-off detail with an ellipsis; the tooltip has it all.
+        detailLabel.cell?.truncatesLastVisibleLine = true
         addSubview(detailLabel)
 
         if let image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Warning") {
@@ -78,7 +97,36 @@ final class MenuBarHeaderView: NSView {
         warningButton.target = self
         warningButton.action = #selector(handleWarningClicked)
         warningButton.isHidden = true
+        warningButton.refusesFirstResponder = true
+        warningButton.onInteractionChange = { [weak self] animated in
+            self?.applyWarningFill(animated: animated)
+        }
         addSubview(warningButton)
+    }
+
+    /// Same hover and press fill as the popover's flat rows.
+    private func applyWarningFill(animated: Bool) {
+        guard let layer = warningFillView.layer else { return }
+        let color: NSColor
+        if warningButton.isPressing {
+            color = MenuTokens.flatRowPressedNS
+        } else if warningButton.isHovering {
+            color = MenuTokens.flatRowHoverNS
+        } else {
+            color = .clear
+        }
+        let resolved = menuResolvedCGColor(color)
+        let duration = AccessibilityDisplayPolicy.motionDuration(0.12)
+        if animated, duration > 0 {
+            let fade = CABasicAnimation(keyPath: "backgroundColor")
+            fade.fromValue = layer.presentation()?.backgroundColor ?? layer.backgroundColor
+            fade.toValue = resolved
+            fade.duration = duration
+            layer.add(fade, forKey: "backgroundFade")
+        } else {
+            layer.removeAnimation(forKey: "backgroundFade")
+        }
+        layer.backgroundColor = resolved
     }
 
     @objc private func handleWarningClicked() {
@@ -148,7 +196,12 @@ final class MenuBarHeaderView: NSView {
                 width: bounds.width,
                 height: warningHeight
             )
+            warningFillView.frame = warningButton.frame.insetBy(
+                dx: -Self.warningFillOutset.width,
+                dy: -Self.warningFillOutset.height
+            )
         }
+        warningFillView.isHidden = warningButton.isHidden
         window?.invalidateCursorRects(for: self)
     }
 
@@ -177,6 +230,7 @@ final class MenuBarHeaderView: NSView {
         applyStatusDotColor()
         progressBar.doubleValue = warmupStatus.progress
         detailLabel.stringValue = isReady ? "" : warmupStatus.detail
+        detailLabel.toolTip = detailLabel.stringValue.isEmpty ? nil : detailLabel.stringValue
         warningLabel.stringValue = shortcutWarning?.text ?? ""
         warningButton.setAccessibilityLabel(shortcutWarning?.text)
         warningButton.toolTip = shortcutWarning?.action == nil ? nil : shortcutWarning?.text
@@ -202,6 +256,7 @@ final class MenuBarHeaderView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyStatusDotColor()
+        applyWarningFill(animated: false)
     }
 
     /// The header's height when laid out `width` points wide. The warning row
@@ -248,5 +303,64 @@ final class MenuBarHeaderView: NSView {
             warningText: warningLabel.stringValue,
             isReady: currentWarmupStatus.isReadyForMenuHeader
         )
+    }
+}
+
+/// The clear button over a fixable header warning. It reports hover and
+/// press so the header can draw the flat rows' fill behind the warning.
+@MainActor
+private final class MenuBarWarningButton: NSButton {
+    /// Called when hover or press changes; `true` means ease the change.
+    var onInteractionChange: ((Bool) -> Void)?
+    private(set) var isHovering = false
+    /// Follows NSButton's own highlight, which turns off while the pointer
+    /// is dragged off mid-press and back on when it returns.
+    var isPressing: Bool { isHighlighted && !isHidden }
+    private var trackingAreaRef: NSTrackingArea?
+
+    override var isHidden: Bool {
+        didSet {
+            // A hidden button gets no mouse-exited, so don't keep a stale hover.
+            guard isHidden, isHovering else { return }
+            isHovering = false
+            onInteractionChange?(false)
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingAreaRef {
+            removeTrackingArea(trackingAreaRef)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingAreaRef = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        guard isEnabled, !isHovering else { return }
+        isHovering = true
+        onInteractionChange?(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        guard isHovering else { return }
+        isHovering = false
+        onInteractionChange?(true)
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            // Presses snap so activation feels immediate.
+            guard isHighlighted != oldValue else { return }
+            onInteractionChange?(false)
+        }
     }
 }

@@ -65,6 +65,12 @@ final class MenuBarPrimaryActionsView: NSView {
         invalidateIntrinsicContentSize()
     }
 
+    /// The live meeting timer's once-a-second tick: only the Stop button's
+    /// trailing text changes, so only that row re-lays out.
+    func updateMeetingTrailing(_ text: String) {
+        meetingRow.updateTrailingText(text)
+    }
+
     override func layout() {
         super.layout()
 

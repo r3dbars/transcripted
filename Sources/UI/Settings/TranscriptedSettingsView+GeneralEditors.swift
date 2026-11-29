@@ -40,9 +40,10 @@ extension TranscriptedSettingsView {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text("Corrections")
-                        .font(.title3.weight(.semibold))
+                        .textRole(.heading)
                     Spacer()
                     Button("Done") { showCorrectionsSheet = false }
+                        .buttonStyle(.transcriptedPrimary)
                         .keyboardShortcut(.defaultAction)
                 }
                 ScrollView {
@@ -274,6 +275,7 @@ extension TranscriptedSettingsView {
                 Spacer(minLength: 10)
                 Text(autoSendSummary(enabled: autoEnterEnabled, allowedCount: allowedCount))
                     .font(LibraryTokens.meta)
+                    .monospacedDigit()
                     .foregroundStyle(LibraryTokens.ink2)
                     .lineLimit(1)
                 Toggle("Auto-send", isOn: persistedSettingsBinding(
@@ -531,8 +533,9 @@ extension TranscriptedSettingsView {
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
 
+                    // Same width as each row's remove button, so the columns line up.
                     Color.clear
-                        .frame(width: 28, height: 1)
+                        .frame(width: LibraryTokens.minimumHitTarget, height: 1)
                 }
 
                 let pastRowsByID = Dictionary(
@@ -610,12 +613,11 @@ extension TranscriptedSettingsView {
                 }
                 .buttonStyle(SettingsHoverButtonStyle(
                     tone: .accent,
-                    cornerRadius: 8,
                     normalFill: LibraryTokens.ink.opacity(0.08),
                     normalStroke: LibraryTokens.ink.opacity(0.16)
                 ))
                 .frame(minHeight: 40)
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous))
 
                 Spacer()
 
@@ -655,7 +657,7 @@ extension TranscriptedSettingsView {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(10)
                             .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
                                     .fill(Color(nsColor: .textBackgroundColor).opacity(0.55))
                             )
                     }
@@ -674,11 +676,11 @@ extension TranscriptedSettingsView {
                     .padding(8)
                     .scrollContentBackground(.hidden)
                     .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
                             .fill(Color(nsColor: .textBackgroundColor).opacity(0.72))
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
                             .stroke(Color.primary.opacity(0.08), lineWidth: 1)
                     )
 

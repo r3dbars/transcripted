@@ -16,14 +16,14 @@ extension NotchIslandSpeakerReviewView {
     func micSectionHeader() -> NSView {
         let label = NotchIslandPalette.label(
             NotchIslandSpeakerReviewPolicy.micLineTitle,
-            font: .systemFont(ofSize: 12, weight: .semibold),
-            color: NSColor(white: 1, alpha: 0.42)
+            font: TextRole.meta.nsFont(weight: .semibold),
+            color: NotchIslandPalette.secondaryText
         )
         var views: [NSView] = [label]
         if keepMicAsYou {
             let you = NotchIslandPalette.label(
                 SpeakerNameSelectionPolicy.ownerLabel,
-                font: .systemFont(ofSize: 13, weight: .semibold),
+                font: TextRole.body.nsFont(weight: .semibold),
                 color: NotchIslandPalette.primaryText
             )
             views.append(you)

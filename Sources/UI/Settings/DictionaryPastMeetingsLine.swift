@@ -357,6 +357,11 @@ struct DictionaryPastMeetingsLine: View {
     let onFix: () -> Void
     let onUndo: () -> Void
 
+    /// The Fix / Undo pill, and the gap between it and the line's edge
+    /// (28 + 6 + 6 fills the 40 pt line).
+    private static let pillHeight: CGFloat = 28
+    private static let pillInset: CGFloat = 6
+
     private struct LineAction {
         let title: String
         let identifier: String
@@ -374,27 +379,32 @@ struct DictionaryPastMeetingsLine: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             ForEach(actions, id: \.identifier) { action in
-                Button(action.title, action: action.run)
-                    .buttonStyle(.plain)
-                    .font(LibraryTokens.meta.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: 28)
-                    .background(
-                        RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
-                            .fill(LibraryTokens.rowHover)
-                    )
-                    .contentShape(Rectangle())
-                    .disabled(!action.isEnabled)
-                    .opacity(action.isEnabled ? 1 : 0.5)
-                    .accessibilityIdentifier(action.identifier)
+                // The pill is the button's label, so the whole pill sinks
+                // on press.
+                Button(action: action.run) {
+                    Text(action.title)
+                        .font(LibraryTokens.meta.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: Self.pillHeight)
+                        .background(
+                            RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
+                                .fill(LibraryTokens.rowHover)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressScaleButtonStyle())
+                .disabled(!action.isEnabled)
+                .opacity(action.isEnabled ? 1 : 0.5)
+                .accessibilityIdentifier(action.identifier)
             }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.vertical, Self.pillInset)
         .frame(minHeight: LibraryTokens.minimumHitTarget)
+        // Concentric with the pills: their radius plus the gap around them.
         .background(
-            RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
+            RoundedRectangle(cornerRadius: LibraryTokens.radiusControl + Self.pillInset, style: .continuous)
                 .fill(LibraryTokens.raisedFill)
         )
         .accessibilityElement(children: .contain)

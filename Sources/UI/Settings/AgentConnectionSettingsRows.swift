@@ -24,6 +24,7 @@ struct AgentSetupDetailsDisclosure<Content: View>: View {
     // Stored as a closure so collapsed renders never build the content (its
     // folder details stat the filesystem on every evaluation).
     let content: () -> Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
         isExpanded: Binding<Bool>,
@@ -36,7 +37,7 @@ struct AgentSetupDetailsDisclosure<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(.snappy(duration: 0.18)) {
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.18)) {
                     isExpanded.toggle()
                 }
             } label: {
@@ -63,7 +64,8 @@ struct AgentSetupDetailsDisclosure<Content: View>: View {
                     content()
                 }
                 .padding(.top, 6)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                // A short drop, not the content's full height.
+                .transition(.opacity.combined(with: .offset(y: -6)))
             }
         }
         .frame(maxWidth: 620, alignment: .leading)

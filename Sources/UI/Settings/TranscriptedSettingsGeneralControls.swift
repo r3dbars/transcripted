@@ -53,11 +53,12 @@ struct SettingsAdvancedDisclosure<Content: View>: View {
 
     @AppStorage(SettingsAdvancedDisclosureKey.expanded) private var isExpanded = false
     @State private var isHovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Button {
-                withAnimation(.snappy(duration: 0.18)) {
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.18)) {
                     isExpanded.toggle()
                 }
             } label: {
@@ -177,8 +178,8 @@ struct GeneralInfoButton: View {
         Button {
             isPresented.toggle()
         } label: {
-            Image(systemName: "info.circle.fill")
-                .font(.system(size: 12, weight: .semibold))
+            Image(systemName: "info.circle")
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(isHovering ? Color.primary : Color.secondary)
                 .frame(width: 18, height: 18)
                 .background(
@@ -353,7 +354,7 @@ struct GeneralActionRow: View {
                     Text(value)
                         .font(.caption.weight(.semibold))
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(.tertiary)
                 }
                 .foregroundStyle(Color.secondary)
