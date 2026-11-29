@@ -20,6 +20,18 @@ final class DictationSearchModel: ObservableObject {
     private var matches: [SavedDictationEntry] = []
     private var library: [SavedDictationEntry]?
     private var task: Task<Void, Never>?
+    /// Set when the library changed while the window was closed; the next
+    /// `resumeIfStale()` runs the search the change would have run.
+    private var needsRerun = false
+    private let readLibrary: @Sendable (Int) -> [SavedDictationEntry]
+
+    init(
+        readLibrary: @escaping @Sendable (Int) -> [SavedDictationEntry] = { limit in
+            DictationTranscriptStore.recentSavedDictations(limit: limit)
+        }
+    ) {
+        self.readLibrary = readLibrary
+    }
 
     var isActive: Bool { DictationSearch.isActive(query: query) }
 
@@ -43,6 +55,23 @@ final class DictationSearchModel: ObservableObject {
     /// Something on disk changed; read the library again on the next pass.
     func libraryChanged() {
         library = nil
+        needsRerun = false
+        if isActive {
+            run(debounce: false)
+        }
+    }
+
+    /// The library changed while the window is closed: forget the cached
+    /// read but don't read anything now. A closed window does no I/O.
+    func libraryChangedWhileClosed() {
+        library = nil
+        needsRerun = isActive
+    }
+
+    /// The page is showing again: run the search a closed-window change put off.
+    func resumeIfStale() {
+        guard needsRerun else { return }
+        needsRerun = false
         if isActive {
             run(debounce: false)
         }
@@ -53,6 +82,7 @@ final class DictationSearchModel: ObservableObject {
         task = nil
         query = ""
         library = nil
+        needsRerun = false
         matches = []
         sections = []
         isSearching = false
@@ -73,6 +103,7 @@ final class DictationSearchModel: ObservableObject {
         let passQuery = query
         let cached = library
         let readLimit = Self.libraryReadLimit
+        let readLibrary = self.readLibrary
         task = Task { [weak self] in
             if debounce {
                 try? await Task.sleep(nanoseconds: 180_000_000)
@@ -83,7 +114,7 @@ final class DictationSearchModel: ObservableObject {
                 entries = cached
             } else {
                 entries = await Task.detached(priority: .userInitiated) {
-                    DictationTranscriptStore.recentSavedDictations(limit: readLimit)
+                    readLibrary(readLimit)
                 }.value
             }
             guard !Task.isCancelled else { return }

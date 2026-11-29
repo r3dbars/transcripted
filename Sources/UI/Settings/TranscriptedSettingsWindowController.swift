@@ -189,6 +189,11 @@ final class TranscriptedSettingsWindowController: NSWindowController, NSWindowDe
     // still be up when the first try runs. Try again once it's down.
     func windowDidExitFullScreen(_ notification: Notification) {
         contentHost.detachIfHidden()
+        // The window can still be ordering out when this arrives, and no
+        // occlusion change may follow, so try once more on the next turn.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.contentHost.detachIfHidden() }
+        }
     }
 
     func windowDidChangeOcclusionState(_ notification: Notification) {

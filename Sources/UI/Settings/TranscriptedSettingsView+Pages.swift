@@ -465,7 +465,7 @@ extension TranscriptedSettingsView {
         reloadExpandedMeetingPreview(preview)
     }
 
-    private func rereadOpenMeetingCardIfChangedWhileClosed() {
+    func rereadOpenMeetingCardIfChangedWhileClosed() {
         guard homeOpenCardNeedsReread else { return }
         homeOpenCardNeedsReread = false
         if let preview = homeExpandedMeetingPreview {

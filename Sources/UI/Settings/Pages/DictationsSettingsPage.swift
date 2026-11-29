@@ -60,6 +60,9 @@ struct DictationsSettingsPage: View {
 
             homeDictationsListSection
         }
+        .onAppear {
+            search.resumeIfStale()
+        }
         .onDisappear {
             // A window close isn't leaving the page: playback keeps going.
             guard windowIsOpen() else { return }
@@ -71,20 +74,30 @@ struct DictationsSettingsPage: View {
         // Read the library again when what's on disk moves under a search:
         // a refresh, a delete or its undo, a save or Transcribe again.
         .onChange(of: homeViewModel.dictationDaySections.flatMap(\.items).map(\.id)) { _, _ in
-            search.libraryChanged()
+            libraryChanged()
         }
         .onChange(of: captureUndo.offers.map(\.id)) { old, new in
             // A new offer keeps its card in place as the undo line; only an
             // offer that ended (undone or expired) means the file changed.
             if !Set(old).isSubset(of: Set(new)) {
-                search.libraryChanged()
+                libraryChanged()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .dictationTranscriptDidSave)) { _ in
-            search.libraryChanged()
+            libraryChanged()
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("transcripted.settings.page.dictations")
+    }
+
+    /// A closed window keeps this page's subscriptions alive, so a change
+    /// while closed only marks the search stale; it runs when the page shows.
+    private func libraryChanged() {
+        if windowIsOpen() {
+            search.libraryChanged()
+        } else {
+            search.libraryChangedWhileClosed()
+        }
     }
 
     /// Same title and Find button as the Meetings header, so the two pages

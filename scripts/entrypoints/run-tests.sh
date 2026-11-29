@@ -528,6 +528,7 @@ APP_SOURCES=(
     "Sources/Dictation/DictationRetranscription.swift"
     "Sources/UI/Settings/DictationCardPresentation.swift"
     "Sources/UI/Settings/DictationPlaybackController.swift"
+    "Sources/UI/Settings/DictationSearchModel.swift"
     "Sources/Speech/DictationInputDeviceSelectionPolicy.swift"
     "Sources/Support/DictationInputDeviceSelectionReason.swift"
     "Sources/Speech/PinnedDictationSpeedPath.swift"

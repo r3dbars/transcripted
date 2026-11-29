@@ -209,6 +209,9 @@ struct TranscriptedSettingsView: View {
         }
         .task(id: navigation.presentationID) {
             finishPagesLeftWhileClosed()
+            // A reopen that beat the pending detach never fires the page's
+            // onAppear, so catch a change the open card missed here too.
+            rereadOpenMeetingCardIfChangedWhileClosed()
             if let alert = meetingSession.artifactRecoveryAlert {
                 handleMeetingArtifactRecoveryAlert(alert)
             }
@@ -275,6 +278,8 @@ struct TranscriptedSettingsView: View {
             useSystemMeetingMicrophone = MeetingMicrophonePreferences.usesSystemInput()
         }
         .onReceive(NotificationCenter.default.publisher(for: .transcriptedPermissionsDidChange)) { _ in
+            // Reopening refreshes permissions; a closed window reads nothing.
+            guard navigation.isWindowOpen else { return }
             refreshPermissions()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -480,6 +485,7 @@ struct TranscriptedSettingsView: View {
             homeExpandedMeetingID = nil
         }
         homeExpandedMeetingPreview = nil
+        homeOpenCardNeedsReread = false
     }
 
     /// Opening and closing a Meetings row: gentle, and none with Reduce Motion.
