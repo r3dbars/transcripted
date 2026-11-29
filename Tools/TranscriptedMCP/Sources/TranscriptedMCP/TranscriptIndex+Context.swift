@@ -44,82 +44,119 @@ extension TranscriptIndex {
         return Int(sqlite3_column_int64(stmt, 0))
     }
 
-    func searchContext(query: String, speaker: String?, kind: ContextKind, dateFrom: String?, dateTo: String?, maxItems: Int = 10, mode: SearchMode = .lexical) throws -> ContextSearchResult {
-        // One relevance-ranked list per kind. Every per-kind search ranks by
-        // relevance in every mode (FTS rank, cosine, or their RRF), so the lists
-        // are merged by rank, never by date.
-        var rankedLists: [[ContextSearchGroup]] = []
-        var total = 0
-        var upstreamTruncated = false
+    /// Size of the meaning-match pool read per kind. Large enough that the
+    /// pool is every match above the store's similarity floor on a personal
+    /// library, so counts are real and the requested count never reorders it.
+    static let meaningPoolSize = 10_000
 
-        if kind.includes(.meeting) {
-            let meetings = try searchUtterances(
-                query: query,
-                speaker: speaker,
-                dateFrom: dateFrom,
-                dateTo: dateTo,
-                maxMeetings: maxItems,
-                snippetsPerMeeting: 3,
-                mode: mode
-            )
-            total += meetings.totalMeetingsMatched
-            upstreamTruncated = meetings.truncated
-            rankedLists.append(meetings.results.map {
-                ContextSearchGroup(
-                    kind: .meeting,
-                    title: $0.meetingTitle,
-                    filename: $0.filename,
-                    entryId: nil,
-                    date: $0.meetingDate,
-                    datetime: $0.meetingDateTime,
-                    snippets: $0.snippets.map {
-                        ContextSearchSnippet(
-                            text: $0.text,
-                            speaker: $0.speaker,
-                            speakerId: $0.speakerId,
-                            timestamp: $0.timestamp,
-                            sourceAppName: nil,
-                            delivery: nil
-                        )
-                    }
-                )
-            })
-        }
+    /// Whether meaning search can run right now.
+    var semanticSearchState: SemanticSearchState {
+        guard let store = embeddingStore else { return .unavailable }
+        return store.isSemanticSearchReady ? .ready : .loading
+    }
 
-        if kind.includes(.dictation), speaker == nil {
-            // One extra match detects a cut even for a single-kind query.
-            let dictations = try searchDictationEntries(
-                query: query,
-                dateFrom: dateFrom,
-                dateTo: dateTo,
-                maxItems: maxItems + 1,
-                mode: mode
-            )
-            total += dictations.count
-            rankedLists.append(dictations)
-        }
-
-        // Writing has no speakers, so a speaker filter skips it like dictations.
-        if kind.includes(.writing), speaker == nil {
-            let writing = try searchWritingEntries(
-                query: query,
-                dateFrom: dateFrom,
-                dateTo: dateTo,
-                maxItems: maxItems + 1
-            )
-            total += writing.count
-            rankedLists.append(writing)
-        }
-
-        // BM25 and cosine scores aren't comparable across kinds, so fuse by
-        // each item's rank within its own list.
-        let combined = SemanticSearchFusion.fuseRankedContextLists(rankedLists)
-
-        return ContextSearchResult(
-            results: Array(combined.prefix(maxItems)),
-            totalItemsMatched: total,
-            truncated: upstreamTruncated || total > maxItems
+    /// One `search`: word matches across the requested kinds in one ranked
+    /// list, plus meaning matches when the mode asks for them (see
+    /// SemanticSearchFusion for how the two combine). `hybrid` asks for them
+    /// only while loose matches can clear `looseMatchFloor`; otherwise it
+    /// never calls the embedder.
+    func searchContext(
+        query: String,
+        speaker: String?,
+        kind: ContextKind,
+        dateFrom: String?,
+        dateTo: String?,
+        maxItems: Int = 10,
+        mode: SearchMode = .lexical,
+        snippetsPerItem: Int = 3,
+        timeZone: TimeZone = .current,
+        looseMatchFloor: Double = SemanticSearchFusion.looseMatchFloor
+    ) throws -> ContextSearchResult {
+        let parsed = SearchQuery(query)
+        let words = try wordSearch(
+            query: parsed, speaker: speaker, kind: kind, dateFrom: dateFrom, dateTo: dateTo,
+            snippetsPerItem: snippetsPerItem, snippetItems: maxItems, timeZone: timeZone
         )
+        let wantsMeaning = SemanticSearchFusion.wantsMeaning(mode, looseMatchFloor: looseMatchFloor)
+        let meaning = wantsMeaning ? meaningSearch(
+            query: String(query.prefix(SearchQuery.maxQueryCharacters)), speaker: speaker, kind: kind,
+            dateFrom: dateFrom, dateTo: dateTo, snippetsPerItem: snippetsPerItem, timeZone: timeZone
+        ) : nil
+        // Read the state from what happened, not before it: the index can
+        // finish loading between a snapshot and the query.
+        let embeddedKindsInScope = kind.includes(.meeting) || (kind.includes(.dictation) && speaker == nil)
+        let state: SemanticSearchState
+        if meaning != nil {
+            state = .ready
+        } else if wantsMeaning, embeddedKindsInScope, embeddingStore != nil {
+            state = .loading
+        } else {
+            state = semanticSearchState
+        }
+        var reply = SemanticSearchFusion.reply(
+            SemanticSearchFusion.Request(
+                query: parsed, requestedMode: mode, semanticState: state, kind: kind, speaker: speaker, maxItems: maxItems,
+                looseMatchFloor: looseMatchFloor
+            ),
+            words: words,
+            meaning: meaning
+        )
+        SearchSnippetWindow.apply(to: &reply, words: parsed.terms.map(\.word))
+        return reply
+    }
+
+    /// Meaning matches for every embedded kind in scope, ordered by cosine
+    /// similarity across kinds. Nil when the store is missing or not admitting
+    /// queries, or when nothing in scope has vectors (writing never does).
+    private func meaningSearch(
+        query: String,
+        speaker: String?,
+        kind: ContextKind,
+        dateFrom: String?,
+        dateTo: String?,
+        snippetsPerItem: Int,
+        timeZone: TimeZone
+    ) -> [RankedSearchItem]? {
+        guard let store = embeddingStore else { return nil }
+        func ranked(_ group: ContextSearchGroup) -> RankedSearchItem {
+            var group = group
+            let score = group.score ?? 0
+            group.score = SearchScoring.displayed(score)
+            group.match = .meaning
+            return RankedSearchItem(group: group, score: score, strength: 0)
+        }
+
+        var items: [RankedSearchItem] = []
+        var searched = false
+        if kind.includes(.meeting) {
+            guard let meetings = store.semanticSearchUtterancesIfAvailable(
+                query: query, speaker: speaker, dateFrom: dateFrom, dateTo: dateTo,
+                maxMeetings: Self.meaningPoolSize, snippetsPerMeeting: snippetsPerItem
+            ) else { return nil }
+            searched = true
+            items += meetings.results.map { meeting in
+                ranked(ContextSearchGroup(
+                    kind: .meeting,
+                    title: meeting.meetingTitle,
+                    filename: meeting.filename,
+                    entryId: nil,
+                    date: meeting.meetingDate,
+                    datetime: meeting.meetingDateTime,
+                    snippets: meeting.snippets.map {
+                        ContextSearchSnippet(text: $0.text, speaker: $0.speaker, speakerId: $0.speakerId, timestamp: $0.timestamp, sourceAppName: nil, delivery: nil)
+                    },
+                    score: meeting.score
+                ))
+            }
+        }
+        if kind.includes(.dictation), speaker == nil {
+            guard let entries = store.semanticSearchDictationEntriesIfAvailable(
+                query: query, dateFrom: dateFrom, dateTo: dateTo, maxItems: Self.meaningPoolSize
+            ) else { return nil }
+            searched = true
+            items += entries.map(ranked)
+        }
+        return searched ? SearchOrdering.sorted(items, timeZone: timeZone) : nil
     }
 
     func listRecentContext(kind: ContextKind, count: Int, dateFrom: String? = nil, dateTo: String? = nil, timeZone: TimeZone = .current) throws -> RecentContextResult {

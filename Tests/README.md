@@ -142,6 +142,7 @@ Important implications:
 - `Tests/FooTests.swift` must expose exactly one top-level `testFoo()` entry
 - the hand-kept lists are `FAST_TEST_SOURCES` and `APP_SOURCES` in `scripts/entrypoints/run-tests.sh` (the root `run-tests.sh` is a wrapper) plus `scripts/entrypoints/lib/shared-smoke-sources.sh`; moving or adding a source file a test compiles means updating them
 - missing or duplicated convention entry functions fail before compilation
+- an entry marked `@MainActor` (on its line or the line above) runs on the main actor; any other synchronous entry runs on a pool thread, so main-actor Tasks the code schedules can run during it. Mark an entry `@MainActor` if the code it drives is main-actor code
 
 The current compiled fast test set is the sorted root `Tests/*Tests.swift` set.
 

@@ -166,9 +166,9 @@ final class SemanticSearchTests: XCTestCase {
         XCTAssertTrue(semantic.results[0].snippets[0].text.contains("balked"))
     }
 
-    // MARK: - Hybrid retains both sources when their candidate union fits
+    // MARK: - Hybrid results are word matches; paraphrases stay out of them
 
-    func testHybridUnionsLexicalAndSemantic() throws {
+    func testHybridResultsHoldOnlyWordMatches() throws {
         let index = try makeIndex()
         // Meeting A contains the literal word "cost"; meeting B only paraphrases it.
         try writeFixture(makeFixtureJSON(date: "2026-03-29T10:00:00-0500", utterances: [
@@ -180,14 +180,13 @@ final class SemanticSearchTests: XCTestCase {
         try index.reconcile(meetingsDir: tempDir, dictationsDir: tempDir)
 
         let lexical = try index.searchUtterances(query: "cost", speaker: nil, dateFrom: nil, dateTo: nil, mode: .lexical)
-        XCTAssertEqual(lexical.results.count, 1)
-        XCTAssertEqual(lexical.results[0].filename, "Call_2026-03-29_10-00-00")
+        XCTAssertEqual(lexical.results.map(\.filename), ["Call_2026-03-29_10-00-00"])
 
-        let hybrid = try index.searchUtterances(query: "cost", speaker: nil, dateFrom: nil, dateTo: nil, mode: .hybrid)
-        let filenames = Set(hybrid.results.map(\.filename))
-        XCTAssertEqual(hybrid.results.count, 2)
-        XCTAssertTrue(filenames.contains("Call_2026-03-29_10-00-00")) // exact hit preserved
-        XCTAssertTrue(filenames.contains("Call_2026-03-30_10-00-00")) // paraphrase added
+        let hybrid = try index.searchContext(query: "cost", speaker: nil, kind: .meeting, dateFrom: nil, dateTo: nil, mode: .hybrid)
+        XCTAssertEqual(hybrid.modeUsed, "lexical", "with loose matches off, hybrid runs word matching only")
+        XCTAssertEqual(hybrid.results.map(\.filename), ["Call_2026-03-29_10-00-00"], "the paraphrase never joins word matches")
+        XCTAssertEqual(hybrid.results.map(\.match), [.words])
+        XCTAssertEqual(hybrid.totalItemsMatched, 1)
     }
 
     func testSemanticRespectsDateFilter() throws {
@@ -393,7 +392,7 @@ final class SemanticSearchTests: XCTestCase {
                 speaker: nil,
                 dateFrom: nil,
                 dateTo: nil,
-                mode: .hybrid
+                mode: .semantic
             ).results.count
             queryResultCount.set(count ?? -1)
             queryCompleted.signal()
@@ -433,7 +432,7 @@ final class SemanticSearchTests: XCTestCase {
                 speaker: nil,
                 dateFrom: nil,
                 dateTo: nil,
-                mode: .hybrid
+                mode: .semantic
             ).results.count
             fallbackResultCount.set(count ?? -1)
             fallbackCompleted.signal()
@@ -456,12 +455,12 @@ final class SemanticSearchTests: XCTestCase {
         )
         XCTAssertTrue(
             queryFinishedWithoutReleasingReconciliation,
-            "an admitted hybrid query must not queue behind later reconciliation"
+            "an admitted meaning query must not queue behind later reconciliation"
         )
         XCTAssertEqual(queryResultCount.value, 1)
         XCTAssertTrue(
             fallbackFinishedWithoutReleasingReconciliation,
-            "hybrid search must fall back immediately while reconciliation owns the store"
+            "meaning search must fall back immediately while reconciliation owns the store"
         )
         XCTAssertEqual(fallbackResultCount.value, 1)
     }
@@ -507,102 +506,4 @@ final class VectorMathTests: XCTestCase {
     func testZeroVectorNormalizeIsSafe() {
         XCTAssertEqual(VectorMath.normalized([0, 0, 0]), [0, 0, 0])
     }
-}
-
-final class SemanticSearchFusionTests: XCTestCase {
-    private func meetingGroup(_ filename: String, snippetText: String = "x") -> MeetingSearchGroup {
-        MeetingSearchGroup(
-            meetingTitle: filename, meetingDate: "2026-03-29", meetingDateTime: "2026-03-29T10:00:00-0500",
-            filename: filename,
-            snippets: [SearchSnippet(speaker: "You", speakerId: nil, timestamp: "0:00", text: snippetText)]
-        )
-    }
-
-    func testFusionRetainsBothSourcesWhenCandidateUnionFits() {
-        let lexical = GroupedSearchResult(results: [meetingGroup("A"), meetingGroup("B")], totalMeetingsMatched: 2, truncated: false)
-        let semantic = GroupedSearchResult(results: [meetingGroup("B"), meetingGroup("C")], totalMeetingsMatched: 2, truncated: false)
-
-        let fused = SemanticSearchFusion.fuseGrouped(lexical: lexical, semantic: semantic, maxMeetings: 10, snippetsPerMeeting: 3)
-        let names = fused.results.map(\.filename)
-        XCTAssertEqual(Set(names), ["A", "B", "C"])
-        // B ranks in both lists, so it should fuse to the top.
-        XCTAssertEqual(names.first, "B")
-        XCTAssertEqual(fused.totalMeetingsMatched, 3)
-    }
-
-    func testFusionMergesSnippetsAndDedupes() {
-        let lexical = GroupedSearchResult(results: [meetingGroup("A", snippetText: "shared")], totalMeetingsMatched: 1, truncated: false)
-        let semantic = GroupedSearchResult(results: [
-            MeetingSearchGroup(
-                meetingTitle: "A", meetingDate: "2026-03-29", meetingDateTime: "2026-03-29T10:00:00-0500",
-                filename: "A",
-                snippets: [
-                    SearchSnippet(speaker: "You", speakerId: nil, timestamp: "0:00", text: "shared"),
-                    SearchSnippet(speaker: "You", speakerId: nil, timestamp: "1:00", text: "unique"),
-                ]
-            )
-        ], totalMeetingsMatched: 1, truncated: false)
-
-        let fused = SemanticSearchFusion.fuseGrouped(lexical: lexical, semantic: semantic, maxMeetings: 10, snippetsPerMeeting: 3)
-        XCTAssertEqual(fused.results.count, 1)
-        let texts = fused.results[0].snippets.map(\.text)
-        XCTAssertEqual(texts, ["shared", "unique"]) // dedup on (timestamp,text), lexical first
-    }
-
-    func testFusionRespectsSnippetCap() {
-        let many = (0..<5).map { SearchSnippet(speaker: "You", speakerId: nil, timestamp: "\($0):00", text: "s\($0)") }
-        let lexical = GroupedSearchResult(results: [
-            MeetingSearchGroup(meetingTitle: "A", meetingDate: "d", meetingDateTime: "dt", filename: "A", snippets: many)
-        ], totalMeetingsMatched: 1, truncated: false)
-        let fused = SemanticSearchFusion.fuseGrouped(lexical: lexical, semantic: GroupedSearchResult(results: [], totalMeetingsMatched: 0, truncated: false), maxMeetings: 10, snippetsPerMeeting: 2)
-        XCTAssertEqual(fused.results[0].snippets.count, 2)
-    }
-
-    func testContextFusionUnionsByEntry() {
-        func group(_ file: String, _ entry: String) -> ContextSearchGroup {
-            ContextSearchGroup(kind: .dictation, title: entry, filename: file, entryId: entry, date: "2026-04-07", datetime: "2026-04-07T09:00:00-0500", snippets: [])
-        }
-        let lexical = [group("D", "e1")]
-        let semantic = [group("D", "e1"), group("D", "e2")]
-        let fused = SemanticSearchFusion.fuseContextGroups(lexical: lexical, semantic: semantic, maxItems: 10)
-        XCTAssertEqual(fused.count, 2)
-        XCTAssertEqual(fused.first?.entryId, "e1") // appears in both -> top
-    }
-
-    // MARK: - Cross-kind fusion (search_context)
-
-    private func group(_ kind: ContextKind, _ filename: String, _ datetime: String, entry: String? = nil) -> ContextSearchGroup {
-        ContextSearchGroup(kind: kind, title: filename, filename: filename, entryId: entry, date: String(datetime.prefix(10)), datetime: datetime, snippets: [])
-    }
-
-    func testFuseRankedContextListsOrdersByRankThenNewerThenFirstSeen() {
-        let meetings = [group(.meeting, "M-best", "2026-01-01T09:00:00"), group(.meeting, "M-second", "2026-09-01T09:00:00")]
-        let dictations = [group(.dictation, "D", "2026-05-01T09:00:00", entry: "d1")]
-        let writing = [group(.writing, "W", "2026-01-01T09:00:00", entry: "w1")]
-
-        let fused = SemanticSearchFusion.fuseRankedContextLists([meetings, dictations, writing])
-
-        // Rank 0 of every list ties: newer first, then first-seen (meeting before writing
-        // at the same datetime). The rank-1 meeting comes last despite being newest.
-        XCTAssertEqual(fused.map(\.filename), ["D", "M-best", "W", "M-second"])
-    }
-
-    func testCrossKindTieUsesRealInstantsForLocalMeetingAndUTCEntry() {
-        let utc = TimeZone(secondsFromGMT: -4 * 3600)!
-        let meeting = group(.meeting, "Meeting", "2026-10-06T21:00:00")
-        let note = group(.dictation, "Note", "2026-10-07T00:30:00.000Z", entry: "d1")
-        let fused = SemanticSearchFusion.fuseRankedContextLists([[meeting], [note]], timeZone: utc)
-        XCTAssertEqual(fused.map(\.filename), ["Meeting", "Note"], "the local meeting is half an hour newer")
-    }
-
-    func testFuseRankedContextListsKeepsOneEntryPerItem() {
-        let a = group(.dictation, "Dictations_2026-10-01", "2026-10-01T09:00:00", entry: "e1")
-        let b = group(.dictation, "Dictations_2026-10-01", "2026-10-01T10:00:00", entry: "e2")
-
-        let fused = SemanticSearchFusion.fuseRankedContextLists([[a, b], [b]])
-
-        // b shows up in two lists, so it is returned once and its scores add up.
-        XCTAssertEqual(fused.compactMap(\.entryId), ["e2", "e1"])
-    }
-
 }

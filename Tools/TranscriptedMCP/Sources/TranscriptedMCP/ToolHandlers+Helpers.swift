@@ -64,11 +64,16 @@ enum EmptyResultScope {
 /// Self-describing zero-result response: where the server looked, what is
 /// indexed, and what to try next — so agents can tell an unindexed library
 /// apart from a query that matched nothing.
-func emptyResult(scope: EmptyResultScope, searchedDirectories: [URL], index: TranscriptIndex) throws -> CallTool.Result {
+func emptyResult(
+    scope: EmptyResultScope,
+    searchedDirectories: [URL],
+    index: TranscriptIndex,
+    dateRange: ResolvedDateRange? = nil
+) throws -> CallTool.Result {
     let counts = try index.counts()
     let directories = uniquePaths(searchedDirectories)
 
-    let payload: EmptyQueryResult
+    var payload: EmptyQueryResult
     switch scope {
     case .meetings:
         payload = EmptyQueryResult(
@@ -116,6 +121,7 @@ func emptyResult(scope: EmptyResultScope, searchedDirectories: [URL], index: Tra
         )
     }
 
+    payload.dateRange = dateRange
     let json = try JSONEncoder.pretty.encode(payload)
     markAgentCaptureQueryTerminal(.emptyNotFound, sourceCount: 0, resultCount: 0)
     return textResult(String(data: json, encoding: .utf8) ?? "{}")
@@ -193,7 +199,10 @@ private struct AgentCaptureQueryDescriptor {
     }
 
     private static func requestedCaptureKind(_ params: CallTool.Parameters) -> String {
-        switch params.arguments?["kind"]?.stringValue?.lowercased() {
+        let raw = params.arguments?["kind"]?.stringValue?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        switch raw.map({ $0.hasSuffix("s") ? String($0.dropLast()) : $0 }) {
         case "meeting":
             return "meeting"
         case "dictation":

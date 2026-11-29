@@ -333,8 +333,27 @@ struct FastTestRunner {
         var executedFunctions = 0
 EOF
 
+# A @MainActor entry must run on the main actor. Passed to the nonisolated
+# runEntry, a synchronous one loses its isolation and runs on a pool thread,
+# where the main-actor Tasks it schedules race its own body. The attribute is
+# on the entry's line or the line above it.
+main_actor_entry() {
+    awk -v fn="$2" '
+        $0 ~ ("func[[:space:]]+" fn "[[:space:]]*\\(") {
+            if ((prev " " $0) ~ /@MainActor/) found = 1
+            exit
+        }
+        $0 !~ /^[[:space:]]*$/ { prev = $0 }
+        END { exit found ? 0 : 1 }
+    ' "Tests/$1"
+}
+
 while IFS=':' read -r test_file entry_function; do
-    printf '        await runEntry(%s)\n' "$entry_function" >> "$GENERATED_RUNNER"
+    if main_actor_entry "$test_file" "$entry_function"; then
+        printf '        await runMainActorEntry(%s)\n' "$entry_function" >> "$GENERATED_RUNNER"
+    else
+        printf '        await runEntry(%s)\n' "$entry_function" >> "$GENERATED_RUNNER"
+    fi
     printf '        executedFunctions += 1\n' >> "$GENERATED_RUNNER"
 done <<EOF
 $test_entries
@@ -390,6 +409,16 @@ cat >> "$GENERATED_RUNNER" <<'EOF'
     }
 
     static func runEntry(_ entry: () async -> Void) async {
+        await entry()
+    }
+
+    @MainActor
+    static func runMainActorEntry(_ entry: @MainActor () -> Void) async {
+        entry()
+    }
+
+    @MainActor
+    static func runMainActorEntry(_ entry: @MainActor () async -> Void) async {
         await entry()
     }
 }

@@ -1,156 +1,183 @@
 import Foundation
 
-/// Combines lexical (FTS) and semantic (vector) result lists using Reciprocal
-/// Rank Fusion. RRF is scale-free — it only uses each item's rank within its own
-/// list, so it merges two scores (FTS `rank`, cosine similarity) that aren't
-/// otherwise comparable without tuning weights.
+/// Whether meaning search can run right now.
+enum SemanticSearchState: String, Codable {
+    /// The meaning index is loaded and answering.
+    case ready
+    /// The server just started, another server holds the embedding lock, or
+    /// an embedding pass is running. Word search is unaffected.
+    case loading
+    /// No embedding backend on this host (for example missing OS language
+    /// assets). Every search is a word search.
+    case unavailable
+}
+
+/// Builds one `search` reply from word matches and meaning matches, under
+/// ranking contract B (docs/proposals/hybrid-search-ranking-decision.md):
 ///
-/// Fusion happens at the grouped level (per meeting / per dictation entry), which
-/// is the granularity the MCP API already returns. The candidate union is
-/// ranked by RRF and then capped, so semantic candidates can displace lexical
-/// hits. Returned meetings keep lexical snippets first within the snippet cap.
+/// - `hybrid` and `lexical`: `results` holds word matches only, in one list
+///   across kinds. Meaning-only items never displace or mix into them. In
+///   `hybrid`, up to `maxLooseMatches` meaning-only items at or above
+///   `looseMatchFloor` go to `loose_matches`, and only when word matches are
+///   fewer than the requested count. While the floor is above 1 no item can
+///   clear it, so `hybrid` skips meaning search and runs as `lexical`.
+/// - `semantic`: `results` holds meaning matches, flagged `"match": "meaning"`.
+///   With no meaning search available it falls back to word matches and says so.
+/// - `match_quality`, `query_terms` and `missing_terms` always describe the
+///   word matches, whatever the mode.
 enum SemanticSearchFusion {
-    /// Standard RRF damping constant. Larger = flatter contribution from rank.
-    static let rrfK: Double = 60
+    static let maxLooseMatches = 3
+    /// Cosine similarity a meaning-only item needs to be offered as a loose
+    /// match. The on-device sentence embedding ranks by sentence shape more
+    /// than topic: on the evaluation question sets no floor separated right
+    /// answers from unrelated lines, so the floor sits above anything it
+    /// produces and `loose_matches` stays off. A better embedding model can
+    /// lower it.
+    static let looseMatchFloor = 1.01
 
-    private static func rrf(_ rank: Int) -> Double { 1.0 / (rrfK + Double(rank)) }
-
-    /// Fuse two meeting-grouped result sets.
-    static func fuseGrouped(
-        lexical: GroupedSearchResult,
-        semantic: GroupedSearchResult,
-        maxMeetings: Int,
-        snippetsPerMeeting: Int
-    ) -> GroupedSearchResult {
-        var score: [String: Double] = [:]
-        var lexByName: [String: MeetingSearchGroup] = [:]
-        var semByName: [String: MeetingSearchGroup] = [:]
-        var order: [String] = []
-
-        for (rank, group) in lexical.results.enumerated() {
-            score[group.filename, default: 0] += rrf(rank)
-            if lexByName[group.filename] == nil { order.append(group.filename) }
-            lexByName[group.filename] = group
+    /// Whether a search in `mode` runs meaning search at all. `hybrid` uses
+    /// it only for loose matches, so it runs only when one could clear
+    /// `looseMatchFloor` (cosine similarity never exceeds 1).
+    static func wantsMeaning(_ mode: SearchMode, looseMatchFloor floor: Double = looseMatchFloor) -> Bool {
+        switch mode {
+        case .lexical: return false
+        case .semantic: return true
+        case .hybrid: return floor <= 1
         }
-        for (rank, group) in semantic.results.enumerated() {
-            score[group.filename, default: 0] += rrf(rank)
-            if lexByName[group.filename] == nil, semByName[group.filename] == nil {
-                order.append(group.filename)
-            }
-            semByName[group.filename] = group
-        }
+    }
 
-        let ranked = order.enumerated().sorted { a, b in
-            let sa = score[a.element] ?? 0, sb = score[b.element] ?? 0
-            return sa == sb ? a.offset < b.offset : sa > sb
-        }.map(\.element)
+    struct Request {
+        let query: SearchQuery
+        let requestedMode: SearchMode
+        let semanticState: SemanticSearchState
+        let kind: ContextKind
+        let speaker: String?
+        let maxItems: Int
+        var looseMatchFloor: Double = SemanticSearchFusion.looseMatchFloor
 
-        let fused: [MeetingSearchGroup] = ranked.compactMap { name in
-            let base = lexByName[name] ?? semByName[name]
-            guard let base else { return nil }
-            let lexSnippets = lexByName[name]?.snippets ?? []
-            let semSnippets = semByName[name]?.snippets ?? []
-            let snippets = mergeSnippets(lexSnippets, semSnippets, limit: snippetsPerMeeting)
-            return MeetingSearchGroup(
-                meetingTitle: base.meetingTitle,
-                meetingDate: base.meetingDate,
-                meetingDateTime: base.meetingDateTime,
-                filename: name,
-                snippets: snippets
-            )
+        var wantsMeaning: Bool { SemanticSearchFusion.wantsMeaning(requestedMode, looseMatchFloor: looseMatchFloor) }
+    }
+
+    /// `meaning` is nil when no meaning search ran (lexical mode, hybrid with
+    /// loose matches off, not ready, or nothing in scope has vectors). Both
+    /// lists must already be ordered.
+    static func reply(_ request: Request, words: WordSearchOutcome, meaning: [RankedSearchItem]?) -> ContextSearchResult {
+        let count = max(1, request.maxItems)
+        let modeUsed: SearchMode
+        switch request.requestedMode {
+        case .lexical: modeUsed = .lexical
+        case .hybrid: modeUsed = meaning == nil ? .lexical : .hybrid
+        case .semantic: modeUsed = meaning == nil ? .lexical : .semantic
         }
 
-        // Inputs may already be capped. Their totals remain lower bounds for
-        // the union even when the visible lists overlap completely.
-        let total = max(ranked.count, lexical.totalMeetingsMatched, semantic.totalMeetingsMatched)
-        return GroupedSearchResult(
-            results: Array(fused.prefix(maxMeetings)),
-            totalMeetingsMatched: total,
-            truncated: lexical.truncated || semantic.truncated || total > maxMeetings
+        let pool = modeUsed == .semantic ? (meaning ?? []) : words.items
+        let results = pool.prefix(count).map(\.group)
+
+        var loose: [ContextSearchGroup]?
+        if modeUsed == .hybrid, let meaning, words.items.count < count {
+            let wordKeys = Set(words.items.map(\.key))
+            let picked = meaning
+                .filter { !wordKeys.contains($0.key) && $0.score >= request.looseMatchFloor }
+                .prefix(maxLooseMatches)
+                .map(\.group)
+            loose = picked.isEmpty ? nil : Array(picked)
+        }
+
+        // Nothing searched means nothing is known to be missing.
+        let missing = !words.searched ? [] : request.query.terms.indices
+            .filter { !words.presentTerms.contains($0) }
+            .map { request.query.terms[$0].word }
+        let quality = SearchScoring.matchQuality(
+            top: words.items.first,
+            termCount: request.query.terms.count,
+            missingCount: missing.count,
+            requiresEveryTerm: words.requiresEveryTerm
+        )
+
+        return ContextSearchResult(
+            results: Array(results),
+            totalItemsMatched: pool.count,
+            truncated: pool.count > results.count,
+            modeUsed: modeUsed.rawValue,
+            semanticReady: request.semanticState == .ready,
+            matchQuality: quality.rawValue,
+            note: note(request, words: words, modeUsed: modeUsed, ranMeaning: meaning != nil, quality: quality, missing: missing, hasLoose: loose != nil),
+            queryTerms: request.query.terms.map(\.word),
+            missingTerms: missing,
+            looseMatches: loose
         )
     }
 
-    /// Fuse two dictation/context result lists keyed by (filename, entry).
-    static func fuseContextGroups(
-        lexical: [ContextSearchGroup],
-        semantic: [ContextSearchGroup],
-        maxItems: Int
-    ) -> [ContextSearchGroup] {
-        func key(_ g: ContextSearchGroup) -> String { "\(g.filename)\u{1}\(g.entryId ?? "")" }
-
-        var score: [String: Double] = [:]
-        var byKey: [String: ContextSearchGroup] = [:]
-        var order: [String] = []
-
-        for (rank, group) in lexical.enumerated() {
-            let k = key(group)
-            score[k, default: 0] += rrf(rank)
-            if byKey[k] == nil { order.append(k); byKey[k] = group }
+    /// Present when the word match is weak or absent, or when the mode fell back.
+    private static func note(
+        _ request: Request,
+        words: WordSearchOutcome,
+        modeUsed: SearchMode,
+        ranMeaning: Bool,
+        quality: SearchMatchQuality,
+        missing: [String],
+        hasLoose: Bool
+    ) -> String? {
+        if !words.searched {
+            let skipped = request.kind == .writing ? "writing" : "dictation"
+            return "The speaker filter applies to meeting turns only, so no \(skipped) was searched. Drop speaker, or search meetings."
         }
-        for (rank, group) in semantic.enumerated() {
-            let k = key(group)
-            score[k, default: 0] += rrf(rank)
-            if byKey[k] == nil { order.append(k); byKey[k] = group }
-        }
-
-        let ranked = order.enumerated().sorted { a, b in
-            let sa = score[a.element] ?? 0, sb = score[b.element] ?? 0
-            return sa == sb ? a.offset < b.offset : sa > sb
-        }.map(\.element)
-        let fused = ranked.compactMap { byKey[$0] }
-        return Array(fused.prefix(maxItems))
-    }
-
-    /// Merge already-ranked per-kind lists (meetings, dictations, writing) by
-    /// RRF over each item's rank within its own list. Items at the same rank in
-    /// different lists tie; ties go to the newer item. Nothing is truncated.
-    static func fuseRankedContextLists(_ lists: [[ContextSearchGroup]], timeZone: TimeZone = .current) -> [ContextSearchGroup] {
-        func key(_ g: ContextSearchGroup) -> String { "\(g.kind)\u{1}\(g.filename)\u{1}\(g.entryId ?? "")" }
-
-        var score: [String: Double] = [:]
-        var byKey: [String: ContextSearchGroup] = [:]
-        var order: [String] = []
-
-        for list in lists {
-            for (rank, group) in list.enumerated() {
-                let k = key(group)
-                score[k, default: 0] += rrf(rank)
-                if byKey[k] == nil { order.append(k); byKey[k] = group }
+        var parts: [String] = []
+        if request.wantsMeaning, !ranMeaning {
+            let embeddedKindsInScope = request.kind.includes(.meeting)
+                || (request.kind.includes(.dictation) && request.speaker == nil)
+            if !embeddedKindsInScope {
+                parts.append("Writing has no meaning index, so this was a word search.")
+            } else if request.semanticState == .unavailable {
+                parts.append("Meaning search is unavailable on this Mac, so this was a word search.")
+            } else {
+                parts.append("Meaning search is still loading, so this was a word search; word matches are the same either way.")
             }
         }
-
-        // Meetings use local wall clock; note entries use UTC. Parse once so
-        // equal-rank ties compare instants across kinds without repeated work.
-        let parser = RecentContextInstantParser(timeZone: timeZone)
-        let instants = byKey.mapValues { parser.date(from: $0.datetime) ?? .distantPast }
-
-        // Swift doesn't promise a stable sort, so first-seen order is the last tiebreak.
-        let ranked = order.enumerated().sorted { a, b in
-            let sa = score[a.element] ?? 0, sb = score[b.element] ?? 0
-            if sa != sb { return sa > sb }
-            let da = instants[a.element] ?? .distantPast, db = instants[b.element] ?? .distantPast
-            if da != db { return da > db }
-            return a.offset < b.offset
-        }
-        return ranked.compactMap { byKey[$0.element] }
-    }
-
-    /// Lexical snippets first (they're exact matches), then any semantic snippet
-    /// not already present, capped at `limit`. Dedupe on timestamp+text.
-    private static func mergeSnippets(
-        _ lexical: [SearchSnippet],
-        _ semantic: [SearchSnippet],
-        limit: Int
-    ) -> [SearchSnippet] {
-        var seen: Set<String> = []
-        var out: [SearchSnippet] = []
-        for snippet in lexical + semantic {
-            guard out.count < limit else { break }
-            let id = "\(snippet.timestamp)\u{1}\(snippet.text)"
-            if seen.insert(id).inserted {
-                out.append(snippet)
+        if request.query.isEmpty {
+            parts.append("The query has no searchable words; use names, topics or distinctive terms.")
+        } else {
+            switch quality {
+            case .none:
+                parts.append("Nothing matched these words. That is not proof it was never said: try other words, a name or distinctive term, or a wider date range.")
+                if !missing.isEmpty {
+                    parts.append("No capture in scope contains: \(missing.joined(separator: ", ")).")
+                }
+            case .weak:
+                parts += weakReasons(request, words: words, missing: missing)
+            case .strong:
+                break
             }
         }
-        return out
+        if hasLoose {
+            parts.append("loose_matches are meaning-only guesses, not word matches.")
+        }
+        if modeUsed == .semantic, quality != .strong {
+            parts.append("results are meaning matches ranked by similarity; match_quality describes word matches.")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    /// Why a word match is weak, in the words of the query.
+    private static func weakReasons(_ request: Request, words: WordSearchOutcome, missing: [String]) -> [String] {
+        var reasons: [String] = []
+        if words.requiresEveryTerm {
+            reasons.append("Only filler or very common words were searched, so every word was required; add a name, topic or distinctive term.")
+        }
+        if !missing.isEmpty {
+            reasons.append("No capture in scope contains: \(missing.joined(separator: ", ")), so results match the other words only.")
+        }
+        if let top = words.items.first {
+            let lacking = request.query.terms.indices
+                .filter { words.presentTerms.contains($0) && !top.terms.contains($0) }
+                .map { request.query.terms[$0].word }
+            if !lacking.isEmpty {
+                reasons.append("No single passage holds every query word; the top result lacks: \(lacking.joined(separator: ", ")).")
+            }
+        }
+        if reasons.isEmpty {
+            reasons.append("These are partial matches; read them before relying on them.")
+        }
+        return reasons
     }
 }

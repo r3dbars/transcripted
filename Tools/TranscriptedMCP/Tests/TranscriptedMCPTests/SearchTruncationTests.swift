@@ -2,18 +2,22 @@ import XCTest
 @testable import transcripted_mcp
 
 final class SearchTruncationTests: XCTestCase {
-    func testHybridRetainsUpstreamMatchCountsAndTruncation() {
-        let group = MeetingSearchGroup(meetingTitle: "Fixture", meetingDate: "2026-04-07", meetingDateTime: "2026-04-07T09:00:00", filename: "fixture", snippets: [])
-        for (lexicalTotal, semanticTotal) in [(4, 1), (1, 5)] {
-            let result = SemanticSearchFusion.fuseGrouped(
-                lexical: GroupedSearchResult(results: [group], totalMeetingsMatched: lexicalTotal, truncated: lexicalTotal > 1),
-                semantic: GroupedSearchResult(results: [group], totalMeetingsMatched: semanticTotal, truncated: semanticTotal > 1),
-                maxMeetings: 1, snippetsPerMeeting: 3
+    func testHybridCountsOnlyWordMatches() {
+        func item(_ filename: String, score: Double) -> RankedSearchItem {
+            RankedSearchItem(
+                group: ContextSearchGroup(kind: .meeting, title: filename, filename: filename, entryId: nil, date: "2026-04-07", datetime: "2026-04-07T09:00:00", snippets: []),
+                score: score, strength: 0
             )
-            XCTAssertEqual(result.results.count, 1)
-            XCTAssertEqual(result.totalMeetingsMatched, max(lexicalTotal, semanticTotal))
-            XCTAssertTrue(result.truncated)
         }
+        let words = WordSearchOutcome(items: [item("word-a", score: 1), item("word-b", score: 0.6)], presentTerms: [0])
+        let meaning = (0..<5).map { item("meaning-\($0)", score: 0.9) }
+        let request = SemanticSearchFusion.Request(
+            query: SearchQuery("roadmap"), requestedMode: .hybrid, semanticState: .ready, kind: .meeting, speaker: nil, maxItems: 1
+        )
+        let reply = SemanticSearchFusion.reply(request, words: words, meaning: meaning)
+        XCTAssertEqual(reply.results.map(\.filename), ["word-a"])
+        XCTAssertEqual(reply.totalItemsMatched, 2, "meaning candidates never inflate the word-match count")
+        XCTAssertTrue(reply.truncated)
     }
 
     func testContextReportsOmittedMatchesForEveryKindAndMixedQueries() throws {

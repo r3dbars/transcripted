@@ -114,8 +114,9 @@ final class SummaryItemIndexTests: XCTestCase {
         try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(5)], ofItemAtPath: url.path)
         try index.reconcile(meetingsDir: tempDir, dictationsDir: tempDir)
 
-        XCTAssertTrue(try index.searchUtterances(query: "Original decision token", speaker: nil, dateFrom: nil, dateTo: nil).results.isEmpty)
-        XCTAssertEqual(try index.searchUtterances(query: "Replacement decision token", speaker: nil, dateFrom: nil, dateTo: nil).results.count, 1)
+        // Search matches any content word, so check the words only one version has.
+        XCTAssertTrue(try index.searchUtterances(query: "Original", speaker: nil, dateFrom: nil, dateTo: nil).results.isEmpty)
+        XCTAssertEqual(try index.searchUtterances(query: "Replacement", speaker: nil, dateFrom: nil, dateTo: nil).results.count, 1)
     }
 
     func testRemovingMeetingClearsSummarySearchDocument() throws {

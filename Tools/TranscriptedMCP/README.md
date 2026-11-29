@@ -20,7 +20,30 @@ The server exposes 10 read-only tools:
 - Meetings: `list_meetings`, `read_meeting`
 - Dictations: `list_dictations`, `read_dictation`
 - Writing (opt-in): `list_writing`, `read_writing`
-- Cross-capture & lookup: `search` (meetings, dictations, and writing, with `kind` filter and on-device semantic matching), `recent_context`, `who_is`, `status`
+- Cross-capture & lookup: `search` (meetings, dictations, and writing in one ranked list; plain questions or key words, matching any content word, with items that hold more of them together, and rarer ones, ranked higher; `match_quality`, `score` and `missing_terms` tell a real match from a partial one; the default mode ranks by word matching and `mode: "semantic"` runs the on-device meaning search instead, best-effort), `recent_context`, `who_is` (named meeting speakers only), `status`
+
+On `initialize` the server sends short instructions that tell an agent what
+this is and which tool fits which question. Every tool has a title and is
+marked read-only, idempotent, and closed-world.
+
+Times in JSON replies are the user's local time with an offset
+(`2026-11-27T18:23:11-06:00`); `date` is the local day. Raw Markdown replies
+keep the file's own times. `status` reports the current time, time zone,
+today's date, the newest capture of each kind, and whether meaning search is
+`ready`, `loading`, or `unavailable`.
+
+Date arguments take `YYYY-MM-DD`, an ISO date-time (midnight in any zone means
+the day as written), `today`, `yesterday`, a weekday name (`monday` is the most
+recent Monday, today included), `N days ago`, `last N days`, `this week` /
+`last week` (Monday to Sunday), and `this month` / `last month`. Bad input is
+an error that says what to send instead: unknown argument names, unknown
+`kind` / `mode` / `section` values, unreadable dates, reversed ranges, `count`
+below 1, and a `speaker` over 200 characters. What hosts and models often send
+is accepted: `null` or an empty string means "not given", keys starting with
+`_` (such as `_meta`) and `random_string` are ignored, `status` ignores any
+argument, and `limit` means `count` on `search`, `recent_context` and the list
+tools. Old tool names from before 1.1.78 answer with what to use now;
+`search_meetings` still works as `search` limited to meetings.
 
 ## Source Build
 
@@ -67,8 +90,9 @@ overrides, writing is read only when `TRANSCRIPTED_WRITING_DIR` is set too.
 `list_writing` and `read_writing` mirror `list_dictations` and
 `read_dictation` for `Writing_<date>.md` day files (what the user typed with
 the Transcripted keyboard). `search` and `recent_context` take
-`kind: "writing"` and include writing in `all`. Writing search is full-text
-only; the on-device embeddings cover meetings and dictations.
+`kind: "writing"` and include writing in `all`. Writing is found by words
+only; the on-device embeddings cover meetings and dictations, so a semantic
+search of writing runs as a word search and says so in its `note`.
 
 ## Telemetry
 
@@ -93,7 +117,9 @@ It is gated twice:
   `POSTHOG_API_KEY`/`POSTHOG_HOST`, a local override, or the bundle's
   `TranscriptedPostHogAPIKey`; source builds have none by default
 
-Transcripts and audio never leave the Mac in any mode.
+The server itself never sends transcripts or audio anywhere. Text a tool
+returns goes to whichever model the agent uses, like anything else in the
+conversation.
 
 ## MCP Bundle and Registry
 
