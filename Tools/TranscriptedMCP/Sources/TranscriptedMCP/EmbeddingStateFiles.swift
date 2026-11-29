@@ -134,7 +134,7 @@ enum EmbeddingFailurePolicy {
 struct EmbeddingModelFailure: Codable, Equatable, Sendable {
     var model: EmbeddingFileStamp
 
-    static let sentence = "The search model on this Mac failed its check. Turn \"Better search for agents\" off and on in Transcripted's Settings to download it again."
+    static let sentence = "The search model on this Mac failed its check. Transcripted downloads it again the next time the app opens."
 }
 
 enum EmbeddingStateError: Error, Equatable {

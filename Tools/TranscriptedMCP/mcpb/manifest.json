@@ -32,7 +32,7 @@
     { "name": "read_dictation", "description": "Read a dictation day or a single entry." },
     { "name": "list_writing", "description": "List writing days with entry counts, apps and entry titles." },
     { "name": "read_writing", "description": "Read a writing day or a single entry." },
-    { "name": "search", "description": "Search meetings, dictations and writing by plain question or key words, with a match quality; ranks by meaning on this Mac when the optional search model is installed; filter by kind, speaker or date." },
+    { "name": "search", "description": "Search meetings, dictations and writing by plain question or key words, with a match quality; ranks by meaning on this Mac when the search model is installed; filter by kind, speaker or date." },
     { "name": "recent_context", "description": "Latest meetings, dictations and writing in one feed." },
     { "name": "who_is", "description": "Profile of a named meeting speaker: meetings, speaking time, frequent co-speakers and quotes." },
     { "name": "status", "description": "Current date, time and time zone, library freshness, meaning-search state, folders and counts." }

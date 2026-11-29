@@ -76,7 +76,7 @@ Current `transcripted-mcp` saved-context and diagnostic tools:
 still indexing, not installed or unavailable (and why), plus the helper
 version, resolved directories, and index counts.
 
-`search` takes plain questions or key words. With the optional search model
+`search` takes plain questions or key words. With the search model
 installed, it ranks by meaning plus a small bonus for the query's words, so an
 agent finds a meeting even when it words the question differently from what
 was said. Without the model it matches words. The model and the program that

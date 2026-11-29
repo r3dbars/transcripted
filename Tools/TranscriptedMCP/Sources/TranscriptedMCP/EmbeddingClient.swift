@@ -6,12 +6,14 @@ import Foundation
 /// anything.
 enum EmbeddingAvailabilityCheck {
     static func evaluate(layout: EmbeddingLayout, store: EmbeddingStateStore, now: Date = Date()) -> EmbeddingAvailability {
-        guard let model = EmbeddingFileStamp.of(layout.modelURL), model.size == layout.pin.bytes else {
-            return .modelMissing
-        }
+        // The program first: without it this copy of the app has not set
+        // meaning search up at all, whatever is in the model folder.
         guard let program = EmbeddingFileStamp.of(layout.programURL),
               access(layout.programURL.path, X_OK) == 0 else {
             return .programMissing
+        }
+        guard let model = EmbeddingFileStamp.of(layout.modelURL), model.size == layout.pin.bytes else {
+            return .modelMissing
         }
         if FileManager.default.fileExists(atPath: layout.modelFailureURL.path),
            let failure = store.readModelFailure(), failure.model == model {

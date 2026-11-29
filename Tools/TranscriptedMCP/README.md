@@ -20,7 +20,7 @@ The server exposes 10 read-only tools:
 - Meetings: `list_meetings`, `read_meeting`
 - Dictations: `list_dictations`, `read_dictation`
 - Writing (opt-in): `list_writing`, `read_writing`
-- Cross-capture & lookup: `search` (meetings, dictations, and writing in one ranked list; plain questions or key words; with the optional search model installed it ranks by meaning plus a small bonus for the query's words, so reworded questions find their capture, and without it by word matching: any content word matches, items that hold more of them together, and rarer ones, rank higher; `match_quality`, `score`, `similarity` and `missing_terms` tell a real match from a partial one; `mode: "lexical"` is words only, `mode: "semantic"` meaning only), `recent_context`, `who_is` (named meeting speakers only), `status`
+- Cross-capture & lookup: `search` (meetings, dictations, and writing in one ranked list; plain questions or key words; with the search model installed it ranks by meaning plus a small bonus for the query's words, so reworded questions find their capture, and without it by word matching: any content word matches, items that hold more of them together, and rarer ones, rank higher; `match_quality`, `score`, `similarity` and `missing_terms` tell a real match from a partial one; `mode: "lexical"` is words only, `mode: "semantic"` meaning only), `recent_context`, `who_is` (named meeting speakers only), `status`
 
 On `initialize` the server sends short instructions that tell an agent what
 this is and which tool fits which question. Every tool has a title and is
@@ -38,10 +38,10 @@ today's date, the newest capture of each kind, and whether meaning search is
 Meaning search needs the search model (EmbeddingGemma 2, about 310 MB) and the
 embedding program the app installs next to this helper, under
 `~/Library/Application Support/Transcripted` (`TRANSCRIPTED_SUPPORT_ROOT`
-overrides it for tests). The app downloads the model when the user turns it
-on in Settings; that switch stays hidden until the bundled embedding program
-can load the model. Everything runs on this Mac. Without the model, `search`
-is the word search.
+overrides it for tests). The app downloads the model by itself once an agent
+is connected; there is no switch. That stays off until the bundled embedding
+program can load the model. Everything runs on this Mac. Without the model,
+`search` is the word search.
 
 The helper starts building its meaning index on the first tool call, in the
 background: captures are cut into passages (windows of about 80 words of

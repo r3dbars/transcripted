@@ -52,7 +52,7 @@ enum MeaningState: Equatable {
             }
             return "The meaning index is being built (\(progress ?? "")); until it is done, captures not yet indexed are found by their words."
         case .modelMissing:
-            return "Meaning search is off because the search model is not installed. The user can turn on better search for agents in Transcripted's Settings; until then search matches words only."
+            return "Meaning search is not ready: the search model is not on this Mac yet. Transcripted downloads it by itself once an agent is connected and the app has been opened; until then search matches words only."
         case .unavailable(let reason):
             var sentence = reason.trimmingCharacters(in: .whitespacesAndNewlines)
             while sentence.hasSuffix(".") { sentence.removeLast() }
@@ -124,6 +124,10 @@ final class MeaningSearch: @unchecked Sendable {
     }
 
     static let cooldownReason = "the embedding process did not answer a search; meaning search is paused for a moment and then tried again"
+    /// The app has not put the embedding program next to this helper: an
+    /// app version without meaning search, or one that has not been opened
+    /// since the agent was connected by hand.
+    static let notSetUpReason = "this copy of Transcripted has not set it up (a version that includes it does so by itself when the app is opened)"
     static let startingReason = "the embedding process is starting; meaning search is paused for a moment until it is up"
 
     let embedder: any PassageEmbedding
@@ -282,7 +286,7 @@ final class MeaningSearch: @unchecked Sendable {
         case .modelMissing:
             return Plan(state: .modelMissing, snapshot: nil, paused: false)
         case .programMissing:
-            return Plan(state: .unavailable(reason: "the embedding program is not installed next to this helper"), snapshot: nil, paused: false)
+            return Plan(state: .unavailable(reason: Self.notSetUpReason), snapshot: nil, paused: false)
         case .unusable(let reason):
             return Plan(state: .unavailable(reason: reason), snapshot: nil, paused: false)
         case .ready:

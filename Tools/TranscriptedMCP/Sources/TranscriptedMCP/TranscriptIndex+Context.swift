@@ -105,7 +105,11 @@ extension TranscriptIndex {
                 let plan = meaning.plan()
                 state = plan.state
                 paused = plan.paused
-                if plan.state == .modelMissing { meaning.embedder.noteModelWanted() }
+                // A search wanted meaning and this Mac is not set up for it:
+                // leave the marker the app reads to finish the setup.
+                if plan.state == .modelMissing || plan.state == .unavailable(reason: MeaningSearch.notSetUpReason) {
+                    meaning.embedder.noteModelWanted()
+                }
                 if !parsed.isEmpty, plan.state.allowsMeaning, let snapshot = plan.snapshot {
                     if let vector = meaning.queryVector(query) {
                         vectorRun = (snapshot, vector, meaning.coverage(for: parsed))

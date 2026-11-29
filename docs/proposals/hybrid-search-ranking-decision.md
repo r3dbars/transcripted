@@ -10,7 +10,7 @@ REVIEW.md. Implemented in the MCP search engine (`Tools/TranscriptedMCP`):
 meaning `MeaningPassages.swift`, `MeaningStore.swift`, `MeaningSearch.swift`,
 `MeaningRanking.swift`.
 
-In plain words: with the optional search model installed, the default
+In plain words: with the search model installed, the default
 `hybrid` mode ranks by meaning plus a small bonus for the query's words.
 Without it, and always in `lexical` mode, ranking is the word matching below,
 unchanged. The earlier on-device sentence embedding and `loose_matches` are
