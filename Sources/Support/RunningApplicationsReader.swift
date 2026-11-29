@@ -24,11 +24,6 @@ struct RunningApplicationDisplayInfo: Sendable {
     let localizedName: String?
 }
 
-struct RunningApplicationIdentity: Sendable {
-    let localizedName: String?
-    let bundleIdentifier: String?
-}
-
 enum RunningApplicationsReader {
     private static let readQueue = DispatchQueue(
         label: "com.transcripted.running-applications",
@@ -74,21 +69,6 @@ enum RunningApplicationsReader {
         return await withCheckedContinuation { continuation in
             readQueue.async {
                 continuation.resume(returning: NSRunningApplication(processIdentifier: pid)?.localizedName)
-            }
-        }
-    }
-
-    /// One running process's LaunchServices display name and bundle ID, read
-    /// off the main thread.
-    static func identity(forProcessID pid: pid_t) async -> RunningApplicationIdentity {
-        guard pid > 0 else { return RunningApplicationIdentity(localizedName: nil, bundleIdentifier: nil) }
-        return await withCheckedContinuation { continuation in
-            readQueue.async {
-                let app = NSRunningApplication(processIdentifier: pid)
-                continuation.resume(returning: RunningApplicationIdentity(
-                    localizedName: app?.localizedName,
-                    bundleIdentifier: app?.bundleIdentifier
-                ))
             }
         }
     }

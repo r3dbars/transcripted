@@ -243,6 +243,10 @@ final class SecureKeyboardEntryMonitor {
             evaluateAndApply(snapshot: .inactive, parameters: parameters)
             return
         }
+        // The owner can change while the lookup runs; drop a name for a
+        // process that no longer holds Secure Keyboard Entry. The next poll
+        // resolves the new owner.
+        guard source.ownerProcessID() == identity.processID else { return }
 
         let normalizedName = SecureKeyboardEntryWarningPolicy.resolveOwnerDisplayName(
             processID: identity.processID,
