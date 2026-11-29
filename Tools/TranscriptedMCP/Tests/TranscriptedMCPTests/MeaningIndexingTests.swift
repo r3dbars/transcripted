@@ -81,8 +81,10 @@ final class MeaningIndexingTests: MeaningFixtureCase {
         await indexMeaning(index)
 
         let snapshot = try XCTUnwrap(index.meaning?.snapshot())
-        XCTAssertFalse(snapshot.passages.contains { $0.filename == pricingMeeting })
+        XCTAssertFalse(snapshot.items.contains { $0.filename == pricingMeeting })
         XCTAssertEqual(snapshot.vectorCount, 2)
+        XCTAssertEqual(try storedPassages(containing: "balked"), 0, "its text leaves the meaning tables")
+        XCTAssertEqual(try count("SELECT COUNT(*) FROM meaning_vectors"), 2, "and its vector")
         XCTAssertFalse(identities(try hybrid(index, "pricing pushback")).contains(pricingMeeting))
     }
 
@@ -134,22 +136,6 @@ final class MeaningIndexingTests: MeaningFixtureCase {
         index.meaning?.noteActivity()
         await index.meaning?.waitUntilIdle()
         XCTAssertEqual(index.meaningState, .ready)
-        XCTAssertEqual(try hybrid(index, "flight").modeUsed, "hybrid")
-    }
-
-    func testOnePassageTheProcessRefusesIsSkippedAndTheRestAreIndexed() async throws {
-        try writeDictations([
-            "Book the flight to the offsite next week",
-            "This one is far too long for the embedding process to take",
-            "Water the tomato seedlings before noon",
-        ])
-        embedder.refuseDocuments(containing: "far too long")
-        let index = try makeMeaningIndex()
-        let result = await indexMeaning(index)
-
-        XCTAssertEqual(result, .complete)
-        XCTAssertEqual(index.meaning?.snapshot()?.vectorCount, 2)
-        XCTAssertEqual(index.meaningState, .ready, "a skipped passage does not leave the index stuck indexing")
         XCTAssertEqual(try hybrid(index, "flight").modeUsed, "hybrid")
     }
 
@@ -221,10 +207,10 @@ final class MeaningIndexingTests: MeaningFixtureCase {
         XCTAssertFalse(sent.contains { $0.title == "Meeting at 3:21 PM" }, "a clock title never reaches the model")
         let titled = sent.filter { $0.title != nil }
         XCTAssertTrue(titled.allSatisfy { $0.title == "Spring pricing decision" })
-        let snapshot = try XCTUnwrap(index.meaning?.snapshot())
-        for passage in snapshot.passages where passage.title != nil {
-            XCTAssertTrue(passage.isSummary, "only a summary passage carries the title")
-        }
+        XCTAssertEqual(
+            try count("SELECT COUNT(*) FROM meaning_texts t JOIN meaning_passages p ON p.id = t.id WHERE t.title IS NOT NULL AND p.is_summary = 0"), 0,
+            "only a summary passage carries the title"
+        )
     }
 
     func testTheEmbedderNeverSeesMoreThanTheQueryCap() async throws {

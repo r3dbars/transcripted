@@ -50,10 +50,38 @@ extension TranscriptIndex {
         meaning?.state() ?? .unavailable(reason: "this helper has no embedding backend")
     }
 
-    /// One `search`. In `hybrid` and `semantic`, when the meaning index has
-    /// vectors in scope and the query embeds, items are ranked by meaning
-    /// (see MeaningRanking); otherwise, and always in `lexical`, by word
-    /// matching alone. SemanticSearchFusion builds the reply either way.
+    /// Every capture file in the word index with its stamp, so meaning
+    /// passages cut from a deleted or older version of a file are not used.
+    func fileStamps() throws -> [String: Double] {
+        try queue.sync {
+            var stamps: [String: Double] = [:]
+            let sql = """
+                SELECT filename, json_modified_at FROM meetings
+                UNION ALL SELECT filename, json_modified_at FROM dictation_days
+                UNION ALL SELECT filename, json_modified_at FROM writing_days
+                """
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+                sqlite3_finalize(stmt)
+                throw MCPIndexError.queryFailed(dbError())
+            }
+            defer { sqlite3_finalize(stmt) }
+            while true {
+                let status = sqlite3_step(stmt)
+                if status == SQLITE_DONE { break }
+                guard status == SQLITE_ROW else { throw MCPIndexError.queryFailed(dbError()) }
+                stamps[colText(stmt, 0)] = sqlite3_column_double(stmt, 1)
+            }
+            return stamps
+        }
+    }
+
+    /// One `search`. In `hybrid` and `semantic`, when meaning search is ready
+    /// or indexing, the meaning index has usable vectors in scope, and the
+    /// query embeds, items are ranked by meaning (see MeaningRanking);
+    /// otherwise, and always in `lexical`, by word matching alone, and the
+    /// meaning tables are not read at all. SemanticSearchFusion builds the
+    /// reply either way.
     func searchContext(
         query: String,
         speaker: String?,
@@ -69,19 +97,24 @@ extension TranscriptIndex {
         meaning?.noteActivity()
 
         var state: MeaningState?
+        var paused = false
         var vectorRun: (snapshot: MeaningSnapshot, vector: [Float], coverage: [Int64: Set<Int>])?
         var embeddingFailed = false
         if mode != .lexical {
-            state = meaningState
             if let meaning {
-                if state == .modelMissing { meaning.embedder.noteModelWanted() }
-                if !parsed.isEmpty, let snapshot = meaning.snapshot() {
+                let plan = meaning.plan()
+                state = plan.state
+                paused = plan.paused
+                if plan.state == .modelMissing { meaning.embedder.noteModelWanted() }
+                if !parsed.isEmpty, plan.state.allowsMeaning, let snapshot = plan.snapshot {
                     if let vector = meaning.queryVector(query) {
                         vectorRun = (snapshot, vector, meaning.coverage(for: parsed))
                     } else {
                         embeddingFailed = true
                     }
                 }
+            } else {
+                state = meaningState
             }
         }
 
@@ -91,26 +124,33 @@ extension TranscriptIndex {
             query: parsed, speaker: speaker, kind: kind, dateFrom: dateFrom, dateTo: dateTo,
             snippetsPerItem: snippetsPerItem, snippetItems: vectorRun == nil ? maxItems : Int.max, timeZone: timeZone
         )
-        var ranked: MeaningRanking.Outcome?
-        if let vectorRun {
+        var run: SemanticSearchFusion.MeaningRun?
+        if let vectorRun, let meaning {
             let scope = MeaningRanking.Scope(kind: kind, speaker: speaker, dateFrom: dateFrom, dateTo: dateTo)
             let outcome = MeaningRanking.rank(
                 snapshot: vectorRun.snapshot, query: vectorRun.vector, coverage: vectorRun.coverage,
                 termCount: parsed.terms.count, scope: scope, words: words,
-                mode: mode == .semantic ? .semantic : .hybrid, maxItems: maxItems, snippetsPerItem: snippetsPerItem,
-                queryWords: parsed.terms.map(\.word), timeZone: timeZone
+                mode: mode == .semantic ? .semantic : .hybrid, liveStamps: try fileStamps(), timeZone: timeZone
             )
-            // Nothing in scope has a vector yet (for example only writing
+            // Nothing usable in scope has a vector (for example only writing
             // asked for while meetings are indexed): a word search.
-            ranked = outcome.vectorsInScope > 0 ? outcome : nil
+            if outcome.vectorsInScope > 0 {
+                let shown = outcome.ordered.prefix(max(1, maxItems))
+                let details = meaning.store.passageDetails(ids: MeaningRanking.detailIDs(shown, snapshot: vectorRun.snapshot))
+                let items = MeaningRanking.items(
+                    shown, snapshot: vectorRun.snapshot, details: details, speaker: speaker,
+                    queryWords: parsed.terms.map(\.word), snippetsPerItem: snippetsPerItem
+                )
+                run = SemanticSearchFusion.MeaningRun(outcome: outcome, items: items)
+            }
         }
         var reply = SemanticSearchFusion.reply(
             SemanticSearchFusion.Request(
                 query: parsed, requestedMode: mode, meaningState: state, kind: kind, speaker: speaker,
-                maxItems: maxItems, queryEmbeddingFailed: embeddingFailed
+                maxItems: maxItems, queryEmbeddingFailed: embeddingFailed, meaningPaused: paused
             ),
             words: words,
-            meaning: ranked
+            meaning: run
         )
         SearchSnippetWindow.apply(to: &reply, words: parsed.terms.map(\.word))
         return reply

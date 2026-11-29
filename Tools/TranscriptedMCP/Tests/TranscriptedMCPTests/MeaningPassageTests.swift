@@ -85,6 +85,64 @@ final class MeaningPassageTests: XCTestCase {
         XCTAssertEqual(passages.last?.datetime, "2026-05-04T15:02:00Z")
     }
 
+    func testTextWithoutSpacesIsCutByCharactersAndNothingIsLost() {
+        // 3,200 characters of Chinese with no space: one "word".
+        let chinese = String(repeating: "我们下周讨论价格问题", count: 320)
+        XCTAssertEqual(chinese.count, 3_200)
+        let pieces = MeaningPassageRules.split(chinese)
+        XCTAssertGreaterThan(pieces.count, 1)
+        XCTAssertTrue(pieces.allSatisfy { $0.count <= MeaningPassageRules.splitCharacters / 2 }, "dense characters count double")
+        XCTAssertTrue(pieces.allSatisfy { MeaningPassageRules.cost($0) <= MeaningPassageRules.splitCharacters })
+        XCTAssertEqual(pieces.joined(), chinese)
+    }
+
+    func testALongLinkOrCodeBlobIsCutToo() {
+        let link = "https://example.com/" + String(repeating: "a1b2c3d4", count: 250)
+        let pieces = MeaningPassageRules.split("See \(link) for the draft")
+        XCTAssertGreaterThan(pieces.count, 1)
+        XCTAssertTrue(pieces.allSatisfy { MeaningPassageRules.cost($0) <= MeaningPassageRules.splitCharacters })
+        XCTAssertEqual(pieces.joined(separator: " ").replacingOccurrences(of: " ", with: ""), "See\(link)forthedraft")
+    }
+
+    func testALongSummaryIsSplitAndEveryPieceKeepsTheTitle() {
+        let summary = (0..<720).map { "point\($0 % 50)" }.joined(separator: " ")
+        let passages = MeaningPassageBuilder.meeting(
+            filename: "m", date: "2026-05-04", datetime: "2026-05-04T10:00:00",
+            title: "Pricing review", summary: summary, turns: []
+        )
+        XCTAssertGreaterThan(passages.count, 4)
+        XCTAssertTrue(passages.allSatisfy { $0.isSummary && $0.title == "Pricing review" })
+        XCTAssertTrue(passages.allSatisfy {
+            MeaningPassageRules.wordCount($0.text) <= MeaningPassageRules.splitWords
+                && MeaningPassageRules.cost($0.text) <= MeaningPassageRules.splitCharacters
+        })
+        XCTAssertEqual(passages.map(\.text).joined(separator: " "), summary)
+    }
+
+    func testMeetingWindowsStayWithinTheCharacterBudget() {
+        let long = (0..<70).map { _ in "extraordinarily" }.joined(separator: " ")
+        let turns = (0..<6).map { turn($0 % 2 == 0 ? "You" : "Priya Raman", Double($0), long) }
+        let passages = MeaningPassageBuilder.meeting(filename: "m", date: "d", datetime: "t", title: nil, summary: nil, turns: turns)
+        XCTAssertTrue(passages.allSatisfy { MeaningPassageRules.cost($0.text) <= MeaningPassageRules.splitCharacters }, passages.map { "\($0.text.count)" }.joined(separator: ","))
+    }
+
+    func testATinyLastWindowJoinsTheOneBeforeIt() {
+        let passages = MeaningPassageBuilder.meeting(
+            filename: "m", date: "2026-05-04", datetime: "2026-05-04T10:00:00", title: nil, summary: nil,
+            turns: [turn("Priya Raman", 0, words(85)), turn("You", 60, "Bye")]
+        )
+        XCTAssertEqual(passages.count, 1)
+        XCTAssertEqual(passages[0].turns.map(\.speaker), ["Priya Raman", "You"])
+        XCTAssertTrue(passages[0].text.hasSuffix("\nYou: Bye"))
+        XCTAssertEqual(passages[0].speakerWords.map(\.words), [85, 1])
+    }
+
+    func testATinyLastPieceOfASplitJoinsThePieceBeforeIt() {
+        let pieces = MeaningPassageRules.split(words(161))
+        XCTAssertEqual(pieces.count, 1, "one word left over is not dropped")
+        XCTAssertEqual(MeaningPassageRules.wordCount(pieces[0]), 161)
+    }
+
     func testShortPassagesLoseUpToFiveHundredthsOfSimilarity() {
         XCTAssertEqual(MeaningPassageRules.shortPenalty(characters: 0), 0.05, accuracy: 1e-9)
         XCTAssertEqual(MeaningPassageRules.shortPenalty(characters: 40), 0.025, accuracy: 1e-9)

@@ -82,10 +82,10 @@ final class MeaningRankingTests: MeaningFixtureCase {
         let laterDays = try hybrid(index, "pushback on what we charge", dateFrom: "2026-05-05")
         XCTAssertFalse(identities(laterDays).contains(pricingMeeting))
 
+        // The pricing words were the user's; Priya is not credited with them
+        // (SpeakerMeaningTests covers the rule).
         let priya = try hybrid(index, "pushback on what we charge", speaker: "Priya")
-        XCTAssertEqual(priya.results.map(\.filename), [pricingMeeting])
-        let speakers = Set(priya.results.flatMap { $0.snippets.compactMap(\.speaker) })
-        XCTAssertEqual(speakers, ["Priya Raman"], "a speaker filter keeps only that person's turns")
+        XCTAssertFalse(identities(priya).contains(pricingMeeting))
         let nobody = try hybrid(index, "pushback on what we charge", speaker: "Dana")
         XCTAssertTrue(nobody.results.isEmpty)
     }

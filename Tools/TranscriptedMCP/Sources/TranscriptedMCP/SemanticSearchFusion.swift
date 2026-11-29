@@ -15,14 +15,18 @@ enum SearchMode: String, Codable, Sendable {
 /// Builds one `search` reply from word matches and, when the meaning index
 /// ran, meaning-ranked items (docs/proposals/hybrid-search-ranking-decision.md).
 ///
-/// - No meaning run (lexical mode, no model, nothing embedded in scope, or
-///   the query could not be embedded): word matches only, judged by the word
-///   rule, exactly as word search alone.
+/// - No meaning run (lexical mode, no model, nothing usable in scope, a
+///   pause after an unanswered query, or the query could not be embedded):
+///   word matches only, judged by the word rule, exactly as word search alone.
 /// - Meaning run: `MeaningRanking` already holds word-only items next to
 ///   meaning-ranked ones; `match_quality` is strong when the word rule holds
-///   for the top result or its similarity is high.
+///   for the top result, or when its similarity is high and its passage holds
+///   enough of the query; never while a query word is in no capture.
 /// - `mode_used` says what ran and `semantic_ready` is true only when vectors
 ///   were used. `query_terms` and `missing_terms` always describe the words.
+/// - `total_items_matched` counts captures with a word match plus captures
+///   found by meaning at `MeaningRanking.floor` or above; `truncated` says
+///   whether more than `count` of them exist.
 enum SemanticSearchFusion {
     struct Request {
         let query: SearchQuery
@@ -34,13 +38,21 @@ enum SemanticSearchFusion {
         let maxItems: Int
         /// The meaning index had vectors but the query could not be embedded.
         var queryEmbeddingFailed = false
+        /// Meaning was skipped because a recent query went unanswered.
+        var meaningPaused = false
     }
 
-    static func reply(_ request: Request, words: WordSearchOutcome, meaning: MeaningRanking.Outcome?) -> ContextSearchResult {
+    /// One meaning run: the ranking and the reply items cut from it.
+    struct MeaningRun {
+        let outcome: MeaningRanking.Outcome
+        let items: [RankedSearchItem]
+    }
+
+    static func reply(_ request: Request, words: WordSearchOutcome, meaning: MeaningRun?) -> ContextSearchResult {
         let count = max(1, request.maxItems)
         let modeUsed: SearchMode = meaning == nil ? .lexical : request.requestedMode
         let pool = meaning?.items ?? words.items
-        let poolCount = meaning?.poolCount ?? words.items.count
+        let poolCount = meaning?.outcome.poolCount ?? words.items.count
         let results = pool.prefix(count).map(\.group)
 
         // Nothing searched means nothing is known to be missing.
@@ -61,36 +73,37 @@ enum SemanticSearchFusion {
 
         return ContextSearchResult(
             results: Array(results),
-            totalItemsMatched: poolCount,
+            totalItemsMatched: max(poolCount, results.count),
             truncated: poolCount > results.count,
             modeUsed: modeUsed.rawValue,
             semanticReady: meaning != nil,
             matchQuality: quality.rawValue,
-            note: note(request, words: words, meaning: meaning, modeUsed: modeUsed, quality: quality, missing: missing),
+            note: note(request, words: words, meaning: meaning?.outcome, modeUsed: modeUsed, quality: quality, missing: missing),
             queryTerms: request.query.terms.map(\.word),
             missingTerms: missing,
             semanticProgress: request.meaningState?.progress
         )
     }
 
-    /// `strong` when the word rule holds for the top result (hybrid), or
-    /// when its best passage is at least `strongSimilarity` similar, leads
-    /// the next result by `strongLead`, and the query has real words found
-    /// in scope; `weak` for any other result; `none` with no result.
-    static func meaningQuality(_ request: Request, words: WordSearchOutcome, meaning: MeaningRanking.Outcome, missingCount: Int) -> SearchMatchQuality {
+    /// `strong` needs every query word found somewhere in scope and a query
+    /// that is not filler or common words only. Then: the word rule holds for
+    /// the top result (hybrid), or its best passage is at least
+    /// `strongSimilarity` similar, leads the next result by `strongLead`, and
+    /// holds enough of the query by the word rule (two of its words, or the
+    /// only one). `weak` for any other result; `none` with no result.
+    static func meaningQuality(_ request: Request, words: WordSearchOutcome, meaning: MeaningRun, missingCount: Int) -> SearchMatchQuality {
         guard let top = meaning.items.first else { return .none }
+        let termCount = request.query.terms.count
+        guard missingCount == 0, !words.requiresEveryTerm, termCount > 0 else { return .weak }
         if request.requestedMode == .hybrid,
            let word = words.items.first(where: { $0.key == top.key }),
-           SearchScoring.matchQuality(
-               top: word, termCount: request.query.terms.count, missingCount: missingCount,
-               requiresEveryTerm: words.requiresEveryTerm
-           ) == .strong {
+           SearchScoring.matchQuality(top: word, termCount: termCount, missingCount: missingCount, requiresEveryTerm: false) == .strong {
             return .strong
         }
-        let wordsFound = !words.requiresEveryTerm && missingCount < request.query.terms.count
-        if wordsFound,
-           let similarity = meaning.topSimilarity, similarity >= MeaningRanking.strongSimilarity,
-           (meaning.topLead ?? 1) >= MeaningRanking.strongLead {
+        let holdsEnough = meaning.outcome.topTerms.count >= 2 || termCount == 1
+        if holdsEnough,
+           let similarity = meaning.outcome.topSimilarity, similarity >= MeaningRanking.strongSimilarity,
+           (meaning.outcome.topLead ?? 1) >= MeaningRanking.strongLead {
             return .strong
         }
         return .weak
@@ -129,7 +142,9 @@ enum SemanticSearchFusion {
                     parts += weakReasons(request, words: words, missing: missing)
                 }
             case .strong:
-                break
+                if !missing.isEmpty {
+                    parts.append("No capture in scope contains: \(missing.joined(separator: ", ")).")
+                }
             }
         }
         if modeUsed == .semantic, quality != .strong {
@@ -145,15 +160,23 @@ enum SemanticSearchFusion {
         if request.queryEmbeddingFailed {
             return "Meaning search did not answer for this query, so this was a word search."
         }
+        if request.meaningPaused {
+            return "Meaning search is paused for a moment because the embedding process did not answer, so this was a word search."
+        }
         guard request.requestedMode == .semantic else { return nil }
         switch request.meaningState {
         case .modelMissing:
             return "Meaning search is off (the search model is not installed), so this was a word search."
-        case .indexing:
+        case .indexing where request.speaker == nil:
             return "Nothing in scope has been indexed for meaning yet, so this was a word search; word matches are the same either way."
         case .unavailable(let reason):
-            return "Meaning search is unavailable (\(reason)), so this was a word search."
-        case .ready, .none:
+            var sentence = reason
+            while sentence.hasSuffix(".") { sentence.removeLast() }
+            return "Meaning search is unavailable (\(sentence)), so this was a word search."
+        case .ready, .indexing, .none:
+            if request.speaker != nil {
+                return "With a speaker filter, meaning search reads only stretches that are nearly all that person's words, and none is in scope, so this was a word search."
+            }
             return "Nothing in scope has a meaning index, so this was a word search."
         }
     }

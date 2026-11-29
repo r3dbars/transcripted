@@ -63,3 +63,209 @@ enum VectorMath {
         return out
     }
 }
+
+// MARK: - The meaning index in memory
+
+/// The meaning index in memory: what ranking needs for every passage, and
+/// the vectors of one embedder identity packed into one matrix for scanning.
+/// Passage text is not kept here; the few results a search returns read
+/// theirs by id (`MeaningStore.passageDetails`).
+///
+/// It is refreshed in place (`MeaningStore.refresh`): new vectors
+/// are appended as they are written, and the passage list is reread only
+/// when passages were added or removed, keeping the vectors already loaded.
+struct MeaningSnapshot {
+    struct Item {
+        let kind: ContextKind
+        let filename: String
+        let entryId: String?
+        /// Local day used by date filters.
+        let date: String
+        /// Stored meeting wall clock, or the entry's UTC capture time.
+        let datetime: String
+        /// Index into `files`.
+        let file: Int32
+        /// Same as `RankedSearchItem.key`.
+        let key: String
+    }
+
+    /// One row of `meaning_passages`, as read for memory.
+    struct PassageRow {
+        let id: Int64
+        let kind: ContextKind
+        let filename: String
+        let entryId: String?
+        let date: String
+        let datetime: String
+        let isSummary: Bool
+        let characters: Int
+        let speakers: [(speaker: String, words: Int)]
+        let hash: Data
+    }
+
+    /// Names the copy of the tables this was loaded from.
+    let epoch: String
+    let identityKey: String
+    let dimensions: Int
+    var generation: Int64 = 0
+    var passagesGeneration: Int64 = -1
+    /// Highest vector write number loaded.
+    var vectorSeq: Int64 = 0
+    /// True once a pass has built passages for every file.
+    var synced = false
+
+    /// Capture files, with the word index stamp their passages were cut from.
+    private(set) var files: [String] = []
+    private(set) var fileStamps: [Double] = []
+    private(set) var items: [Item] = []
+    private(set) var speakerLabels: [String] = []
+
+    private(set) var ids: [Int64] = []
+    private(set) var hashes: [Data] = []
+    private(set) var itemOf: [Int32] = []
+    private(set) var isSummary: [Bool] = []
+    private(set) var penalties: [Double] = []
+    /// Per meeting window, each speaker (an index into `speakerLabels`)
+    /// with their word count; empty otherwise.
+    private(set) var speakers: [[(label: Int32, words: Int32)]] = []
+    /// Row of each passage's vector in `matrix`, or -1 when it has none.
+    private(set) var vectorRow: [Int32] = []
+    private(set) var positionByID: [Int64: Int32] = [:]
+
+    /// Vectors in blocks of `blockRows` rows, so adding vectors never moves
+    /// the ones already loaded (one growing array would be copied, and its
+    /// old buffer kept by the allocator, at every doubling).
+    private(set) var blocks: [[Float]] = []
+    private(set) var matrixRows = 0
+    static let blockRows = 4_096
+    private var rowByHash: [Data: Int32] = [:]
+    /// Hashes the embedding process refused for good.
+    private(set) var refused: Set<Data> = []
+
+    /// Passages with a vector.
+    private(set) var vectorCount = 0
+    /// Passages with a vector or refused for good: nothing more to do.
+    private(set) var doneCount = 0
+    private var referencedRows = 0
+
+    init(epoch: String, identityKey: String, dimensions: Int) {
+        self.epoch = epoch
+        self.identityKey = identityKey
+        self.dimensions = dimensions
+    }
+
+    var passageCount: Int { ids.count }
+
+    /// Vectors no passage uses any more (a passage changed or left) take
+    /// more than half the matrix: load it again from scratch.
+    var needsCompaction: Bool { matrixRows > 2 * referencedRows + 256 }
+
+    /// Replaces the passage list; vectors already loaded are kept and
+    /// matched by hash.
+    mutating func setPassages(_ rows: [PassageRow], stamps: [String: Double]) {
+        var fileIndex: [String: Int32] = [:]
+        var itemIndex: [String: Int32] = [:]
+        var labelIndex: [String: Int32] = [:]
+        files = []
+        fileStamps = []
+        items = []
+        speakerLabels = []
+        ids = []
+        hashes = []
+        itemOf = []
+        isSummary = []
+        penalties = []
+        speakers = []
+        positionByID = [:]
+        ids.reserveCapacity(rows.count)
+        hashes.reserveCapacity(rows.count)
+        itemOf.reserveCapacity(rows.count)
+        isSummary.reserveCapacity(rows.count)
+        penalties.reserveCapacity(rows.count)
+        speakers.reserveCapacity(rows.count)
+        positionByID.reserveCapacity(rows.count)
+        for row in rows {
+            let file: Int32
+            if let known = fileIndex[row.filename] {
+                file = known
+            } else {
+                file = Int32(files.count)
+                fileIndex[row.filename] = file
+                files.append(row.filename)
+                fileStamps.append(stamps[row.filename] ?? -1)
+            }
+            let key = MeaningRanking.itemKey(kind: row.kind, filename: row.filename, entryId: row.entryId)
+            let item: Int32
+            if let known = itemIndex[key] {
+                item = known
+            } else {
+                item = Int32(items.count)
+                itemIndex[key] = item
+                items.append(Item(
+                    kind: row.kind, filename: row.filename, entryId: row.entryId, date: row.date,
+                    datetime: row.datetime, file: file, key: key
+                ))
+            }
+            positionByID[row.id] = Int32(ids.count)
+            ids.append(row.id)
+            hashes.append(row.hash)
+            itemOf.append(item)
+            isSummary.append(row.isSummary)
+            penalties.append(MeaningPassageRules.shortPenalty(characters: row.characters))
+            speakers.append(row.speakers.map { entry in
+                if let known = labelIndex[entry.speaker] { return (known, Int32(entry.words)) }
+                let index = Int32(speakerLabels.count)
+                labelIndex[entry.speaker] = index
+                speakerLabels.append(entry.speaker)
+                return (index, Int32(entry.words))
+            })
+        }
+    }
+
+    /// Adds (or replaces) one vector by hash, copied straight from its
+    /// stored Float32 bytes. A vector of the wrong size is ignored.
+    mutating func addVector(hash: Data, bytes: UnsafeRawPointer?, count: Int, seq: Int64) {
+        vectorSeq = max(vectorSeq, seq)
+        let size = dimensions * MemoryLayout<Float>.stride
+        guard dimensions > 0, let bytes, count == size else { return }
+        let row: Int
+        if let existing = rowByHash[hash] {
+            row = Int(existing)
+        } else {
+            row = matrixRows
+            rowByHash[hash] = Int32(row)
+            if row % Self.blockRows == 0 {
+                var block: [Float] = []
+                block.reserveCapacity(Self.blockRows * dimensions)
+                blocks.append(block)
+            }
+            blocks[blocks.count - 1].append(contentsOf: repeatElement(0, count: dimensions))
+            matrixRows += 1
+        }
+        blocks[row / Self.blockRows].withUnsafeMutableBytes { raw in
+            _ = memcpy(raw.baseAddress! + (row % Self.blockRows) * size, bytes, size)
+        }
+    }
+
+    /// One dot product per stored vector row.
+    func dots(_ query: [Float]) -> [Float] {
+        var out: [Float] = []
+        out.reserveCapacity(matrixRows)
+        for block in blocks {
+            out += VectorMath.dots(matrix: block, rows: block.count / max(1, dimensions), dimensions: dimensions, query: query)
+        }
+        return out
+    }
+
+    mutating func setRefused(_ hashes: Set<Data>) {
+        refused = hashes
+    }
+
+    /// Matches every passage to its vector row and recounts.
+    mutating func resolve() {
+        vectorRow = hashes.map { rowByHash[$0] ?? -1 }
+        vectorCount = vectorRow.reduce(0) { $1 >= 0 ? $0 + 1 : $0 }
+        doneCount = zip(vectorRow, hashes).reduce(0) { $1.0 >= 0 || refused.contains($1.1) ? $0 + 1 : $0 }
+        referencedRows = Set(vectorRow.filter { $0 >= 0 }).count
+    }
+}

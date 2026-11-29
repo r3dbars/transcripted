@@ -21,8 +21,14 @@ final class SearchTruncationTests: XCTestCase {
 
         // The meaning ranking hands over only the items it shows, with the
         // size of the pool they were cut from.
-        let ranked = MeaningRanking.Outcome(
-            items: [item("meaning-0", score: 0.9)], poolCount: 7, topSimilarity: 0.9, topLead: 0.01, topTerms: [0], vectorsInScope: 12
+        let pool = (0..<7).map {
+            MeaningRanking.Candidate(
+                key: "meaning-\($0)", score: 0.9, strength: 0, datetime: "", position: nil, similarity: 0.9, terms: [0], word: nil
+            )
+        }
+        let ranked = SemanticSearchFusion.MeaningRun(
+            outcome: MeaningRanking.Outcome(ordered: pool, topSimilarity: 0.9, topLead: 0.01, topTerms: [0], vectorsInScope: 12),
+            items: [item("meaning-0", score: 0.9)]
         )
         let meaning = SemanticSearchFusion.reply(request, words: words, meaning: ranked)
         XCTAssertEqual(meaning.results.map(\.filename), ["meaning-0"])

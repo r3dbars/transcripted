@@ -81,7 +81,8 @@ installed, it ranks by meaning plus a small bonus for the query's words, so an
 agent finds a meeting even when it words the question differently from what
 was said. Without the model it matches words. The model and the program that
 runs it stay on this Mac; the helper starts indexing on its first tool call
-and keeps answering by words while that runs.
+and keeps answering by words while that runs, or for a moment when the model's
+process does not answer. With a `speaker`, only that person's own words count.
 
 Agents can read what you wrote, too, if **Capture my writing** is on.
 `list_writing` and `read_writing` open the daily `Writing_<date>.md` files.

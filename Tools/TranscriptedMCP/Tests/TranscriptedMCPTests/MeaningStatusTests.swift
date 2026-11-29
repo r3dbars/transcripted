@@ -18,14 +18,6 @@ final class MeaningStatusTests: MeaningFixtureCase {
         ])
     }
 
-    private func status(_ index: TranscriptIndex) throws -> StatusResult {
-        let result = try handleStatus(
-            index: index,
-            directories: TranscriptedDataDirectories(meetingsDir: captureDir, dictationsDir: captureDir, writingDir: captureDir, indexDir: indexDir)
-        )
-        return try JSONDecoder().decode(StatusResult.self, from: Data(surfaceText(result).utf8))
-    }
-
     func testReadyOnceEveryPassageHasAVector() async throws {
         try writeLibrary()
         let index = try makeMeaningIndex()
@@ -66,6 +58,12 @@ final class MeaningStatusTests: MeaningFixtureCase {
         let detail = try XCTUnwrap(payload.semanticSearchDetail)
         XCTAssertTrue(detail.contains("Settings"), detail)
         XCTAssertTrue(detail.contains("words only"), detail)
+    }
+
+    func testTheDetailIsOneCleanSentenceWhateverTheReasonEndsWith() {
+        let detail = MeaningState.unavailable(reason: "the embedding program could not be run.").detail
+        XCTAssertFalse(detail.contains(".."), detail)
+        XCTAssertTrue(detail.hasSuffix("could not be run. Search matches words only."), detail)
     }
 
     func testUnavailableGivesTheReason() throws {

@@ -46,10 +46,28 @@ is the word search.
 The helper starts building its meaning index on the first tool call, in the
 background: captures are cut into passages (windows of about 80 words of
 meeting turns, each meeting summary, dictation and writing entries split at
-about 160 words), and each passage gets a vector. Until that is done, search
-still answers, and captures not yet indexed are found by their words; the
-reply carries `semantic_progress` (`"3100/7541"`). On this library size it
-takes about a minute.
+about 160 words or 1,200 characters, so long text without spaces is split
+too), and each passage gets a vector. Until that is done, search still
+answers, and captures not yet indexed are found by their words; the reply
+carries `semantic_progress` (`"3100/7541"`). A capture deleted or edited since
+its passages were cut is found by its words only until it is cut again.
+
+What the reply promises when meaning search runs:
+
+- `total_items_matched` counts captures with a word match plus captures found
+  by meaning at a similarity of 0.70 or more (where a real match is
+  plausible); `truncated` says more of them exist than `count` returned.
+- `match_quality` is `strong` only when no query word is missing from every
+  capture and the top result either passes the word rule or is very close in
+  meaning while holding two of the query's words (or its only one). Made-up
+  words return nothing (`none`); off-topic questions made of real words come
+  back `weak` with loosely related results and a note.
+- With `speaker`, a meeting is ranked by meaning only on stretches that are
+  nearly all that person's words, so nobody is credited with what others said
+  to them; their other turns are found by words.
+- If the embedding process does not answer a search within 5 seconds, search
+  uses words for the next 30 seconds (`mode_used: "lexical"`, a `note`, and
+  `status` says `unavailable`) instead of waiting on every search.
 
 Date arguments take `YYYY-MM-DD`, an ISO date-time (midnight in any zone means
 the day as written), `today`, `yesterday`, a weekday name (`monday` is the most
