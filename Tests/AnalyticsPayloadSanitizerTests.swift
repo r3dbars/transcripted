@@ -37,10 +37,11 @@ func testAnalyticsPayloadSanitizer() {
         ] {
             let allowed = AnalyticsEventPolicy.policy(forEvent: event)?.allowedProperties ?? []
             let sanitized = AnalyticsPayloadSanitizer.sanitizeProperties(
-                ["mic_write_status": "osstatus_neg36"],
+                ["mic_write_status": "osstatus_neg36", "mic_write_reopens_bucket": "1"],
                 allowedKeys: allowed
             )
             assertEqual(sanitized["mic_write_status"], "osstatus_neg36", "the code must remain visible for \(event)")
+            assertEqual(sanitized["mic_write_reopens_bucket"], "1", "reopens must remain visible for \(event)")
             let raw = AnalyticsPayloadSanitizer.sanitizeProperties(
                 ["mic_write_status": "The operation couldn't be completed /Users/example/mic.wav"],
                 allowedKeys: allowed

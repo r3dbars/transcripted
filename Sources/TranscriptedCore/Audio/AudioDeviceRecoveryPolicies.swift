@@ -237,6 +237,43 @@ enum MicWriteFormatPolicy {
     }
 }
 
+/// What the mic writer does once `maxConsecutiveWriteErrors` writes in a row
+/// failed for a reason other than a format mismatch (that one recovers via
+/// `MicWriteFormatPolicy`). Before this every such cap ended the whole
+/// meeting (`mic_write_failed`, APPLE-MACOS-2D), system audio included.
+///
+/// A dead writer is usually tied to its file (a handle that went bad, a
+/// per-file limit), so a fresh recovery segment is the first answer. Only a
+/// mic that keeps failing on new segments with nothing else being saved
+/// still ends the recording.
+enum MicWriteFailureCapPolicy {
+    /// Fresh-segment reopens per recording before the mic writer gives up.
+    /// Bounded so a writer that fails on every new file can't loop recovery
+    /// (and its engine restarts) for the rest of the meeting.
+    static let maxSegmentReopens = 2
+
+    enum Decision: Equatable {
+        /// Restart the mic onto a new recovery segment (a new file).
+        case reopenOnNewSegment
+        /// Keep the meeting: system audio is still being saved. The mic
+        /// track keeps what it already wrote.
+        case keepRecordingWithoutMic
+        /// Nothing else is being saved: end the recording, as before.
+        case stopRecording
+    }
+
+    static func decision(
+        reopensUsed: Int,
+        canReopenOnNewSegment: Bool,
+        systemAudioIsBeingSaved: Bool
+    ) -> Decision {
+        if canReopenOnNewSegment, reopensUsed < maxSegmentReopens {
+            return .reopenOnNewSegment
+        }
+        return systemAudioIsBeingSaved ? .keepRecordingWithoutMic : .stopRecording
+    }
+}
+
 /// Where a retry's gap starts, when an earlier attempt already closed the
 /// last segment. Measured from the last frame the recording kept, not the
 /// last frame seen: a failed attempt can take frames (e.g. from a re-bound

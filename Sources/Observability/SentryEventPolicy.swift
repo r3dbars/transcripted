@@ -90,8 +90,9 @@ struct SentryEventPolicy: Equatable {
         "mic_file_available",
         "mic_format_rebuilds_bucket",
         // Code of the mic write failure that hit the consecutive-write cap
-        // (`posix_5`, `osstatus_neg36`, `none`), so `stop_cause=mic_write_failed`
-        // can be split by what failed.
+        // (`posix_5`, `osstatus_neg36`, `none`) and bucketed write-path
+        // reopens, so `stop_cause=mic_write_failed` can be split by what failed.
+        "mic_write_reopens_bucket",
         "mic_write_status",
         "output_ducking_detected",
         "pending_stage",

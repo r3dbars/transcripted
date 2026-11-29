@@ -72,6 +72,13 @@ extension Audio {
         }
     }
 
+    func recordMicWriteSegmentReopen(generation: UInt64) {
+        writeErrorLock.withLock {
+            guard micWriteFailureHealth.generation == generation else { return }
+            micWriteFailureHealth.segmentReopens += 1
+        }
+    }
+
     func endMicWriteErrorTracking(generation: UInt64) {
         writeErrorLock.withLock {
             micWriteErrorsByGeneration.removeValue(forKey: generation)
@@ -158,5 +165,6 @@ enum MicWriteFailureStatus {
 /// `none` when no streak reached the cap.
 struct MicWriteFailureHealth: Equatable {
     var generation: UInt64?
+    var segmentReopens = 0
     var capStatus = MicWriteFailureStatus.none
 }

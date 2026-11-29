@@ -36,6 +36,14 @@ extension Audio {
                   self.recordingSessionGeneration == generation,
                   self.isRecording else { return }
             self.failSystemAudioKeepMic(generation: generation)
+            if let micErrors = self.micWriteErrorCount(generation: generation),
+               micErrors >= self.maxConsecutiveWriteErrors,
+               !self.isMicRecovering {
+                self.error = "Recording stopped \u{2014} Transcripted couldn't save audio to disk. Check that there's free space and the save location is still available, then start a new recording."
+                self.internalStopCause = .micWriteFailed
+                self.stop()
+                return
+            }
             self.error = "System audio couldn't be saved to disk. Microphone recording continues. Check that there's free space and the save location is still available."
         }
     }

@@ -6,8 +6,8 @@ import XCTest
 /// (`stop_cause=mic_write_failed`), the stop telemetry names the failure that
 /// hit the cap as a short code (`mic_write_status`). A streak that a later
 /// write cleared names nothing, and a new start (even one that fails
-/// preflight) never carries the previous meeting's code. The stop itself is
-/// unchanged: the cap still ends the recording.
+/// preflight) never carries the previous meeting's code. When nothing else is
+/// being saved, the cap ends the recording.
 ///
 /// Synthetic only: failures are fed straight to the write-failure counter,
 /// so no engine, `inputNode` or audio device is touched and nothing here

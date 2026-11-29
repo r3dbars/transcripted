@@ -57,6 +57,9 @@ extension MeetingSessionController {
         properties["system_sleep_count_bucket"] = AnalyticsReporter.countBucket(tap.sleeps)
         // #1767: mic graph rebuilt because AirPods changed format at start.
         properties["mic_format_rebuilds_bucket"] = AnalyticsReporter.countBucket(snapshot.micFormatRebuildCount)
+        // APPLE-MACOS-2D: which code the mic writer last failed with, and how
+        // often it reopened the mic on a new segment instead of stopping.
+        properties["mic_write_reopens_bucket"] = AnalyticsReporter.countBucket(snapshot.micWriteReopenCount)
         return properties
     }
 

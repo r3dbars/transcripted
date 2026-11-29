@@ -401,8 +401,8 @@ public class Audio: ObservableObject, @unchecked Sendable {
     // that instant. Always nil in the app.
     var afterMicRecoveryWriterRetiredForTesting: (() -> Void)?
 
-    // Test seam: intercepts a mic format-mismatch recovery so tests never
-    // build an engine or touch `inputNode`. Always nil in the app.
+    // Test seam: intercepts a mic recovery the write path starts (format
+    // mismatch, write-failure reopen) so tests never touch `inputNode`.
     var micFormatRecoveryHandlerForTesting: ((UInt64) -> Void)?
 
     // Test seam: runs on the advancing thread right after the generation

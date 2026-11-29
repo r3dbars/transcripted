@@ -697,9 +697,10 @@ func testSentryEventPolicy() {
         let tags = SentryEventPolicy.diagnosticTags(
             forEngine: "meeting",
             event: "meeting_capture_stopped_under_controller",
-            context: ["stop_cause": "mic_write_failed", "mic_write_status": "posix_5"]
+            context: ["stop_cause": "mic_write_failed", "mic_write_status": "posix_5", "mic_write_reopens_bucket": "2_3"]
         )
         assertEqual(tags["mic_write_status"], "posix_5", "the failing code must be searchable")
+        assertEqual(tags["mic_write_reopens_bucket"], "2_3")
         let junk = SentryEventPolicy.diagnosticTags(
             forEngine: "meeting",
             event: "meeting_capture_stopped_under_controller",

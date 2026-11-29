@@ -129,9 +129,12 @@ public struct AudioPipelineDiagnosticsSnapshot: Equatable, Sendable {
     // profile), start and recovery combined.
     public var micFormatRebuildCount: Int = 0
     // Code of the mic write failure that hit the consecutive-write cap
-    // (`MicWriteFailureStatus`, e.g. `posix_5`), "none" when no streak did.
-    // Defaulted so existing fixtures keep compiling.
-    public var micWriteStatus: String = "none"
+    // (`MicWriteFailureStatus`, e.g. `posix_5`, "none" when no streak did) and
+    // how many times the write path reopened the mic on a new segment this
+    // recording (`MicWriteFailureCapPolicy`). Defaulted so existing fixtures
+    // keep compiling.
+    public var micWriteStatus: String = MicWriteFailureStatus.none
+    public var micWriteReopenCount: Int = 0
     /// Which recorder captures the meeting mic: `pinnedMicBackend` while
     /// `PinnedMicrophoneCapture` owns it, `engineMicBackend` otherwise. Always
     /// one of those two strings. Defaulted so existing fixtures keep compiling.
@@ -162,6 +165,7 @@ public struct AudioPipelineDiagnosticsSnapshot: Equatable, Sendable {
             "mic_processed_peak": micProcessedPeak,
             "mic_raw_peak": micRawPeak,
             "mic_format_rebuilds": "\(micFormatRebuildCount)",
+            "mic_write_reopens": "\(micWriteReopenCount)",
             "mic_write_status": micWriteStatus,
             "mic_recovering": boolString(micRecovering),
             "output_device_class": outputDeviceClass,
@@ -332,6 +336,7 @@ extension Audio {
             systemTap: tapDiagnostics,
             micFormatRebuildCount: micFormatRebuildCount,
             micWriteStatus: micWriteHealth.capStatus,
+            micWriteReopenCount: micWriteHealth.segmentReopens,
             micBackend: recordsThroughPinnedMicrophone
                 ? AudioPipelineDiagnosticsSnapshot.pinnedMicBackend
                 : AudioPipelineDiagnosticsSnapshot.engineMicBackend,

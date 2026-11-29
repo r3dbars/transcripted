@@ -303,17 +303,17 @@ extension Audio {
     }
 
     /// Records one mic file-write failure. Bumps the consecutive-error counter,
-    /// logs (rate-limited to the first few and the cap), and — when the cap is
-    /// reached — stops the recording and surfaces the error. Once the cap is hit
-    /// the writer drops every later buffer (the guard at the top of the
-    /// `micAudioFileQueue` block in `enqueueMicFileWrite`), so without this terminal
-    /// stop the recording keeps reporting `isRecording == true` and the duration
-    /// timer keeps counting while no mic audio is being saved. The common
+    /// keeps the failure's code for telemetry (`mic_write_status`), logs
+    /// (rate-limited to the first few and the cap), and at the cap hands off to
+    /// `handleMicWriteFailureCap`. Once the cap is hit the writer drops every
+    /// later buffer (the guard at the top of the `micAudioFileQueue` block in
+    /// `enqueueMicFileWrite`) until a recovery clears the streak. The common
     /// full-disk cause is already caught by the 30s disk-space check in
     /// `startTimer()`; this covers the non-disk-full stalls (permission/sandbox
-    /// loss, file deleted under the handle). The failure that trips the cap
-    /// keeps its code for telemetry (`mic_write_status`). Returns true when
-    /// this failure tripped the cap. Runs on `micAudioFileQueue`.
+    /// loss, file deleted under the handle, a writer that went bad). The
+    /// failure that trips the cap keeps its code for telemetry
+    /// (`mic_write_status`). Returns true when this failure tripped the cap.
+    /// Runs on `micAudioFileQueue`.
     @discardableResult
     func recordMicWriteFailure(
         _ error: Error,
@@ -331,25 +331,76 @@ extension Audio {
         }
         guard count >= maxConsecutiveWriteErrors else { return false }
         recordMicWriteCapStatus(error, generation: generation)
-        AppLogger.audioMic.error("Too many consecutive write errors, stopping mic writes")
-        surfaceWriteFailureAndStop(generation: generation)
+        AppLogger.audioMic.error("Too many consecutive write errors, pausing mic writes")
+        handleMicWriteFailureCap(generation: generation)
         return true
     }
 
-    /// Stops the recording and surfaces a write-failure error, mirroring the
-    /// disk-full stop path in `startTimer()`. Callers run on a file-write queue,
-    /// so this hops to main. No-ops if recording already ended (a cap crossed
-    /// during teardown), so it can't double-stop. The user sees a stopped
-    /// recording with a clear reason instead of a dead one that still looks
-    /// alive.
-    private func surfaceWriteFailureAndStop(generation: UInt64) {
+    /// Decides on main what a spent write-error streak does
+    /// (`MicWriteFailureCapPolicy`). Callers run on a file-write queue. No-ops
+    /// if recording already ended (a cap crossed during teardown), so it can't
+    /// double-stop.
+    ///
+    /// - Reopen: restart the mic onto a new recovery segment through the same
+    ///   recovery the format-mismatch path uses. Only on the engine path (the
+    ///   pinned recorder keeps one writer), bounded per recording.
+    /// - Keep: system audio is still being saved, so the meeting goes on and
+    ///   the mic track keeps what it wrote, like `MicWatchdogGiveUpPolicy`.
+    /// - Stop: nothing else is being saved; stop with a clear reason instead
+    ///   of a dead recording that still looks alive.
+    ///
+    /// Bluetooth: the reopen is a `.deviceChange` recovery, so a built-in or
+    /// USB mic pinned while AirPods are the macOS default restarts its own
+    /// engine in place (`MicInPlaceRestartPolicy`) and no fresh `inputNode`
+    /// opens the default input. Only if that in-place restart fails does the
+    /// existing fresh-graph retry run, with the same AirPods exposure every
+    /// device-change recovery already has. When the meeting mic is itself the
+    /// headset, the rebuild reopens the headset already open for this meeting.
+    private func handleMicWriteFailureCap(generation: UInt64) {
         DispatchQueue.main.async { [weak self] in
             guard let self,
                   self.recordingSessionGeneration == generation,
                   self.isRecording else { return }
-            self.error = "Recording stopped \u{2014} Transcripted couldn't save audio to disk. Check that there's free space and the save location is still available, then start a new recording."
-            self.internalStopCause = .micWriteFailed
-            self.stop()
+            let health = self.micWriteFailureHealthSnapshot
+            let reopensUsed = health.generation == generation
+                ? health.segmentReopens
+                : MicWriteFailureCapPolicy.maxSegmentReopens
+            let decision = MicWriteFailureCapPolicy.decision(
+                reopensUsed: reopensUsed,
+                canReopenOnNewSegment: !self.isRecordingThroughPinnedMicrophone
+                    && self.micAudioFileOwnership.recordingOwnsMicFile(generation),
+                systemAudioIsBeingSaved: self.currentRecordingCapturesSystemAudio
+                    && self.systemAudioStreaming
+                    && !self.systemAudioFailed
+            )
+            let context = ["status": health.capStatus, "reopensUsed": "\(reopensUsed)"]
+            switch decision {
+            case .reopenOnNewSegment:
+                AppLogger.audioMic.warning("Mic writes kept failing; reopening the mic on a new segment", context)
+                self.recordMicWriteSegmentReopen(generation: generation)
+                self.requestMicRecoveryFromWritePath(generation: generation)
+            case .keepRecordingWithoutMic:
+                AppLogger.audioMic.error("Mic writes still failing after new segments; recording continues with system audio", context)
+            case .stopRecording:
+                self.error = "Recording stopped \u{2014} Transcripted couldn't save audio to disk. Check that there's free space and the save location is still available, then start a new recording."
+                self.internalStopCause = .micWriteFailed
+                self.stop()
+            }
+        }
+    }
+
+    /// Starts the mic recovery the write path asked for. Past its stale-session
+    /// and sleep checks it clears the write streak first, so even a recovery
+    /// that is already running lets writes resume on its new segment (a
+    /// deferred one runs at wake, which clears it too). Never runs it on
+    /// `micAudioFileQueue`: `recoverFromDeviceChange` waits on that queue.
+    private func requestMicRecoveryFromWritePath(generation: UInt64) {
+        if let handler = micFormatRecoveryHandlerForTesting {
+            handler(generation)
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            self?.recoverFromDeviceChange(sessionGeneration: generation)
         }
     }
 
