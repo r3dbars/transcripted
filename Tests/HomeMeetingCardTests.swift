@@ -583,4 +583,66 @@ func testHomeMeetingCard() {
         assertEqual(MeetingAudioSourceTitle.title(sourceStem: "system_audio", fallback: "System"), "Others")
         assertEqual(MeetingAudioSourceTitle.title(sourceStem: "playback", fallback: "Mix"), "Mix")
     }
+    runSuite("Following along finds the spoken line the same way on any length of meeting") {
+        func transcript(_ clocks: [String]) -> String {
+            "## Transcript\n\n" + clocks.enumerated().map { "**\($1)**  [System/Maya Chen]\nLine \($0).\n" }.joined(separator: "\n")
+        }
+        let timed = HomeMeetingTimedLines(HomeMeetingPreviewContent.make(from: transcript(["00:00", "03:05", "07:12", "11:20"])).transcriptLines)
+        assertEqual(timed.lines.count, 4)
+        assertNil(timed.activeIndex(at: -1), "before the first line")
+        assertEqual(timed.activeIndex(at: 0), 0, "a line starts on its second")
+        assertEqual(timed.activeIndex(at: 200), 1)
+        assertEqual(timed.activeIndex(at: 432), 2)
+        assertEqual(timed.activeIndex(at: 5_000), 3, "past the last line stays on it")
+        assertEqual(timed.lastTimestamp, 680)
+        assertEqual(timed.speakingIndex(at: 200), 1)
+        assertNil(timed.speakingIndex(at: 300), "two minutes after a line began is silence")
+
+        // A 3-hour meeting: every second agrees with the plain rule.
+        let long = (0..<2_400).map { MeetingAudioPlayback.clockText(TimeInterval($0 * 5)) }
+        let longTimed = HomeMeetingTimedLines(HomeMeetingPreviewContent.make(from: transcript(long)).transcriptLines)
+        for second in stride(from: 0.0, through: 12_100, by: 37) {
+            assertEqual(longTimed.activeIndex(at: second),
+                        HomeMeetingRailPresentation.activeLineIndex(starts: longTimed.starts, at: second))
+        }
+        assertEqual(longTimed.activeIndex(at: 7_203), 1_440)
+    }
+
+    runSuite("One out-of-order time doesn't freeze the highlight for the rest of the meeting") {
+        // An imported or hand-edited file: line 1 says 50:00 among early lines.
+        let starts: [TimeInterval?] = [0, 3_000, 20, 40, nil, 60]
+        assertEqual(R.activeLineIndex(starts: starts, at: 45), 3, "keeps moving past the stray line")
+        assertEqual(R.activeLineIndex(starts: starts, at: 70), 5)
+        assertEqual(R.activeLineIndex(starts: starts, at: 3_100), 1, "the stray line is spoken at its own time")
+        assertEqual(R.activeLineIndex(starts: [10, 10, 30], at: 12), 1, "two lines at one second: the later one")
+    }
+
+    runSuite("An opened meeting reads its line times once, and a re-read is a new preview") {
+        let item = RecentMeetingItem(title: "Weekly sync", date: start, startDate: nil, endDate: nil,
+                                     transcriptURL: URL(fileURLWithPath: "/m/Weekly sync.md"), audio: nil, speakerStatus: .ready)
+        let markdown = "## Transcript\n\n**00:00**  [System/Maya Chen]\nHello.\n\n**00:09**  [Mic/You]\nHi.\n"
+        let preview = HomeMeetingPreview(item: item, markdown: markdown)
+        assertEqual(preview.timed.starts, [0, 9])
+        let renamed = preview.updatingAfterRename(transcriptURL: URL(fileURLWithPath: "/m/Plan.md"), title: "Plan", audio: nil)
+        assertEqual(renamed.timed, preview.timed, "a rename keeps the lines it already read")
+        let reread = preview.updatingMarkdown(markdown.replacingOccurrences(of: "Maya Chen", with: "Dana Brooks"))
+        assertTrue(reread.revision != preview.revision, "a speaker edit re-read counts as a change for the list")
+        assertEqual(reread.timed.lines.first?.speaker, "Dana Brooks")
+    }
+
+    runSuite("A meeting's audio stays the same meeting when its files change names") {
+        let folder = URL(fileURLWithPath: "/captures/audio/2026-11-20 Weekly sync")
+        let wav = MeetingAudioAttachment(directoryURL: folder, urls: [folder.appendingPathComponent("meeting_mix.wav")])
+        let m4a = MeetingAudioAttachment(directoryURL: folder, urls: [folder.appendingPathComponent("meeting_mix.m4a")])
+        assertTrue(wav.id != m4a.id, "recompression changes the file id")
+        assertEqual(wav.directoryKey, m4a.directoryKey, "but not the folder that playback follows")
+        assertEqual(wav.id, folder.appendingPathComponent("meeting_mix.wav").path)
+        assertEqual(wav.meetingKey, m4a.meetingKey, "so the card stays the playing one mid-play")
+
+        // Failed meetings keep raw recordings side by side in one temp folder.
+        let temp = URL(fileURLWithPath: "/state/tmp/recordings")
+        let failedA = MeetingAudioAttachment.retainedAudio(urls: [temp.appendingPathComponent("meeting_100_mic.wav")])!
+        let failedB = MeetingAudioAttachment.retainedAudio(urls: [temp.appendingPathComponent("meeting_200_mic.wav")])!
+        assertTrue(failedA.meetingKey != failedB.meetingKey, "two failed meetings are never the same playing meeting")
+    }
 }

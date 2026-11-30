@@ -281,7 +281,7 @@ struct HomeSettingsPage: View {
                 UndoLineView(offer: offer, manager: captureUndo)
             } else {
                 let isExpanded = openState.isOpen(meeting.id, expandedID: homeExpandedMeetingID)
-                QuietMeetingCard(
+                QuietMeetingCardRow(card: QuietMeetingCard(
                     item: meeting,
                     dayHeader: dayHeader,
                     clock: clock,
@@ -310,13 +310,15 @@ struct HomeSettingsPage: View {
                     onWhoSpoke: { onWhoSpoke(meeting) },
                     makeWhoSpokeSession: { onClose in makeWhoSpokeSession(meeting, onClose) },
                     onToggleTranscript: {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { openState.toggleTranscript() }
+                        // Read live: an unchanged card keeps this closure across renders.
+                        withAnimation(AccessibilityDisplayPolicy.reduceMotion ? nil : .easeOut(duration: 0.2)) { openState.toggleTranscript() }
                     },
                     onShowAllLines: { openState.showAllLines() },
                     onAssignSpeakers: { assignments, completion in
                         onAssignMeetingSpeakers(meeting, assignments, completion)
                     }
-                )
+                ))
+                .equatable()
             }
         case .failed(let failedMeeting):
             HomeFailedMeetingInlineRow(

@@ -3,7 +3,7 @@ import Foundation
 import TranscriptedCore
 #endif
 
-struct RecentMeetingItem: Identifiable, Sendable {
+struct RecentMeetingItem: Identifiable, Equatable, Sendable {
     let title: String
     let date: Date
     let startDate: Date?

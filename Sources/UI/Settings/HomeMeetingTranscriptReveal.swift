@@ -31,13 +31,21 @@ struct HomeMeetingTranscriptReveal: View {
     let onShowAll: () -> Void
     let onAssignSpeakers: ([HomeMeetingSpeakerAssignment], @escaping (Bool) -> Void) -> Void
 
+    /// Play/pause and which meeting is loaded. The playhead itself comes from
+    /// `playback.clock`, read in `onReceive`, so a tick re-renders this view
+    /// only when the spoken line changes.
     @ObservedObject private var playback = MeetingAudioPlayback.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isExpandHovered = false
-    /// Measured intrinsic content height so short transcripts never leave blank space.
+    /// Measured content height, so short transcripts never leave blank space.
+    /// Clamped just past the tallest viewport: past that every height lays
+    /// out the same, and a lazy stack's estimate shifts as rows realize, so
+    /// writing it unclamped re-rendered the transcript every frame.
     @State private var measuredContentHeight: CGFloat = 0
     /// Pauses auto-follow for a few seconds after the reader manually scrolls.
     @State private var manualScrollPauseUntil: Date = .distantPast
+    /// The line at the playhead, updated from the clock only when it changes.
+    @State private var playheadLineIndex: Int?
 
     private typealias P = HomeMeetingCardPresentation
 
@@ -57,7 +65,27 @@ struct HomeMeetingTranscriptReveal: View {
     private var activeLineIndex: Int? {
         if let scrubActiveLineIndex { return scrubActiveLineIndex }
         guard isAudioActiveHere else { return nil }
-        return timed.activeIndex(at: playback.currentTime)
+        return playheadLineIndex
+    }
+
+    private static let measuredHeightLimit = expandedMaxHeight + 16
+
+    private func noteContentHeight(_ height: CGFloat) {
+        guard height > 0 else { return }
+        let clamped = min(height, Self.measuredHeightLimit)
+        if abs(clamped - measuredContentHeight) > 0.5 { measuredContentHeight = clamped }
+    }
+
+    @discardableResult
+    private func refreshPlayheadLine() -> Int? {
+        let index: Int?
+        if let audio = item.audio, playback.isActive(audio) {
+            index = timed.activeIndex(at: playback.currentPlaybackTime(for: audio))
+        } else {
+            index = nil
+        }
+        if index != playheadLineIndex { playheadLineIndex = index }
+        return index
     }
 
     var body: some View {
@@ -71,6 +99,9 @@ struct HomeMeetingTranscriptReveal: View {
                 .padding(.top, 8)
         }
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.88), value: isShown)
+        .onReceive(playback.clock.$time) { _ in refreshPlayheadLine() }
+        .onChange(of: isAudioActiveHere) { _, _ in refreshPlayheadLine() }
+        .onChange(of: timed) { _, _ in refreshPlayheadLine() }
     }
 
     @ViewBuilder
@@ -91,7 +122,7 @@ struct HomeMeetingTranscriptReveal: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 4)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                                measuredContentHeight = height
+                                noteContentHeight(height)
                             }
                     }
                     .frame(height: measuredContentHeight > 0 ? min(measuredContentHeight, cap) : nil)
@@ -135,12 +166,16 @@ struct HomeMeetingTranscriptReveal: View {
                         .padding(.vertical, 4)
                         .padding(.trailing, 4)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                            if height > 0 { measuredContentHeight = height }
+                            noteContentHeight(height)
                         }
                     }
                     .frame(height: viewportHeight)
-                    .onScrollPhaseChange { _, newPhase in
-                        if newPhase == .interacting || newPhase == .decelerating {
+                    .onScrollPhaseChange { oldPhase, newPhase in
+                        // While the reader scrolls, and for a grace period
+                        // after they let go (not after they started: a long
+                        // scroll mustn't get yanked back mid-gesture).
+                        let byReader: Set<ScrollPhase> = [.interacting, .decelerating]
+                        if byReader.contains(newPhase) || byReader.contains(oldPhase) {
                             manualScrollPauseUntil = Date().addingTimeInterval(Self.manualScrollGraceSeconds)
                         }
                     }
@@ -155,19 +190,35 @@ struct HomeMeetingTranscriptReveal: View {
                             .allowsHitTesting(false)
                         }
                     }
-                    .onChange(of: active) { _, newIndex in
+                    .onChange(of: active) { oldIndex, newIndex in
                         guard let newIndex else { return }
                         if scrubActiveLineIndex != nil {
                             manualScrollPauseUntil = .distantPast
                             scroll(proxy, to: newIndex, immediate: true)
-                        } else if isPlayingHere, Date() >= manualScrollPauseUntil {
-                            scroll(proxy, to: newIndex, immediate: false)
+                        } else if isAudioActiveHere, Date() >= manualScrollPauseUntil {
+                            // Paused counts too: a skip or a VoiceOver step
+                            // while paused moves the highlight, so follow it.
+                            // A long jump lands at once rather than animating
+                            // through rows that aren't laid out yet.
+                            let isJump = oldIndex.map { abs($0 - newIndex) > 6 } ?? true
+                            scroll(proxy, to: newIndex, immediate: isJump)
                         }
                     }
                     .onChange(of: isPlayingHere) { _, playing in
                         guard playing, let current = active else { return }
                         manualScrollPauseUntil = .distantPast
                         scroll(proxy, to: current, immediate: false)
+                    }
+                    .onChange(of: isShown) { _, _ in
+                        // Expand / Show less keeps the spoken line in view.
+                        guard let current = active, isAudioActiveHere else { return }
+                        scrollAfterLayout(proxy, to: current)
+                    }
+                    .onAppear {
+                        // A card reopened (or a transcript that just loaded)
+                        // while its audio plays starts at the spoken line.
+                        guard let current = scrubActiveLineIndex ?? refreshPlayheadLine() else { return }
+                        scrollAfterLayout(proxy, to: current)
                     }
                 }
 
@@ -183,6 +234,13 @@ struct HomeMeetingTranscriptReveal: View {
             .font(LibraryTokens.meta)
             .foregroundStyle(LibraryTokens.ink3)
             .padding(.vertical, 10)
+        }
+    }
+
+    /// After the current layout pass, so the rows (and a resized viewport) exist.
+    private func scrollAfterLayout(_ proxy: ScrollViewProxy, to index: Int) {
+        DispatchQueue.main.async {
+            proxy.scrollTo(index, anchor: .center)
         }
     }
 

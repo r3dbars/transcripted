@@ -101,6 +101,9 @@ struct HomeMeetingScrubber: View {
     let fallbackDuration: TimeInterval?
 
     @ObservedObject private var playback = MeetingAudioPlayback.shared
+    /// The playhead ticks on its own object; this bar is one of the few
+    /// views that follows it.
+    @ObservedObject private var clock = MeetingAudioPlayback.shared.clock
     @State private var dragFraction: Double?
 
     private var isActive: Bool { playback.isActive(audio) }

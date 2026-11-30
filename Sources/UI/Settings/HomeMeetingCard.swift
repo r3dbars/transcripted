@@ -198,8 +198,6 @@ struct QuietMeetingCard: View {
     @State private var isHovering = false
     @State private var whoSpokeSession: HomeMeetingWhoSpokeSession?
     @State private var scrubActiveLineIndex: Int?
-    @State private var cachedTimedLines: HomeMeetingTimedLines = .empty
-    @State private var cachedTimedKey: String = ""
 
     private typealias P = HomeMeetingCardPresentation
     private typealias R = HomeMeetingRailPresentation
@@ -261,17 +259,7 @@ struct QuietMeetingCard: View {
         .modifier(HomeMeetingRowSurface(isOpen: isExpanded, isHovering: isHovering, horizontalPadding: 0))
         .onHover { isHovering = $0 }
         .onChange(of: isExpanded) { _, expanded in
-            if !expanded {
-                scrubActiveLineIndex = nil
-            } else {
-                refreshCachedTimedLines()
-            }
-        }
-        .onChange(of: timedCacheKey) { _, _ in
-            refreshCachedTimedLines()
-        }
-        .onAppear {
-            if isExpanded { refreshCachedTimedLines() }
+            if !expanded { scrubActiveLineIndex = nil }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isExpanded)
         .animation(.easeOut(duration: 0.16), value: isHovering)
@@ -472,23 +460,10 @@ struct QuietMeetingCard: View {
         return preview.content
     }
 
-    private var timedCacheKey: String {
-        guard let preview, preview.readError == nil else { return "" }
-        return "\(preview.id)#\(preview.content.transcriptLines.count)#\(preview.markdown.count)#\(preview.markdown.hashValue)"
-    }
-
+    /// Built once with the preview (`HomeMeetingPreview.timed`), never per render.
     private var activeTimedLines: HomeMeetingTimedLines {
-        if cachedTimedKey == timedCacheKey {
-            return cachedTimedLines
-        }
-        return openedContent.map { HomeMeetingTimedLines($0.transcriptLines) } ?? .empty
-    }
-
-    private func refreshCachedTimedLines() {
-        let key = timedCacheKey
-        guard key != cachedTimedKey else { return }
-        cachedTimedKey = key
-        cachedTimedLines = openedContent.map { HomeMeetingTimedLines($0.transcriptLines) } ?? .empty
+        guard let preview, preview.readError == nil else { return .empty }
+        return preview.timed
     }
 
     // MARK: Amber line
@@ -527,6 +502,54 @@ struct QuietMeetingCard: View {
         .font(LibraryTokens.meta)
         .foregroundStyle(LibraryTokens.attention)
         .lineLimit(1)
+    }
+}
+
+// MARK: - Skipping unchanged cards
+
+/// A card that re-renders only when something it draws changed. The
+/// Meetings page re-runs on every shell change (a search keystroke, the Copy
+/// checkmark, each percent of a transcription), and without this every card
+/// on the page re-ran with it. The card's closures are not compared: they
+/// capture the same meeting (compared through `item`) and the shell's live
+/// state, so the ones from the last real render still do the right thing.
+struct QuietMeetingCardRow: View, Equatable {
+    let card: QuietMeetingCard
+
+    var body: some View { card }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        MainActor.assumeIsolated { lhs.card.drawsSame(as: rhs.card) }
+    }
+}
+
+extension QuietMeetingCard {
+    func drawsSame(as other: QuietMeetingCard) -> Bool {
+        item == other.item
+            && dayHeader == other.dayHeader
+            && clock == other.clock
+            && isExpanded == other.isExpanded
+            && preview?.revision == other.preview?.revision
+            && isCopied == other.isCopied
+            && showsMicBoostHint == other.showsMicBoostHint
+            && voicesToName == other.voicesToName
+            && isTranscriptShown == other.isTranscriptShown
+            && showsAllLines == other.showsAllLines
+            && escapeClosesCard == other.escapeClosesCard
+            && (makeWhoSpokeSession == nil) == (other.makeWhoSpokeSession == nil)
+            && savedSpeakerIDs == other.savedSpeakerIDs
+            && knownPeople == other.knownPeople
+            && menuItems.elementsEqual(other.menuItems) { $0.drawsSame(as: $1) }
+    }
+}
+
+extension HomeRowMenuItem {
+    /// Everything the ⋯ menu and the amber line show for this item (its
+    /// `id` is new every build, so it can't be compared).
+    func drawsSame(as other: HomeRowMenuItem) -> Bool {
+        title == other.title && symbolName == other.symbolName && isEnabled == other.isEnabled
+            && isDestructive == other.isDestructive && automationIdentifier == other.automationIdentifier
+            && isChecked == other.isChecked && placement == other.placement && toolTip == other.toolTip
     }
 }
 

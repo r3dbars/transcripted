@@ -38,34 +38,6 @@ enum HomeMeetingCardSurface {
     static let openShadow = dyn(rgb(0x000000, 0.22), rgb(0x000000, 0.08))
 }
 
-// MARK: - Timed lines
-
-struct HomeMeetingTimedLines: Equatable {
-    let lines: [HomeMeetingTranscriptLine]
-    let starts: [TimeInterval?]
-
-    init(_ lines: [HomeMeetingTranscriptLine]) {
-        self.lines = lines
-        starts = lines.map(\.startSeconds)
-    }
-
-    static let empty = HomeMeetingTimedLines([])
-
-    var hasTimedLines: Bool { starts.contains { $0 != nil } }
-
-    var lastTimestamp: TimeInterval? {
-        starts.compactMap { $0 }.max()
-    }
-
-    func activeIndex(at time: TimeInterval) -> Int? {
-        HomeMeetingRailPresentation.activeLineIndex(starts: starts, at: time)
-    }
-
-    func speakingLine(at time: TimeInterval) -> HomeMeetingTranscriptLine? {
-        HomeMeetingRailPresentation.speakingLineIndex(starts: starts, at: time).map { lines[$0] }
-    }
-}
-
 enum HomeMeetingRailInk {
     static func accent(for line: HomeMeetingTranscriptLine?) -> Color {
         guard let line, !line.speaker.isEmpty, !SpeakerNameSelectionPolicy.isOwnerLabel(line.speaker) else {
@@ -102,6 +74,11 @@ struct HomeMeetingInstrumentShell: View {
     @ObservedObject private var playback = MeetingAudioPlayback.shared
     @State private var showsRemaining = false
     @State private var dragFraction: Double?
+    /// The line whose speaker colors the disc and border, and whether the
+    /// playhead is past the start: read from `playback.clock`, stored only
+    /// when they change, so the buttons don't rebuild on every tick.
+    @State private var playheadAccentLine: Int?
+    @State private var isPastStart = false
 
     private var isActive: Bool { playback.isActive(audio) }
     private var isPlayingHere: Bool { isActive && playback.isPlaying }
@@ -113,20 +90,30 @@ struct HomeMeetingInstrumentShell: View {
         return 0
     }
 
-    /// Published (quarter-second / drag) time for stable button chrome so
-    /// transport buttons never rebuild at 60–120 Hz.
-    private var stableTime: TimeInterval {
-        if let dragFraction, total > 0 { return dragFraction * total }
-        return isActive ? playback.currentTime : 0
+    private func accentLine(at time: TimeInterval) -> Int? {
+        timed.speakingIndex(at: time) ?? timed.activeIndex(at: time)
     }
 
     private var activeAccent: Color {
-        let line = timed.speakingLine(at: stableTime) ?? timed.activeIndex(at: stableTime).map { timed.lines[$0] }
-        return HomeMeetingRailInk.accent(for: line)
+        let index: Int?
+        if let dragFraction, total > 0 {
+            index = accentLine(at: dragFraction * total)
+        } else {
+            index = isActive ? playheadAccentLine : accentLine(at: 0)
+        }
+        // The stored line can trail a shorter transcript by one render.
+        return HomeMeetingRailInk.accent(for: index.flatMap { timed.lines.indices.contains($0) ? timed.lines[$0] : nil })
     }
 
     private var canSkipBack: Bool {
-        isActive && stableTime > 0.5
+        isActive && (dragFraction.map { $0 * total > 0.5 } ?? isPastStart)
+    }
+
+    private func refreshPlayhead() {
+        let time = isActive ? playback.currentPlaybackTime(for: audio) : 0
+        let line = accentLine(at: time)
+        if line != playheadAccentLine { playheadAccentLine = line }
+        if (time > 0.5) != isPastStart { isPastStart = time > 0.5 }
     }
 
     private var canSkipForward: Bool {
@@ -209,7 +196,11 @@ struct HomeMeetingInstrumentShell: View {
         .animation(.easeOut(duration: 0.22), value: isPlayingHere)
         .onAppear {
             playback.probeDurationIfNeeded(for: audio)
+            refreshPlayhead()
         }
+        .onReceive(playback.clock.$time) { _ in refreshPlayhead() }
+        .onChange(of: isActive) { _, _ in refreshPlayhead() }
+        .onChange(of: timed) { _, _ in refreshPlayhead() }
         .task(id: audio.id) {
             playback.probeDurationIfNeeded(for: audio)
         }
@@ -280,6 +271,9 @@ private struct HomeMeetingLiveScrubCluster: View {
     let onSkip: (TimeInterval) -> Void
 
     @ObservedObject private var playback = MeetingAudioPlayback.shared
+    /// The timeline is paused while paused; a skip or seek then still moves
+    /// the playhead through the clock.
+    @ObservedObject private var clock = MeetingAudioPlayback.shared.clock
     @State private var clockHovered = false
 
     var body: some View {

@@ -27,7 +27,12 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
     @Published private(set) var isPaused = false
     @Published private(set) var isLoading = false
     @Published private(set) var unavailablePlaybackID: String?
-    @Published private(set) var currentTime: TimeInterval = 0
+    /// Not `@Published`: it ticks ten times a second and every play button
+    /// observes this object. Views that follow the playhead watch `clock`.
+    private(set) var currentTime: TimeInterval = 0 {
+        didSet { clock.publish(currentTime) }
+    }
+    let clock = MeetingAudioPlaybackClock()
     @Published private(set) var duration: TimeInterval = 0
     @Published private(set) var activeChoiceID: String?
     /// The speed every meeting plays at, kept across meetings while the app runs.
@@ -40,6 +45,9 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
     /// Keyed by the meeting's audio folder, not the file paths, so a pick
     /// survives the Home rescan after WAV→M4A recompression.
     @Published private var pickedSourceStems: [String: String] = [:]
+    /// The playing meeting's `meetingKey`: recompression after save gives the
+    /// card a new `id` for the same meeting; it must stay the active one.
+    private var activeMeetingKey: String?
 
     private var players: [AVAudioPlayer] = []
     private var progressTimer: Timer?
@@ -63,8 +71,8 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
         fallbackDuration: TimeInterval? = nil
     ) {
         let choiceID = (choice ?? preferredChoice(for: attachment))?.id
-        let matchesChoice = choice == nil || activeChoiceID == nil || activeChoiceID == choiceID
-        if activeAttachmentID == attachment.id && matchesChoice {
+        let matchesChoice = choice == nil || activeChoiceID == nil || Self.sameSource(activeChoiceID, choiceID)
+        if matchesActive(attachment) && matchesChoice {
             if isPlaying {
                 pause()
             } else if isPaused {
@@ -172,6 +180,7 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
             isLoading = true
             unavailablePlaybackID = nil
             activeAttachmentID = attachment.id
+            activeMeetingKey = attachment.meetingKey
             activeChoiceID = requestedChoice?.id
             pendingStartTime = clampedStart
             pendingStartPaused = startPaused
@@ -244,6 +253,7 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
 
         unavailablePlaybackID = nil
         activeAttachmentID = attachment.id
+        activeMeetingKey = attachment.meetingKey
         activeChoiceID = choice.id
         players = loadedPlayers
         duration = loadedDuration
@@ -328,6 +338,7 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
         stopProgressTimer()
         releasePlayers()
         activeAttachmentID = nil
+        activeMeetingKey = nil
         activeChoiceID = nil
         isPlaying = false
         isPaused = false
@@ -340,20 +351,33 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
             stop()
             return
         }
-        guard let activeAttachmentID, attachmentIDs.contains(activeAttachmentID) else {
-            return
-        }
+        guard let activeAttachmentID else { return }
+        // Also the same meeting under its recompressed file names.
+        let folders = attachmentIDs.compactMap { $0.split(separator: "|").first.map { URL(fileURLWithPath: String($0)).deletingLastPathComponent().path } }
+        guard attachmentIDs.contains(activeAttachmentID) || folders.contains(where: { $0 == activeMeetingKey }) else { return }
         stop()
     }
 
     func isActive(_ attachment: MeetingAudioAttachment) -> Bool {
-        activeAttachmentID == attachment.id
+        matchesActive(attachment)
+    }
+
+    private func matchesActive(_ attachment: MeetingAudioAttachment) -> Bool {
+        guard let activeAttachmentID else { return false }
+        return activeAttachmentID == attachment.id || activeMeetingKey == attachment.meetingKey
+    }
+
+    /// Choice ids carry file paths, which recompression changes; the source
+    /// ("microphone", "system_audio", the mix) is what stays the same.
+    private static func sameSource(_ lhs: String?, _ rhs: String?) -> Bool {
+        guard let lhs, let rhs else { return lhs == rhs }
+        return lhs == rhs || MeetingAudioPlaybackLoadingPolicy.sourceStem(ofChoiceID: lhs) == MeetingAudioPlaybackLoadingPolicy.sourceStem(ofChoiceID: rhs)
     }
 
     func isActive(_ attachment: MeetingAudioAttachment, choice: MeetingAudioPlaybackChoice?) -> Bool {
-        guard activeAttachmentID == attachment.id else { return false }
+        guard matchesActive(attachment) else { return false }
         guard let choice else { return true }
-        return activeChoiceID == choice.id
+        return Self.sameSource(activeChoiceID, choice.id)
     }
 
     /// The source the player menu shows for an idle meeting.
@@ -371,11 +395,15 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
     }
 
     private static func pickKey(for attachment: MeetingAudioAttachment) -> String {
-        attachment.directoryURL.standardizedFileURL.path
+        attachment.directoryKey
     }
 
     func activeChoice(for attachment: MeetingAudioAttachment) -> MeetingAudioPlaybackChoice? {
-        guard activeAttachmentID == attachment.id else { return nil }
+        guard matchesActive(attachment) else { return nil }
+        if let activeChoiceID, !attachment.playbackChoices.contains(where: { $0.id == activeChoiceID }) {
+            let stem = MeetingAudioPlaybackLoadingPolicy.sourceStem(ofChoiceID: activeChoiceID)
+            return MeetingAudioPlaybackLoadingPolicy.choice(in: attachment, sourceStem: stem) ?? attachment.defaultPlaybackChoice
+        }
         return attachment.playbackChoice(id: activeChoiceID)
     }
 
@@ -628,8 +656,9 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
 
     private func startProgressTimer() {
         stopProgressTimer()
-        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
-            Task { @MainActor in
+        // The transcript highlight trails the audio by at most one tick.
+        let timer = Timer(timeInterval: Self.progressTickInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { // scheduled on the main run loop below
                 self?.updatePlaybackTime()
             }
         }
@@ -637,6 +666,8 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
         RunLoop.main.add(timer, forMode: .common)
         updatePlaybackTime()
     }
+
+    nonisolated static let progressTickInterval: TimeInterval = 0.1
 
     private func stopProgressTimer() {
         progressTimer?.invalidate()
@@ -701,76 +732,5 @@ enum MeetingAudioPlaybackLoadingPolicy {
         }
         // Source-aware controls should not silently switch from System to Mic.
         return [preferredChoice]
-    }
-}
-
-/// Which kept track plays: Mix, You (the mic) or Others (call audio). Only
-/// shown when the meeting kept more than one; sits at the end of the card
-/// bar's player.
-struct MeetingAudioSourceMenu: View {
-    let attachment: MeetingAudioAttachment
-    @Binding var selectedChoiceID: String?
-    var onSelect: (MeetingAudioPlaybackChoice) -> Void = { _ in }
-
-    private var choices: [MeetingAudioPlaybackChoice] {
-        attachment.playbackChoices
-    }
-
-    private var selectedChoice: MeetingAudioPlaybackChoice? {
-        attachment.playbackChoice(id: selectedChoiceID)
-    }
-
-    var body: some View {
-        if choices.count > 1, let selectedChoice {
-            Menu {
-                ForEach(choices) { choice in
-                    Button {
-                        selectedChoiceID = choice.id
-                        onSelect(choice)
-                    } label: {
-                        Label(Self.title(for: choice), systemImage: choice.id == selectedChoice.id ? "checkmark" : choice.symbolName)
-                    }
-                }
-            } label: {
-                HStack(spacing: 3) {
-                    Text(Self.title(for: selectedChoice))
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8, weight: .medium))
-                }
-                .font(LibraryTokens.meta)
-                .foregroundStyle(LibraryTokens.ink2)
-                .padding(.horizontal, 6)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            // Quiet text, but a full-size target: no pill, just room. On the
-            // menu itself, since a borderless menu can drop its label's frame.
-            .frame(minHeight: LibraryTokens.minimumHitTarget)
-            .contentShape(Rectangle())
-            .help("Play the mix, just you, or just the others")
-            .accessibilityLabel(Text("Audio track: \(Self.title(for: selectedChoice))"))
-            .accessibilityIdentifier("transcripted.home.meeting.audio-source")
-        }
-    }
-
-    /// The mic track is you and call audio is everyone else, so the picker
-    /// says that instead of naming devices.
-    static func title(for choice: MeetingAudioPlaybackChoice) -> String {
-        MeetingAudioSourceTitle.title(
-            sourceStem: MeetingAudioPlaybackLoadingPolicy.sourceStem(ofChoiceID: choice.id),
-            fallback: choice.title
-        )
-    }
-}
-
-enum MeetingAudioSourceTitle {
-    static func title(sourceStem: String, fallback: String) -> String {
-        switch sourceStem {
-        case "microphone": return "You"
-        case "system_audio": return "Others"
-        default: return fallback
-        }
     }
 }

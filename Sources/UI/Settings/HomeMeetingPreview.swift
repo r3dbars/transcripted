@@ -12,7 +12,13 @@ struct HomeMeetingPreview: Identifiable {
     let audio: MeetingAudioAttachment?
     let markdown: String
     let content: HomeMeetingPreviewContent
+    /// The transcript lines with their start times, built once here so the
+    /// open card never re-derives them while it renders.
+    let timed: HomeMeetingTimedLines
     let readError: String?
+    /// New for every read or copy, so the Meetings list can tell "the same
+    /// preview" without comparing whole transcripts.
+    let revision = UUID()
 
     /// Pass `content` when it was already parsed off main (see
     /// `readMeetingMarkdown`); otherwise it's parsed here from `markdown`.
@@ -28,7 +34,9 @@ struct HomeMeetingPreview: Identifiable {
         transcriptURL = item.transcriptURL
         audio = item.audio
         self.markdown = markdown
-        self.content = content ?? HomeMeetingPreviewContent.make(from: markdown)
+        let content = content ?? HomeMeetingPreviewContent.make(from: markdown)
+        self.content = content
+        timed = HomeMeetingTimedLines(content.transcriptLines)
         self.readError = readError
     }
 
@@ -40,6 +48,7 @@ struct HomeMeetingPreview: Identifiable {
         audio: MeetingAudioAttachment?,
         markdown: String,
         content: HomeMeetingPreviewContent,
+        timed: HomeMeetingTimedLines? = nil,
         readError: String?
     ) {
         self.id = id
@@ -49,6 +58,7 @@ struct HomeMeetingPreview: Identifiable {
         self.audio = audio
         self.markdown = markdown
         self.content = content
+        self.timed = timed ?? HomeMeetingTimedLines(content.transcriptLines)
         self.readError = readError
     }
 
@@ -70,6 +80,7 @@ struct HomeMeetingPreview: Identifiable {
             audio: audio,
             markdown: markdown,
             content: content,
+            timed: timed,
             readError: readError
         )
     }

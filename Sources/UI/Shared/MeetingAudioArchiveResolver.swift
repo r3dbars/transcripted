@@ -12,22 +12,33 @@ struct MeetingAudioAttachment: Equatable, Sendable {
     let urls: [URL]
     let retranscriptionURLs: [URL]
 
-    init(directoryURL: URL, urls: [URL], retranscriptionURLs: [URL]? = nil) {
+    /// The files' standardized paths, joined. Stored, not computed: every
+    /// play button on the Meetings page compares it on each render.
+    let id: String
+    /// The audio folder, standardized (where a source pick is remembered).
+    let directoryKey: String
+    /// What playback treats as the same meeting across a rescan: its own
+    /// archive folder, which WAV→M4A recompression and the post-save mix
+    /// don't rename. A failed meeting's raw recordings share one temp folder
+    /// with every other failed meeting's, so those match by their files.
+    let meetingKey: String
+
+    init(directoryURL: URL, urls: [URL], retranscriptionURLs: [URL]? = nil, folderIsMeetingsOwn: Bool = true) {
         self.directoryURL = directoryURL
         self.urls = urls
         self.retranscriptionURLs = retranscriptionURLs ?? urls
+        id = urls.map { $0.standardizedFileURL.path }.joined(separator: "|")
+        directoryKey = directoryURL.standardizedFileURL.path
+        meetingKey = folderIsMeetingsOwn ? directoryKey : id
     }
 
     static func retainedAudio(urls: [URL]) -> MeetingAudioAttachment? {
         guard let firstURL = urls.first else { return nil }
         return MeetingAudioAttachment(
             directoryURL: firstURL.deletingLastPathComponent(),
-            urls: urls
+            urls: urls,
+            folderIsMeetingsOwn: false
         )
-    }
-
-    var id: String {
-        urls.map { $0.standardizedFileURL.path }.joined(separator: "|")
     }
 
     var playbackURLs: [URL] {
