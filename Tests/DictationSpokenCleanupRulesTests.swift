@@ -24,7 +24,8 @@ func testDictationSpokenCleanupRules() {
             "Do it like Bob did.",
             "Add a like button.",
             "I don\u{2019}t like the new layout.",
-            "It costs like $5 to run."
+            "It costs like $5 to run.",
+            "I was, like, no way that happened to us."
         ]
         for text in kept {
             assertEqual(clean(text), text, "meaningful like stays: \(text)")
@@ -65,7 +66,12 @@ func testDictationSpokenCleanupRules() {
             "What I do do is test it.",
             "Take vitamin D daily and get a type C cable.",
             "Plan B is ready.",
-            "My ex explained it and Al also agreed."
+            "My ex explained it and Al also agreed.",
+            "Duran Duran is the band I like.",
+            "Thank you thank you so much.",
+            "Can you can you can you open the settings page?",
+            "I think I think I think we should ship it.",
+            "No no no no, not that one."
         ]
         for text in kept {
             assertEqual(clean(text), text, "intentional repeat stays: \(text)")
@@ -74,7 +80,7 @@ func testDictationSpokenCleanupRules() {
 
     runSuite("Spoken cleanup drops hedge words only before an action") {
         assertEqual(clean("I want you to essentially rebuild the sidebar."), "I want you to rebuild the sidebar.", "hedge before a verb goes")
-        assertEqual(clean("Basically, the sync runs twice."), "The sync runs twice.", "sentence-start hedge goes")
+        assertEqual(clean("Basically, the sync runs twice when you open the app."), "The sync runs twice when you open the app.", "sentence-start hedge goes")
         assertEqual(clean("The two plans are essentially the same."), "The two plans are essentially the same.", "meaningful hedge after 'are' stays")
         assertEqual(clean("It literally crashed on launch."), "It literally crashed on launch.", "literally is never touched")
     }
@@ -88,8 +94,8 @@ func testDictationSpokenCleanupRules() {
     }
 
     runSuite("Spoken cleanup fixes spoken versions, compound words and product casing") {
-        assertEqual(clean("Update to version five dot five tonight."), "Update to version 5.5 tonight.", "spoken version becomes digits")
-        assertEqual(clean("Ship one dot one dot seven zero to the beta first."), "Ship 1.1.70 to the beta first.", "multi-part version keeps every part")
+        assertEqual(clean("Can you update to version five dot five tonight."), "Can you update to version 5.5 tonight?", "spoken version becomes digits")
+        assertEqual(clean("Let's ship one dot one dot seven zero to the beta first."), "Let's ship 1.1.70 to the beta first.", "multi-part version keeps every part")
         assertEqual(clean("At one point two people asked about it."), "At one point two people asked about it.", "'point' in prose is never a decimal")
         assertEqual(clean("Search the code base on github for the api."), "Search the codebase on GitHub for the API.", "compounds join and products are cased")
         assertEqual(clean("i think i'm ready."), "I think I'm ready.", "lowercase pronoun I is capitalized")
@@ -98,7 +104,7 @@ func testDictationSpokenCleanupRules() {
         assertEqual(clean("Then edit ui.swift and config config.json."), "Then edit ui.swift and config config.json.", "a word before its own file name stays")
         assertEqual(clean("The Data Base company makes it."), "The Data Base company makes it.", "casing the speaker chose stays")
         assertEqual(clean("I phone my mom every day."), "I phone my mom every day.", "'I phone' is not iPhone")
-        assertEqual(clean("Upgrade to five dot one one tonight."), "Upgrade to 5.11 tonight.", "a doubled digit inside a version stays")
+        assertEqual(clean("I think we should upgrade to five dot one one tonight."), "I think we should upgrade to 5.11 tonight.", "a doubled digit inside a version stays")
     }
 
     runSuite("Spoken cleanup adds commas after openers and before a closing please") {
@@ -109,7 +115,7 @@ func testDictationSpokenCleanupRules() {
     }
 
     runSuite("Spoken cleanup capitalizes sentence starts but not code or on-purpose casing") {
-        assertEqual(clean("great. in addition, add a footer to the page."), "Great. In addition, add a footer to the page.", "each sentence start is capitalized")
+        assertEqual(clean("great. in addition, can you add a footer to the page."), "Great. In addition, can you add a footer to the page.", "each sentence start is capitalized")
         assertEqual(clean("iPhone builds are slow today."), "iPhone builds are slow today.", "on-purpose lowercase-first names stay")
         assertEqual(clean("npm/install is the script name."), "npm/install is the script name.", "path-like first token stays")
     }
@@ -120,7 +126,10 @@ func testDictationSpokenCleanupRules() {
             "Nous nous sommes vus le lendemain.",
             "Das Buch, das das Kind liest.",
             "Wij openen de deur morgen vroeg.",
-            "I bambini mangiano le api e vanno ai giardini."
+            "I bambini mangiano le api e vanno ai giardini.",
+            "Pon la lavadora y me voy.",
+            "Eu preciso do relatório de desempenho hoje.",
+            "We weten niet of we het kunnen doen, maar we zien dat dat waar is."
         ]
         for text in texts {
             assertEqual(clean(text), text, "non-English dictation passes through: \(text)")
@@ -132,6 +141,8 @@ func testDictationSpokenCleanupRules() {
         assertEqual(clean("Cool it down before we ship."), "Cool it down before we ship.", "no comma in 'cool it down'")
         assertEqual(clean("So set i to zero and then loop until i equals ten."), "So set i to zero and then loop until i equals ten.", "a bare i stays lowercase")
         assertEqual(clean("Pick one, i.e. the second one is better."), "Pick one, i.e. the second one is better.", "no capital after i.e.")
+        assertEqual(clean("Meet at 5 p.m. tomorrow with the team."), "Meet at 5 p.m. tomorrow with the team.", "no capital after p.m.")
+        assertEqual(clean("I sent it to the team,\nlike, the whole thing works now."), "I sent it to the team,\nthe whole thing works now.", "a line break survives a removed filler")
         assertEqual(clean("can you check this\n\nthanks for the help"), "Can you check this\n\nthanks for the help", "a question mark never jumps paragraphs")
         assertEqual(clean("the line ends with like\nnext line here"), "The line ends with\nnext line here", "no trailing space before a line break")
     }

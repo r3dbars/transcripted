@@ -22,8 +22,11 @@ enum DictationSpokenCleanupRules {
         working = delete(fragmentRegex, in: working, removed: &removed) { _ in 1 }
         for repeats in [repeatRegex, repeatedWordRegex] {
             working = replace(repeats, in: working, removed: &removed) { match, removedHere in
-                // Said three times or more is emphasis ("way way way"); the regex can't look back for that.
-                guard !match.follows(match.group(1)) else { return match.group(0) }
+                // Said three times or more is emphasis ("way way way"), and so is a protected word in a
+                // phrase ("no no no no"); a regex can't see either, so check the words around the match.
+                let phrase = match.group(1).lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+                guard !phrase.allSatisfy(intentionalRepeatWords.contains) else { return match.group(0) }
+                guard !match.isInsideLongerRun(wordCount: phrase.count) else { return match.group(0) }
                 removedHere += match.group(1).split(whereSeparator: \.isWhitespace).count
                 return ""
             }
@@ -56,24 +59,28 @@ enum DictationSpokenCleanupRules {
 
     // MARK: - Language gate
 
-    /// Common English words that are rare as whole words in other languages Parakeet transcribes
-    /// (no "a", "i", "in", "is", "on", "was", "will", "so").
+    /// Common English words that are rare as whole words in the other languages Parakeet transcribes.
+    /// Short words that are ordinary in Spanish, Portuguese, Italian, Polish or Dutch ("a", "i", "in",
+    /// "is", "on", "me", "do", "to", "we", "of", "be", "or", "if", "so", "was", "will") aren't markers.
     private static let englishMarkers: Set<String> = [
-        "the", "and", "to", "of", "you", "that", "this", "with", "it", "it's", "i'm", "don't", "can", "can't",
+        "the", "and", "you", "that", "this", "with", "it", "it's", "i'm", "i'll", "i've", "don't", "can", "can't",
         "would", "should", "could", "just", "what", "how", "why", "when", "there", "about", "your", "they",
-        "we", "my", "me", "be", "are", "were", "have", "has", "not", "but", "or", "if", "do", "get", "want",
-        "need", "make", "let's", "like", "think", "know", "thanks", "thank", "yeah", "okay", "please", "hey"
+        "are", "were", "have", "has", "not", "but", "get", "want", "need", "make", "let's", "like", "think",
+        "know", "thanks", "thank", "yeah", "okay", "please", "hey", "that's", "there's", "we're", "you're",
+        "going", "really", "something", "because", "right", "look", "our", "from", "which", "their", "did",
+        "they're", "these", "those", "wanna", "gonna", "see", "help", "little", "than", "then", "some", "here",
+        "where", "who", "doing", "been", "my", "him", "her", "his"
     ]
 
-    /// At least one English marker word, and markers make up an eighth of the words. English
-    /// dictation runs far above that; Spanish, French, German, Dutch and Italian sit near zero.
+    /// Two English marker words, making up at least an eighth of the words. English dictation runs
+    /// far above that; Spanish, Portuguese, French, German, Dutch, Polish and Italian sit near zero.
     static func looksEnglish(_ text: String) -> Bool {
         let words = text.lowercased()
             .replacingOccurrences(of: "’", with: "'")
             .split(whereSeparator: { !($0.isLetter || $0 == "'") })
         guard !words.isEmpty else { return false }
         let markers = words.filter { englishMarkers.contains(String($0)) }.count
-        return markers >= 1 && markers * 8 >= words.count
+        return markers >= 2 && markers * 8 >= words.count
     }
 
     // MARK: - Word lists
@@ -120,10 +127,11 @@ enum DictationSpokenCleanupRules {
         ex al ed ma pa ya ye yo ah eh hm mm ad ax em en er es et ow
         """)
     /// Words people repeat on purpose ("that that", "had had", "no no", "in in" after a verb).
-    private static let intentionalRepeats = alternation("""
+    private static let intentionalRepeats = alternation(intentionalRepeatWords.sorted().joined(separator: " "))
+    private static let intentionalRepeatWords: Set<String> = Set("""
         please really again okay many long yeah over more very that much far yes hey off out bye had too and \
         no ok go so ha on is in up down do did
-        """)
+        """.split(whereSeparator: \.isWhitespace).map(String.init))
     /// Number words are never collapsed ("seven seven three") and never cut by the repeat rules.
     private static let numberTokens = alternation("""
         zero oh one two three four five six seven eight nine ten eleven twelve twenty thirty forty fifty sixty \
@@ -177,7 +185,13 @@ enum DictationSpokenCleanupRules {
     private static let wordNotNumber = #"(?!(?:\#(numberTokens))\#(end))(?!\p{N})\#(word)"#
     /// Repeats only start at a sentence start, a lowercase word or "I", so "Bora Bora" and
     /// "May may" (a name, then the verb) stay.
-    private static let repeatStart = #"(?<!\S)(?:(?<=^)|(?<=[.!?]\s)|(?=(?-i:\p{Ll}|I[\s'’])))"#
+    private static let repeatStart =
+        #"(?<!\S)(?:(?=(?-i:\p{Ll}|I[\s'’]))|(?:(?<=^)|(?<=[.!?]\s))(?=(?:\#(sentenceStartRepeats))\#(end)))"#
+    /// At a sentence start a capital is normal, so a repeat may start capitalized there, but only with
+    /// a function word ("Can you can you…", "The the…"); "Duran Duran" and "Thank you thank you" stay.
+    private static let sentenceStartRepeats = alternation("""
+        can could would should the a an we you it it's what how why is are do does this my our let's i i'm
+        """)
 
     /// "re rebuild", "t take": a lowercase one- or two-letter start of the next lowercase word.
     /// Capitals ("vitamin D", "Plan B", "Al also") are never touched.
@@ -197,7 +211,9 @@ enum DictationSpokenCleanupRules {
     /// Filler "like". Kept after verbs of seeming, subjects and modals; before that/this/to/it, a number,
     /// or a capitalized name ("languages like Python", "like Bob did"). ", like, " closes up to one space.
     private static let likeRegex = regex(
-        #"(?:(?<=[\p{L}\p{N}]),\s(?=like,)|(?<!\S))(?=like\#(end))(?<!\b(?:\#(likeKeepBefore)) )"#
+        #"(?:(?<=[\p{L}\p{N}])(?<!\b(?:\#(likeKeepBefore)))(?<!\b(?!(?:\#(notPlural))\b)[\p{L}]{1,30}s),[ \t](?=like,)|(?<!\S))"#
+            + #"(?=like\#(end))(?<!\b(?:\#(likeKeepBefore))[ \t])(?<!\b(?:\#(likeKeepBefore)),[ \t])"#
+            + #"(?<!\b(?!(?:\#(notPlural))\b)[\p{L}]{1,30}s,[ \t])"#
             + #"(?<!\b(?:\#(subjects)) (?:kinda|sorta|really|actually|just) )(?<!\b(?:\#(subjects)) (?:kind|sort) of )"#
             + #"(?<!\b(?!(?:\#(notPlural))[ ])[\p{L}]{1,30}s )"#
             + #"like(?![.!?])(?!,? (?:\#(likeKeepAfter))\#(end))(?!,? (?-i:(?!I[\s'’])\p{Lu}))"#
@@ -205,7 +221,8 @@ enum DictationSpokenCleanupRules {
     )
     /// Filler "you know". Kept after do/if/let/since/think and before what/how/it or a name.
     private static let youKnowRegex = regex(
-        #"(?:(?<=[\p{L}\p{N}]),\s(?=you know,)|(?<!\S))(?=you know\#(end))(?<!\b(?:\#(youKnowKeepBefore)) )"#
+        #"(?:(?<=[\p{L}\p{N}])(?<!\b(?:\#(youKnowKeepBefore))),[ \t](?=you know,)|(?<!\S))(?=you know\#(end))"#
+            + #"(?<!\b(?:\#(youKnowKeepBefore))[ \t])(?<!\b(?:\#(youKnowKeepBefore)),[ \t])"#
             + #"you know(?![.!?])(?!,? (?:\#(youKnowKeepAfter))\#(end))(?!,? (?-i:(?!I[\s'’])\p{Lu}))(?!,?\s*$),?[ \t]?"#
     )
     /// ", you know." at the end of a sentence.
@@ -273,7 +290,7 @@ enum DictationSpokenCleanupRules {
     /// so "5.5" and "example.com" stay inside one and a question mark never jumps paragraphs.
     private static let sentenceRegex = regex(#"(?:[^.!?\n]|[.!?](?=[^\s.!?]))+[.!?]*"#)
     private static let sentenceStartRegex = regex(
-        #"(?:(?<=^)|(?<=[.!?]\s{1,3}))(?<!(?i:\b(?:i\.e|e\.g|etc|vs|mr|mrs|ms|dr|st|approx|cf))\.\s)(\p{Ll})(\S*)"#,
+        #"(?:(?<=^)|(?<=[.!?]\s{1,3}))(?<!(?i:\b(?:i\.e|e\.g|etc|vs|mr|mrs|ms|dr|st|approx|cf|a\.m|p\.m|u\.s|u\.k))\.\s)(\p{Ll})(\S*)"#,
         caseInsensitive: false
     )
 
@@ -423,16 +440,23 @@ enum DictationSpokenCleanupRules {
         let result: NSTextCheckingResult
         let text: String
 
-        /// True when `phrase` and a space sit right before the match, at a word start.
-        func follows(_ phrase: String) -> Bool {
+        /// True when the doubled phrase at this match is part of a run of three or more copies,
+        /// counting copies before the match and after it, whatever word the run starts on.
+        func isInsideLongerRun(wordCount n: Int) -> Bool {
             let ns = text as NSString
-            let length = (phrase as NSString).length + 1
-            let start = result.range.location - length
-            guard start >= 0 else { return false }
-            let before = ns.substring(with: NSRange(location: start, length: length))
-            guard before.lowercased() == phrase.lowercased() + " " else { return false }
-            guard start > 0 else { return true }
-            return ns.substring(with: NSRange(location: start - 1, length: 1)).rangeOfCharacter(from: .whitespacesAndNewlines) != nil
+            func words(_ string: String) -> [String] {
+                string.split(whereSeparator: \.isWhitespace).map {
+                    $0.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ",.!?;:\"”)"))
+                }
+            }
+            let before = Array(words(ns.substring(to: result.range.location)).suffix(2 * n))
+            let after = Array(words(ns.substring(from: result.range.location)).prefix(4 * n))
+            let all = before + after
+            var left = before.count
+            while left > 0, left - 1 + n < all.count, all[left - 1] == all[left - 1 + n] { left -= 1 }
+            var right = before.count + 2 * n
+            while right < all.count, all[right] == all[right - n] { right += 1 }
+            return right - left >= 3 * n
         }
 
         func group(_ index: Int) -> String {
