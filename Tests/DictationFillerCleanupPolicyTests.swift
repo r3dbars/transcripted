@@ -3,7 +3,7 @@ import Foundation
 func testDictationFillerCleanupPolicy() {
     runSuite("DictationFillerCleanupPolicy collapses whole runs with case and boundaries preserved") {
         let cases: [(String, String, Int)] = [
-            ("i I i I", "I", 3),
+            ("i I i I", "i", 3),
             ("I\tI  i feel ready", "I feel ready", 2),
             ("I I, I I", "I, I", 2),
             ("I I\nI I", "I \nI", 2),
@@ -52,7 +52,7 @@ func testDictationFillerCleanupPolicy() {
 
         assertEqual(
             cleaned.text,
-            "Open https://transcripted.app/download now",
+            "open https://transcripted.app/download now",
             "cleanup may remove clear filler but should not add sentence punctuation to URLs"
         )
     }
@@ -61,7 +61,7 @@ func testDictationFillerCleanupPolicy() {
         let url = DictationFillerCleanupPolicy.clean("open https://example.com/er now")
         let filePath = DictationFillerCleanupPolicy.clean("save this under /tmp/um-notes today")
 
-        assertEqual(url.text, "Open https://example.com/er now", "URL path segment should not be removed")
+        assertEqual(url.text, "open https://example.com/er now", "URL path segment should not be removed")
         assertEqual(filePath.text, "Save this under /tmp/um-notes today", "file path segment should not be removed")
     }
 

@@ -2,12 +2,13 @@ import Foundation
 
 /// Fixed spoken-English cleanup rules that run after the basic filler pass:
 /// filler "like" / "you know", cut-off word starts, repeated phrases, spoken
-/// version numbers, common compound words and brand casing, a few commas and
+/// version numbers, common compound words and product casing, a few commas and
 /// question marks, and sentence capitals. Every rule is a regular expression
 /// plus a short list of grammar words. No model and nothing learned at runtime.
 ///
-/// Each rule only touches whole words separated by whitespace, so URLs, file
-/// paths and code-like tokens pass through unchanged.
+/// The rules only run on text that reads as English, and only touch whole words
+/// that end at whitespace (optionally after punctuation), so URLs, host names,
+/// file names and paths pass through unchanged.
 enum DictationSpokenCleanupRules {
     struct Output: Equatable {
         let text: String
@@ -15,26 +16,35 @@ enum DictationSpokenCleanupRules {
     }
 
     static func apply(to text: String) -> Output {
+        guard looksEnglish(text) else { return Output(text: text, removedCount: 0) }
         var working = text
         var removed = 0
-        for _ in 0..<2 {
-            working = delete(fragmentRegex, in: working, removed: &removed) { _ in 1 }
-            working = delete(repeatRegex, in: working, removed: &removed) { match in
-                match.split(whereSeparator: \.isWhitespace).count
+        working = delete(fragmentRegex, in: working, removed: &removed) { _ in 1 }
+        for repeats in [repeatRegex, repeatedWordRegex] {
+            working = replace(repeats, in: working, removed: &removed) { match, removedHere in
+                // Said three times or more is emphasis ("way way way"); the regex can't look back for that.
+                guard !match.follows(match.group(1)) else { return match.group(0) }
+                removedHere += match.group(1).split(whereSeparator: \.isWhitespace).count
+                return ""
             }
-            working = delete(repeatedWordRegex, in: working, removed: &removed) { _ in 1 }
         }
-        working = delete(likeRegex, in: working, removed: &removed) { _ in 1 }
-        working = delete(youKnowRegex, in: working, removed: &removed) { _ in 2 }
+        working = replace(likeRegex, in: working, removed: &removed) { match, removedHere in
+            removedHere += 1
+            return match.group(0).hasPrefix(",") ? " " : ""
+        }
+        working = replace(youKnowRegex, in: working, removed: &removed) { match, removedHere in
+            removedHere += 2
+            return match.group(0).hasPrefix(",") ? " " : ""
+        }
         working = replace(youKnowAtEndRegex, in: working, removed: &removed) { match, removedHere in
             removedHere += 2
             return match.group(1)
         }
         working = delete(hedgeRegex, in: working, removed: &removed) { _ in 1 }
         working = replaceMatches(versionRegex, in: working) { spokenVersion($0.group(0)) }
-        working = replaceMatches(compoundRegex, in: working) { compounds[$0.group(0).lowercased()] ?? $0.group(0) }
+        working = replaceMatches(compoundRegex, in: working) { compounds[$0.group(0)] ?? $0.group(0) }
         working = replaceMatches(brandRegex, in: working) { brands[$0.group(0)] ?? $0.group(0) }
-        working = substitute(pronounIRegex, in: working, with: "I")
+        working = substitute(pronounContractionRegex, in: working, with: "I")
         working = substitute(openerCommaRegex, in: working, with: "$1,")
         working = substitute(softOpenerCommaRegex, in: working, with: "$1,")
         working = substitute(trailingPleaseCommaRegex, in: working, with: ",")
@@ -44,17 +54,47 @@ enum DictationSpokenCleanupRules {
         return Output(text: working, removedCount: removed)
     }
 
+    // MARK: - Language gate
+
+    /// Common English words that are rare as whole words in other languages Parakeet transcribes
+    /// (no "a", "i", "in", "is", "on", "was", "will", "so").
+    private static let englishMarkers: Set<String> = [
+        "the", "and", "to", "of", "you", "that", "this", "with", "it", "it's", "i'm", "don't", "can", "can't",
+        "would", "should", "could", "just", "what", "how", "why", "when", "there", "about", "your", "they",
+        "we", "my", "me", "be", "are", "were", "have", "has", "not", "but", "or", "if", "do", "get", "want",
+        "need", "make", "let's", "like", "think", "know", "thanks", "thank", "yeah", "okay", "please", "hey"
+    ]
+
+    /// At least one English marker word, and markers make up an eighth of the words. English
+    /// dictation runs far above that; Spanish, French, German, Dutch and Italian sit near zero.
+    static func looksEnglish(_ text: String) -> Bool {
+        let words = text.lowercased()
+            .replacingOccurrences(of: "’", with: "'")
+            .split(whereSeparator: { !($0.isLetter || $0 == "'") })
+        guard !words.isEmpty else { return false }
+        let markers = words.filter { englishMarkers.contains(String($0)) }.count
+        return markers >= 1 && markers * 8 >= words.count
+    }
+
     // MARK: - Word lists
 
-    /// "like" stays after these (verbs of seeming, "something like", "I like", "would like").
+    /// "like" stays after these: verbs of seeming, "something like", "I like", "would like",
+    /// "might like", "was like" (quoting), "a like button".
     private static let likeKeepBefore = alternation("""
         everything everybody something anything somebody everyone someone anybody feeling sounded nothing \
         looking exactly doesn't people smells looked really they'd anyone nobody tastes what's acting things \
         person sounds seemed didn't liked sound stuff likes you'd don't taste users thing would types looks \
         whats seems sorta feels tools being they acts kind felt much type also apps less does feel ones look \
-        what just seem else more sort been we'd she lot not i'd one act who you we he i u
+        what just seem else more sort been we'd she lot not i'd one act who you we he i u was were might may \
+        won't wouldn't will shall must a an
         """)
-    /// "like" stays before these ("like that", "like to", "like it", quotes like "like, hey").
+    /// Words ending in "s" that aren't plural nouns or verbs. After any other "-s" word ("customers like",
+    /// "looks like", "says like") "like" is kept; in real dictation that "like" is filler only a third of the time.
+    private static let notPlural = alternation("""
+        is this was as its yes does has his us thus plus perhaps always sometimes less unless across towards \
+        basically seriously obviously previous various guess process access whereas
+        """)
+    /// "like" stays before these ("like that", "like to", "like it", "like, hey").
     private static let likeKeepAfter = alternation("""
         something anything magic those these crazy okay hell yeah this shit them that her new him hey for \
         and wow or ok oh yo me so it to us
@@ -62,11 +102,12 @@ enum DictationSpokenCleanupRules {
     private static let approximateNumbers = alternation("""
         one two three four five six seven eight nine ten twenty thirty forty fifty hundred half
         """)
-    private static let subjects = "i|you|we|they|he|she|people|who|users|u|i'd|would"
-    /// "you know" stays after these ("do you know", "if you know", "let you know").
+    private static let subjects = alternation("i you we they he she people who users u i'd would")
+    /// "you know" stays after these ("do you know", "if you know", "since you know the code").
     private static let youKnowKeepBefore = alternation("""
         probably whether already letting doesn't really should didn't never don't y'all might could would \
-        what they will both dont even lets does all who you may let did can how now as if do ya we to i
+        what they will both dont even lets does all who you may let did can how now as if do ya we to i \
+        since think because bet hope guess assume sure that
         """)
     /// "you know" stays before these ("you know what", "you know how", "you know it").
     private static let youKnowKeepAfter = alternation("""
@@ -75,21 +116,27 @@ enum DictationSpokenCleanupRules {
         """)
     /// Real one- and two-letter words, never treated as a cut-off start.
     private static let realShortWords = alternation("""
-        be as if do me an hi id uh he it am on is up um pr no or ok of oh go so ux at by we to us in ui my ai a i
+        be as if do me an hi id uh he it am on is up um pr no or ok of oh go so ux at by we to us in ui my ai a i \
+        ex al ed ma pa ya ye yo ah eh hm mm ad ax em en er es et ow
         """)
-    /// Words people repeat on purpose ("that that", "had had", "no no", "so so").
+    /// Words people repeat on purpose ("that that", "had had", "no no", "in in" after a verb).
     private static let intentionalRepeats = alternation("""
         please really again okay many long yeah over more very that much far yes hey off out bye had too and \
-        no ok go so ha on is
+        no ok go so ha on is in up down do did
+        """)
+    /// Number words are never collapsed ("seven seven three") and never cut by the repeat rules.
+    private static let numberTokens = alternation("""
+        zero oh one two three four five six seven eight nine ten eleven twelve twenty thirty forty fifty sixty \
+        seventy eighty ninety hundred thousand million dot point
         """)
 
+    /// Lowercase spoken forms only, so casing the speaker or a dictionary entry chose is left alone.
     private static let compounds: [String: String] = [
         "code base": "codebase", "wait list": "waitlist", "local host": "localhost", "on device": "on-device",
         "mac os": "macOS", "chat gpt": "ChatGPT", "web site": "website", "you tube": "YouTube",
         "git hub": "GitHub", "open ai": "OpenAI", "type script": "TypeScript", "java script": "JavaScript",
-        "air pods": "AirPods", "i phone": "iPhone", "i pad": "iPad", "i cloud": "iCloud", "x code": "Xcode",
-        "work flow": "workflow", "end point": "endpoint", "data base": "database", "dead line": "deadline",
-        "e mail": "email"
+        "air pods": "AirPods", "x code": "Xcode", "work flow": "workflow", "end point": "endpoint",
+        "data base": "database", "dead line": "deadline", "e mail": "email"
     ]
 
     /// Product names and acronyms that are never ordinary lowercase English words.
@@ -121,40 +168,51 @@ enum DictationSpokenCleanupRules {
 
     // MARK: - Patterns
 
-    /// Letters, digits and apostrophes make a word; a word ends at whitespace, common punctuation or the end.
+    /// Letters, digits and apostrophes make a word.
     private static let word = #"[\p{L}\p{N}'’]+"#
-    private static let end = #"(?=[\s,.!?;:"”)\]]|$)"#
+    /// A word ends at whitespace or the end of the text, optionally after closing punctuation.
+    /// "api.example.com", "config.json" and "github.com/x" therefore never count as the word before the dot.
+    private static let end = #"(?=[,.!?;:"”)\]]*(?:\s|$))"#
+    /// A word that isn't a number: digits, number words and "dot"/"point" never repeat-collapse.
+    private static let wordNotNumber = #"(?!(?:\#(numberTokens))\#(end))(?!\p{N})\#(word)"#
+    /// Repeats only start at a sentence start, a lowercase word or "I", so "Bora Bora" and
+    /// "May may" (a name, then the verb) stay.
+    private static let repeatStart = #"(?<!\S)(?:(?<=^)|(?<=[.!?]\s)|(?=(?-i:\p{Ll}|I[\s'’])))"#
 
-    /// "re rebuild", "t take": a one- or two-letter start of the next word.
+    /// "re rebuild", "t take": a lowercase one- or two-letter start of the next lowercase word.
+    /// Capitals ("vitamin D", "Plan B", "Al also") are never touched.
     private static let fragmentRegex = regex(
-        #"(?<!\S)(?!(?:\#(realShortWords))\#(end))(\p{L}{1,2}) (?=\1\p{L}{2,}\#(end))"#
+        #"(?<!\S)(?!(?:\#(realShortWords))\#(end))([a-z]{1,2}) (?=\1[a-z]{2,}\#(end))"#,
+        caseInsensitive: false
     )
-    /// "the same the same thing": a one- to four-word phrase said twice in a row with nothing between.
-    /// Not three times ("way way way"), not "frame by frame", and never across punctuation.
+    /// "can you can you open": a two- to four-word phrase said twice in a row with nothing between.
+    /// Never three times ("way way way"), never across punctuation.
     private static let repeatRegex = regex(
-        #"(?<!\S)(?!(?:dot|point)\#(end))((?:\#(word) ){1,3}(?!(?:dot|point)\#(end))\#(word)) "#
-            + #"(?=\1\#(end)(?! \1\#(end)))"#
+        #"\#(repeatStart)((?:\#(wordNotNumber) ){1,3}\#(wordNotNumber)) (?=\1\#(end)(?! \1\#(end)))"#
     )
-    /// A single word said twice ("the the"), but not "that that", "had had", "frame by frame" or "way way way".
+    /// A single word said twice ("the the"), but not "that that", "had had" or "way way way".
     private static let repeatedWordRegex = regex(
-        #"(?<!\S)(?<!\b(?:by|to|after) )(?!(?:\#(intentionalRepeats)|dot|point)\#(end))(\#(word)) "#
-            + #"(?=\1\#(end)(?! \1\#(end)))"#
+        #"\#(repeatStart)(?!(?:\#(intentionalRepeats))\#(end))(\#(wordNotNumber)) (?=\1\#(end)(?! \1\#(end)))"#
     )
+    /// Filler "like". Kept after verbs of seeming, subjects and modals; before that/this/to/it, a number,
+    /// or a capitalized name ("languages like Python", "like Bob did"). ", like, " closes up to one space.
     private static let likeRegex = regex(
-        #"(?<!\S)(?=like\#(end))(?<!\b(?:\#(likeKeepBefore)) )(?<!\b(?:\#(subjects)) (?:kinda|sorta|really|actually|just) )"#
-            + #"(?<!\b(?:\#(subjects)) (?:kind|sort) of )like(?![.!?])"#
-            + #"(?!,? (?:\#(likeKeepAfter))\#(end))(?!,? (?:\d|(?:\#(approximateNumbers))\#(end)|a (?:hundred|couple|few)\#(end)))"#
-            + #"(?!,?\s*$),? ?"#
+        #"(?:(?<=[\p{L}\p{N}]),\s(?=like,)|(?<!\S))(?=like\#(end))(?<!\b(?:\#(likeKeepBefore)) )"#
+            + #"(?<!\b(?:\#(subjects)) (?:kinda|sorta|really|actually|just) )(?<!\b(?:\#(subjects)) (?:kind|sort) of )"#
+            + #"(?<!\b(?!(?:\#(notPlural))[ ])[\p{L}]{1,30}s )"#
+            + #"like(?![.!?])(?!,? (?:\#(likeKeepAfter))\#(end))(?!,? (?-i:(?!I[\s'’])\p{Lu}))"#
+            + #"(?!,? (?:[\d$£€]|(?:\#(approximateNumbers))\#(end)|a (?:hundred|couple|few)\#(end)))(?!,?\s*$),?[ \t]?"#
     )
+    /// Filler "you know". Kept after do/if/let/since/think and before what/how/it or a name.
     private static let youKnowRegex = regex(
-        #"(?<!\S)(?=you know\#(end))(?<!\b(?:\#(youKnowKeepBefore)) )you know(?![.!?])"#
-            + #"(?!,? (?:\#(youKnowKeepAfter))\#(end))(?!,?\s*$),? ?"#
+        #"(?:(?<=[\p{L}\p{N}]),\s(?=you know,)|(?<!\S))(?=you know\#(end))(?<!\b(?:\#(youKnowKeepBefore)) )"#
+            + #"you know(?![.!?])(?!,? (?:\#(youKnowKeepAfter))\#(end))(?!,? (?-i:(?!I[\s'’])\p{Lu}))(?!,?\s*$),?[ \t]?"#
     )
     /// ", you know." at the end of a sentence.
     private static let youKnowAtEndRegex = regex(
-        #"(?<=[\p{L}\p{N}])(?<!\b(?:\#(youKnowKeepBefore))),? you know([.!?])"#
+        #"(?<=[\p{L}\p{N}])(?<!\b(?:\#(youKnowKeepBefore))),? you know([.!?])(?=\s|$)"#
     )
-    /// Hedges used as filler before a verb ("I want you to essentially rebuild it").
+    /// Hedges used as filler before an action ("I want you to essentially rebuild it", "Basically, …").
     private static let hedgeRegex = regex(
         #"(?:(?<=^)|(?<=[.!?] )|(?<=\b(?:to|you|i|we|they|can|could|would|should|will|just|and|but) ))"#
             + #"(?:essentially|basically),? (?=\p{L})"#
@@ -166,22 +224,23 @@ enum DictationSpokenCleanupRules {
     private static let numberDigit = "zero|one|two|three|four|five|six|seven|eight|nine"
     private static let numberPart = #"\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|oh"#
     private static let compoundRegex = regex(
-        #"(?<!\S)(?:\#(alternation(compounds.keys.joined(separator: "\n"), separator: "\n")))\#(end)"#
+        #"(?<!\S)(?:\#(alternation(compounds.keys.joined(separator: "\n"), separator: "\n")))\#(end)"#,
+        caseInsensitive: false
     )
-    /// Lowercase only, so a word the speaker or a dictionary entry already cased is left alone.
     private static let brandRegex = regex(
         #"(?<!\S)(?:\#(alternation(brands.keys.joined(separator: "\n"), separator: "\n")))\#(end)"#,
         caseInsensitive: false
     )
-    private static let pronounIRegex = regex(#"(?<!\S)i(?=(?:'m|'d|'ll|'ve|’m|’d|’ll|’ve)?\#(end))"#, caseInsensitive: false)
+    /// Lowercase "i'm", "i'd", "i'll", "i've". A bare "i" is left alone; in code it's a loop variable.
+    private static let pronounContractionRegex = regex(#"(?<!\S)i(?=['’](?:m|d|ll|ve)\#(end))"#, caseInsensitive: false)
     /// "Yeah I think" → "Yeah, I think" at a sentence start, when at least two more words follow.
     private static let openerCommaRegex = regex(
         #"(?:(?<=^)|(?<=[.!?] ))(yeah|yep|okay|alright|hey|oh|hmm)(?= (?!(?:so|and|but|yeah|okay)\#(end))\#(word),? \#(word))"#
     )
-    /// "Also we should…" → "Also, we should…"; only before a subject or "can"/"let's", so "also known" stays.
+    /// "Also we should…" → "Also, we should…", only before a subject, "let's" or "can".
     private static let softOpenerCommaRegex = regex(
-        #"(?:(?<=^)|(?<=[.!?] ))(also|actually|now|wait|great|nice|cool|perfect|awesome|sure|honestly)"#
-            + #"(?= (?:i|you|we|they|he|she|it|this|that|let's|can|the|please|so|if)\#(end) \#(word))"#
+        #"(?:(?<=^)|(?<=[.!?] ))(also|actually|honestly|anyway|great|perfect|awesome)"#
+            + #"(?= (?:i|you|we|they|he|she|let's|can)\#(end) \#(word))"#
     )
     /// "Can you merge it please." → "Can you merge it, please."
     private static let trailingPleaseCommaRegex = regex(
@@ -190,6 +249,7 @@ enum DictationSpokenCleanupRules {
     private static let doubleCommaRegex = regex(#",\s*,"#)
     private static let commaBeforeStopRegex = regex(#",(?=[.!?])"#)
     private static let spaceBeforePunctuationRegex = regex(#"[ \t]+(?=[,.!?;:])"#)
+    private static let spaceBeforeNewlineRegex = regex(#"[ \t]+(?=\n)"#)
     private static let repeatedSpaceRegex = regex(#"[ \t]{2,}"#)
     private static let leadingCommaRegex = regex(#"^[\s,]+"#)
 
@@ -209,10 +269,12 @@ enum DictationSpokenCleanupRules {
     private static let embeddedClause = regex(
         #"^(what|how|why|where|when|who|which) (i|we|you|they|he|she|it|the|this|that|my|our|your)\b(?! (do|does|did|is|are|was|were|can|could|would|should|will|think|thought)\b)"#
     )
-    /// A sentence ends at . ! or ? followed by whitespace or the end, so "5.5" and "example.com" stay inside one.
-    private static let sentenceRegex = regex(#"(?:[^.!?]|[.!?](?=[^\s.!?]))+[.!?]*"#)
+    /// A sentence ends at . ! or ? followed by whitespace or the end, or at a line break,
+    /// so "5.5" and "example.com" stay inside one and a question mark never jumps paragraphs.
+    private static let sentenceRegex = regex(#"(?:[^.!?\n]|[.!?](?=[^\s.!?]))+[.!?]*"#)
     private static let sentenceStartRegex = regex(
-        #"(?:(?<=^)|(?<=[.!?]\s{1,3}))(\p{Ll})(\S*)"#, caseInsensitive: false
+        #"(?:(?<=^)|(?<=[.!?]\s{1,3}))(?<!(?i:\b(?:i\.e|e\.g|etc|vs|mr|mrs|ms|dr|st|approx|cf))\.\s)(\p{Ll})(\S*)"#,
+        caseInsensitive: false
     )
 
     // MARK: - Steps
@@ -222,6 +284,7 @@ enum DictationSpokenCleanupRules {
         working = substitute(doubleCommaRegex, in: working, with: ",")
         working = substitute(commaBeforeStopRegex, in: working, with: "")
         working = substitute(spaceBeforePunctuationRegex, in: working, with: "")
+        working = substitute(spaceBeforeNewlineRegex, in: working, with: "")
         working = substitute(repeatedSpaceRegex, in: working, with: " ")
         working = substitute(leadingCommaRegex, in: working, with: "")
         return working.trimmingCharacters(in: .whitespaces)
@@ -251,7 +314,11 @@ enum DictationSpokenCleanupRules {
         var words = sentence.split(whereSeparator: \.isWhitespace).map(String.init)
         // A name or greeting before a comma ("Sam, can you…") doesn't change the question.
         if let first = words.first, first.hasSuffix(","), words.count > 2 { words.removeFirst() }
-        var lowered = words.map { $0.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ",;:\"”“()")) }
+        var lowered = words.map {
+            $0.lowercased()
+                .replacingOccurrences(of: "’", with: "'")
+                .trimmingCharacters(in: CharacterSet(charactersIn: ",;:\"”“()"))
+        }
         while lowered.count > 1, leadingDiscourseWords.contains(lowered[0]) { lowered.removeFirst() }
         guard (2...18).contains(lowered.count) else { return false }
         let joined = lowered.joined(separator: " ")
@@ -262,7 +329,8 @@ enum DictationSpokenCleanupRules {
     }
 
     /// Capitalizes the first word of each sentence, except words that are cased on purpose
-    /// (iPhone, macOS) or look like a URL, path, handle or file name.
+    /// (iPhone, macOS), words after an abbreviation ("i.e. the"), and anything that looks like
+    /// a URL, path, handle or file name.
     private static func sentenceCapitals(in text: String) -> String {
         replaceMatches(sentenceStartRegex, in: text) { match in
             let first = match.group(1), rest = match.group(2)
@@ -285,9 +353,13 @@ enum DictationSpokenCleanupRules {
 
     // MARK: - Regex helpers
 
+    /// Longest-first alternation of the words; any word with an apostrophe also matches the curly one.
     private static func alternation(_ words: String, separator: Character = " ") -> String {
-        words.split(whereSeparator: { $0 == separator || $0.isNewline || (separator == " " && $0.isWhitespace) })
-            .map { NSRegularExpression.escapedPattern(for: String($0)) }
+        let items = words.split(whereSeparator: { $0 == separator || $0.isNewline || (separator == " " && $0.isWhitespace) })
+            .map(String.init)
+        let withCurly = items + items.filter { $0.contains("'") }.map { $0.replacingOccurrences(of: "'", with: "’") }
+        return withCurly
+            .map { NSRegularExpression.escapedPattern(for: $0) }
             .sorted { $0.count > $1.count }
             .joined(separator: "|")
     }
@@ -304,13 +376,10 @@ enum DictationSpokenCleanupRules {
         removed: inout Int,
         count: (String) -> Int
     ) -> String {
-        var removedHere = 0
-        let output = replaceMatches(regex, in: text) { match in
+        replace(regex, in: text, removed: &removed) { match, removedHere in
             removedHere += count(match.group(0))
             return ""
         }
-        removed += removedHere
-        return output
     }
 
     private static func replace(
@@ -353,6 +422,18 @@ enum DictationSpokenCleanupRules {
     private struct Match {
         let result: NSTextCheckingResult
         let text: String
+
+        /// True when `phrase` and a space sit right before the match, at a word start.
+        func follows(_ phrase: String) -> Bool {
+            let ns = text as NSString
+            let length = (phrase as NSString).length + 1
+            let start = result.range.location - length
+            guard start >= 0 else { return false }
+            let before = ns.substring(with: NSRange(location: start, length: length))
+            guard before.lowercased() == phrase.lowercased() + " " else { return false }
+            guard start > 0 else { return true }
+            return ns.substring(with: NSRange(location: start - 1, length: 1)).rangeOfCharacter(from: .whitespacesAndNewlines) != nil
+        }
 
         func group(_ index: Int) -> String {
             guard index < result.numberOfRanges,
