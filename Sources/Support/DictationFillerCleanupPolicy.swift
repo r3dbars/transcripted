@@ -38,6 +38,9 @@ enum DictationFillerCleanupPolicy {
         working = collapsingDuplicateWords(in: working, removedCount: &removedCount)
         working = normalizeSpacing(in: working)
         working = addFinalPunctuationIfSafe(to: working)
+        let spoken = DictationSpokenCleanupRules.apply(to: working)
+        working = spoken.text
+        removedCount += spoken.removedCount
 
         let changed = working != original.trimmingCharacters(in: .whitespacesAndNewlines) || removedCount > 0
         return DictationFillerCleanupResult(text: working, removedCount: removedCount, changed: changed)
