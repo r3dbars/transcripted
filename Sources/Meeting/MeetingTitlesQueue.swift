@@ -40,6 +40,11 @@ final class MeetingTitlesQueue {
         var holdsCatchUp: @MainActor () -> Bool = { false }
         /// How often a waiting rescan asks again.
         var powerPollInterval: Duration = .seconds(30)
+        /// Optional hook invoked right before the titles helper starts so
+        /// another local LLM helper can yield RAM first. Returning `false`
+        /// means the other helper is still active, so the queue treats the app
+        /// as busy and waits instead of starting the titles helper.
+        var beforeEngineStart: (@MainActor () async -> Bool)? = nil
     }
 
     enum Activity: Equatable {
@@ -189,6 +194,14 @@ final class MeetingTitlesQueue {
         return Self.seconds(environment.quietPeriod) - (environment.now() - lastBusyAt)
     }
 
+    /// Cancels any running job, marks the app busy so the queue waits out its
+    /// quiet period, and stops the titles helper so an external caller (such as
+    /// dictation smart cleanup) can safely claim RAM.
+    func yieldEngineToExternalCaller() async {
+        noteBusyStarted()
+        await stopEngine()
+    }
+
     /// The job runner's gate before `host.start()`. A helper the queue
     /// already has running needs no wait.
     private func waitForQuietPeriod() async -> Bool {
@@ -197,7 +210,20 @@ final class MeetingTitlesQueue {
             if engineMayBeRunning { return true }
             let busy = observeBusy()
             let remaining = remainingQuiet
-            if !busy, remaining <= 0 { break }
+            if !busy, remaining <= 0 {
+                if let beforeEngineStart = environment.beforeEngineStart {
+                    let cleared = await beforeEngineStart()
+                    if Task.isCancelled || !environment.isEnabled() { return false }
+                    if !cleared || observeBusy() {
+                        wasBusy = true
+                        lastBusyAt = environment.now()
+                        activity = .waitingForBusy
+                        await environment.sleep(environment.busyPollInterval)
+                        continue
+                    }
+                }
+                break
+            }
             activity = .waitingForBusy
             await environment.sleep(busy ? environment.busyPollInterval : min(.seconds(remaining), environment.busyPollInterval))
         }

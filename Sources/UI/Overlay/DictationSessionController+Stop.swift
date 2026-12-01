@@ -316,12 +316,30 @@ extension DictationSessionController {
             let protectedTerms = cleanupEnabled
                 ? Set(CustomDictionaryPreferences.entries().map(\.replacement))
                 : []
-            let cleanupResult = voiceText.map { rawText in
+            var cleanupResult = voiceText.map { rawText in
                 if cleanupEnabled {
                     return DictationFillerCleanupPolicy.clean(rawText, protectedTerms: protectedTerms)
                 }
                 let trimmedText = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
                 return DictationFillerCleanupResult(text: trimmedText, removedCount: 0, changed: trimmedText != rawText)
+            }
+            if cleanupEnabled, let regexCleaned = cleanupResult, !regexCleaned.text.isEmpty {
+                let smartResult = await DictationSmartCleanupService.shared.refineIfNeeded(
+                    regexText: regexCleaned.text,
+                    protectedTerms: protectedTerms,
+                    cleanupEnabled: cleanupEnabled
+                )
+                guard DictationSessionCompletionPolicy.canPublish(
+                    sessionID: taskSessionID, currentSessionID: self.currentDictationSessionID,
+                    isDictating: self.isDictating, cancelled: Task.isCancelled
+                ) else { return }
+                if smartResult.usedAIOutput, smartResult.text != regexCleaned.text {
+                    cleanupResult = DictationFillerCleanupResult(
+                        text: smartResult.text,
+                        removedCount: regexCleaned.removedCount,
+                        changed: true
+                    )
+                }
             }
             stopTiming.cleanedAt = CFAbsoluteTimeGetCurrent()
             guard let text = cleanupResult?.text, !text.isEmpty else {

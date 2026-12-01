@@ -6,7 +6,7 @@
 
 `Dictation` in `.agents/modules.json`.
 
-- **Public surface:** `DictationTranscriptStore`, `DictationTranscriptWriter`, `DictationTranscriptPersistenceResult`, `SavedDictation*`, `DictationStoppedAudioRecovery*`, `DictationAudioArchive`, `DictationEntryTextRewrite`, `DictationRetranscription`, `DictationStopFinalizationPolicy`, `DictationStoragePaths`.
+- **Public surface:** `DictationTranscriptStore`, `DictationTranscriptWriter`, `DictationTranscriptPersistenceResult`, `SavedDictation*`, `DictationStoppedAudioRecovery*`, `DictationAudioArchive`, `DictationEntryTextRewrite`, `DictationRetranscription`, `DictationStopFinalizationPolicy`, `DictationStoragePaths`, `DictationSmartCleanupService`, `DictationSmartCleanupLlamaServer`.
 - **May depend on:** Speech, Support, Core `core-vocab`.
 - **Cap warning:** `DictationSessionCapTimer` and `DictationSessionCapWarningPolicy` own the final-30-second countdown; the overlay consumes the policy.
 - **Entry points:** `DictationTranscriptStore.save(...)`, `DictationStopCheckpoint`.
