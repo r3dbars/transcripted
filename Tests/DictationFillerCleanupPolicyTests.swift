@@ -52,8 +52,8 @@ func testDictationFillerCleanupPolicy() {
 
         assertEqual(
             cleaned.text,
-            "open https://transcripted.app/download now",
-            "cleanup may remove clear filler but should not add sentence punctuation to URLs"
+            "Open https://transcripted.app/download now",
+            "cleanup may remove clear filler and capitalize sentence starts without adding sentence punctuation to URLs"
         )
     }
 
@@ -61,8 +61,8 @@ func testDictationFillerCleanupPolicy() {
         let url = DictationFillerCleanupPolicy.clean("open https://example.com/er now")
         let filePath = DictationFillerCleanupPolicy.clean("save this under /tmp/um-notes today")
 
-        assertEqual(url.text, "open https://example.com/er now", "URL path segment should not be removed")
-        assertEqual(filePath.text, "save this under /tmp/um-notes today", "file path segment should not be removed")
+        assertEqual(url.text, "Open https://example.com/er now", "URL path segment should not be removed")
+        assertEqual(filePath.text, "Save this under /tmp/um-notes today", "file path segment should not be removed")
     }
 
     runSuite("DictationFillerCleanupPolicy keeps meaningful leading words") {
@@ -78,9 +78,9 @@ func testDictationFillerCleanupPolicy() {
         let repeatedThat = DictationFillerCleanupPolicy.clean("the issue is that that policy still applies")
         let repeatedHad = DictationFillerCleanupPolicy.clean("we had had enough context")
 
-        assertEqual(acronym.text, "send this to ER before noon.", "uppercase acronym should not be treated as filler")
+        assertEqual(acronym.text, "Send this to ER before noon.", "uppercase acronym should not be treated as filler")
         assertEqual(repeatedThat.text, "The issue is that that policy still applies.", "valid repeated 'that' should survive")
-        assertEqual(repeatedHad.text, "we had had enough context", "valid repeated 'had' should survive")
+        assertEqual(repeatedHad.text, "We had had enough context", "valid repeated 'had' should survive")
     }
 
     runSuite("DictationFillerCleanupPolicy does not collapse emphasized punctuation") {
