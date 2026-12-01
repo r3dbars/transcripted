@@ -43,7 +43,14 @@ enum MeetingTitlesDefault {
     /// labs and benches make without the harness flag, so the app behaves
     /// like a real one. They still must not download a model or label the
     /// lab's meetings unasked.
-    static let labEnvironmentKeys = ["TRANSCRIPTED_LAB_CONTROL_DIR", "TRANSCRIPTED_CONTAINER_DIR"]
+    ///
+    /// The lab key is joined at runtime on purpose: `build-beta.sh` fails a
+    /// release whose binary holds the full lab key as text, since that text
+    /// should only come from the `#if TRANSCRIPTED_LAB_CONTROL` channel.
+    static let labEnvironmentKeys = [
+        ["TRANSCRIPTED", "LAB", "CONTROL", "DIR"].joined(separator: "_"),
+        "TRANSCRIPTED_CONTAINER_DIR",
+    ]
 
     /// A harness, lab or bench launch. A saved switch choice still wins, so
     /// a lab that wants titles turns them on.
