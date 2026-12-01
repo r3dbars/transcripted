@@ -429,6 +429,7 @@ extension TranscriptionTaskManager {
                         matchedProfileSnapshot: context?.matchedProfileSnapshot
                     ))
                 }
+                namingEntries = Self.withTopNamedCandidates(namingEntries, channel: .mic, contexts: result.micSpeakerContexts, survivor: { speakerDB.mergeSurvivorId(of: $0) })
                 Self.registerSpeakerClipsRollback(micClips.map(\.clipURL), channel: "mic", into: rollback)
             } catch {
                 AppLogger.pipeline.warning("Mic clip extraction failed in mic-only pipeline, skipping mic naming", [

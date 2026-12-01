@@ -50,7 +50,17 @@ extension SpeakerPeopleSettingsViewModel {
             speakers: entries,
             knownPeople: meetingReviewKnownPeople(),
             recognizedSpeakerNames: call.recognizedNames,
-            clips: clips
+            clips: clips,
+            scorecardSurface: .page,
+            meetingRows: call.meetingSpeakers.map {
+                let channel: SpeakerReviewUpdate.Channel = $0.channel == .mic ? .mic : .system
+                return SpeakerReviewScorecard.MeetingRow(
+                    key: channel.speakerKey(diarizerSpeakerId: $0.diarizerSpeakerId),
+                    channel: channel, profileID: $0.profileID, source: $0.source
+                )
+            },
+            profileSurvivors: profileSurvivors,
+            existingProfiles: Set(profiles.map(\.id))
         )
     }
 

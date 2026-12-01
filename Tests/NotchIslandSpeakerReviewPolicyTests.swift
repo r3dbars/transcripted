@@ -17,6 +17,18 @@ func testNotchIslandSpeakerReviewPolicy() {
                     "You picked by hand is a change, so Later saves it too")
     }
 
+    runSuite("Only a You the person chose counts against the voice it covers") {
+        typealias P = NotchIslandSpeakerReviewPolicy
+        assertTrue(P.micYouIsUntouchedDefault(keepMicAsYou: true, startedAsYou: true, toggled: false),
+                   "Done on the default You is not a judgement about anyone's voice")
+        assertFalse(P.micYouIsUntouchedDefault(keepMicAsYou: true, startedAsYou: true, toggled: true),
+                    "Not just me, then Just me, is a choice")
+        assertFalse(P.micYouIsUntouchedDefault(keepMicAsYou: true, startedAsYou: false, toggled: false),
+                    "You picked where it was not the default is a choice")
+        assertFalse(P.micYouIsUntouchedDefault(keepMicAsYou: false, startedAsYou: true, toggled: true),
+                    "voices named one by one are not a You at all")
+    }
+
     runSuite("NotchIslandSpeakerReviewPolicy asks yes/no only when there is a suggestion") {
         assertEqual(
             NotchIslandSpeakerReviewPolicy.question(currentName: "Maya Chen", needsConfirmation: true),

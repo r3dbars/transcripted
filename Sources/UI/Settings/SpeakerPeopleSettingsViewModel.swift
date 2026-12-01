@@ -37,6 +37,12 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
     }
     /// Calendar invitees per call, offered as one-tap names on its card.
     @Published private(set) var inviteesByCallKey: [String: [String]] = [:]
+    /// People besides you on each call's invite, email-only ones included
+    /// (the scorecard's `expected_people`).
+    private(set) var invitedPeopleByCallKey: [String: Int] = [:]
+    /// Profiles named in waiting meetings that were merged away since, and
+    /// the profile that holds them now (for the cards' scorecards).
+    private(set) var profileSurvivors: [UUID: UUID] = [:]
     /// This visit to the "Who spoke?" cards: meetings done, the card just
     /// finished (Undo), cards saving, and a card the Meetings page asked for.
     /// See `+MeetingReview.swift`.
@@ -44,7 +50,7 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
         didSet { if meetingReview.heldOutCallKeys != oldValue.heldOutCallKeys || meetingReview.focusedCallKey != oldValue.focusedCallKey { rebuildReviewStack() } }
     }
     /// The finished card's saves, waiting out its Undo.
-    var pendingMeetingSaves: [UUID: (call: SpeakerPendingMeetingGroup, steps: [SpeakerMeetingReviewPolicy.Step])] = [:]
+    var pendingMeetingSaves: [UUID: (call: SpeakerPendingMeetingGroup, steps: [SpeakerMeetingReviewPolicy.Step], onSaved: (@MainActor () -> Void)?)] = [:]
     var meetingSaveTask: Task<Void, Never>?
     /// Meeting saves run one meeting at a time, each after the snapshot the
     /// one before it left, so two meetings naming the same new person make
@@ -101,6 +107,7 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
         let reviewQueueItems: [SpeakerPendingReviewItem]
         let undoableMergesByTargetID: [UUID: SpeakerSettingsStore.MergeRecord]
         let namingStandingsByProfileID: [UUID: SpeakerNamingStanding]
+        var profileSurvivors: [UUID: UUID] = [:]
     }
 
     init(
@@ -202,9 +209,10 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
               inviteeLookupsStarted.insert(group.id).inserted else { return }
         let key = group.id
         Task { @MainActor [weak self] in
-            let names = await MeetingInviteeCalendarReader.shared.inviteeNames(recordingStart: start)
-            guard let self, !names.isEmpty else { return }
-            self.inviteesByCallKey[key] = names
+            guard let invite = await MeetingInviteeCalendarReader.shared.invitees(recordingStart: start),
+                  let self else { return }
+            if invite.invitedPeople > 0 { self.invitedPeopleByCallKey[key] = invite.invitedPeople }
+            if !invite.names.isEmpty { self.inviteesByCallKey[key] = invite.names }
         }
     }
 
@@ -589,6 +597,7 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
         reviewQueueItems = snapshot.reviewQueueItems
         undoableMergesByTargetID = snapshot.undoableMergesByTargetID
         namingStandingsByProfileID = snapshot.namingStandingsByProfileID
+        profileSurvivors = snapshot.profileSurvivors
         hasLoadedProfiles = true
         profiles = snapshot.profiles
     }
@@ -609,7 +618,7 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
                 undoableMergesByTargetID[profile.id] = record
             }
         }
-        return snapshot(
+        var result = snapshot(
             from: profiles,
             transcriptDirectory: transcriptDirectory,
             preferredClipsDirectory: preferredClipsDirectory,
@@ -618,6 +627,10 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
             namingStandingsByProfileID: speakerDatabase.namingStandings(for: profiles),
             duplicateCache: duplicateCache
         )
+        let current = Set(profiles.map(\.id))
+        let missing = Set(result.reviewQueueItems.flatMap { $0.meetingSpeakers.compactMap(\.profileID) }).subtracting(current)
+        result.profileSurvivors = speakerDatabase.mergeSurvivors(of: missing)
+        return result
     }
 
     nonisolated private static func snapshot(

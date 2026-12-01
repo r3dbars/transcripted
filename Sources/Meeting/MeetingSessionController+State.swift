@@ -593,18 +593,24 @@ final class MeetingSessionController: ObservableObject {
         // (MeetingSpeakerSeparation, MeetingSpeakerSeparationProvider).
         let speakerThresholds = diarization.activeSpeakerThresholds
         let diarizer = diarization
+        // Who the call app showed on the call is a cue for both (CallRosterCue).
+        let callNames = callSpeakerNames
         taskManager.speakerSeparationProvider = MeetingSpeakerSeparationProvider.make(
             activeBackend: { await diarizer.activeBackend }
-        ) { backend, recordingDate in
+        ) { [weak callNames] backend, recordingDate in
             await MeetingSpeakerSeparation.resolve(
                 backend: backend,
                 thresholds: speakerThresholds,
-                recordingStart: recordingDate
+                recordingStart: recordingDate,
+                rosterCue: await callNames?.rosterCue(recordingDate: recordingDate)
             )
         }
         // Expected people get named sooner (MeetingCalendarNaming).
-        taskManager.lineupNamingProvider = { recordingDate in
-            await MeetingCalendarNaming.lineupRequest(recordingStart: recordingDate)
+        taskManager.lineupNamingProvider = { [weak callNames] recordingDate in
+            await MeetingCalendarNaming.lineupRequest(
+                recordingStart: recordingDate,
+                rosterCue: await callNames?.rosterCue(recordingDate: recordingDate)
+            )
         }
         wireCallSpeakerNames()
 

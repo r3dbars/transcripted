@@ -415,4 +415,75 @@ func testCallSpeakerActivity() async {
         assertTrue(activity.map(everyIntervalIsCovered) == true, "intervals inside coverage")
         assertTrue(recorder.stop() == nil, "a second stop has nothing more to hand out")
     }
+
+    await runSuite("CallSpeakerActivityRecorder: the summary counts tile polls, meeting-window polls and gate checks") {
+        let clock = VirtualPollClock()
+        let reader = FakeCallSpeakerReader(teamsCall(speaking: "Ana Ruiz"), clock: clock)
+        let recorder = makeRecorder(reader: reader, clock: clock)
+        recorder.start(recordingStartedAt: Date())
+        await reader.waitForReads(4)
+        _ = recorder.stop()
+        let summary = recorder.lastSummary
+        let polls = summary?.polls ?? 0
+        assertTrue(polls >= 3, "polls were counted")
+        assertEqual(summary?.tilePolls, [.teamsDesktop: polls], "every counted poll showed Teams tiles")
+        assertEqual(summary?.meetingWindowPolls, [.teamsDesktop: polls], "and a Teams meeting window")
+        assertTrue((summary?.trustedChecks ?? 0) >= polls && (summary?.preferenceOnChecks ?? 0) >= polls,
+                   "each poll was preceded by a gate check that found both on")
+        assertEqual(summary?.untrustedChecks, 0)
+        assertEqual(summary?.preferenceOffChecks, 0)
+    }
+
+    await runSuite("CallSpeakerActivityRecorder: a meeting window without tiles is not a tile poll") {
+        let clock = VirtualPollClock()
+        let reader = FakeCallSpeakerReader(teamsCall(speaking: nil, roster: []), clock: clock)
+        let recorder = makeRecorder(reader: reader, clock: clock)
+        recorder.start(recordingStartedAt: Date())
+        await reader.waitForReads(3)
+        _ = recorder.stop()
+        let summary = recorder.lastSummary
+        let polls = summary?.polls ?? 0
+        assertTrue(polls >= 2)
+        assertEqual(summary?.statusCounts[.noTiles], polls)
+        assertEqual(summary?.meetingWindowPolls, [.teamsDesktop: polls], "the empty Teams window was seen")
+        assertEqual(summary?.tilePolls, [:], "but it never counts toward which app showed the call")
+    }
+
+    await runSuite("CallSpeakerActivityRecorder: polls the timing guard skips count nowhere") {
+        let clock = VirtualPollClock()
+        let reader = FakeCallSpeakerReader(teamsCall(speaking: "Ana Ruiz"), clock: clock)
+        // No usable host-clock rate: every read fails the timing guard.
+        let recorder = CallSpeakerActivityRecorder(environment: .init(
+            isEnabled: { true },
+            isAccessibilityTrusted: { true },
+            reader: reader,
+            clock: clock.clock,
+            hostClock: .init(now: { 1_000_000 }, ticksPerSecond: 0)
+        ))
+        recorder.start(recordingStartedAt: Date())
+        await reader.waitForReads(3)
+        _ = recorder.stop()
+        let summary = recorder.lastSummary
+        assertEqual(summary?.polls, 0, "no poll was timed")
+        assertEqual(summary?.meetingWindowPolls, [:], "so no meeting-window poll either")
+        assertEqual(summary?.tilePolls, [:])
+    }
+
+    await runSuite("CallSpeakerActivityRecorder: the summary says which gate held") {
+        for (enabled, trusted) in [(false, true), (true, false)] {
+            let clock = VirtualPollClock()
+            let reader = FakeCallSpeakerReader(teamsCall(speaking: "Ana Ruiz"), clock: clock)
+            let recorder = makeRecorder(reader: reader, clock: clock, enabled: enabled, trusted: trusted)
+            recorder.start(recordingStartedAt: Date())
+            await runUntilVirtualTime(clock, passes: 12)
+            _ = recorder.stop()
+            let summary = recorder.lastSummary
+            let checks = summary?.gatedChecks ?? 0
+            assertTrue(checks > 0)
+            assertEqual(summary?.preferenceOffChecks, enabled ? 0 : checks)
+            assertEqual(summary?.preferenceOnChecks, enabled ? checks : 0)
+            assertEqual(summary?.untrustedChecks, trusted ? 0 : checks)
+            assertEqual(summary?.trustedChecks, trusted ? checks : 0)
+        }
+    }
 }

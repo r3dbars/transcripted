@@ -30,6 +30,7 @@ swiftc -parse-as-library -target arm64-apple-macos26.0 -O \
     Sources/Meeting/SpeakerPeopleReviewPolicy.swift \
     Sources/Meeting/SpeakerClipLibrary.swift \
     Sources/Meeting/SpeakerSettingsStore.swift \
+    Sources/Meeting/SpeakerLibrarySnapshotTelemetry.swift \
     Sources/Meeting/SpeakerSilentNameCorrectionTelemetry.swift \
     Sources/Observability/SpeakerRecognitionTelemetry.swift \
     Sources/UI/Shared/HomeMeetingPreviewFormatter.swift \

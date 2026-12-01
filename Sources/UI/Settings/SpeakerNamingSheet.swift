@@ -85,7 +85,7 @@ final class SpeakerNamingSheet {
         await SpeakerNamingMetadata.meetingTitle(for: request)
     }
 
-    static func invitees(for request: SpeakerNamingRequest) async -> (names: [String], remoteVoices: Int?)? {
+    static func invitees(for request: SpeakerNamingRequest) async -> (names: [String], remoteVoices: Int?, invitedPeople: Int)? {
         await SpeakerNamingMetadata.invitees(for: request)
     }
 
@@ -93,6 +93,7 @@ final class SpeakerNamingSheet {
         // Core clears the request once the island's answers are saved; the
         // island keeps showing "Everyone's named" until it closes itself.
         if let islandReviewView, !islandReviewView.isFinished {
+            islandReviewView.reportDismissedIfUnfinished()
             finishIslandReview(requestID: islandReviewView.requestID)
         }
     }
@@ -102,6 +103,7 @@ final class SpeakerNamingSheet {
     private func presentInIsland(request: SpeakerNamingRequest, island: NotchIslandController) {
         if let previous = islandReviewView {
             // A newer review replaces one still on screen; its request is gone.
+            previous.reportDismissedIfUnfinished()
             finishIslandReview(requestID: previous.requestID)
         }
         let requestID = request.id
@@ -120,6 +122,8 @@ final class SpeakerNamingSheet {
                     )
                 }.value
                 MeetingAudioPlayback.shared.stopIfActive(attachmentIDs: Set(payload.plan.audioAttachmentIDs))
+                // Gone with its recording: clearing the request mustn't report a dismissal.
+                view.recordingDeleted = true
                 await self.onRecordingDeleted?(request.transcriptId, requestID)
                 self.finishIslandReview(requestID: requestID)
                 CaptureLibraryChangeBroadcaster.shared.noteArtifactsChanged(transcriptURLs: payload.plan.transcriptURLs)
@@ -171,7 +175,7 @@ final class SpeakerNamingSheet {
         Task { @MainActor [weak self, weak view] in
             guard let invitees = await Self.invitees(for: request),
                   let self, let view, self.islandReviewView === view else { return }
-            view.setInvitees(invitees.names, remoteVoicesInMeeting: invitees.remoteVoices)
+            view.setInvitees(invitees.names, remoteVoicesInMeeting: invitees.remoteVoices, invitedPeople: invitees.invitedPeople)
         }
     }
 

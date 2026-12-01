@@ -376,7 +376,7 @@ extension Transcription {
                     existingProfiles.first(where: { $0.id == match.persistentId })
                 }
 
-            systemSpeakerContexts[String(effectiveSpeakerId)] = ChannelSpeakerContext(
+            var context = ChannelSpeakerContext(
                 persistentSpeakerId: persistentId,
                 sessionEmbedding: sessionEmbedding,
                 matchedProfileSnapshot: matchedProfileSnapshot,
@@ -385,6 +385,17 @@ extension Transcription {
                 matchAverageSimilarity: plan.matchResults[effectiveSpeakerId]?.averageSimilarity,
                 matchSecondBestAverageSimilarity: plan.matchResults[effectiveSpeakerId]?.secondAverageSimilarity
             )
+            // Analytics only: the ungated best named candidate, against the same
+            // pre-meeting snapshot and the same mean the matcher scored. Spin-offs
+            // and unmatched voices get it too; nothing above reads it.
+            if let top = Self.bestNamedCandidate(
+                plan.matchedMeanPerSpeaker[effectiveSpeakerId] ?? sessionEmbedding ?? [],
+                profiles: existingProfiles
+            ) {
+                context.topNamedProfileId = top.profileId
+                context.topNamedSimilarity = top.similarity
+            }
+            systemSpeakerContexts[String(effectiveSpeakerId)] = context
         }
 
         return SystemSpeakerIdentities(

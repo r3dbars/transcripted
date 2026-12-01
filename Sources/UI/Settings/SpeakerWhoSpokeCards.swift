@@ -239,11 +239,15 @@ final class SpeakerWhoSpokeViewStore: ObservableObject {
             width: SpeakerWhoSpokeLayout.contentWidth
         )
         review.setMeetingTitle(call.meetingTitle)
-        review.onDone = { [weak model] updates, _ in
-            withAnimation(.snappy(duration: 0.3)) { model?.finishMeeting(call, updates: updates) }
+        // The card's scorecard goes out once its answers have saved.
+        let invitedPeople: @MainActor () -> Int? = { [weak model] in model?.invitedPeopleByCallKey[call.id] }
+        review.onDone = { [weak model, weak review] updates, _ in
+            let report = review?.scorecardReport(updates: updates, end: .done, expectedPeople: invitedPeople)
+            withAnimation(.snappy(duration: 0.3)) { model?.finishMeeting(call, updates: updates, onSaved: report) }
         }
-        review.onSkip = { [weak model] updates in
-            withAnimation(.snappy(duration: 0.3)) { model?.skipMeeting(call, updates: updates) }
+        review.onSkip = { [weak model, weak review] updates in
+            let report = review?.scorecardReport(updates: updates, end: .skipped, expectedPeople: invitedPeople)
+            withAnimation(.snappy(duration: 0.3)) { model?.skipMeeting(call, updates: updates, onSaved: report) }
         }
         reviews = reviews.filter { $0.key.hasPrefix(call.id + "|") == false }
         reviews[key] = (review, people)

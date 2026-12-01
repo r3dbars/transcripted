@@ -28,6 +28,19 @@ final class MeetingInviteeCalendarReader: @unchecked Sendable {
         )?.inviteeNames ?? []
     }
 
+    /// The matching event's invitee names and how many people besides you
+    /// are on it (`invitedPeopleCount`, so email-only invitees count), from
+    /// one read; nil when there is no access or no single event.
+    func invitees(recordingStart: Date) async -> (names: [String], invitedPeople: Int)? {
+        guard await CalendarAccessStatusCache.shared.refresh() else { return nil }
+        let events = await eventSnapshots(recordingStart: recordingStart)
+        guard let event = MeetingInviteeSuggestionPolicy.matchingEvent(
+            recordingStart: recordingStart,
+            among: events
+        ) else { return nil }
+        return (event.inviteeNames, event.invitedPeopleCount ?? event.inviteeNames.count)
+    }
+
     /// How many people besides you are on that same event, including ones
     /// with no usable name; nil when there is no access or no single event.
     func invitedPeopleCount(recordingStart: Date) async -> Int? {

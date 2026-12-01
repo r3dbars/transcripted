@@ -541,11 +541,19 @@ extension TranscriptionTaskManager {
             guard let entry = clipsBySpeakerId[key],
                   let snapshot = entry.matchedProfileSnapshot else { continue }
 
+            // Either way this meeting's sample leaves the matched person's
+            // voiceprint: nobody confirmed it. Only a "Just me" the person
+            // chose says the match was wrong. The mic line's untouched
+            // default You is not a judgement, so it must not freeze a known
+            // person's recognition.
             speakerDB.revertMatchContribution(snapshot: snapshot, rejectedEmbedding: entry.sessionEmbedding)
-            speakerDB.incrementDisputeCount(id: snapshot.id)
+            if !update.isUntouchedDefault {
+                speakerDB.incrementDisputeCount(id: snapshot.id)
+            }
             AppLogger.speakers.info("Collapsed mic speaker — restored matched profile", [
                 "profileId": snapshot.id.uuidString,
-                "diarizerSpeakerId": update.diarizerSpeakerId
+                "diarizerSpeakerId": update.diarizerSpeakerId,
+                "disputed": update.isUntouchedDefault ? "false" : "true"
             ])
         }
     }

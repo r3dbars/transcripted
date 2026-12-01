@@ -126,26 +126,45 @@ public enum SpeakerNamingPolicy {
     /// or, when there is none (a random Zoom), the people you've heard most recently.
     public struct LineupRequest: Sendable, Equatable {
         public var invitedNames: [String]
+        /// Names the call app showed on the call. Used only when there is no
+        /// invite, and only to add people to the recent-people lineup: see
+        /// `lineupNameKeys`.
+        public var observedNames: [String]
         /// With no invite, the this-many named people heard most recently form the
         /// lineup instead. 0 turns the fallback off.
         public var recentPeopleLimit: Int
 
-        public init(invitedNames: [String], recentPeopleLimit: Int = 12) {
+        public init(invitedNames: [String], observedNames: [String] = [], recentPeopleLimit: Int = 12) {
             self.invitedNames = invitedNames
+            self.observedNames = observedNames
             self.recentPeopleLimit = recentPeopleLimit
         }
     }
 
     /// Name keys for a meeting's lineup. Pass the profiles as they were BEFORE this
     /// meeting was matched, so a voice can't put itself on its own lineup.
+    ///
+    /// An invite is the lineup on its own. With no invite the lineup is the people
+    /// heard most recently, plus anyone the call app showed who is already saved
+    /// under that full name and confirmed at least once. Those additions get the
+    /// same recent-people bars (`lineupIsFromInvite` stays false), which still need
+    /// a clear win over the runner-up: a call-app tile is weaker proof than an
+    /// invite, and two people can share a display name.
     public static func lineupNameKeys(_ request: LineupRequest, profilesBeforeMeeting: [SpeakerProfile]) -> Set<String> {
         let invited = Set(request.invitedNames.map(nameKey).filter { !$0.isEmpty })
         if !invited.isEmpty || request.recentPeopleLimit <= 0 { return invited }
-        let recent = profilesBeforeMeeting
+        let eligible = profilesBeforeMeeting
             .filter { ($0.displayName?.isEmpty == false) && $0.confirmedMeetingCount >= 1 }
+        let recent = eligible
             .sorted { $0.lastSeen > $1.lastSeen }
             .prefix(request.recentPeopleLimit)
-        return Set(recent.compactMap { $0.displayName.map(nameKey) })
+        var keys = Set(recent.compactMap { $0.displayName.map(nameKey) })
+        // A bare first name on a tile ("Sam") is too easy to share.
+        let observed = Set(request.observedNames.map(nameKey).filter { $0.contains(" ") })
+        if !observed.isEmpty {
+            keys.formUnion(eligible.compactMap { $0.displayName.map(nameKey) }.filter(observed.contains))
+        }
+        return keys
     }
 
     /// Case- and spacing-insensitive key for matching a saved name to an invitee name.

@@ -59,8 +59,13 @@ extension SpeakerPeopleSettingsViewModel {
     // MARK: Done, Undo, Skip
 
     /// Done on the top card. Its answers wait out Undo, then save. A card
-    /// still waiting on Undo saves now.
-    func finishMeeting(_ call: SpeakerPendingMeetingGroup, updates: [SpeakerReviewUpdate]) {
+    /// still waiting on Undo saves now. `onSaved` runs once every answer has
+    /// saved (the card's analytics); Undo drops it with the answers.
+    func finishMeeting(
+        _ call: SpeakerPendingMeetingGroup,
+        updates: [SpeakerReviewUpdate],
+        onSaved: (@MainActor () -> Void)? = nil
+    ) {
         // A second Done (or a Skip) on a card already finished, e.g. a click
         // while it animates away, must not save it twice.
         guard !meetingReview.heldOutCallKeys.contains(call.id) else { return }
@@ -76,7 +81,7 @@ extension SpeakerPeopleSettingsViewModel {
             },
             token: UUID()
         )
-        pendingMeetingSaves[finished.token] = (call, steps)
+        pendingMeetingSaves[finished.token] = (call, steps, onSaved)
         if let previous = meetingReview.finish(finished) {
             saveMeeting(token: previous.token, callKey: previous.callKey)
         }
@@ -109,7 +114,11 @@ extension SpeakerPeopleSettingsViewModel {
     /// Skip: what was answered saves now, and the meeting stops asking.
     /// Its other voices move to Not named yet. If an answer doesn't save, the
     /// meeting isn't skipped: its card comes back with a note.
-    func skipMeeting(_ call: SpeakerPendingMeetingGroup, updates: [SpeakerReviewUpdate]) {
+    func skipMeeting(
+        _ call: SpeakerPendingMeetingGroup,
+        updates: [SpeakerReviewUpdate],
+        onSaved: (@MainActor () -> Void)? = nil
+    ) {
         guard !meetingReview.heldOutCallKeys.contains(call.id) else { return }
         meetingSaveError = nil
         let steps = SpeakerMeetingReviewPolicy.steps(for: updates, existingNames: meetingReviewExistingNames())
@@ -125,6 +134,7 @@ extension SpeakerPeopleSettingsViewModel {
                 } else {
                     self.skipCall(call)
                     self.meetingReview.saved(callKey: call.id)
+                    onSaved?()
                 }
             }
         }
@@ -144,6 +154,8 @@ extension SpeakerPeopleSettingsViewModel {
                 guard let self else { return }
                 if failed > 0 {
                     self.meetingSaveError = SpeakerMeetingReviewPolicy.saveFailedLine(meetingTitle: pending.call.meetingTitle, failed: failed)
+                } else {
+                    pending.onSaved?()
                 }
                 // Voices left unanswered (or not saved) wait behind the other meetings.
                 if leftOver || failed > 0 { self.sendCallToBack(pending.call) }

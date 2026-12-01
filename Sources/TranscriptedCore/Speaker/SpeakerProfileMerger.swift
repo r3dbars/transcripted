@@ -157,13 +157,15 @@ extension SpeakerDatabase {
                 fallbackToLatest: true
             )
         } else {
-            // Another meeting landed while the review stayed open: remove only exemplars
-            // matching the rejected session's embedding so valid later meetings' distinct
-            // exemplars (and their segment counts) survive. Only wipe all exemplars when
-            // no rejected embedding is available. Never fall back to deleting the newest
-            // provenance row here, because that row belongs to the newer valid meeting.
+            // Another meeting landed while the review stayed open: take only this session
+            // back out of the exemplar it folded into (one segment off; removed only when
+            // it was that exemplar's sole session), so the person's accumulated
+            // same-condition exemplar and valid later meetings' exemplars survive. Only
+            // wipe all exemplars when no rejected embedding is available. Never fall back
+            // to deleting the newest provenance row here, because that row belongs to the
+            // newer valid meeting.
             if let rejectedEmbedding, !rejectedEmbedding.isEmpty {
-                removeMatchingExemplarsImpl(profileId: snapshot.id, matching: rejectedEmbedding)
+                revertExemplarContributionImpl(profileId: snapshot.id, rejectedEmbedding: rejectedEmbedding)
             } else {
                 deleteExemplarsImpl(profileId: snapshot.id)
             }

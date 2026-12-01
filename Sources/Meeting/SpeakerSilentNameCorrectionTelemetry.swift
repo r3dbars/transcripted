@@ -16,6 +16,8 @@ enum SpeakerSilentNameCorrectionTelemetry {
         let profileID: UUID
         /// "mic" or "system"; nil for an older transcript without a channel.
         let channel: String?
+        /// The voice was moved to the saved "You".
+        var movedToOwner = false
     }
 
     /// The newest auto-accept row for this voice in this meeting, if the
@@ -40,6 +42,14 @@ enum SpeakerSilentNameCorrectionTelemetry {
             "similarity_bucket": "unknown",
             "margin_bucket": "unknown",
             "call_count_bucket": "unknown",
+            // Moved to another saved person (or You). The matcher's top match
+            // was the silent name the user moved it away from, so never true.
+            // `SpeakerReviewScorecard.ResolvedAs` values.
+            "resolved_as": voice.movedToOwner ? "owner" : "saved_person",
+            "target_was_top_match": "false",
+            // The silent name's own score is the auto-accept bucket above;
+            // the ungated ranking isn't kept after the meeting.
+            "top_match_strength": "unknown",
         ]
         guard let outcome else { return properties }
         if outcome.similarity != nil {

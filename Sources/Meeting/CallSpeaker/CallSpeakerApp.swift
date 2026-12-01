@@ -87,18 +87,29 @@ struct CallSpeakerWindowMatch: Equatable, Sendable {
 }
 
 enum CallSpeakerWindowMatcher {
-    /// Suffixes browsers add to a tab's title. Everything from the first one
-    /// on is dropped (a Chrome profile name can follow " - Google Chrome").
-    static let browserTitleSuffixes = [
+    /// Suffixes browsers add to a tab's title. They are cut only as a
+    /// trailing run (`browserTitleTail`): text like " - Arc" inside a meeting
+    /// name ("Meet - Architecture review") stays.
+    static let browserTitleSuffixes = recordingIndicatorSuffixes + browserNameSuffixes
+
+    /// What Chrome adds while a tab uses the camera or mic; it comes before
+    /// the browser's name.
+    static let recordingIndicatorSuffixes = [
         " - Camera and microphone recording",
         " - Microphone recording",
         " - Camera recording",
+    ]
+
+    /// The browser's own name. Only Chrome is known to follow it with
+    /// " - <profile name>" (unverified for the others).
+    static let browserNameSuffixes = [
         " - Google Chrome",
         " - Microsoft Edge",
         " - Mozilla Firefox",
         " - Brave",
         " - Arc",
     ]
+    static let profileFollowedSuffixes: Set<String> = [" - Google Chrome"]
 
     /// Unverified, matches the spec: `^meet - [a-z]{3}-[a-z]{4}-[a-z]{3}(?= |$)` on the
     /// lowercased, suffix-stripped title (en and em dashes accepted too).
@@ -162,10 +173,12 @@ enum CallSpeakerWindowMatcher {
     /// count prefix ("(2) Meet - ...").
     static func strippedBrowserTitle(_ title: String) -> String {
         var cut = title.endIndex
-        for suffix in browserTitleSuffixes {
-            if let range = title.range(of: suffix, options: .caseInsensitive), range.lowerBound < cut {
-                cut = range.lowerBound
-            }
+        // The earliest place a suffix starts a valid trailing run.
+        let starts = browserTitleSuffixes
+            .flatMap { suffix in occurrences(of: suffix, in: title) }
+            .sorted()
+        if let start = starts.first(where: { isBrowserTitleTail(title[$0...]) }) {
+            cut = start
         }
         var tab = String(title[..<cut]).trimmingCharacters(in: .whitespaces)
         let ns = tab as NSString
@@ -173,6 +186,40 @@ enum CallSpeakerWindowMatcher {
             tab = ns.replacingCharacters(in: prefix.range, with: "")
         }
         return tab
+    }
+
+    /// Whether `tail` is only what a browser appends: at most one recording
+    /// indicator, then at most one browser name, in that order, then the end
+    /// of the title. After " - Google Chrome", " - <profile>" may follow.
+    static func isBrowserTitleTail(_ tail: Substring) -> Bool {
+        var rest = tail
+        if let indicator = recordingIndicatorSuffixes.first(where: { hasPrefix(rest, $0) }) {
+            rest = rest.dropFirst(indicator.count)
+        }
+        if rest.isEmpty { return true }
+        guard let browser = browserNameSuffixes.first(where: { hasPrefix(rest, $0) }) else { return false }
+        rest = rest.dropFirst(browser.count)
+        if rest.isEmpty { return true }
+        guard profileFollowedSuffixes.contains(browser), rest.hasPrefix(" - ") else { return false }
+        // Another browser's name is not a Chrome profile: "Meet - Google
+        // Chrome - Brave" is a meeting named "Google Chrome" open in Brave.
+        guard !browserTitleSuffixes.contains(where: { hasPrefix(rest, $0) }) else { return false }
+        return !rest.dropFirst(3).trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    private static func hasPrefix(_ text: Substring, _ prefix: String) -> Bool {
+        text.range(of: prefix, options: [.caseInsensitive, .anchored]) != nil
+    }
+
+    private static func occurrences(of needle: String, in text: String) -> [String.Index] {
+        var found: [String.Index] = []
+        var searchStart = text.startIndex
+        while searchStart < text.endIndex,
+              let range = text.range(of: needle, options: .caseInsensitive, range: searchStart..<text.endIndex) {
+            found.append(range.lowerBound)
+            searchStart = text.index(after: range.lowerBound)
+        }
+        return found
     }
 
     static func meetCode(in tab: String) -> String? {
