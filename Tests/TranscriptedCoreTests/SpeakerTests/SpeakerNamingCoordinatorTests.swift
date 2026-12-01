@@ -2302,8 +2302,23 @@ final class SpeakerNamingCoordinatorTests: XCTestCase {
         XCTAssertNil(harness.speakerDB.getSpeaker(id: persistentSpeakerId))
     }
 
+    /// "Just me", chosen by the person, says the match was wrong: the matched
+    /// person's sample is rolled back and the match is disputed.
     @MainActor
     func testHandleNamingCompleteCollapsedMicSpeakersRestoresMatchedProfile() async throws {
+        try await assertCollapsedMicSpeakerRestoresMatchedProfile(untouchedDefault: false, disputes: true)
+    }
+
+    /// The mic line's default You, saved untouched by Done, is not a judgement
+    /// about the voice: the sample is rolled back but the known person is not
+    /// disputed, so they are still recognised next time.
+    @MainActor
+    func testUntouchedDefaultYouOnTheMicDoesNotDisputeTheMatchedPerson() async throws {
+        try await assertCollapsedMicSpeakerRestoresMatchedProfile(untouchedDefault: true, disputes: false)
+    }
+
+    @MainActor
+    private func assertCollapsedMicSpeakerRestoresMatchedProfile(untouchedDefault: Bool, disputes: Bool) async throws {
         let harness = try makeHarness()
         let transcriptId = UUID()
         let matchedProfile = harness.speakerDB.addOrUpdateSpeaker(
@@ -2376,17 +2391,17 @@ final class SpeakerNamingCoordinatorTests: XCTestCase {
             onComplete: { _ in }
         )
 
+        var collapse = SpeakerNameUpdate(
+            persistentSpeakerId: matchedProfile.id,
+            diarizerSpeakerId: "1",
+            channel: .mic,
+            newName: "You",
+            previousName: "Milo Vasquez",
+            action: .collapsedToMe
+        )
+        collapse.isUntouchedDefault = untouchedDefault
         harness.manager.handleNamingComplete(
-            updates: [
-                SpeakerNameUpdate(
-                    persistentSpeakerId: matchedProfile.id,
-                    diarizerSpeakerId: "1",
-                    channel: .mic,
-                    newName: "You",
-                    previousName: "Milo Vasquez",
-                    action: .collapsedToMe
-                )
-            ],
+            updates: [collapse],
             transcriptURL: transcriptURL,
             transcriptId: transcriptId,
             transcriptionResult: TranscriptionResult(
@@ -2422,7 +2437,7 @@ final class SpeakerNamingCoordinatorTests: XCTestCase {
         let restoredProfile = try XCTUnwrap(harness.speakerDB.getSpeaker(id: matchedProfile.id))
         XCTAssertEqual(restoredProfile.displayName, "Milo Vasquez")
         XCTAssertEqual(restoredProfile.callCount, matchedSnapshot.callCount)
-        XCTAssertEqual(restoredProfile.disputeCount, matchedSnapshot.disputeCount + 1)
+        XCTAssertEqual(restoredProfile.disputeCount, matchedSnapshot.disputeCount + (disputes ? 1 : 0))
 
         let savedTranscript = try String(contentsOf: transcriptURL, encoding: .utf8)
         XCTAssertTrue(savedTranscript.contains("[00:01] [Mic/You] I am in the room."))

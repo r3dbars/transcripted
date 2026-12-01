@@ -51,6 +51,7 @@ extension NotchIslandSpeakerReviewView {
     /// again (`.collapsedToMe`), whatever was typed for them.
     func toggleKeepMicAsYou() {
         stopLaterCountdown()
+        micLineWasToggled = true
         keepMicAsYou.toggle()
         for row in rows where row.isMic {
             row.setKeptAsYou(keepMicAsYou)

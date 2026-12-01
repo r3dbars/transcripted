@@ -450,6 +450,7 @@ extension TranscriptionTaskManager {
                     ))
                 }
                 namingEntries = Self.withCallAppHints(namingEntries, callAppNames)
+                namingEntries = Self.withTopNamedCandidates(namingEntries, channel: .system, contexts: result.systemSpeakerContexts, survivor: { speakerDB.mergeSurvivorId(of: $0) })
                 Self.registerSpeakerClipsRollback(clips.map(\.clipURL), channel: "system", into: rollback)
             } catch {
                 AppLogger.pipeline.warning("System clip extraction failed, skipping system naming", ["error": error.localizedDescription])
@@ -491,6 +492,7 @@ extension TranscriptionTaskManager {
                         matchedProfileSnapshot: context?.matchedProfileSnapshot
                     ))
                 }
+                namingEntries = Self.withTopNamedCandidates(namingEntries, channel: .mic, contexts: result.micSpeakerContexts, survivor: { speakerDB.mergeSurvivorId(of: $0) })
                 Self.registerSpeakerClipsRollback(micClips.map(\.clipURL), channel: "mic", into: rollback)
             } catch {
                 AppLogger.pipeline.warning("Mic clip extraction failed, skipping mic naming", ["error": error.localizedDescription])
@@ -547,6 +549,7 @@ extension TranscriptionTaskManager {
                         matchedProfileSnapshot: context?.matchedProfileSnapshot
                     ))
                 }
+                recognizedEntries = Self.withTopNamedCandidates(recognizedEntries, channel: .system, contexts: result.systemSpeakerContexts, survivor: { speakerDB.mergeSurvivorId(of: $0) })
                 Self.registerSpeakerClipsRollback(clips.map(\.clipURL), channel: "recognized", into: rollback)
             } catch {
                 AppLogger.pipeline.warning("Recognized clip extraction failed, recognized voices can't be corrected from the review", ["error": error.localizedDescription])
@@ -588,12 +591,15 @@ extension TranscriptionTaskManager {
                 return name
             }
             let speakerNamingRequestId = UUID()
+            let recognizedVoices = Self.recognizedVoices(pendingAutoAccepts.map {
+                (speakerId: $0.knowledge.speakerId, channel: $0.channel, profileId: $0.knowledge.profile.id)
+            }, survivor: { speakerDB.mergeSurvivorId(of: $0) })
             try await rollback.checkCancellation()
             await MainActor.run {
                 let importedRecoverySession = self.importedRecoverySession(
                     taskId: taskId
                 )
-                self.enqueueSpeakerNamingRequest(SpeakerNamingRequest(
+                var speakerNamingRequest = SpeakerNamingRequest(
                     id: speakerNamingRequestId,
                     speakers: capturedEntries,
                     knownPeople: knownPeople,
@@ -641,7 +647,9 @@ extension TranscriptionTaskManager {
                             inputSnapshot: inputSnapshot
                         )
                     }
-                ))
+                )
+                speakerNamingRequest.recognizedVoices = recognizedVoices
+                self.enqueueSpeakerNamingRequest(speakerNamingRequest)
             }
             // Snapshot a strong local before the actor hop instead of capturing `[weak self]`
             // into this closure: `self` isn't Sendable, so a weak capture that then crosses into

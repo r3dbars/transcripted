@@ -37,6 +37,9 @@ struct SpeakerPendingReviewItem: Identifiable, Sendable {
     /// Remote voices this meeting named on its own, for the glowing dots in
     /// the footer of its "Who spoke?" card.
     var recognizedNames: [String] = []
+    /// Every speaker row of the meeting (ids and sources only), so the card's
+    /// anonymous scorecard can see the whole meeting.
+    var meetingSpeakers: [SpeakerMeetingSpeakerRow] = []
 
     var id: String {
         [
@@ -72,6 +75,15 @@ struct SpeakerPendingVoiceGroup: Identifiable, Sendable {
 /// One call with voices still waiting for a name, for the "Name these
 /// people" cards in Speakers. A voice heard in several calls shows once,
 /// under the most recent one; naming it there names it everywhere.
+/// One speaker row of a saved meeting's frontmatter: which voice, which
+/// saved profile, and how it got its name (`db`, `db_pending`, ...). No name.
+struct SpeakerMeetingSpeakerRow: Equatable, Sendable {
+    let diarizerSpeakerId: String
+    let channel: SpeakerReviewChannel
+    let profileID: UUID?
+    let source: String
+}
+
 struct SpeakerPendingMeetingGroup: Identifiable, Sendable {
     let transcriptURL: URL
     let transcriptId: UUID?
@@ -83,6 +95,8 @@ struct SpeakerPendingMeetingGroup: Identifiable, Sendable {
     let voices: [SpeakerPendingVoiceGroup]
     /// Remote voices this meeting named on its own.
     var recognizedNames: [String] = []
+    /// Every speaker row of the meeting, for the card's scorecard.
+    var meetingSpeakers: [SpeakerMeetingSpeakerRow] = []
 
     var id: String { SpeakerReviewSkippedCalls.key(transcriptId: transcriptId, transcriptURL: transcriptURL) }
 }
@@ -322,6 +336,8 @@ enum SpeakerReviewQueueScanner {
         let speakers: [Speaker]
         /// Remote voices named on their own (`db`), in frontmatter order.
         let recognizedNames: [String]
+        /// Every speaker row, in frontmatter order.
+        let meetingSpeakers: [SpeakerMeetingSpeakerRow]
         let hasLineWindows: Bool
 
         func needsAudioFallback(clipURLsByProfileID: [UUID: URL]) -> Bool {
@@ -387,6 +403,9 @@ enum SpeakerReviewQueueScanner {
                 )
             },
             recognizedNames: recognizedNames(in: document.lines),
+            meetingSpeakers: frontmatterSpeakers(from: document.lines).map {
+                SpeakerMeetingSpeakerRow(diarizerSpeakerId: $0.id, channel: $0.channel, profileID: $0.dbId, source: $0.source)
+            },
             hasLineWindows: !transcriptLines.isEmpty
         )
     }
@@ -437,7 +456,8 @@ enum SpeakerReviewQueueScanner {
                 meetingDurationSeconds: summary.meetingDuration,
                 isImported: summary.isImported,
                 callAppShownName: speaker.callAppShownName,
-                recognizedNames: summary.recognizedNames
+                recognizedNames: summary.recognizedNames,
+                meetingSpeakers: summary.meetingSpeakers
             )
         }
 
@@ -495,7 +515,8 @@ enum SpeakerReviewQueueScanner {
                 durationSeconds: item.meetingDurationSeconds,
                 isImported: item.isImported,
                 voices: groupVoices,
-                recognizedNames: item.recognizedNames
+                recognizedNames: item.recognizedNames,
+                meetingSpeakers: item.meetingSpeakers
             )
         }
     }

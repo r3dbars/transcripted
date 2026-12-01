@@ -33,6 +33,44 @@ func testCallSpeakerWindowMatcher() {
         )
     }
 
+    runSuite("CallSpeakerWindowMatcher: browser suffix words inside a meeting name are kept") {
+        // Each browser suffix's text appears inside a fictional meeting name.
+        let names = [
+            "Architecture review",           // " - Arc"
+            "Bravest ideas sync",            // " - Brave"
+            "Google Chrome rollout",         // " - Google Chrome"
+            "Microsoft Edge pilot",          // " - Microsoft Edge"
+            "Mozilla Firefox triage",        // " - Mozilla Firefox"
+            "Camera recording checklist",    // " - Camera recording"
+            "Microphone recording tips",     // " - Microphone recording"
+            "Camera and microphone recording dry run",
+        ]
+        for name in names {
+            for tail in ["", " - Google Chrome", " - Google Chrome - Work", " - Microphone recording - Microsoft Edge", " - Arc"] {
+                let title = "Meet - " + name + tail
+                assertEqual(CallSpeakerWindowMatcher.strippedBrowserTitle(title), "Meet - " + name,
+                            "\"\(title)\" keeps the meeting's own name")
+                assertEqual(CallSpeakerWindowMatcher.match(title: title, host: .browser)?.meetingKey,
+                            "meet-title:" + ("Meet - " + name).lowercased(),
+                            "\"\(title)\" is the Meet call named \(name)")
+            }
+        }
+        assertEqual(CallSpeakerWindowMatcher.strippedBrowserTitle("Planning - Arc - Arc"), "Planning - Arc",
+                    "a browser name is appended once; the earlier one belongs to the page")
+        assertEqual(CallSpeakerWindowMatcher.strippedBrowserTitle("Design crit | Microsoft Teams - Arcade - Microsoft Edge"),
+                    "Design crit | Microsoft Teams - Arcade", "a suffix-like word mid-title is not a suffix")
+        assertEqual(CallSpeakerWindowMatcher.strippedBrowserTitle("Planning - Arc - Personal"), "Planning - Arc - Personal",
+                    "only Chrome is known to follow its name with a profile")
+        assertEqual(CallSpeakerWindowMatcher.strippedBrowserTitle("Meet - Google Chrome - Brave"), "Meet - Google Chrome",
+                    "another browser's name is not a Chrome profile")
+        assertEqual(CallSpeakerWindowMatcher.strippedBrowserTitle("Meet - Google Chrome - Microphone recording - Arc"),
+                    "Meet - Google Chrome", "nor is a recording indicator")
+        assertEqual(CallSpeakerWindowMatcher.strippedBrowserTitle("Planning - Google Chrome - "), "Planning - Google Chrome -",
+                    "an empty profile is not a profile")
+        assertEqual(CallSpeakerWindowMatcher.strippedBrowserTitle("(3) Planning - MICROSOFT EDGE"), "Planning",
+                    "suffixes match case-insensitively; the unread count still goes")
+    }
+
     runSuite("CallSpeakerWindowMatcher: pages that only mention Meet don't match") {
         let notCalls = [
             "Google Meet - Google Chrome",

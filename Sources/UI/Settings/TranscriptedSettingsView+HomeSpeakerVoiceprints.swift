@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import TranscriptedCore
 
@@ -61,9 +62,12 @@ extension TranscriptedSettingsView {
                 width: HomeMeetingWhoSpokeSession.contentWidth
             )
             review.setMeetingTitle(call.meetingTitle)
-            review.onDone = { [weak model] updates, _ in
+            review.onDone = { [weak model, weak review] updates, _ in
                 if let model {
-                    model.finishMeeting(call, updates: updates)
+                    let report = review?.scorecardReport(updates: updates, end: .done) { [weak model] in
+                        model?.invitedPeopleByCallKey[call.id]
+                    }
+                    model.finishMeeting(call, updates: updates, onSaved: report)
                     // No Undo banner on Meetings: save now.
                     model.saveFinishedMeetingNow()
                 }
@@ -71,7 +75,10 @@ extension TranscriptedSettingsView {
             }
             review.onSkip = { _ in onClose() }
             model.loadInvitees(for: call)
-            return HomeMeetingWhoSpokeSession(review: review, invitees: model.inviteesByCallKey[call.id] ?? [])
+            let session = HomeMeetingWhoSpokeSession(review: review, invitees: model.inviteesByCallKey[call.id] ?? [])
+            // The invite loads after the card opens; follow it.
+            session.followInvitees(model.$inviteesByCallKey.map { $0[call.id] ?? [] })
+            return session
         }
 
         guard let preview = homeOpenPreview(for: item),
@@ -251,8 +258,27 @@ extension TranscriptedSettingsView {
         }
 
         var savedAssignmentCount = 0
+        // Each fix is reported once it lands (`speaker_library_edited`).
+        let autoLabeled = HomeMeetingPreviewContent.autoRecognizedVoices(in: preview.markdown).map {
+            SpeakerLibraryEditTelemetry.AutoLabeledVoice(profileID: $0.profileID, channel: $0.channel.rawValue)
+        }
+        func reportSaved(_ assignment: HomeMeetingSpeakerAssignment) {
+            SpeakerLibraryEditTelemetry.track(
+                SpeakerLibraryEditTelemetry.meetingCardKind(
+                    newName: assignment.newName, targetProfileID: assignment.targetProfileID,
+                    createdBySave: Set(newlyEnrolledIDs)
+                ),
+                surface: .meetingCard,
+                wasAutoLabeled: SpeakerLibraryEditTelemetry.wasAutoLabeled(
+                    profileID: assignment.identity.persistentSpeakerID,
+                    channel: assignment.identity.channel?.rawValue,
+                    autoLabeled: autoLabeled
+                )
+            )
+        }
 
         func finish(_ didSave: Bool) {
+            if didSave { localAssignmentsAfterSavedMerges.forEach(reportSaved) }
             if !didSave { discardNewlyEnrolled() }
             // A late completion must not replace whichever meeting the user
             // opened while the persistence work was running.
@@ -365,6 +391,7 @@ extension TranscriptedSettingsView {
                         return
                     }
                     savedAssignmentCount += 1
+                    reportSaved(assignment)
                     applySavedAssignment(at: index + 1)
                 }
             }
@@ -447,7 +474,8 @@ extension TranscriptedSettingsView {
                 correction.identity.persistentSpeakerID.map {
                     SpeakerSilentNameCorrectionTelemetry.Voice(
                         profileID: $0,
-                        channel: correction.identity.channel?.rawValue
+                        channel: correction.identity.channel?.rawValue,
+                        movedToOwner: SpeakerNameSelectionPolicy.isOwnerLabel(correction.newName)
                     )
                 }
             },

@@ -12,6 +12,8 @@ extension AnalyticsReporter {
     /// Work for the reporter's 60-second timer, which runs on the delivery queue.
     func runMinuteTick() {
         trackActiveDayIfNeeded()
+        // Other modules' once-a-day events share this tick and day throttle.
+        if self === AnalyticsReporter.shared { AnalyticsDailyTasks.shared.runDue() }
         enqueueUsageDigests(includeCurrentDay: false)
     }
 

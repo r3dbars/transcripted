@@ -188,16 +188,21 @@ extension SpeakerDatabase {
         persistExemplarsImpl(profileId: profileId, exemplars: exemplars)
     }
 
-    /// Remove only stored exemplars that share the same capture condition as
-    /// `rejectedEmbedding`, keeping distinct exemplars (and their real segment counts)
-    /// intact when reverting an earlier overlapping meeting.
-    func removeMatchingExemplarsImpl(profileId: UUID, matching rejectedEmbedding: [Float]) {
+    /// Take one rejected session back out of a profile's exemplars when reverting an earlier
+    /// overlapping meeting (`SpeakerExemplarPolicy.revertingContribution`): the exemplar it folded
+    /// into loses one segment, and is removed only when this session was its sole contribution.
+    /// Other meetings' sessions blended into the same exemplar, and distinct exemplars, survive.
+    func revertExemplarContributionImpl(profileId: UUID, rejectedEmbedding: [Float]) {
         guard isDatabaseOpen, !rejectedEmbedding.isEmpty else { return }
         let existing = exemplarsImpl(forProfileId: profileId)
-        let remaining = existing.filter { exemplar in
-            guard exemplar.embedding.count == rejectedEmbedding.count else { return true }
-            return SpeakerVectorMath.cosineSimilarity(exemplar.embedding, rejectedEmbedding) < thresholds.exemplarSameCondition
-        }
+        guard !existing.isEmpty else { return }
+        let average = getSpeakerImpl(id: profileId)?.embedding ?? []
+        let remaining = SpeakerExemplarPolicy.revertingContribution(
+            current: existing,
+            rejectedMean: rejectedEmbedding,
+            average: average,
+            thresholds: thresholds
+        )
         if remaining != existing {
             persistExemplarsImpl(profileId: profileId, exemplars: remaining)
         }

@@ -13,6 +13,9 @@ enum MeetingStoragePaths {
     func inviteeNames(recordingStart: Date) async -> [String] {
         fatalError("Smoke must not read Calendar")
     }
+    func invitees(recordingStart: Date) async -> (names: [String], invitedPeople: Int)? {
+        fatalError("Smoke must not read Calendar")
+    }
 }
 
 @MainActor final class SpeakerClipPlayback {

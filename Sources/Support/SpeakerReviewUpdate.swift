@@ -9,6 +9,10 @@ struct SpeakerReviewUpdate: Sendable {
     let previousName: String?
     let action: NamingAction
     let resolvedPersistentSpeakerId: UUID?
+    /// True when this answer is a default the review showed and the person
+    /// never changed (the mic line's "You"). It still saves, but it is not
+    /// a judgement about anyone's voice, so it must not dispute a match.
+    var isUntouchedDefault = false
 
     init(
         persistentSpeakerId: UUID,

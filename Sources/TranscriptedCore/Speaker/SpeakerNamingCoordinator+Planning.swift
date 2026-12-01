@@ -582,7 +582,7 @@ extension TranscriptionTaskManager {
         action: SpeakerNameUpdate.NamingAction,
         profileId: UUID
     ) -> SpeakerNameUpdate {
-        SpeakerNameUpdate(
+        var resolved = SpeakerNameUpdate(
             persistentSpeakerId: update.persistentSpeakerId,
             diarizerSpeakerId: update.diarizerSpeakerId,
             channel: update.channel,
@@ -591,6 +591,8 @@ extension TranscriptionTaskManager {
             action: action,
             resolvedPersistentSpeakerId: profileId
         )
+        resolved.isUntouchedDefault = update.isUntouchedDefault
+        return resolved
     }
 
     nonisolated private static func normalizeSpeakerName(_ name: String?) -> String {

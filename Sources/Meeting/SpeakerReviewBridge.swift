@@ -26,7 +26,7 @@ enum SpeakerReviewBridge {
     }
 
     static func coreUpdate(_ update: SpeakerReviewUpdate) -> SpeakerNameUpdate {
-        SpeakerNameUpdate(
+        var core = SpeakerNameUpdate(
             persistentSpeakerId: update.persistentSpeakerId,
             diarizerSpeakerId: update.diarizerSpeakerId,
             channel: coreChannel(update.channel),
@@ -35,6 +35,8 @@ enum SpeakerReviewBridge {
             action: coreAction(update.action),
             resolvedPersistentSpeakerId: update.resolvedPersistentSpeakerId
         )
+        core.isUntouchedDefault = update.isUntouchedDefault
+        return core
     }
 
     static func reviewUpdate(_ update: SpeakerNameUpdate) -> SpeakerReviewUpdate {
@@ -47,7 +49,7 @@ enum SpeakerReviewBridge {
         case .collapsedToMe: action = .collapsedToMe
         case .discardedFromDatabase: action = .discardedFromDatabase
         }
-        return SpeakerReviewUpdate(
+        var review = SpeakerReviewUpdate(
             persistentSpeakerId: update.persistentSpeakerId,
             diarizerSpeakerId: update.diarizerSpeakerId,
             channel: channel(update.channel),
@@ -56,6 +58,8 @@ enum SpeakerReviewBridge {
             action: action,
             resolvedPersistentSpeakerId: update.resolvedPersistentSpeakerId
         )
+        review.isUntouchedDefault = update.isUntouchedDefault
+        return review
     }
 
     static func channel(_ value: UtteranceChannel) -> SpeakerReviewUpdate.Channel {

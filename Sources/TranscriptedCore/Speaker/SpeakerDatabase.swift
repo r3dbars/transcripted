@@ -98,6 +98,12 @@ public final class SpeakerDatabase: @unchecked Sendable {
         _ = sqlite3_step(statement)
     }
 
+    /// The database file opened (a missing or unreadable store reads as empty
+    /// everywhere else). Lets a reader tell "no saved people" from "can't read".
+    public var isReadable: Bool {
+        queue.sync { isDatabaseOpen }
+    }
+
     public var voiceprintModel: SpeakerVoiceprintSelection.Model? {
         queue.sync {
             var statement: OpaquePointer?

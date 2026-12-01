@@ -72,6 +72,23 @@ struct CallSpeakerRecorderSummary: Equatable, Sendable {
     /// AX error codes and limits behind truncated windows, incomplete scans
     /// and skipped elements, summed over the recording.
     var scanDiagnostics = CallSpeakerScanDiagnostics()
+    /// Counted polls (past the timing guard) whose read found a
+    /// meeting-titled window of each app kind, tiles or not; one count per
+    /// kind per poll.
+    var meetingWindowPolls: [CallSpeakerApp: Int] = [:]
+    /// Counted polls whose snapshot showed tiles (`speakingIndicator` or
+    /// `rosterOnly`), by the snapshot's app.
+    var tilePolls: [CallSpeakerApp: Int] = [:]
+    /// Loop checks that found the setting on / off.
+    var preferenceOnChecks = 0
+    var preferenceOffChecks = 0
+    /// Loop checks that found Accessibility granted / not granted. The
+    /// reader checks again itself; a revocation between the two reads as a
+    /// `noAppChecks` re-check.
+    var trustedChecks = 0
+    var untrustedChecks = 0
+    /// Re-checks with no supported call app or browser running.
+    var noAppChecks = 0
 }
 
 @MainActor
@@ -103,6 +120,13 @@ final class CallSpeakerActivityRecorder {
     private var hasCurrentRoster = false
     private var consecutiveEmptyPolls = 0
     private var scanDiagnostics = CallSpeakerScanDiagnostics()
+    private var meetingWindowPolls: [CallSpeakerApp: Int] = [:]
+    private var tilePolls: [CallSpeakerApp: Int] = [:]
+    private var preferenceOnChecks = 0
+    private var preferenceOffChecks = 0
+    private var trustedChecks = 0
+    private var untrustedChecks = 0
+    private var noAppChecks = 0
 
     /// The recording being watched (the key the pipeline asks with).
     private(set) var recordingStartedAt: Date?
@@ -126,6 +150,13 @@ final class CallSpeakerActivityRecorder {
         hasCurrentRoster = false
         consecutiveEmptyPolls = 0
         scanDiagnostics = CallSpeakerScanDiagnostics()
+        meetingWindowPolls = [:]
+        tilePolls = [:]
+        preferenceOnChecks = 0
+        preferenceOffChecks = 0
+        trustedChecks = 0
+        untrustedChecks = 0
+        noAppChecks = 0
         task = Task { [weak self] in
             await self?.run(session: session)
         }
@@ -145,7 +176,14 @@ final class CallSpeakerActivityRecorder {
             intervalCount: activity.intervals.count,
             rosterCount: activity.rosterNames.count,
             sawSpeakingIndicator: activity.sawSpeakingIndicator,
-            scanDiagnostics: scanDiagnostics
+            scanDiagnostics: scanDiagnostics,
+            meetingWindowPolls: meetingWindowPolls,
+            tilePolls: tilePolls,
+            preferenceOnChecks: preferenceOnChecks,
+            preferenceOffChecks: preferenceOffChecks,
+            trustedChecks: trustedChecks,
+            untrustedChecks: untrustedChecks,
+            noAppChecks: noAppChecks
         )
         guard !activity.isEmpty || activity.sawSpeakingIndicator || !activity.selfNames.isEmpty else { return nil }
         return CallSpeakerObservedActivity(
@@ -187,7 +225,12 @@ final class CallSpeakerActivityRecorder {
 
     private func run(session: UUID) async {
         while isCurrent(session) {
-            if !environment.isEnabled() || !environment.isAccessibilityTrusted() {
+            // Both are read so the summary can say which gate held.
+            let enabled = environment.isEnabled()
+            let trusted = environment.isAccessibilityTrusted()
+            if enabled { preferenceOnChecks += 1 } else { preferenceOffChecks += 1 }
+            if trusted { trustedChecks += 1 } else { untrustedChecks += 1 }
+            if !enabled || !trusted {
                 gatedChecks += 1
                 accumulator.pause()
                 guard await sleep(seconds: Self.gatedRecheckInterval) else { return }
@@ -196,15 +239,17 @@ final class CallSpeakerActivityRecorder {
 
             let reader = environment.reader
             let readStart = elapsed()
-            let result = await Task.detached(priority: .utility) { () -> (Bool, CallSpeakerSnapshot, CallSpeakerReadTiming?, CallSpeakerScanDiagnostics) in
+            let result = await Task.detached(priority: .utility) { () -> (Bool, CallSpeakerSnapshot, CallSpeakerReadTiming?, CallSpeakerScanDiagnostics, Set<CallSpeakerApp>) in
                 let read = await reader.read(session: session)
-                guard read.supportedAppRunning else { return (false, .empty(.noWindow), read.timing, read.diagnostics) }
-                return (true, CallSpeakerSnapshotBuilder.build(read), read.timing, read.diagnostics)
+                guard read.supportedAppRunning else { return (false, .empty(.noWindow), read.timing, read.diagnostics, []) }
+                let matched = Set(read.windows.map(\.match.app))
+                return (true, CallSpeakerSnapshotBuilder.build(read), read.timing, read.diagnostics, matched)
             }.value
             guard isCurrent(session) else { return }
             scanDiagnostics.merge(result.3)
 
             guard result.0 else {
+                noAppChecks += 1
                 accumulator.pause()
                 guard await sleep(seconds: Self.gatedRecheckInterval) else { return }
                 continue
@@ -218,6 +263,10 @@ final class CallSpeakerActivityRecorder {
             }
             let observedSeconds = Double(midpoint - originHostTime) / environment.hostClock.ticksPerSecond
             accumulator.add(result.1, at: observedSeconds)
+            for app in result.4 { meetingWindowPolls[app, default: 0] += 1 }
+            if let app = result.1.app, result.1.status == .speakingIndicator || result.1.status == .rosterOnly {
+                tilePolls[app, default: 0] += 1
+            }
             noteRoster(result.1)
 
             let interval = hasCurrentRoster ? Self.rosterPollInterval : Self.idlePollInterval

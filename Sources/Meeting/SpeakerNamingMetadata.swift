@@ -23,7 +23,7 @@ enum SpeakerNamingMetadata {
     /// Who was invited to the calendar event this meeting started with.
     /// Imported recordings are skipped: their saved time is when the file
     /// was made, not a calendar slot.
-    static func invitees(for request: SpeakerNamingRequest) async -> (names: [String], remoteVoices: Int?)? {
+    static func invitees(for request: SpeakerNamingRequest) async -> (names: [String], remoteVoices: Int?, invitedPeople: Int)? {
         let url = request.transcriptURL
         let transcriptID = request.transcriptId
         let recording = await Task.detached(priority: .utility) { () -> (start: Date, remoteVoices: Int?)? in
@@ -45,9 +45,11 @@ enum SpeakerNamingMetadata {
             return (start, remoteVoices)
         }.value
         guard let recording else { return nil }
-        let names = await MeetingInviteeCalendarReader.shared.inviteeNames(recordingStart: recording.start)
-        guard !names.isEmpty else { return nil }
-        return (names, recording.remoteVoices)
+        // Names for the chips, and the same people count the diarizer's cap
+        // uses (email-only invitees count), from one calendar read.
+        guard let invite = await MeetingInviteeCalendarReader.shared.invitees(recordingStart: recording.start),
+              invite.invitedPeople > 0 else { return nil }
+        return (invite.names, recording.remoteVoices, invite.invitedPeople)
     }
 
 }

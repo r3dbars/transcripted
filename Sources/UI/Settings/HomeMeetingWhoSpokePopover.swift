@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 // "1 voice to name" on a Meetings card, and the "Who spoke?" it opens right
@@ -16,13 +17,19 @@ import SwiftUI
 final class HomeMeetingWhoSpokeSession: ObservableObject, Identifiable {
     let id = UUID()
     let review: NotchIslandSpeakerReviewView
-    let invitees: [String]
+    @Published private(set) var invitees: [String]
     @Published var saveError: String?
     @Published var isSaving = false
+    private var inviteeSubscription: AnyCancellable?
 
     init(review: NotchIslandSpeakerReviewView, invitees: [String]) {
         self.review = review
         self.invitees = invitees
+    }
+
+    /// Keeps the chips current while the calendar lookup finishes.
+    func followInvitees<P: Publisher>(_ names: P) where P.Output == [String], P.Failure == Never {
+        inviteeSubscription = names.removeDuplicates().sink { [weak self] in self?.invitees = $0 }
     }
 
     /// The popover's content width.

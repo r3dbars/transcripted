@@ -321,9 +321,27 @@ public struct SpeakerNamingRequest {
 
     public let transcriptId: UUID
 
+    /// Every voice named silently in this meeting, one per voice (not deduped
+    /// by name like `recognizedSpeakerNames`), with its profile. Review
+    /// analytics use it to group voices by person; never shown or saved.
+    public var recognizedVoices: [SpeakerNamingRecognizedVoice] = []
+
     /// True when the review has voices to ask about. A request that only
     /// lists recognized voices has nothing that needs an answer.
     public var asksAboutVoices: Bool { !speakers.isEmpty }
+}
+
+/// One voice the pipeline named silently, for review analytics.
+public struct SpeakerNamingRecognizedVoice: Sendable, Equatable {
+    public let diarizerSpeakerId: String
+    public let channel: UtteranceChannel
+    public let profileId: UUID
+
+    public init(diarizerSpeakerId: String, channel: UtteranceChannel, profileId: UUID) {
+        self.diarizerSpeakerId = diarizerSpeakerId
+        self.channel = channel
+        self.profileId = profileId
+    }
 }
 
 /// A single speaker needing naming or confirmation
@@ -352,6 +370,12 @@ public struct SpeakerNamingEntry: Identifiable, Sendable {
     /// saved untouched; nothing is learned until the person picks or types
     /// a name. Local only.
     public var callAppShownName: String?
+    /// The named profile the matcher scored highest for this voice before any
+    /// gate (`SpeakerMatchingService.bestNamedCandidate`), and that score. Review
+    /// analytics only (did the matcher rank the right person first?); nil when
+    /// no named profile qualified or the path doesn't carry it.
+    public var topNamedProfileId: UUID?
+    public var topNamedSimilarity: Double?
 
     public init(
         id: UUID,
@@ -431,6 +455,10 @@ public struct ChannelSpeakerContext: Sendable {
     /// docs/speaker-eval-exemplar-delta-2026-07.md). nil on paths that don't carry a match result.
     public let matchAverageSimilarity: Double?
     public let matchSecondBestAverageSimilarity: Double?
+    /// Ungated best named candidate for review analytics
+    /// (`SpeakerMatchingService.bestNamedCandidate`); never read by a decision.
+    public var topNamedProfileId: UUID?
+    public var topNamedSimilarity: Double?
 
     public init(
         persistentSpeakerId: UUID,
@@ -460,6 +488,10 @@ public struct SpeakerNameUpdate: Sendable {
     public let previousName: String?
     public let action: NamingAction
     public let resolvedPersistentSpeakerId: UUID?
+    /// True when this answer is a default the review showed and the person
+    /// never changed (the mic line's "You"). It still saves, but it is not
+    /// a judgement about anyone's voice, so it never disputes a match.
+    public var isUntouchedDefault = false
 
     public init(
         persistentSpeakerId: UUID,

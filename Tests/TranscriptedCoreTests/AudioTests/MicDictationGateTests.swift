@@ -104,12 +104,18 @@ final class MicDictationGateTests: XCTestCase {
         harness.audio.micAudioFileQueue.sync {}
         harness.writer.close()
         let saved = try AVAudioFile(forReading: harness.url)
-        let pcm = try XCTUnwrap(AVAudioPCMBuffer(
-            pcmFormat: saved.processingFormat,
-            frameCapacity: AVAudioFrameCount(saved.length)
-        ))
-        try saved.read(into: pcm)
-        return Array(UnsafeBufferPointer(start: pcm.floatChannelData![0], count: Int(pcm.frameLength)))
+        // One read can return fewer frames than asked on long files, so read
+        // until the file is exhausted.
+        let chunk: AVAudioFrameCount = 65_536
+        let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: saved.processingFormat, frameCapacity: chunk))
+        var samples: [Float] = []
+        samples.reserveCapacity(Int(saved.length))
+        while saved.framePosition < saved.length {
+            try saved.read(into: pcm, frameCount: chunk)
+            guard pcm.frameLength > 0 else { break }
+            samples += UnsafeBufferPointer(start: pcm.floatChannelData![0], count: Int(pcm.frameLength))
+        }
+        return samples
     }
 
     func testDictationWhileMeetingRecordsIsSilentInSavedMicTrack() async throws {
@@ -379,6 +385,216 @@ final class MicDictationGateTests: XCTestCase {
         XCTAssertEqual(saved.suffix(Int(Self.frames)).map(abs).max(), 0)
         audio.prepareForNewRecordingStart()
         XCTAssertFalse(audio.isMeetingMicMuted)
+    }
+
+    // MARK: - Clock drift between consecutive buffers
+
+    /// One buffer of a synthetic capture stream: native start time, receipt
+    /// time, and where its frames landed in the saved track.
+    private struct StreamBuffer {
+        let start: Double
+        let received: Double
+        let frames: Int
+        let offset: Int
+    }
+
+    private static let muteAt = 5.0
+    private static let unmuteAt = 6.0
+    /// A buffer starting this long after unmute is wholly unmuted even with
+    /// the widest drift seam (`MicCaptureContinuity.maximumDriftSeconds`).
+    private static let wholeAfterUnmute = 6.001
+
+    private func makeSpeech(level: Float, frames: Int) -> AVAudioPCMBuffer {
+        let buffer = AVAudioPCMBuffer(pcmFormat: Self.format, frameCapacity: AVAudioFrameCount(frames))!
+        buffer.frameLength = AVAudioFrameCount(frames)
+        let samples = buffer.floatChannelData![0]
+        for frame in 0..<frames {
+            samples[frame] = frame.isMultiple(of: 2) ? level : -level
+        }
+        return buffer
+    }
+
+    /// Feeds a continuous stream whose every seam is `seam` seconds off the
+    /// nominal end of the previous buffer: negative is a device clock a bit
+    /// fast (overlap), positive a bit slow (gap). Each buffer arrives 20 ms
+    /// after its last frame.
+    @discardableResult
+    private func feedStream(_ harness: Harness, frames: Int, seam: Double,
+                            from start: Double, until stop: Double,
+                            offset firstOffset: Int = 0) -> [StreamBuffer] {
+        let duration = Double(frames) / Self.format.sampleRate
+        var fed: [StreamBuffer] = []
+        var next = start
+        var offset = firstOffset
+        while next < stop {
+            let received = next + duration + 0.02
+            harness.audio.handleMicBuffer(makeSpeech(level: 0.5, frames: frames),
+                                          timing: .native(hostSeconds: next, received: received),
+                                          writeContext: harness.writeContext)
+            fed.append(StreamBuffer(start: next, received: received, frames: frames, offset: offset))
+            offset += frames
+            next += duration + seam
+        }
+        return fed
+    }
+
+    private func samples(of buffer: StreamBuffer, in saved: [Float]) -> ArraySlice<Float> {
+        saved[buffer.offset..<(buffer.offset + buffer.frames)]
+    }
+
+    /// Mute at 5 s, unmute at 6 s, over a stream drifting by `seam` per buffer.
+    private func assertDriftingStreamKeepsOnlyUnmutedAudio(
+        frames: Int, seam: Double, file: StaticString = #filePath, line: UInt = #line
+    ) throws {
+        let harness = try startRecording(root: try makeRoot())
+        harness.writeContext.muteTimeline.setMuted(true, clock: { Self.muteAt })
+        harness.writeContext.muteTimeline.setMuted(false, clock: { Self.unmuteAt })
+        let fed = feedStream(harness, frames: frames, seam: seam, from: 1, until: 8)
+        let saved = try savedSamples(harness)
+        guard saved.count == fed.reduce(0, { $0 + $1.frames }) else {
+            return XCTFail("saved \(saved.count) frames, fed \(fed.reduce(0) { $0 + $1.frames })", file: file, line: line)
+        }
+
+        let rate = Self.format.sampleRate
+        var mutedLeaks = 0, wholeAfterUnmute = 0, wholeBeforeMute = 0, lostAfterUnmute = 0, lostBeforeMute = 0
+        for buffer in fed {
+            let kept = samples(of: buffer, in: saved)
+            for (index, sample) in kept.enumerated() {
+                let time = buffer.start + Double(index) / rate
+                if time >= Self.muteAt, time < Self.unmuteAt, sample != 0 { mutedLeaks += 1 }
+            }
+            let intact = kept.allSatisfy { abs($0) == 0.5 }
+            if buffer.start >= Self.wholeAfterUnmute {
+                wholeAfterUnmute += 1
+                if !intact { lostAfterUnmute += 1 }
+            } else if buffer.received < Self.muteAt {
+                wholeBeforeMute += 1
+                if !intact { lostBeforeMute += 1 }
+            }
+        }
+        XCTAssertEqual(mutedLeaks, 0, "audio captured while muted must never survive", file: file, line: line)
+        XCTAssertGreaterThan(wholeAfterUnmute, 0, file: file, line: line)
+        XCTAssertEqual(lostAfterUnmute, 0, "speech after unmute must be kept despite drift", file: file, line: line)
+        XCTAssertGreaterThan(wholeBeforeMute, 0, file: file, line: line)
+        XCTAssertEqual(lostBeforeMute, 0, "speech before mute must be kept despite drift", file: file, line: line)
+    }
+
+    func testFastDeviceClockOverlapKeepsSpeechAfterUnmute() throws {
+        for frames in [512, 4096] {
+            for seam in [-5e-6, -50e-6] {
+                try assertDriftingStreamKeepsOnlyUnmutedAudio(frames: frames, seam: seam)
+            }
+        }
+    }
+
+    func testSlowDeviceClockGapKeepsSpeechAfterUnmute() throws {
+        for frames in [512, 4096] {
+            for seam in [5e-6, 50e-6] {
+                try assertDriftingStreamKeepsOnlyUnmutedAudio(frames: frames, seam: seam)
+            }
+        }
+    }
+
+    func testDriftingBufferStraddlingUnmuteIsSilentOverTheMutedPart() throws {
+        // A buffer that straddles unmute arrives after it, so the capture-time
+        // rule decides which frames survive: everything before unmute, widened
+        // by the drift seam, is zero; speech after that is kept.
+        let harness = try startRecording(root: try makeRoot())
+        harness.writeContext.muteTimeline.setMuted(true, clock: { Self.muteAt })
+        harness.writeContext.muteTimeline.setMuted(false, clock: { Self.unmuteAt })
+        let frames = 4096
+        let rate = Self.format.sampleRate
+        let duration = Double(frames) / rate
+        let seam = -50e-6
+        let mutedStart = Self.unmuteAt - 1.5 * duration
+        let straddleStart = mutedStart + duration + seam
+        for start in [mutedStart, straddleStart] {
+            harness.audio.handleMicBuffer(makeSpeech(level: 0.5, frames: frames),
+                                          timing: .native(hostSeconds: start, received: start + duration + 0.02),
+                                          writeContext: harness.writeContext)
+        }
+        let saved = try savedSamples(harness)
+        XCTAssertTrue(saved[0..<frames].allSatisfy { $0 == 0 }, "received while muted")
+        let straddle = Array(saved[frames..<(2 * frames)])
+        let time = { (index: Int) in straddleStart + Double(index) / rate }
+        let beforeUnmute = straddle.indices.filter { time($0) < Self.unmuteAt }
+        let slackZone = straddle.indices.filter { time($0) >= Self.unmuteAt && time($0) < Self.unmuteAt + abs(seam) }
+        let afterSlack = straddle.indices.filter { time($0) >= Self.unmuteAt + abs(seam) + 1 / rate }
+        XCTAssertFalse(beforeUnmute.isEmpty)
+        XCTAssertFalse(slackZone.isEmpty)
+        XCTAssertTrue(beforeUnmute.allSatisfy { straddle[$0] == 0 }, "the muted part must be silent")
+        XCTAssertTrue(slackZone.allSatisfy { straddle[$0] == 0 }, "the drift seam widens the muted part")
+        XCTAssertTrue(afterSlack.allSatisfy { abs(straddle[$0]) == 0.5 }, "speech after unmute survives")
+    }
+
+    func testBackwardJumpBeyondDriftToleranceStillFailsClosed() throws {
+        let harness = try startRecording(root: try makeRoot())
+        harness.writeContext.muteTimeline.setMuted(true, clock: { Self.muteAt })
+        harness.writeContext.muteTimeline.setMuted(false, clock: { Self.unmuteAt })
+        let frames = 4096
+        let duration = Double(frames) / Self.format.sampleRate
+        let before = feedStream(harness, frames: frames, seam: -5e-6, from: 1, until: 7)
+        let last = try XCTUnwrap(before.last)
+        // A stamp 50 ms before the previous end: a replayed or stale buffer.
+        let jumpStart = last.start + duration - 0.05
+        let jumpReceived = last.received + duration
+        harness.audio.handleMicBuffer(makeSpeech(level: 0.5, frames: frames),
+                                      timing: .native(hostSeconds: jumpStart, received: jumpReceived),
+                                      writeContext: harness.writeContext)
+        let jump = StreamBuffer(start: jumpStart, received: jumpReceived, frames: frames,
+                                offset: last.offset + frames)
+        let after = feedStream(harness, frames: frames, seam: -5e-6, from: jumpStart + duration - 5e-6,
+                               until: jumpStart + 1, offset: jump.offset + frames)
+        let saved = try savedSamples(harness)
+        guard let recoveredEnd = after.last.map({ $0.offset + $0.frames }), saved.count == recoveredEnd else {
+            return XCTFail("saved \(saved.count) frames, fed more")
+        }
+        XCTAssertTrue(samples(of: last, in: saved).allSatisfy { abs($0) == 0.5 })
+        XCTAssertTrue(samples(of: jump, in: saved).allSatisfy { $0 == 0 }, "a real regression must fail closed")
+        let recovered = try XCTUnwrap(after.last)
+        XCTAssertTrue(samples(of: recovered, in: saved).allSatisfy { abs($0) == 0.5 },
+                      "once stamps pass the fence the stream is trusted again")
+    }
+
+    func testPinnedRecorderOverlappingDriftKeepsSpeechAfterUnmute() throws {
+        let harness = try startRecording(root: try makeRoot())
+        let audio = harness.audio
+        let hal = PinnedMicrophoneCaptureTests.HAL()
+        hal.now = 1
+        let capture = hal.makeCapture(deviceID: 41, configuration: .init(padsGapsWithSilence: false))
+        let format = try capture.prepare()
+        audio.pinnedMicrophoneCapture = capture
+        try audio.startPinnedMeetingMicrophone(
+            PreparedPinnedMeetingMicrophone(capture: capture, deviceID: 41, recordingFormat: format,
+                                            recordingSnapshot: try XCTUnwrap(AudioRecordingFormatPolicy.snapshot(format))),
+            writeContext: harness.writeContext, sessionGeneration: harness.writeContext.generation
+        )
+        defer { capture.stop() }
+        harness.writeContext.muteTimeline.setMuted(true, clock: { Self.muteAt })
+        harness.writeContext.muteTimeline.setMuted(false, clock: { Self.unmuteAt })
+        let frames = 480
+        let duration = Double(frames) / format.sampleRate
+        var starts: [Double] = []
+        var next = 4.0
+        while next < 7 {
+            capture.receiveForTesting(hal.buffer(frames: AVAudioFrameCount(frames), value: 0.5),
+                                      hostSeconds: next, received: next + duration + 0.02)
+            capture.drainForTesting()
+            starts.append(next)
+            next += duration - 50e-6
+        }
+        let saved = try savedSamples(harness)
+        guard saved.count == starts.count * frames else {
+            return XCTFail("saved \(saved.count) frames, fed \(starts.count * frames)")
+        }
+        for (index, start) in starts.enumerated() {
+            let kept = saved[(index * frames)..<((index + 1) * frames)]
+            if start >= Self.wholeAfterUnmute {
+                XCTAssertTrue(kept.allSatisfy { $0 == 0.5 }, "pinned speech after unmute must survive drift")
+            } else if start >= Self.muteAt, start + duration <= Self.unmuteAt {
+                XCTAssertTrue(kept.allSatisfy { $0 == 0 })
+            }
+        }
     }
 
     func testGateDoesNotLookLikeASilentMic() async throws {

@@ -29,6 +29,9 @@ extension MeetingSessionController {
     func cancelRecording(reason: RecordingCancelReason = .unknown) async {
         disableCallEndDetection(restoringSilenceWarning: false)
         guard case .recording = state else { return }
+        // Before the transition, whose hook would otherwise treat this as a
+        // finished recording and report on its call-app read.
+        callSpeakerNames.discard(recordingStartedAt: activeRecordingStartedAt)
         transition(to: .stoppingRecording, reason: "cancel_requested")
         _ = audioInactivityDetector.stopRecording()
         audioInactivityWarning = nil

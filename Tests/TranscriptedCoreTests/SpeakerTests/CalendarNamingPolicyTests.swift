@@ -167,6 +167,58 @@ final class LineupNamingTests: XCTestCase {
         XCTAssertEqual(keys, [SpeakerNamingPolicy.nameKey("Sam Lee")])
     }
 
+    func testACallAppNameAddsASavedPersonToTheRecentPeopleLineup() {
+        let profiles = [
+            person("Sam Lee", confirmed: 3, lastSeenDaysAgo: 40),
+            person("Grace Kim", confirmed: 3, lastSeenDaysAgo: 1),
+            person("Dana Park", confirmed: 2, lastSeenDaysAgo: 2),
+        ]
+        // Sam is too long ago for a two-person recent lineup, but is on the call.
+        let request = SpeakerNamingPolicy.LineupRequest(
+            invitedNames: [], observedNames: ["sam  LEE", "Robin Vale"], recentPeopleLimit: 2
+        )
+        let keys = SpeakerNamingPolicy.lineupNameKeys(request, profilesBeforeMeeting: profiles)
+        XCTAssertEqual(keys, Set(["Sam Lee", "Grace Kim", "Dana Park"].map(SpeakerNamingPolicy.nameKey)),
+                       "recent people stay; the saved person on the call joins them")
+        XCTAssertFalse(SpeakerNamingPolicy.lineupIsFromInvite(request),
+                       "a call-app name never earns the invite's lower bars")
+    }
+
+    func testACallAppNameNeedsAFullNameAndAConfirmedSavedPerson() {
+        let profiles = [
+            person("Sam", confirmed: 3, lastSeenDaysAgo: 40),
+            person("Pat Doe", confirmed: 0, lastSeenDaysAgo: 40),
+            person("Grace Kim", confirmed: 3, lastSeenDaysAgo: 1),
+        ]
+        let request = SpeakerNamingPolicy.LineupRequest(
+            invitedNames: [], observedNames: ["Sam", "Pat Doe"], recentPeopleLimit: 1
+        )
+        let keys = SpeakerNamingPolicy.lineupNameKeys(request, profilesBeforeMeeting: profiles)
+        XCTAssertEqual(keys, [SpeakerNamingPolicy.nameKey("Grace Kim")],
+                       "a bare first name and a never-confirmed person add nobody")
+    }
+
+    func testCallAppNamesNeverChangeAnInviteLineup() {
+        let profiles = [person("Sam Lee", confirmed: 3, lastSeenDaysAgo: 40)]
+        let request = SpeakerNamingPolicy.LineupRequest(invitedNames: ["Grace Kim"], observedNames: ["Sam Lee"])
+        let keys = SpeakerNamingPolicy.lineupNameKeys(request, profilesBeforeMeeting: profiles)
+        XCTAssertEqual(keys, [SpeakerNamingPolicy.nameKey("Grace Kim")])
+        XCTAssertTrue(SpeakerNamingPolicy.lineupIsFromInvite(request))
+    }
+
+    func testACallAppNameOnTheLineupStillNeedsAClearWinOverTheRunnerUp() {
+        // Same bars as any recent-lineup person: a lone 0.84 with no runner-up
+        // is not enough, unlike an invitee.
+        let sam = person("Sam Lee", confirmed: 2, lastSeenDaysAgo: 40)
+        let request = SpeakerNamingPolicy.LineupRequest(invitedNames: [], observedNames: ["Sam Lee"], recentPeopleLimit: 1)
+        let keys = SpeakerNamingPolicy.lineupNameKeys(request, profilesBeforeMeeting: [sam])
+        let bars = SpeakerNamingPolicy.inviteeBars(
+            for: sam, invitedNameKeys: keys,
+            lineupIsFromInvite: SpeakerNamingPolicy.lineupIsFromInvite(request)
+        )
+        XCTAssertEqual(bars, SpeakerNamingPolicy.InviteeBars.recentLineup(for: .weSpeaker))
+    }
+
     func testTurningTheFallbackOffLeavesNoLineupWithoutAnInvite() {
         let profiles = [person("Sam Lee", confirmed: 3, lastSeenDaysAgo: 1)]
         let keys = SpeakerNamingPolicy.lineupNameKeys(.init(invitedNames: [], recentPeopleLimit: 0), profilesBeforeMeeting: profiles)
