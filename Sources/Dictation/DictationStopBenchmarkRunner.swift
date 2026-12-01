@@ -185,9 +185,13 @@ enum DictationStopBenchmarkRunner {
             decodeSeconds = CFAbsoluteTimeGetCurrent() - decodeStarted
         }
 
+        let cleanupEnabled = DictationCleanupPreferences.isEnabled()
+        let protectedTerms = cleanupEnabled
+            ? Set(CustomDictionaryPreferences.entries().map(\.replacement))
+            : []
         let cleanupResult = rawText.map { text in
-            if DictationCleanupPreferences.isEnabled() {
-                return DictationFillerCleanupPolicy.clean(text)
+            if cleanupEnabled {
+                return DictationFillerCleanupPolicy.clean(text, protectedTerms: protectedTerms)
             }
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             return DictationFillerCleanupResult(text: trimmed, removedCount: 0, changed: trimmed != text)

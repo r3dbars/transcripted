@@ -38,7 +38,8 @@ extension TranscriptedSettingsView {
             : CustomDictionaryTextProcessor.apply(to: sample, entries: entries)
 
         guard dictationCleanupEnabled else { return corrected }
-        return DictationFillerCleanupPolicy.clean(corrected).text
+        let protectedTerms = Set(entries.map(\.replacement))
+        return DictationFillerCleanupPolicy.clean(corrected, protectedTerms: protectedTerms).text
     }
 
     /// Rows as the past-meetings line sees them. A row only offers a fix once

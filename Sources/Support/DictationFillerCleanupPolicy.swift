@@ -1,14 +1,20 @@
 import Foundation
 
-struct DictationFillerCleanupResult: Equatable {
+struct DictationFillerCleanupResult: Equatable, Sendable {
     let text: String
     let removedCount: Int
     let changed: Bool
 }
 
 enum DictationFillerCleanupPolicy {
+    private static let fillerWord = #"(?:[Uu]m+|[Uu]h+|[Aa]h+|[Ee]r+|[Ee]rm+|[Hh]m+|[Hh]mm+)"#
+    /// Matches standalone spoken fillers ("um", "uh", etc.), including comma-wrapped ", um, " so
+    /// no orphaned comma is left behind, while never swallowing sentence-ending `.!?` or `\n`.
     private static let fillerRegex = try? NSRegularExpression(
-        pattern: #"(?<!\S)(?:[Uu]m+|[Uu]h+|[Aa]h+|[Ee]r+|[Ee]rm+|[Hh]m+|[Hh]mm+)(?![\p{L}\p{N}_])[\s,.;:!?-]*"#
+        pattern: #"(?:(,[ \t]+)|([ \t]+)(?=\#(fillerWord)(?![\p{L}\p{N}_])[,;:]*(?:-(?!\p{L}))*[ \t]*(?:[.!?\n\r]|$))|(?<!\S))(\#(fillerWord))(?![\p{L}\p{N}_])[,;:]*(?:-(?!\p{L}))*[ \t]*"#
+    )
+    private static let leadingStrayDotRegex = try? NSRegularExpression(
+        pattern: #"^\.(?!\.)[ \t]+"#
     )
     private static let leadingOpenerRegex = try? NSRegularExpression(
         pattern: #"(?i)^\s*(?:ok|okay|alright|all\s+right|so|well)[,.;:!?-]+\s*"#
@@ -24,8 +30,10 @@ enum DictationFillerCleanupPolicy {
     )
     private static let sentenceEndCharacters = CharacterSet(charactersIn: ".!?。！？")
     private static let protectedCharacters = CharacterSet(charactersIn: "`#[]{}<>|\\/@")
+    private static let trailingPauseCharacters = CharacterSet(charactersIn: ",;:-")
+    private static let openerTrimCharacters = CharacterSet(charactersIn: ",.;:!?-")
 
-    static func clean(_ text: String) -> DictationFillerCleanupResult {
+    static func clean(_ text: String, protectedTerms: Set<String> = []) -> DictationFillerCleanupResult {
         let original = text
         var working = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !working.isEmpty else {
@@ -33,26 +41,88 @@ enum DictationFillerCleanupPolicy {
         }
 
         var removedCount = 0
-        working = removingStandaloneFillers(from: working, removedCount: &removedCount)
-        working = removingLeadingOpenerIfSafe(from: working, removedCount: &removedCount)
+        working = removingStandaloneFillers(from: working, removedCount: &removedCount, protectedTerms: protectedTerms)
+        working = removingLeadingOpenerIfSafe(from: working, removedCount: &removedCount, protectedTerms: protectedTerms)
         working = collapsingDuplicateWords(in: working, removedCount: &removedCount)
         working = normalizeSpacing(in: working)
         working = addFinalPunctuationIfSafe(to: working)
+        let spoken = DictationSpokenCleanupRules.apply(to: working, protectedTerms: protectedTerms)
+        working = spoken.text
+        removedCount += spoken.removedCount
+
+        // If Pass 2 removed a leading filler/hedge (e.g. "Basically, okay, we should…"),
+        // strip any newly exposed leading opener so a second clean() call stays idempotent.
+        if spoken.removedCount > 0 {
+            let beforeOpener = working
+            working = removingLeadingOpenerIfSafe(from: working, removedCount: &removedCount, protectedTerms: protectedTerms)
+            if working != beforeOpener {
+                working = DictationSpokenCleanupRules.capitalizeSentenceStarts(in: working, protectedTerms: protectedTerms)
+            }
+        }
 
         let changed = working != original.trimmingCharacters(in: .whitespacesAndNewlines) || removedCount > 0
         return DictationFillerCleanupResult(text: working, removedCount: removedCount, changed: changed)
     }
 
-    private static func removingStandaloneFillers(from text: String, removedCount: inout Int) -> String {
-        replacingMatches(regex: fillerRegex, in: text) { match in
+    private static func removingStandaloneFillers(
+        from text: String,
+        removedCount: inout Int,
+        protectedTerms: Set<String>
+    ) -> String {
+        let ns = text as NSString
+        var removedAtStart = false
+        var output = replacingMatches(regex: fillerRegex, in: text) { match in
+            let fillerWordText = match.numberOfRanges > 3 && match.range(at: 3).location != NSNotFound
+                ? ns.substring(with: match.range(at: 3))
+                : matchText(match, in: text)
+            if !protectedTerms.isEmpty && protectedTerms.contains(fillerWordText) {
+                return matchText(match, in: text)
+            }
             removedCount += 1
-            return replacementSpacer(for: match)
+            if match.range.location == 0 {
+                removedAtStart = true
+                return ""
+            }
+            let nextChar: unichar? = match.range.upperBound < ns.length
+                ? ns.character(at: match.range.upperBound)
+                : nil
+            if nextChar == nil
+                || nextChar == 0x0A || nextChar == 0x0D
+                || nextChar == 0x2E || nextChar == 0x21 || nextChar == 0x3F
+                || nextChar == 0x2C || nextChar == 0x3B || nextChar == 0x3A {
+                return ""
+            }
+            let hasLeadingComma = match.numberOfRanges > 1 && match.range(at: 1).location != NSNotFound
+            if hasLeadingComma {
+                return " "
+            }
+            let prevChar = ns.character(at: match.range.location - 1)
+            if prevChar == 0x20 || prevChar == 0x09 || prevChar == 0x0A || prevChar == 0x0D {
+                return ""
+            }
+            return " "
         }
+        if removedAtStart {
+            output = replacingMatches(regex: leadingStrayDotRegex, in: output, limit: 1) { _ in "" }
+        }
+        return output
     }
 
-    private static func removingLeadingOpenerIfSafe(from text: String, removedCount: inout Int) -> String {
+    private static func removingLeadingOpenerIfSafe(
+        from text: String,
+        removedCount: inout Int,
+        protectedTerms: Set<String>
+    ) -> String {
         guard wordCount(in: text) >= 5 else { return text }
-        return replacingMatches(regex: leadingOpenerRegex, in: text, limit: 1) { _ in
+        return replacingMatches(regex: leadingOpenerRegex, in: text, limit: 1) { match in
+            if !protectedTerms.isEmpty {
+                let raw = matchText(match, in: text)
+                let bare = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .trimmingCharacters(in: openerTrimCharacters)
+                if protectedTerms.contains(bare) {
+                    return raw
+                }
+            }
             removedCount += 1
             return ""
         }
@@ -97,13 +167,8 @@ enum DictationFillerCleanupPolicy {
         guard !text.contains("\n") else { return false }
         guard let lastScalar = text.unicodeScalars.last else { return false }
         guard !sentenceEndCharacters.contains(lastScalar) else { return false }
-        guard !CharacterSet(charactersIn: ",;:-").contains(lastScalar) else { return false }
+        guard !trailingPauseCharacters.contains(lastScalar) else { return false }
         return true
-    }
-
-    private static func replacementSpacer(for match: NSTextCheckingResult) -> String {
-        guard match.range.location > 0 else { return "" }
-        return " "
     }
 
     private static func replacingMatches(
@@ -135,7 +200,7 @@ enum DictationFillerCleanupPolicy {
         return String(text[range])
     }
 
-    private static func wordCount(in text: String) -> Int {
+    static func wordCount(in text: String) -> Int {
         text.split { !$0.isLetter && !$0.isNumber }.count
     }
 }

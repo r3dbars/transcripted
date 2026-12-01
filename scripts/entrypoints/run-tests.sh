@@ -506,6 +506,8 @@ APP_SOURCES=(
     "Sources/Support/DictationMufflePreferences.swift"
     "Sources/Support/NotchIslandPreferences.swift"
     "Sources/Support/DictationFillerCleanupPolicy.swift"
+    "Sources/Support/DictationSpokenCleanupRules.swift"
+    "Sources/Support/DictationSpokenCleanupRules+Patterns.swift"
     "Sources/Accessibility/AccessibilityBridge.swift"
     "Sources/TranscriptedWriting/Core/ScreenMemory/DefaultExcludedApps.swift"
     "Sources/TranscriptedWriting/Core/Text/SecretRules.swift"

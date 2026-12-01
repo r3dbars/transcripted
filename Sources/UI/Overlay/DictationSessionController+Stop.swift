@@ -313,9 +313,12 @@ extension DictationSessionController {
             guard case .transcribed(let voiceText) = stop.outcome else { return }
 
             let cleanupEnabled = DictationCleanupPreferences.isEnabled()
+            let protectedTerms = cleanupEnabled
+                ? Set(CustomDictionaryPreferences.entries().map(\.replacement))
+                : []
             let cleanupResult = voiceText.map { rawText in
                 if cleanupEnabled {
-                    return DictationFillerCleanupPolicy.clean(rawText)
+                    return DictationFillerCleanupPolicy.clean(rawText, protectedTerms: protectedTerms)
                 }
                 let trimmedText = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
                 return DictationFillerCleanupResult(text: trimmedText, removedCount: 0, changed: trimmedText != rawText)

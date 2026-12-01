@@ -72,9 +72,13 @@ enum DictationRetranscription {
 
     /// Same cleanup rule as a live take: filler cleanup when it's on, else
     /// just trimmed.
-    static func cleanedText(_ raw: String, cleanupEnabled: Bool) -> String {
+    static func cleanedText(
+        _ raw: String,
+        cleanupEnabled: Bool,
+        protectedTerms: Set<String> = Set(CustomDictionaryPreferences.entries().map(\.replacement))
+    ) -> String {
         if cleanupEnabled {
-            return DictationFillerCleanupPolicy.clean(raw).text
+            return DictationFillerCleanupPolicy.clean(raw, protectedTerms: protectedTerms).text
         }
         return raw.trimmingCharacters(in: .whitespacesAndNewlines)
     }
