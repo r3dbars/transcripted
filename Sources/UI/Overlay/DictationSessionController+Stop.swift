@@ -323,7 +323,8 @@ extension DictationSessionController {
                 let trimmedText = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
                 return DictationFillerCleanupResult(text: trimmedText, removedCount: 0, changed: trimmedText != rawText)
             }
-            if cleanupEnabled, let regexCleaned = cleanupResult, !regexCleaned.text.isEmpty {
+            if cleanupEnabled, DictationCleanupPreferences.isSmartCleanupEnabled(),
+               let regexCleaned = cleanupResult, !regexCleaned.text.isEmpty {
                 let smartResult = await DictationSmartCleanupService.shared.refineIfNeeded(
                     regexText: regexCleaned.text,
                     protectedTerms: protectedTerms,

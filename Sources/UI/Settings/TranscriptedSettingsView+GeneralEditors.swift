@@ -14,6 +14,11 @@ extension TranscriptedSettingsView {
                 persist: { DictationCleanupPreferences.setEnabled($0) },
                 track: { trackSettingsToggle("dictation_cleanup", enabled: $0, page: .general) }
             ),
+            dictationSmartCleanupEnabled: persistedSettingsBinding(
+                $dictationSmartCleanupEnabled,
+                persist: { DictationCleanupPreferences.setSmartCleanupEnabled($0) },
+                track: { trackSettingsToggle("dictation_smart_cleanup", enabled: $0, page: .general) }
+            ),
             autoDetectCallsEnabled: persistedSettingsBinding(
                 $autoDetectCallsEnabled,
                 persist: { AutoCallDetectionPreferences.setEnabled($0) },

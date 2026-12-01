@@ -23,7 +23,7 @@ final class DictationSmartCleanupService {
         static func live(store: PinnedModelStore = .sharedMeetingTitles) -> Environment {
             Environment(
                 isModelInstalled: { store.isInstalled },
-                isCleanupEnabled: { DictationCleanupPreferences.isEnabled() }
+                isCleanupEnabled: { DictationCleanupPreferences.isSmartCleanupActive() }
             )
         }
     }
