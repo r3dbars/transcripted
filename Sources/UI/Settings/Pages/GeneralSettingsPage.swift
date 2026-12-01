@@ -21,6 +21,7 @@ struct GeneralSettingsPage<
     Advanced: View
 >: View {
     @Binding var dictationCleanupEnabled: Bool
+    @Binding var dictationSmartCleanupEnabled: Bool
     @Binding var autoDetectCallsEnabled: Bool
 
     /// A required permission is missing: Permissions shows first, not in Advanced.
@@ -79,6 +80,19 @@ struct GeneralSettingsPage<
                     ),
                     automationIdentifier: "transcripted.settings.general.cleanup-pasted-text"
                 )
+
+                if dictationCleanupEnabled {
+                    GeneralToggleRow(
+                        title: "Smarter cleanup",
+                        isOn: $dictationSmartCleanupEnabled,
+                        help: dictationSmartCleanupEnabled ? "On-device AI tidies longer takes." : "Rules only.",
+                        info: GeneralInfo(
+                            title: "Smarter cleanup",
+                            message: "Uses the on-device meeting titles model to fix restarts and punctuation in longer dictations. Runs on this Mac only, needs 16 GB of memory and the titles model, and skips any take it can't finish quickly."
+                        ),
+                        automationIdentifier: "transcripted.settings.general.smart-cleanup"
+                    )
+                }
 
                 VStack(alignment: .leading, spacing: 0) {
                     autoSendEditor()

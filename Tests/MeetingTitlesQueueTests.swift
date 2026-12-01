@@ -434,6 +434,32 @@ func testMeetingTitlesQueue() async {
         assertEqual(host.events, [], "off: a save never reaches the engine")
         assertEqual(controller.modelStatus, .notDownloaded)
     }
+
+    await runSuite("beforeEngineStart returning false keeps the queue waiting instead of starting a second helper") {
+        let directory = MeetingTitlesFixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = MeetingTitlesFixtures.writeMeeting(MeetingTitlesFixtures.meetingMarkdown(), named: "a.md", in: directory)
+        let clock = TitlesTestClock()
+        let host = FakeTitlesHost(clock: clock)
+        var attempts = 0
+        let queue = MeetingTitlesQueue(host: host, environment: .init(
+            isEnabled: { true },
+            isBusy: { false },
+            sleep: { await clock.sleep($0) },
+            now: { clock.now },
+            beforeEngineStart: {
+                attempts += 1
+                // First attempt reports dictation helper is still busy; second attempt yields cleanly.
+                return attempts >= 2
+            }
+        ))
+        queue.enqueue(MeetingTitlesJob(transcriptURL: url, titleRule: .appMade("Meeting with Priya")))
+        await queue.waitUntilIdle()
+
+        assertEqual(attempts, 2, "queue retries beforeEngineStart after waiting out quiet period")
+        assertEqual(host.events, ["start", "stop"], "engine starts only after beforeEngineStart returns true")
+        assertTrue((host.startTimes.first ?? 0) >= 1_000 + 45, "returning false from beforeEngineStart restarts quiet period")
+    }
 }
 
 @MainActor

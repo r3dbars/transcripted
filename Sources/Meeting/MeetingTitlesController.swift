@@ -51,6 +51,12 @@ final class MeetingTitlesController: ObservableObject {
     /// True while that meeting (file, capture id) has a speaker review
     /// waiting for answers. Set by the app at launch.
     var speakerReviewProvider: @MainActor (URL, UUID?) -> Bool = { _, _ in false }
+    /// Runs right before the titles helper starts so another local LLM helper
+    /// (such as dictation smart cleanup) can yield RAM first. Returning `false`
+    /// keeps the titles queue waiting instead of launching a second helper.
+    var beforeServerStart: (@MainActor () async -> Bool)?
+    /// Runs before removing the shared Gemma model files from disk.
+    var beforeModelRemoval: (@Sendable () async -> Void)?
 
     let store: MeetingTitlesModelStore
     private(set) var queue: MeetingTitlesQueue!
@@ -78,7 +84,7 @@ final class MeetingTitlesController: ObservableObject {
     private var libraryObserver: NSObjectProtocol?
 
     static let shared: MeetingTitlesController = {
-        let store = MeetingTitlesModelStore(asset: .meetingTitles)
+        let store = MeetingTitlesModelStore.sharedMeetingTitles
         let server = MeetingTitlesLlamaServer(configuration: .bundled, openModel: { try store.openVerifiedModel() })
         return MeetingTitlesController(
             store: store,
@@ -124,7 +130,12 @@ final class MeetingTitlesController: ObservableObject {
             isAwaitingSpeakerReview: { [weak self] url, captureID in
                 self?.speakerReviewProvider(url, captureID) ?? false
             },
-            holdsCatchUp: holdsCatchUp
+            holdsCatchUp: holdsCatchUp,
+            beforeEngineStart: { [weak self] in
+                guard let self else { return false }
+                guard let hook = self.beforeServerStart else { return true }
+                return await hook()
+            }
         )
         queue = MeetingTitlesQueue(host: host, environment: environment)
         queue.onActivityChange = { [weak self] activity in
@@ -174,6 +185,13 @@ final class MeetingTitlesController: ObservableObject {
         downloadTask?.cancel()
         queue.cancelAll()
         (host as? MeetingTitlesLlamaServer)?.stopNow()
+    }
+
+    /// Cancels any running titles job and stops the titles helper so an
+    /// external local LLM caller (such as dictation smart cleanup) can start
+    /// without running two 3.5 GB helpers in RAM at once.
+    func stopServerForExternalCaller() async {
+        await queue.yieldEngineToExternalCaller()
     }
 
     // MARK: - Settings
@@ -238,9 +256,11 @@ final class MeetingTitlesController: ObservableObject {
     func removeModelWhileOff() async throws -> ModelCacheCleanupResult {
         guard !isEnabled, modelRemoval == nil, downloadTask == nil else { return .empty }
         let unwinding = unwindingDownload
+        let beforeRemoval = beforeModelRemoval
         let remove = removeModelFiles
         let removal = Task { () throws -> ModelCacheCleanupResult in
             await unwinding?.value
+            await beforeRemoval?()
             return try await Task.detached(priority: .utility) { try remove() }.value
         }
         modelRemoval = removal

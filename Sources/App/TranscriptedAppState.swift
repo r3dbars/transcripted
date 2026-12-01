@@ -31,6 +31,7 @@ class TranscriptedAppState: ObservableObject {
     private var runtimeReadinessRerunRequested = false
     private var hasReportedLaunchWarmup = false
     private var modelSelectionWarmupCancellable: AnyCancellable?
+    private var smartCleanupRecordingCancellable: AnyCancellable?
     private var existingInstallModelPrefetchTask: Task<Void, Never>?
     private var audioStorageMaintenanceTask: Task<Void, Never>?
     private var isInitialized = false
@@ -107,6 +108,28 @@ class TranscriptedAppState: ObservableObject {
             }
             sparkleUpdater.performStartupUpdateCheckIfNeeded()
         }
+        if !Self.isLaunchSmokeMode {
+            let smartCleanup = DictationSmartCleanupService.shared
+            smartCleanup.launch()
+            smartCleanupRecordingCancellable = sttRouter.$isRecording
+                .dropFirst()
+                .removeDuplicates()
+                .sink { recording in
+                    let update: @MainActor () -> Void = {
+                        if recording {
+                            let terms = CustomDictionaryPreferences.entries().map(\.replacement)
+                            smartCleanup.noteRecordingStarted(customDictionaryTerms: terms)
+                        } else {
+                            smartCleanup.noteRecordingEnded()
+                        }
+                    }
+                    if Thread.isMainThread {
+                        MainActor.assumeIsolated(update)
+                    } else {
+                        Task { @MainActor in update() }
+                    }
+                }
+        }
         if !Self.isLaunchSmokeMode, #available(macOS 14.0, *) {
             // On-device meeting titles never start a job while a
             // meeting records or transcribes, or while dictation runs.
@@ -114,7 +137,20 @@ class TranscriptedAppState: ObservableObject {
             meetingTitles.busyProvider = { [weak self] in
                 guard let self else { return true }
                 return self.sttRouter.isRecording || self.sttRouter.isTranscribing
+                    || DictationSmartCleanupService.shared.isRecording
+                    || DictationSmartCleanupService.shared.isRefining
                     || self.meetingSession.hasRuntimeDiagnosticsWork
+            }
+            // Mutual exclusion: never run two 3.5 GB Gemma helpers in RAM at once,
+            // and stop the dictation helper before deleting the shared model.
+            meetingTitles.beforeServerStart = {
+                await DictationSmartCleanupService.shared.stopIfIdle()
+            }
+            DictationSmartCleanupService.shared.beforeServerStart = {
+                await MeetingTitlesController.shared.stopServerForExternalCaller()
+            }
+            meetingTitles.beforeModelRemoval = {
+                await DictationSmartCleanupService.shared.stop()
             }
             // A start cancels a running job at once instead of on the next poll.
             meetingTitles.observeBusySignals([
@@ -253,6 +289,7 @@ class TranscriptedAppState: ObservableObject {
         isShutDown = true
         wakeRecoveryCoordinator.cancel()
         modelSelectionWarmupCancellable = nil
+        smartCleanupRecordingCancellable = nil
         runtimeReadinessTask?.cancel()
         runtimeReadinessTask = nil
         existingInstallModelPrefetchTask?.cancel()
@@ -261,6 +298,9 @@ class TranscriptedAppState: ObservableObject {
         audioStorageMaintenanceTask = nil
         sttRouter.cleanup()
         writingController.stop()
+        if !Self.isLaunchSmokeMode {
+            DictationSmartCleanupService.shared.stopNow()
+        }
         if !Self.isLaunchSmokeMode, #available(macOS 14.0, *) {
             MeetingTitlesController.shared.shutDownNow()
         }
