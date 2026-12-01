@@ -69,6 +69,52 @@ final class SpeakerSettingsStore: Sendable {
         }
     }
 
+    /// Today's `speaker_library_snapshot` (SpeakerLibrarySnapshotTelemetry):
+    /// wait when the database didn't open, skip the day for an empty library.
+    /// One profile read, then one short outcome read only per person who
+    /// could be named silently. Off the main actor.
+    func librarySnapshot() -> SpeakerLibrarySnapshotTelemetry.Outcome {
+        guard speakerDatabase.isReadable else { return .notReady }
+        return SpeakerLibrarySnapshotTelemetry.outcome(readable: true, properties: librarySnapshotProperties())
+    }
+
+    private func librarySnapshotProperties() -> [String: String]? {
+        let profiles = speakerDatabase.allSpeakers()
+        let people = profiles.map { profile in
+            SpeakerLibrarySnapshotTelemetry.Person(
+                named: !(profile.displayName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+                disputed: profile.disputeCount > 0,
+                confirmedMeetings: profile.confirmedMeetingCount,
+                meetingsHeard: profile.callCount,
+                voiceprint: profile.embedding
+            )
+        }
+        return SpeakerLibrarySnapshotTelemetry.properties(
+            people: people,
+            bar: speakerDatabase.thresholds.autoAcceptSimilarity,
+            model: SpeakerLibrarySnapshotTelemetry.modelValue(speakerDatabase.voiceprintModel)
+        ) { index in
+            let profile = profiles[index]
+            return SpeakerNamingPolicy.isAutoRecognizable(
+                profile: profile,
+                recentOutcomes: speakerDatabase.recentMatchOutcomes(
+                    profileId: profile.id, limit: SpeakerProfileHealth.recentOutcomeWindow
+                ).map(\.kind)
+            )
+        }
+    }
+    /// Where each of `ids` went through merge history (absorbed -> the profile
+    /// that holds it now), for ids that were merged away. At most 500 ids.
+    func mergeSurvivors(of ids: Set<UUID>) -> [UUID: UUID] {
+        var survivors: [UUID: UUID] = [:]
+        for id in ids.prefix(500) {
+            var current = id
+            var seen: Set<UUID> = [id]
+            while let next = speakerDatabase.mergeSurvivorId(of: current), seen.insert(next).inserted { current = next }
+            if current != id { survivors[id] = current }
+        }
+        return survivors
+    }
     func getSpeaker(id: UUID) -> SpeakerProfile? { speakerDatabase.getSpeaker(id: id) }
     func allSpeakers() -> [SpeakerProfile] { speakerDatabase.allSpeakers() }
     func deleteSpeaker(id: UUID) { speakerDatabase.deleteSpeaker(id: id) }

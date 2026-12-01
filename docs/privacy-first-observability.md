@@ -184,6 +184,7 @@ allowlist.
 - `meeting_missed_call_nudge`
 - `meeting_split_offer`
 - `meeting_recording_stopped`
+- `meeting_call_reader_finished`
 - `meeting_capture_health_snapshot`
 - `meeting_capture_route_warning_shown`
 - `meeting_capture_stopped_under_controller`
@@ -197,6 +198,9 @@ allowlist.
 - `meeting_speaker_match_reviewed`
 - `meeting_speaker_review_shown`
 - `meeting_speaker_review_submitted`
+- `meeting_speaker_scorecard`
+- `speaker_library_edited`
+- `speaker_library_snapshot`
 - `meeting_transcript_skipped`
 - `meeting_saved_audio_retranscription_requested`
 - `writing_setup_completed`
@@ -255,6 +259,83 @@ allowlist.
   `osstatus_neg36`, `cocoa_640`, `other_3`) for the tenth mic write failure in
   a row (normally the one that stopped the meeting), else `none`. Never the error
   message, its domain string, or a path
+- speaker-naming accuracy limited to three events and three added keys,
+  enums and coarse counts only; never names, hashes of names, profile or
+  meeting ids, embeddings, raw similarity scores, free text or a per-meeting
+  id. Identity is compared in memory only to group voices; nothing
+  identifying leaves the function. Every key below except `surface` is
+  value-checked against a fixed set (`SpeakerAccuracyAnalyticsValues`), so
+  anything else is dropped. Headcounts use `0`, `1`, `2_3`, `4_9`,
+  `10_plus`; the error measures marked "fine" use `0`, `1`, `2`, `3`,
+  `4_plus`.
+  - `meeting_speaker_scorecard`, one per finished review (island Done,
+    Later, its ring, the hard cap, a dismissal, never a deleted recording; a
+    Speakers page meeting card once its answers have saved, or on Skip),
+    built by `SpeakerReviewScorecard`. Counts are call-audio voices (the
+    remote people) unless named otherwise:
+    `surface` (`speaker_review_island` / `speaker_review_page`);
+    `review_end` (`done` / `later` / `skipped` / `dismissed`);
+    `review_state` (`answered_all` / `answered_some` / `answered_none` /
+    `nothing_asked`, over the voices asked on either channel);
+    `review_scope` (`full`, or `partial` when the review couldn't see every
+    voice of the meeting);
+    `voices_found` (remote voices, auto-named included);
+    `mic_voices_found` (mic voices);
+    `expected_people` (other people on the calendar invite, email-only ones
+    included, or `unknown`);
+    `voices_vs_expected` (`unknown`, `fewer`, `equal`, `more_1`, `more_2`,
+    `more_3_plus`; `unknown` without an invite, without call audio, or on a
+    partial scorecard);
+    `auto_labeled` (remote voices named silently);
+    `auto_labeled_wrong` (fine: silent names the user moved to anyone else);
+    `asked`; `suggestion_confirmed` / `suggestion_rejected`;
+    `joined_saved_person` (fine: asked voices attached to someone saved
+    before the meeting who wasn't suggested and wasn't already heard: a
+    recognition miss);
+    `same_person_extra` (fine: extra voices for people another voice in the
+    meeting already stood for);
+    `largest_same_person_group` (fine);
+    `new_people`; `left_unanswered`;
+    `final_people` (distinct remote people among answered and auto-named
+    voices);
+    `owner_on_call` (call-audio voices that ended up as You: an echo, never a
+    remote person);
+    `one_on_one_split` (`true` / `false` / `unknown`: a 1:1 invite with two or
+    more remote voices, `unknown` when `voices_vs_expected` is);
+    `discarded` ("Not a person" voices, left out of every other count).
+  - `meeting_speaker_match_reviewed` adds `resolved_as` (`new_person`,
+    `saved_person`, `same_meeting_voice`, `owner`, `not_a_person`, else
+    `unknown`), `target_was_top_match` (`true` / `false` / `unknown`: the
+    picked person is the named profile the matcher scored highest for the
+    voice before any gate) and `top_match_strength` (that score in the
+    `similarity_bucket` scale, `none` when there was no named profile,
+    `unknown` when not carried).
+  - `speaker_library_edited`, one per saved later fix: `edit_kind`
+    (`rename_person`, `merge_people`, `unmerge_people`, `delete_person`,
+    `reassign_voice`, `mark_as_me`, `not_a_person`), `surface`
+    (`speakers_page` / `meeting_card`), `was_auto_labeled` (`true` / `false`
+    / `unknown`: the fixed voice had been named silently).
+  - `speaker_library_snapshot`, at most once per local day, never while saved
+    people move to a new voice model or the database can't be read (retried),
+    and not for an empty library (that day is skipped): `people_total`, `people_labeled`, `people_auto_ready`,
+    `people_disputed`, `people_heard_once` (buckets `0`, `1_4`, `5_9`,
+    `10_24`, `25_49`, `50_99`, `100_plus`), `duplicate_people` (pairs of named
+    people whose average voiceprints match, plain cosine, at the model's
+    silent-naming bar, `autoAcceptSimilarity`) and `unlabeled_matching_known` (unnamed voices that
+    match a named person at that bar), both `0`, `1`, `2_4`, `5_9`,
+    `10_plus`; `people_auto_ready` and both pair counts are `skipped` past
+    400 saved profiles; and `voiceprint_model` (`wespeaker` / `eres2net` /
+    `redimnet2` / `unknown`).
+  Key names avoid the sanitizer's dropped fragments, so `auto_labeled`,
+  `people_labeled` and `was_auto_labeled` stand in for anything spelled with
+  "name". Example: a 1:1 invite whose call audio split into four voices, one
+  named silently and three answered as that same person, sends
+  `expected_people=1`, `voices_found=4_9`, `voices_vs_expected=more_3_plus`,
+  `one_on_one_split=true`, `same_person_extra=3`,
+  `largest_same_person_group=4_plus`, `final_people=1`.
+  `match_suggestion_bucket` on the review funnel events read `0` on every live
+  review before 2026-11-30 (it only counted the Speakers page's suggestion id);
+  it now counts live "Marcus Reed?" rows too
 - Writing analytics limited to `save_enabled`, `autocomplete_enabled`,
   `app_scope` (`all` / `picked`), and `model_choice` (`none`) on
   `writing_setup_completed`. Never text, app names, bundle IDs, or per-entry

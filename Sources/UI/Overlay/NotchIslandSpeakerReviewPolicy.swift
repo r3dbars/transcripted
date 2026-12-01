@@ -595,6 +595,14 @@ enum NotchIslandSpeakerReviewPolicy {
         return finish == .later && untouched ? .waits : .savesYou
     }
 
+    /// Whether a saved You is the default nobody touched rather than a
+    /// choice. Only a chosen You ("Just me" pressed) disputes the person a
+    /// mic voice had matched; the default must not, or every Done would
+    /// freeze recognition of a colleague who shares the room.
+    static func micYouIsUntouchedDefault(keepMicAsYou: Bool, startedAsYou: Bool, toggled: Bool) -> Bool {
+        keepMicAsYou && startedAsYou && !toggled
+    }
+
     /// The mic line's label. The mic is the owner, so its voices start as
     /// You and the line says so: "On your mic · You".
     static let micLineTitle = "On your mic"

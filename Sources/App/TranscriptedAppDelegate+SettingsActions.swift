@@ -23,6 +23,23 @@ extension TranscriptedAppDelegate {
                 transcriptId: transcriptID, requestId: requestID
             )
         }
+        // Once a day, the anonymous shape of the saved-voice library.
+        // Never while saved people move to a new voice model: the library is
+        // half-moved then. nil leaves the day for a later tick.
+        let speakerStore = meetingSession.speakerStoreForSettings()
+        let migration = SpeakerSnapshotMigrationWatch(meetingSession.speakerMigrationForSettings)
+        AnalyticsDailyTasks.shared.register(AnalyticsDailyTasks.DailyTask(
+            storageKey: SpeakerLibrarySnapshotTelemetry.storageKey,
+            build: {
+                guard !migration.isMoving else { return .notReady }
+                switch speakerStore.librarySnapshot() {
+                case .send(let properties): return .send(properties)
+                case .nothingToday: return .nothingToday
+                case .notReady: return .notReady
+                }
+            },
+            send: { AnalyticsReporter.track("speaker_library_snapshot", properties: $0) }
+        ))
     }
 
     func startDictationFromSettings() {
@@ -237,5 +254,35 @@ private enum ImportAlertPresenter {
         }
         activeAlert = presented
         presented.show()
+    }
+}
+
+/// Whether saved people are moving to a new voice model, readable from the
+/// daily snapshot's utility queue. Lives as long as the task that holds it.
+private final class SpeakerSnapshotMigrationWatch: @unchecked Sendable { // `moving` is guarded by `lock`
+    private let lock = NSLock()
+    private var moving = false
+    private var subscription: AnyCancellable?
+
+    @MainActor
+    init(_ migration: SpeakerSettingsMigration) {
+        moving = Self.isMoving(migration.phase)
+        subscription = migration.phases.sink { [weak self] phase in
+            guard let self else { return }
+            self.lock.lock()
+            self.moving = Self.isMoving(phase)
+            self.lock.unlock()
+        }
+    }
+
+    var isMoving: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return moving
+    }
+
+    private static func isMoving(_ phase: SpeakerSettingsMigrationPhase) -> Bool {
+        if case .moving = phase { return true }
+        return false
     }
 }

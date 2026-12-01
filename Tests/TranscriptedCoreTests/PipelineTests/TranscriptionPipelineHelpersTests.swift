@@ -1004,6 +1004,130 @@ final class TranscriptionPipelineHelpersTests: XCTestCase {
         )
     }
 
+    // Review analytics: the ungated best named candidate rides along on the
+    // context without changing what the matcher decided.
+    private func namedProfile(_ name: String, embedding: [Float], callCount: Int) -> SpeakerProfile {
+        SpeakerProfile(id: UUID(), displayName: name, nameSource: "user_manual", embedding: embedding,
+                       firstSeen: Date(), lastSeen: Date(), callCount: callCount, confidence: 1, disputeCount: 0)
+    }
+
+    @MainActor
+    func testTopNamedCandidateIsReportedWhenTheMaturityGateRejectsTheRightPerson() async throws {
+        let speakerDB = try temporarySpeakerDatabase()
+        var droppedSegments = 0
+        // A new person on their first meetings: 0.90 clears the one-segment floor
+        // (0.85) but not the immature bar (0.85 + 0.08), so the matcher says no.
+        let grace = namedProfile("Grace Kim", embedding: [1.0, 0.0], callCount: 1)
+        let unnamed = SpeakerProfile(id: UUID(), displayName: nil, nameSource: nil, embedding: [1.0, 0.0],
+                                     firstSeen: Date(), lastSeen: Date(), callCount: 9, confidence: 1, disputeCount: 1)
+        let result = try await Transcription.processMicChannelWithDiarization(
+            samples: alternatingSamples(amplitude: 0.02, count: 35 * 16_000),
+            diarization: PipelineStubDiarizationEngine(segments: [
+                speakerSegment(speakerId: 7, start: 0.0, end: 35.0, embedding: unitVector(cosineToXAxis: 0.90), qualityScore: 0.95),
+            ]),
+            parakeet: PipelineStubSpeechToTextEngine(transcript: "spoken words"),
+            speakerDB: speakerDB,
+            existingProfiles: [grace, unnamed],
+            droppedSegments: &droppedSegments,
+            onProgress: nil
+        )
+
+        let context = try XCTUnwrap(result.speakerContexts["7"])
+        XCTAssertNil(context.matchedProfileSnapshot, "the gate still rejects the match")
+        XCTAssertNil(context.matchSimilarity)
+        XCTAssertNotEqual(context.persistentSpeakerId, grace.id, "a new profile is still created")
+        XCTAssertEqual(speakerDB.allSpeakers().count, 1)
+        XCTAssertEqual(context.topNamedProfileId, grace.id, "but the right person was ranked first")
+        XCTAssertEqual(context.topNamedSimilarity ?? 0, 0.90, accuracy: 0.001)
+    }
+
+    @MainActor
+    func testTopNamedCandidateMatchesTheWinnerWhenTheMatcherNamesThem() async throws {
+        let speakerDB = try temporarySpeakerDatabase()
+        var droppedSegments = 0
+        let grace = namedProfile("Grace Kim", embedding: [1.0, 0.0], callCount: 9)
+        let robin = namedProfile("Robin Vale", embedding: [0.0, 1.0], callCount: 9)
+        let result = try await Transcription.processMicChannelWithDiarization(
+            samples: alternatingSamples(amplitude: 0.02, count: 35 * 16_000),
+            diarization: PipelineStubDiarizationEngine(segments: [
+                speakerSegment(speakerId: 7, start: 0.0, end: 35.0, embedding: unitVector(cosineToXAxis: 0.95), qualityScore: 0.95),
+            ]),
+            parakeet: PipelineStubSpeechToTextEngine(transcript: "spoken words"),
+            speakerDB: speakerDB,
+            existingProfiles: [grace, robin],
+            droppedSegments: &droppedSegments,
+            onProgress: nil
+        )
+        let context = try XCTUnwrap(result.speakerContexts["7"])
+        XCTAssertEqual(context.matchedProfileSnapshot?.id, grace.id)
+        XCTAssertEqual(context.persistentSpeakerId, grace.id)
+        XCTAssertEqual(context.topNamedProfileId, grace.id)
+    }
+
+    func testBestNamedCandidateIgnoresGatesButNotNamesOrDimensions() {
+        let grace = namedProfile("Grace Kim", embedding: [1.0, 0.0], callCount: 0)
+        var disputed = namedProfile("Robin Vale", embedding: [0.98, 0.2], callCount: 9)
+        disputed.disputeCount = 3
+        let unnamed = SpeakerProfile(id: UUID(), displayName: " ", nameSource: nil, embedding: [1.0, 0.0],
+                                     firstSeen: Date(), lastSeen: Date(), callCount: 9, confidence: 1, disputeCount: 0)
+        let otherDimension = namedProfile("Sam Lee", embedding: [1.0, 0.0, 0.0], callCount: 9)
+        let candidate: [Float] = [1.0, 0.0]
+        let profiles = [disputed, unnamed, otherDimension, grace]
+        XCTAssertEqual(Transcription.bestNamedCandidate(candidate, profiles: profiles)?.profileId, grace.id)
+        XCTAssertNil(Transcription.bestNamedCandidate([], profiles: profiles))
+        XCTAssertNil(Transcription.bestNamedCandidate(candidate, profiles: [unnamed, otherDimension]))
+        // A pure read: the matcher's answer is the same before and after asking.
+        let before = Transcription.matchAgainstProfiles(candidate, profiles: profiles, threshold: 0.7)
+        _ = Transcription.bestNamedCandidate(candidate, profiles: profiles)
+        let after = Transcription.matchAgainstProfiles(candidate, profiles: profiles, threshold: 0.7)
+        XCTAssertEqual(before?.profileId, after?.profileId)
+        XCTAssertEqual(before?.similarity, after?.similarity)
+        XCTAssertEqual(before?.secondBestSimilarity, after?.secondBestSimilarity)
+    }
+
+    func testReviewRowsCarryTheirOwnChannelsTopCandidateAndRecognizedVoicesAreOnePerVoice() {
+        let grace = UUID(), robin = UUID()
+        var system = ChannelSpeakerContext(persistentSpeakerId: UUID(), sessionEmbedding: nil,
+                                           matchedProfileSnapshot: nil, matchSimilarity: nil)
+        system.topNamedProfileId = grace
+        system.topNamedSimilarity = 0.81
+        let entries = [
+            SpeakerNamingEntry(id: UUID(), diarizerSpeakerId: "0", channel: .system, clipURL: URL(fileURLWithPath: "/tmp/a.wav"),
+                               sampleText: "", currentName: nil, matchSimilarity: nil, needsNaming: true, needsConfirmation: false),
+            SpeakerNamingEntry(id: UUID(), diarizerSpeakerId: "0", channel: .mic, clipURL: URL(fileURLWithPath: "/tmp/b.wav"),
+                               sampleText: "", currentName: nil, matchSimilarity: nil, needsNaming: true, needsConfirmation: false),
+        ]
+        let carried = TranscriptionTaskManager.withTopNamedCandidates(entries, channel: .system, contexts: ["0": system])
+        XCTAssertEqual(carried[0].topNamedProfileId, grace)
+        XCTAssertEqual(carried[0].topNamedSimilarity, 0.81)
+        XCTAssertNil(carried[1].topNamedProfileId, "a mic row with the same diarizer id is a different voice")
+
+        let voices = TranscriptionTaskManager.recognizedVoices([
+            (speakerId: "1", channel: .system, profileId: grace),
+            (speakerId: "2", channel: .system, profileId: grace),
+            (speakerId: "1", channel: .system, profileId: grace),
+            (speakerId: "1", channel: .mic, profileId: robin),
+        ])
+        XCTAssertEqual(voices.map(\.profileId), [grace, grace, robin], "one per voice, not one per name")
+        // Auto-accepts are collected before the after-meeting duplicate merge:
+        // a profile absorbed since (old -> grace, chained) reports its survivor.
+        let old = UUID(), older = UUID()
+        let survivors = [older: old, old: grace]
+        let remapped = TranscriptionTaskManager.recognizedVoices(
+            [(speakerId: "3", channel: .system, profileId: older)], survivor: { survivors[$0] }
+        )
+        XCTAssertEqual(remapped.map(\.profileId), [grace])
+        let cycle = [grace: robin, robin: grace]
+        XCTAssertEqual(TranscriptionTaskManager.finalSurvivor(of: grace, survivor: { cycle[$0] }), robin, "a cycle stops")
+        // The matcher ranked its top candidate before the duplicate merge too.
+        var ranked = system
+        ranked.topNamedProfileId = older
+        let followed = TranscriptionTaskManager.withTopNamedCandidates(
+            entries, channel: .system, contexts: ["0": ranked], survivor: { survivors[$0] }
+        )
+        XCTAssertEqual(followed[0].topNamedProfileId, grace, "the top candidate is reported under the id it is saved as now")
+    }
+
     private func alternatingSamples(amplitude: Float, count: Int) -> [Float] {
         (0..<count).map { $0.isMultiple(of: 2) ? amplitude : -amplitude }
     }

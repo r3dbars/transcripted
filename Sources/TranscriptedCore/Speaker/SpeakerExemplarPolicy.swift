@@ -119,6 +119,48 @@ public enum SpeakerExemplarPolicy {
         return updated
     }
 
+    /// Pure take-back of one rejected session mean from an exemplar set, for a revert where newer
+    /// meetings have landed on the profile since (so the pre-meeting set can't simply be restored).
+    ///
+    /// Mirrors `updated`: the exemplar this mean would have gone to is the closest one, when it is at
+    /// or above the same-condition bar and closer than the average. Same-condition means are folded
+    /// into that exemplar, so it usually also carries other meetings' sessions:
+    ///   - `segmentCount > 1`: keep it and lower the count by one. The embedding is not un-blended:
+    ///     a later fold (or this mean never having reached it) makes an exact inverse unknowable, and
+    ///     a wrong inverse would push the person's own exemplar away from their voice.
+    ///   - `segmentCount <= 1`: this session was its only one, so it is removed.
+    /// Anything else (the average covered the mean, or nothing is in the same condition) is left
+    /// as it is. At most one exemplar changes.
+    public static func revertingContribution(
+        current: [Exemplar],
+        rejectedMean: [Float],
+        average: [Float],
+        thresholds: SpeakerEmbeddingThresholds = .weSpeaker
+    ) -> [Exemplar] {
+        guard !rejectedMean.isEmpty else { return current }
+        var bestIndex: Int?
+        var bestSim = -Double.infinity
+        for (i, exemplar) in current.enumerated() where exemplar.embedding.count == rejectedMean.count {
+            let sim = SpeakerVectorMath.cosineSimilarity(rejectedMean, exemplar.embedding)
+            if sim > bestSim {
+                bestSim = sim
+                bestIndex = i
+            }
+        }
+        guard let bestIndex, bestSim >= thresholds.exemplarSameCondition else { return current }
+        if average.count == rejectedMean.count,
+           SpeakerVectorMath.cosineSimilarity(rejectedMean, average) >= bestSim {
+            return current
+        }
+        var updated = current
+        if updated[bestIndex].segmentCount > 1 {
+            updated[bestIndex].segmentCount -= 1
+        } else {
+            updated.remove(at: bestIndex)
+        }
+        return updated
+    }
+
     /// Index of the exemplar whose removal loses the least coverage (highest cosine to any other
     /// representative — average or another exemplar), and that redundancy value. `nil` if empty.
     private static func mostRedundantExemplar(

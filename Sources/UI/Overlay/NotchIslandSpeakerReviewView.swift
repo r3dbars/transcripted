@@ -72,6 +72,20 @@ final class NotchIslandSpeakerReviewView: NSView {
         var recognizedSpeakerNames: [String] = []
         /// How each voice plays, by entry id; unlisted voices play their clip file.
         var clips: [UUID: NotchIslandVoiceClip] = [:]
+        /// `meeting_speaker_scorecard`'s surface; nil sends none (a past
+        /// meeting's transcript card is an edit, not a meeting's review).
+        var scorecardSurface: SpeakerReviewScorecard.Surface? = nil
+        /// The rows carry the matcher's own ranking (built from Core's request).
+        var carriesMatcherRanking = false
+        /// Island: every voice named silently, with its profile (Core's
+        /// `recognizedVoices`), so the scorecard can group them.
+        var silentVoices: [SpeakerReviewScorecard.Voice] = []
+        /// Page: every speaker row of the saved meeting, for a full scorecard.
+        var meetingRows: [SpeakerReviewScorecard.MeetingRow] = []
+        /// Page: where profiles merged away since the meeting went (absorbed -> kept).
+        var profileSurvivors: [UUID: UUID] = [:]
+        /// Page: the saved profiles that exist now; nil when unknown.
+        var existingProfiles: Set<UUID>? = nil
     }
 
     var chrome: Chrome
@@ -101,7 +115,7 @@ final class NotchIslandSpeakerReviewView: NSView {
     var onDoneLingerEnded: (() -> Void)?
 
     let requestID: UUID
-    private let input: Input
+    let input: Input
     let knownPeople: [SpeakerNameChoice]
     private let stack = NSStackView()
     /// The footer's dots and "N people named automatically", refreshed in place.
@@ -133,7 +147,7 @@ final class NotchIslandSpeakerReviewView: NSView {
     /// Everyone was recognized: nothing to ask, just who was on the call.
     let isRecognizedOnly: Bool
     private var meetingTitle: String?
-    private var invitees: [String] = []
+    private(set) var invitees: [String] = []
     /// The calendar 1:1 name has been offered (it is offered once).
     private var didOfferOneOnOnePrefill = false
     /// Every asked local mic voice saves as You. On by default: the mic is
@@ -143,6 +157,9 @@ final class NotchIslandSpeakerReviewView: NSView {
     private(set) var micDefaultsToYou = false
     /// The mic line was changed from its default (for the page's draft check).
     var micAsYouChanged: Bool { keepMicAsYou != micDefaultsToYou }
+    /// Set once the person presses the mic line ("Not just me?" / "Just
+    /// me"). After that, You is their choice, not the default.
+    var micLineWasToggled = false
     /// The button carrying the countdown ring: Later, or Done when nothing is asked.
     private var countdownButton: NotchIslandButton?
     private var laterTask: Task<Void, Never>?
@@ -160,6 +177,12 @@ final class NotchIslandSpeakerReviewView: NSView {
     /// a busy meeting). The controller reports it; until then it waits.
     private var isOnScreen = false
     private(set) var isFinished = false
+    /// `meeting_speaker_scorecard` went out for this review (+Analytics).
+    var scorecardSent = false
+    /// The recording was deleted from the review: no scorecard.
+    var recordingDeleted = false
+    /// People besides you on the calendar invite (email-only ones count).
+    private(set) var invitedPeople: Int?
 
     convenience init(request: SpeakerNamingRequest) {
         self.init(input: Input(
@@ -169,7 +192,15 @@ final class NotchIslandSpeakerReviewView: NSView {
                 SpeakerNameChoice(id: $0.id, displayName: $0.displayName, callCount: $0.callCount, confirmedMeetings: $0.confirmedMeetings, isTrusted: $0.isTrusted, earnsConfirmation: $0.earnsConfirmation, requiredMeetings: $0.requiredMeetings)
             },
             recognizedSpeakers: request.recognizedSpeakers,
-            recognizedSpeakerNames: request.recognizedSpeakerNames
+            recognizedSpeakerNames: request.recognizedSpeakerNames,
+            scorecardSurface: .island,
+            carriesMatcherRanking: true,
+            silentVoices: request.recognizedVoices.map {
+                SpeakerReviewScorecard.Voice(
+                    key: $0.channel.speakerKey(diarizerSpeakerId: $0.diarizerSpeakerId),
+                    profileID: $0.profileId, channel: SpeakerReviewBridge.channel($0.channel), role: .autoNamed
+                )
+            }
         ))
     }
 
@@ -207,6 +238,7 @@ final class NotchIslandSpeakerReviewView: NSView {
         // when someone says it wasn't just them.
         micDefaultsToYou = NotchIslandSpeakerReviewPolicy.micStartsAsYou(micVoiceCount: rows.filter(\.isMic).count)
         keepMicAsYou = micDefaultsToYou
+        micLineWasToggled = false
         for row in rows where row.isMic { row.setKeptAsYou(true) }
         recognizedRows = input.recognizedSpeakers.map { makeRow(for: $0, recognized: true) }
         let correctable = Set(input.recognizedSpeakers.compactMap {
@@ -286,8 +318,9 @@ final class NotchIslandSpeakerReviewView: NSView {
     /// heard (nil when unknown). In a 1:1 with one unnamed remote voice, that
     /// voice's name box is filled in with the other invitee, the same rule
     /// the review window used; it is still only saved on Done.
-    func setInvitees(_ names: [String], remoteVoicesInMeeting: Int?) {
+    func setInvitees(_ names: [String], remoteVoicesInMeeting: Int?, invitedPeople: Int? = nil) {
         invitees = names
+        if let invitedPeople { self.invitedPeople = invitedPeople }
         refreshInvitees()
         guard !didOfferOneOnOnePrefill, !isFinished else { return }
         didOfferOneOnOnePrefill = true
@@ -615,7 +648,14 @@ final class NotchIslandSpeakerReviewView: NSView {
                 unanswered += 1
                 continue
             }
-            if let update = row.buildUpdate(finish: finish) {
+            if var update = row.buildUpdate(finish: finish) {
+                // The mic line's You that nobody touched saves, but is not
+                // a "this isn't them" about any voice it covers.
+                if row.isMic, case .collapsedToMe = update.action {
+                    update.isUntouchedDefault = NotchIslandSpeakerReviewPolicy.micYouIsUntouchedDefault(
+                        keepMicAsYou: keepMicAsYou, startedAsYou: micDefaultsToYou, toggled: micLineWasToggled
+                    )
+                }
                 updates.append(update)
             } else {
                 unanswered += 1
@@ -624,7 +664,7 @@ final class NotchIslandSpeakerReviewView: NSView {
         return (updates, unanswered)
     }
 
-    private func finishLater() {
+    private func finishLater(end: SpeakerReviewScorecard.End = .later) {
         guard !isFinished, !confirmingDeletion else { return }
         isFinished = true
         laterTask?.cancel()
@@ -635,6 +675,7 @@ final class NotchIslandSpeakerReviewView: NSView {
         } else {
             trackSubmitted(completionKind: "review_later", updates: updates)
         }
+        sendScorecard(updates: updates, end: end)
         onLater?(updates)
     }
 
@@ -650,7 +691,7 @@ final class NotchIslandSpeakerReviewView: NSView {
             updates: result.updates.count
         ) else {
             // Everyone was recognized and nothing changed: just close.
-            finishLater()
+            finishLater(end: .done)
             return
         }
         isFinished = true
@@ -661,6 +702,7 @@ final class NotchIslandSpeakerReviewView: NSView {
         } else {
             trackSubmitted(completionKind: "save", updates: result.updates)
         }
+        sendScorecard(updates: result.updates, end: .done)
         showDone(leftForLater: result.unanswered)
         onDone?(result.updates, result.unanswered)
     }
@@ -690,78 +732,6 @@ final class NotchIslandSpeakerReviewView: NSView {
         setAccessibilityLabel("\(copy.title). \(copy.detail)")
         onLayoutChange?()
         if !isHovered { scheduleLingerEnd() }
-    }
-
-    // MARK: Analytics (same events as the review window, surface "speaker_review_island")
-
-    private static let surface = "speaker_review_island"
-
-    private func trackShown() {
-        AnalyticsReporter.track("meeting_speaker_review_shown", properties: analyticsProperties())
-    }
-
-    private func trackSubmitted(completionKind: String, updates: [SpeakerReviewUpdate]) {
-        var properties = analyticsProperties()
-        properties["completion_kind"] = completionKind
-        properties["result"] = updates.isEmpty ? "no_updates" : "updates_submitted"
-        properties["updates_submitted_bucket"] = AnalyticsReporter.countBucket(updates.count)
-        AnalyticsReporter.track("meeting_speaker_review_submitted", properties: properties)
-        trackMatchOutcomes(updates)
-    }
-
-    private func analyticsProperties() -> [String: String] {
-        let mic = input.speakers.filter { $0.channel == .mic }.count
-        let system = input.speakers.count - mic
-        let needsNaming = input.speakers.contains { $0.needsNaming }
-        let needsConfirmation = input.speakers.contains { $0.needsConfirmation }
-        let reason: String
-        switch (needsNaming, needsConfirmation) {
-        case (true, true): reason = "mixed"
-        case (true, false): reason = "needs_naming"
-        case (false, true): reason = "needs_confirmation"
-        case (false, false): reason = "unknown"
-        }
-        return [
-            "known_people_bucket": AnalyticsReporter.countBucket(input.knownPeople.count),
-            "local_voice_bucket": AnalyticsReporter.countBucket(mic),
-            "match_suggestion_bucket": AnalyticsReporter.countBucket(input.speakers.filter { $0.suggestedProfileId != nil }.count),
-            "remote_voice_bucket": AnalyticsReporter.countBucket(system),
-            "review_item_bucket": AnalyticsReporter.countBucket(input.speakers.count),
-            "review_reason": reason,
-            "surface": Self.surface,
-        ]
-    }
-
-    /// One bucketed event per verdict, joining the matcher's confidence to
-    /// the answer, exactly as the review window reports it.
-    private func trackMatchOutcomes(_ updates: [SpeakerReviewUpdate]) {
-        // Recognized voices too, so a "Not Taylor?" correction reports the
-        // match it overrode instead of an empty bucket.
-        let key: (SpeakerNamingEntry) -> String = { $0.channel.speakerKey(diarizerSpeakerId: $0.diarizerSpeakerId) }
-        let entriesByKey = NotchIslandSpeakerReviewPolicy.entriesByKey(asked: input.speakers, recognized: input.recognizedSpeakers, key: key)
-        // Named silently: a correction on one of these is a wrong silent name.
-        let autoKeys = NotchIslandSpeakerReviewPolicy.autoRecognizedKeys(asked: input.speakers, recognized: input.recognizedSpeakers, key: key)
-        for update in updates {
-            guard let kind = SpeakerReviewBridge.matchOutcome(for: update) else { continue }
-            let updateKey = update.channel.speakerKey(diarizerSpeakerId: update.diarizerSpeakerId)
-            let entry = entriesByKey[updateKey]
-            AnalyticsReporter.track(
-                "meeting_speaker_match_reviewed",
-                properties: [
-                    "auto_recognized": NotchIslandSpeakerReviewPolicy.autoRecognizedProperty(updateKey: updateKey, autoRecognizedKeys: autoKeys),
-                    "review_action": kind,
-                    "similarity_bucket": SpeakerRecognitionTelemetry.similarityBucket(entry?.matchSimilarity),
-                    "margin_bucket": SpeakerRecognitionTelemetry.marginBucket(
-                        similarity: entry?.matchSimilarity,
-                        secondSimilarity: entry?.matchSecondSimilarity
-                    ),
-                    "call_count_bucket": AnalyticsReporter.countBucket(entry?.callCount ?? 0),
-                    "channel": update.channel.rawValue,
-                    "had_suggestion": entry?.currentName != nil ? "true" : "false",
-                    "surface": Self.surface,
-                ]
-            )
-        }
     }
 
     private func scheduleLingerEnd() {

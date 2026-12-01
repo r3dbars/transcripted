@@ -178,6 +178,7 @@ struct SpeakerPersonRow: View {
             Button("Delete", role: .destructive) {
                 actionErrorMessage = nil
                 model.delete(profile: profile) { didDelete in
+                    if didDelete { SpeakerLibraryEditTelemetry.track(.deletePerson, surface: .speakersPage, wasAutoLabeled: nil) }
                     actionErrorMessage = SpeakerVoiceRowMenuPolicy.deleteErrorMessage(didDelete: didDelete)
                 }
             }
@@ -194,6 +195,7 @@ struct SpeakerPersonRow: View {
             Button("Merge") {
                 actionErrorMessage = nil
                 model.merge(source: profile, into: target) { didMerge in
+                    if didMerge { SpeakerLibraryEditTelemetry.track(.mergePeople, surface: .speakersPage, wasAutoLabeled: nil) }
                     actionErrorMessage = didMerge ? nil : "Couldn't merge them. Try again."
                 }
                 // Only collapse an expansion that belongs to the merge —
@@ -208,7 +210,9 @@ struct SpeakerPersonRow: View {
         }
         .alert(unmergeConfirmationTitle, isPresented: $showUnmergeConfirmation) {
             Button("Undo merge") {
-                model.unmerge(into: profile)
+                model.unmerge(into: profile) { didUnmerge in
+                    if didUnmerge { SpeakerLibraryEditTelemetry.track(.unmergePeople, surface: .speakersPage, wasAutoLabeled: nil) }
+                }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -392,7 +396,10 @@ struct SpeakerPersonRow: View {
         let trimmed = submittedDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         isSavingRename = true
         renameErrorMessage = nil
+        // Naming a voice that had no name yet is a late review answer, not a rename.
+        let hadName = !(profile.displayName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         model.renameFromEveryone(profile, to: trimmed) { [id = profile.id] didSave in
+            if didSave, hadName { SpeakerLibraryEditTelemetry.track(.renamePerson, surface: .speakersPage, wasAutoLabeled: nil) }
             isSavingRename = false
             let box = SpeakerEveryoneRenamePolicy.nameBox(afterSave: didSave, typed: nameDraft, submitted: submittedDraft)
             renameErrorMessage = box.errorMessage

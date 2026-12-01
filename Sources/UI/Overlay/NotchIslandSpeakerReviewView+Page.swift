@@ -89,6 +89,7 @@ extension NotchIslandSpeakerReviewView {
     func finishPageDone() {
         SpeakerClipPlayback.stop()
         let result = collectUpdates(finish: .done)
+        // The page sends its scorecard once the save lands (`scorecardReport`).
         onDone?(result.updates, result.unanswered)
     }
 

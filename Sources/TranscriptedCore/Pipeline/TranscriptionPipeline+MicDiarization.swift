@@ -354,7 +354,7 @@ extension Transcription {
             let matchedProfileSnapshot = plan.matchResults[effectiveSpeakerId]
                 .flatMap { match in existingProfiles.first(where: { $0.id == match.persistentId }) }
 
-            speakerContexts[String(effectiveSpeakerId)] = ChannelSpeakerContext(
+            var context = ChannelSpeakerContext(
                 persistentSpeakerId: persistentId,
                 sessionEmbedding: sessionEmbedding,
                 matchedProfileSnapshot: matchedProfileSnapshot,
@@ -363,6 +363,15 @@ extension Transcription {
                 matchAverageSimilarity: plan.matchResults[effectiveSpeakerId]?.averageSimilarity,
                 matchSecondBestAverageSimilarity: plan.matchResults[effectiveSpeakerId]?.secondAverageSimilarity
             )
+            // Analytics only (see the system path): never read by a decision.
+            if let top = Self.bestNamedCandidate(
+                plan.nonGhostMeans[effectiveSpeakerId] ?? sessionEmbedding ?? [],
+                profiles: existingProfiles
+            ) {
+                context.topNamedProfileId = top.profileId
+                context.topNamedSimilarity = top.similarity
+            }
+            speakerContexts[String(effectiveSpeakerId)] = context
         }
 
         var utterances: [TranscriptionUtterance] = []

@@ -11,6 +11,7 @@ enum AnalyticsPayloadSanitizer {
         "quality_reason", "capture_outcome", "finalization_reason", "review_mode", "mic_backend",
         "stop_cause", "mic_write_status",
         "hold_key", "toggle_key", "key_behavior", "retry_outcome_kind",
+        "call_app_kind", "reader_outcome", "scan_issue", "ax_trusted", "hints_enabled",
     ]
 
     static func sanitizeProperties(
@@ -23,6 +24,7 @@ enum AnalyticsPayloadSanitizer {
             guard allowedKeys.contains(key) else { continue }
             guard !shouldDrop(key: key) else { continue }
             guard WorkCircuitDiagnostics.allows(key: key, value: value) else { continue }
+            guard SpeakerAccuracyAnalyticsValues.allows(key: key, value: value) else { continue }
             if uuidValuedKeys.contains(key), PayloadSanitizationCore.uuid(value) == nil { continue }
             if categoryValuedKeys.contains(key), PayloadSanitizationCore.category(value) == nil { continue }
 

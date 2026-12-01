@@ -64,6 +64,30 @@ extension Transcription {
         return SpeakerVectorMath.l2Normalize(mean)
     }
 
+    /// The NAMED profile this embedding scores highest against, and that score, with none of
+    /// `matchAgainstProfiles`' gates (floor, maturity bonus, separation, dispute, veto). A read
+    /// for review analytics only: it answers "did the matcher have the right person ranked
+    /// first, below a bar?" and never feeds a matching, naming or enrolment decision. Scored
+    /// the same way (`SpeakerVectorMath.bestSimilarity`); profiles of another dimension are
+    /// skipped. Nil when no named profile qualifies or the embedding is empty.
+    nonisolated public static func bestNamedCandidate(
+        _ embedding: [Float],
+        profiles: [SpeakerProfile]
+    ) -> (profileId: UUID, similarity: Double)? {
+        guard !embedding.isEmpty else { return nil }
+        var best: (profileId: UUID, similarity: Double)?
+        for profile in profiles {
+            guard profile.displayName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false,
+                  profile.embedding.count == embedding.count else { continue }
+            let similarity = SpeakerVectorMath.bestSimilarity(
+                candidate: embedding, average: profile.embedding, exemplars: profile.exemplars)
+            if best.map({ similarity > $0.similarity }) ?? true {
+                best = (profile.id, similarity)
+            }
+        }
+        return best
+    }
+
     /// Match an embedding against a frozen snapshot of speaker profiles.
     /// The single matching algorithm — `SpeakerDatabase.matchSpeaker` delegates here too, so a
     /// persistent-store lookup and an in-memory snapshot lookup (used mid-recording, so the

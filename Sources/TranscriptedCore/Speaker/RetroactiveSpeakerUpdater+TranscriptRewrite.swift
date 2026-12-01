@@ -16,12 +16,20 @@ extension TranscriptSaver {
     /// matches the number of utterances we expect for them, swap the labels via a
     /// placeholder token first (so overlapping old/new names can't collide mid-pass),
     /// then resolve the tokens to the real new names.
+    ///
+    /// Never used on `format_version: 2` files. A v2 row can stand for several
+    /// merged utterances, and a body label can drift from the frontmatter (a
+    /// Settings rename that hit a shared name rewrites the frontmatter only),
+    /// so a matching label count proves nothing there: two rows labelled with
+    /// the renamed speaker's old name could hold another speaker's words. When
+    /// the row-by-row alignment can't prove a v2 rewrite, the save fails.
     static func applyScopedTranscriptLabelReplacements(
         in content: inout String,
         updatesByChannelKey: [String: (oldName: String, newName: String)],
         result: TranscriptionResult
     ) -> Bool {
-        applyScopedReplacements(
+        guard !isFormatVersion2(content) else { return false }
+        return applyScopedReplacements(
             in: &content,
             updatesByChannelKey: updatesByChannelKey,
             result: result,
@@ -37,6 +45,43 @@ extension TranscriptSaver {
             },
             replacedCountIsValid: { $0 > 0 }
         )
+    }
+
+    /// True only for files whose frontmatter says `format_version: 2`. Never
+    /// guessed from body lines: a v1 note like `[00:10] **Note:** ...` must
+    /// not switch a v1 file onto the v2 rules.
+    static func isFormatVersion2(_ content: String) -> Bool {
+        TranscriptFrontmatter.values(in: content)?["format_version"] == "2"
+    }
+
+    /// Each speaker key's body label before this update, wiki-link brackets
+    /// dropped. A speaker with a frontmatter row has that row's name (for an
+    /// updated speaker, the old name the update replaces). A mic speaker with
+    /// no row is rendered as `You`. Any other speaker with no row is left out:
+    /// its label is unknown.
+    ///
+    /// Call after the frontmatter rows of updated speakers were rewritten:
+    /// those rows still exist (rewrites never add or drop rows) and their old
+    /// name comes from `updatesByChannelKey`; every other row is as it was.
+    static func speakerLabelsBeforeUpdate(
+        in content: String,
+        result: TranscriptionResult,
+        updatesByChannelKey: [String: (oldName: String, newName: String)]
+    ) -> [String: String] {
+        var labels: [String: String] = [:]
+        var seen: Set<String> = []
+        for utterance in result.allUtterances {
+            let channel: UtteranceChannel = utterance.channel == 0 ? .mic : .system
+            let diarizerId = String(utterance.speakerId)
+            let key = channel.speakerKey(diarizerSpeakerId: diarizerId)
+            guard seen.insert(key).inserted else { continue }
+            if let rowName = currentSpeakerName(in: content, diarizerSpeakerId: diarizerId, channel: channel) {
+                labels[key] = TranscriptFrontmatterDialogue.plainName(updatesByChannelKey[key]?.oldName ?? rowName)
+            } else if channel == .mic {
+                labels[key] = TranscriptFrontmatterDialogue.recorderName
+            }
+        }
+        return labels
     }
 
     @discardableResult
@@ -327,14 +372,23 @@ extension TranscriptSaver {
         let visibleUtterances = allUtterances.filter {
             !$0.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
+        // v2 rows get the label-checked walk; v1 blocks keep the plain one.
+        let isV2Body = isFormatVersion2(content)
+            && !rows.isEmpty
+            && rows.allSatisfy { $0.inlineText != nil }
+        let speakerLabels = isV2Body
+            ? speakerLabelsBeforeUpdate(in: content, result: result, updatesByChannelKey: updatesByChannelKey)
+            : nil
         guard let newNames = alignedStyledRowNames(
             rows,
             utterances: visibleUtterances,
-            updatesByChannelKey: updatesByChannelKey
+            updatesByChannelKey: updatesByChannelKey,
+            speakerLabels: speakerLabels
         ) ?? alignedStyledRowNames(
             rows,
             utterances: allUtterances,
-            updatesByChannelKey: updatesByChannelKey
+            updatesByChannelKey: updatesByChannelKey,
+            speakerLabels: speakerLabels
         ) else {
             return false
         }
@@ -379,22 +433,45 @@ extension TranscriptSaver {
     /// each row, so checking every same-key utterance between those bounds is
     /// enough to prove the rewrite cannot mislabel. When every utterance has a
     /// row the bounds coincide and this is the plain one-to-one walk.
+    ///
+    /// v2 files (`speakerLabels` non-nil): a row can merge several of one
+    /// speaker's utterances, so a later one it absorbed can start in the same
+    /// second as the next speaker's row. There a row only matches utterances
+    /// whose speaker's label (`speakerLabels`) is the row's label; a speaker
+    /// with an unknown label is not filtered. Because a body label can drift
+    /// from the frontmatter, the result is then also checked against how the
+    /// restyle merges: every visible utterance that did not start a row must
+    /// belong to the same speaker as the row right before it (any channel).
+    /// A row matched to the wrong speaker leaves that row's real speaker
+    /// uncovered, so the walk fails instead of mislabelling.
     private static func alignedStyledRowNames(
         _ rows: [StyledTranscriptRow],
         utterances: [TranscriptionUtterance],
-        updatesByChannelKey: [String: (oldName: String, newName: String)]
+        updatesByChannelKey: [String: (oldName: String, newName: String)],
+        speakerLabels: [String: String]? = nil
     ) -> [String?]? {
         let rowSeconds = rows.compactMap { transcriptTimestampSeconds($0.timestamp) }
         guard rowSeconds.count == rows.count else { return nil }
-        let utteranceKeys = utterances.map { utterance in
+        let rowLabels: [String?] = rows.map { row in
+            speakerLabels == nil ? nil : TranscriptFrontmatterDialogue.plainName(row.label)
+        }
+        let speakerKeys: [String] = utterances.map { utterance in
+            let channel: UtteranceChannel = utterance.channel == 0 ? .mic : .system
+            return channel.speakerKey(diarizerSpeakerId: String(utterance.speakerId))
+        }
+        let utteranceKeys = utterances.indices.map { index in
             (
-                seconds: Int(exactly: utterance.start.rounded(.towardZero)),
-                source: utterance.channel == 0 ? "Mic" : "System"
+                seconds: Int(exactly: utterances[index].start.rounded(.towardZero)),
+                source: utterances[index].channel == 0 ? "Mic" : "System",
+                label: speakerLabels?[speakerKeys[index]]
             )
         }
         func matches(_ utteranceIndex: Int, _ rowIndex: Int) -> Bool {
-            utteranceKeys[utteranceIndex].seconds == rowSeconds[rowIndex]
-                && utteranceKeys[utteranceIndex].source == rows[rowIndex].source
+            let key = utteranceKeys[utteranceIndex]
+            guard key.seconds == rowSeconds[rowIndex],
+                  key.source == rows[rowIndex].source else { return false }
+            guard let rowLabel = rowLabels[rowIndex], let speakerLabel = key.label else { return true }
+            return speakerLabel == rowLabel
         }
 
         var earliest: [Int] = []
@@ -433,6 +510,23 @@ extension TranscriptSaver {
             }
             guard candidateNames.count == 1, let newName = candidateNames.first else { return nil }
             newNames.append(newName)
+        }
+
+        if speakerLabels != nil {
+            var currentRow: Int?
+            var nextRow = 0
+            for utteranceIndex in utterances.indices {
+                if nextRow < rows.count, earliest[nextRow] == utteranceIndex {
+                    currentRow = nextRow
+                    nextRow += 1
+                    continue
+                }
+                // The restyle never renders a whitespace-only utterance.
+                guard !utterances[utteranceIndex].transcript
+                    .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                guard let currentRow,
+                      speakerKeys[earliest[currentRow]] == speakerKeys[utteranceIndex] else { return nil }
+            }
         }
         return newNames
     }

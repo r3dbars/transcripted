@@ -64,6 +64,7 @@ SHARED_TEST_STORAGE_SOURCES=(
     "Sources/Observability/WorkCircuitDiagnostics.swift"
     "Sources/Observability/UsageHealthModels.swift"
     "Sources/Observability/AnalyticsPayloadSanitizer.swift"
+    "Sources/Observability/SpeakerAccuracyAnalyticsValues.swift"
     "Sources/TranscriptedCore/Audio/MicRecordingSegment.swift"
     "Sources/TranscriptedCore/Logging/PrivacyTextRedactor.swift"
     "Sources/TranscriptedCore/Models/TranscriptionTypes.swift"

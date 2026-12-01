@@ -83,7 +83,14 @@ func testSpeakerSilentNameCorrectionTelemetry() {
             "similarity_bucket": "0_92_plus",
             "margin_bucket": "0_25_plus",
             "call_count_bucket": "4_9",
+            "resolved_as": "saved_person",
+            "target_was_top_match": "false",
+            "top_match_strength": "unknown",
         ])
+        var toOwner = voice
+        toOwner.movedToOwner = true
+        assertEqual(SpeakerSilentNameCorrectionTelemetry.properties(for: toOwner, outcome: outcome)["resolved_as"], "owner",
+                    "moving a silent name to You resolves to the owner")
     }
 
     runSuite("Without the auto-accept row the match buckets say unknown, never a guess") {
@@ -96,7 +103,10 @@ func testSpeakerSilentNameCorrectionTelemetry() {
         assertEqual(properties["auto_recognized"], "true")
         assertEqual(Set(properties.keys), [
             "review_action", "auto_recognized", "had_suggestion", "channel", "surface",
-            "similarity_bucket", "margin_bucket", "call_count_bucket",
+            "similarity_bucket", "margin_bucket", "call_count_bucket", "resolved_as", "target_was_top_match", "top_match_strength",
         ], "only the registered bucket keys; no names, ids, titles or text")
+        let policy = AnalyticsEventPolicy.policy(forEvent: "meeting_speaker_match_reviewed")
+        assertEqual(AnalyticsPayloadSanitizer.sanitizeProperties(properties, allowedKeys: policy?.allowedProperties ?? []),
+                    properties, "every key, new ones included, survives the sanitizer")
     }
 }

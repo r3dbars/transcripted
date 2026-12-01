@@ -406,8 +406,13 @@ import TranscriptedCore
         let model = await fixture.load()
         guard let call = model.reviewStack.calls.first else { fatalError("FAIL: the meeting has a card") }
         let answer = SpeakerReviewUpdate(persistentSpeakerId: voice.id, diarizerSpeakerId: "1", newName: "Rosa Diaz", action: .named)
+        check(call.meetingSpeakers.contains { $0.profileID == voice.id && $0.source == "db_pending" },
+            "the card knows every speaker row of its meeting, for a full scorecard")
+        // The card's analytics: one report per Done, sent only once its answers save.
+        var undoneReports = 0
+        var savedReports = 0
 
-        model.finishMeeting(call, updates: [answer])
+        model.finishMeeting(call, updates: [answer], onSaved: { undoneReports += 1 })
         check(model.reviewStack.calls.isEmpty && model.meetingReview.finished?.names == ["Rosa Diaz"],
             "Done takes the card off the stack and shows who was named")
         check(fixture.database.getSpeaker(id: voice.id)?.displayName == nil, "nothing saves while Undo is up")
@@ -423,14 +428,16 @@ import TranscriptedCore
             "Undo puts the card back and takes the meeting off the count")
         check(fixture.database.getSpeaker(id: voice.id)?.displayName == nil, "Undo saved nothing")
 
-        model.finishMeeting(call, updates: [answer])
+        model.finishMeeting(call, updates: [answer], onSaved: { savedReports += 1 })
         // Quit right after Done: the answers save before the app goes.
         await SpeakerPeopleSettingsViewModel.finishMeetingSavesForTermination()
         check(fixture.database.getSpeaker(id: voice.id)?.displayName == "Rosa Diaz", "Quit saves a card still waiting on Undo before it returns")
         await meetingSavesSettle(model)
         check(model.reviewQueueItems.isEmpty && model.reviewStack.calls.isEmpty, "a fully named meeting leaves the queue")
         check(model.meetingReview.meetingsDone == 0, "with nothing left to name the next visit starts at Meeting 1")
-        print("whoSpokeDoneWaitsForUndoThenSaves: Undo saved nothing; the save named the voice")
+        check(undoneReports == 0 && savedReports == 1,
+            "the undone Done reports nothing; the Done that saved reports once")
+        print("whoSpokeDoneWaitsForUndoThenSaves: Undo saved nothing; the save named the voice and reported once")
     }
 
     @MainActor static func whoSpokeTwoMeetingsNamingOneNewPersonMakeOnePerson() async throws {
