@@ -24,7 +24,7 @@ enum HomeMeetingRailPresentation {
         let startText = HomeMeetingCardPresentation.timeText(for: start, clock: clock)
         guard let end, end > start else { return (startText, nil) }
         let endText = HomeMeetingCardPresentation.timeText(for: end, clock: clock)
-        let range = "\(sharedPeriodTrimmed(startText, endText, locale: clock.locale)) \u{2013} \(endText)"
+        let range = "\(sharedPeriodTrimmed(startText, endText, symbols: clock.dayPeriodSymbols)) \u{2013} \(endText)"
         return (range, compactDuration(start: start, end: end))
     }
 
@@ -39,10 +39,8 @@ enum HomeMeetingRailPresentation {
     }
 
     /// The start time without its AM/PM when the end says the same one.
-    private static func sharedPeriodTrimmed(_ start: String, _ end: String, locale: Locale) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        for symbol in [formatter.amSymbol, formatter.pmSymbol].compactMap({ $0 }) where !symbol.isEmpty {
+    private static func sharedPeriodTrimmed(_ start: String, _ end: String, symbols: [String]) -> String {
+        for symbol in symbols where !symbol.isEmpty {
             let suffix = " " + symbol
             let narrow = "\u{202F}" + symbol
             for tail in [suffix, narrow] where start.hasSuffix(tail) && end.hasSuffix(tail) {
@@ -195,6 +193,9 @@ enum HomeMeetingRailPresentation {
 /// as on a 5-minute one. Same answers as
 /// `HomeMeetingRailPresentation.activeLineIndex(starts:at:)`.
 struct HomeMeetingTimedLines: Equatable {
+    /// Immutable per-instance identity so SwiftUI diffs and `.onChange` checks
+    /// compare a 16-byte UUID in O(1) instead of 2,000+ transcript lines.
+    let identity = UUID()
     let lines: [HomeMeetingTranscriptLine]
     let starts: [TimeInterval?]
     /// The timed lines' starts, ascending, and each one's line index (ties
@@ -215,6 +216,11 @@ struct HomeMeetingTimedLines: Equatable {
         timed.sort { lhs, rhs in lhs.start == rhs.start ? lhs.index < rhs.index : lhs.start < rhs.start }
         sortedStarts = timed.map { $0.start }
         sortedIndices = timed.map { $0.index }
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        if lhs.identity == rhs.identity { return true }
+        return lhs.lines == rhs.lines && lhs.starts == rhs.starts
     }
 
     static let empty = HomeMeetingTimedLines([])

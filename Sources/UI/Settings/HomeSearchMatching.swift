@@ -56,26 +56,67 @@ enum HomeMeetingListFilter {
     /// month name, weekday, year, or numeric date fragment. Returns a single
     /// space-joined string suitable for inclusion in the field list.
     static func dateSearchText(for date: Date, calendar: Calendar = .current) -> String {
-        var pieces: [String] = []
-        pieces.append(HomeDaySectionLabel.label(for: calendar.startOfDay(for: date), calendar: calendar))
-        pieces.append(mediumFormatter.string(from: date))
-        pieces.append(numericFormatter.string(from: date))
-        return pieces.joined(separator: " ")
+        dateSearchCache.text(for: date, calendar: calendar)
     }
 
-    private static let mediumFormatter: DateFormatter = {
+    private static let dateSearchCache = DateSearchTextCache()
+}
+
+private final class DateSearchTextCache: @unchecked Sendable {
+    private struct Key: Hashable {
+        let day: Date
+        let today: Date
+        let calendarID: Calendar.Identifier
+        let timeZoneID: String
+        let localeID: String
+    }
+
+    private let lock = NSLock()
+    private var entries: [Key: String] = [:]
+    private let mediumFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = .current
         f.dateStyle = .medium
         f.timeStyle = .none
         return f
     }()
-
-    private static let numericFormatter: DateFormatter = {
+    private let numericFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = .current
         f.dateStyle = .short
         f.timeStyle = .none
         return f
     }()
+
+    func text(for date: Date, calendar: Calendar) -> String {
+        let day = calendar.startOfDay(for: date)
+        let today = calendar.startOfDay(for: Date())
+        let key = Key(
+            day: day,
+            today: today,
+            calendarID: calendar.identifier,
+            timeZoneID: calendar.timeZone.identifier,
+            localeID: (calendar.locale ?? .current).identifier
+        )
+        lock.lock()
+        defer { lock.unlock() }
+        if let cached = entries[key] { return cached }
+        let resolvedLocale = calendar.locale ?? .current
+        mediumFormatter.calendar = calendar
+        mediumFormatter.timeZone = calendar.timeZone
+        mediumFormatter.locale = resolvedLocale
+        numericFormatter.calendar = calendar
+        numericFormatter.timeZone = calendar.timeZone
+        numericFormatter.locale = resolvedLocale
+        let value = [
+            HomeDaySectionLabel.label(for: day, calendar: calendar),
+            mediumFormatter.string(from: date),
+            numericFormatter.string(from: date)
+        ].joined(separator: " ")
+        if entries.count >= 512 {
+            entries.removeAll(keepingCapacity: true)
+        }
+        entries[key] = value
+        return value
+    }
 }

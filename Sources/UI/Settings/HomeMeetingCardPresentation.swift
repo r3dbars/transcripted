@@ -23,27 +23,17 @@ enum HomeMeetingCardPresentation {
     /// and words, with the year when it isn't this year ("Monday, Nov 16,
     /// 2025"), so two Nov 16s in search results never look the same.
     static func dayHeader(for date: Date, clock: MeetingsPageClock) -> String {
-        let calendar = clock.calendar
-        let today = calendar.startOfDay(for: clock.now)
-        let day = calendar.startOfDay(for: date)
-        if day == today { return "Today" }
-        if let yesterday = calendar.date(byAdding: .day, value: -1, to: today), day == yesterday {
+        let day = clock.calendar.startOfDay(for: date)
+        if day == clock.todayStart { return "Today" }
+        if let yesterday = clock.yesterdayStart, day == yesterday {
             return "Yesterday"
         }
-        var style = Date.FormatStyle(locale: clock.locale, calendar: calendar, timeZone: clock.timeZone)
-            .weekday(.wide).month(.abbreviated).day()
-        if calendar.component(.year, from: day) != calendar.component(.year, from: today) {
-            style = style.year()
-        }
-        return date.formatted(style)
+        return clock.formatDayHeader(date, day: day)
     }
 
     /// A row's start time, "2:00 PM" or "14:00" as the reader's Mac is set.
     static func timeText(for date: Date, clock: MeetingsPageClock) -> String {
-        date.formatted(Date.FormatStyle(
-            date: .omitted, time: .shortened,
-            locale: clock.locale, calendar: clock.calendar, timeZone: clock.timeZone
-        ))
+        clock.formatTime(date)
     }
 
     /// The rows grouped by day, newest first as given, each row carrying the
@@ -54,11 +44,15 @@ enum HomeMeetingCardPresentation {
         clock: MeetingsPageClock
     ) -> [HomeDaySection<MeetingsPageDayRow<Item>>] {
         var buckets: [(day: Date, items: [Item])] = []
+        var bucketIndexByDay: [Date: Int] = [:]
         for item in items {
             let day = clock.calendar.startOfDay(for: date(item))
-            if let index = buckets.firstIndex(where: { $0.day == day }) {
-                buckets[index].items.append(item)
+            if let lastIndex = buckets.indices.last, buckets[lastIndex].day == day {
+                buckets[lastIndex].items.append(item)
+            } else if let existing = bucketIndexByDay[day] {
+                buckets[existing].items.append(item)
             } else {
+                bucketIndexByDay[day] = buckets.count
                 buckets.append((day, [item]))
             }
         }
@@ -328,11 +322,62 @@ enum HomeMeetingCardPresentation {
 /// read with. The page takes a fresh one when it appears and when the day,
 /// the time zone or the locale changes, so "Today" turns into "Yesterday" at
 /// midnight without a restart; tests pass a fixed one.
+/// Cached formatters and day boundaries built once per `MeetingsPageClock` so
+/// rendering 300 meeting cards never allocates per-card `DateFormatter`s or
+/// recomputes Today/Yesterday boundaries.
+private final class MeetingsPageClockCache: @unchecked Sendable {
+    let todayStart: Date
+    let yesterdayStart: Date?
+    let todayYear: Int
+    let dayPeriodSymbols: [String]
+    private let calendar: Calendar
+    private let sameYearDayStyle: Date.FormatStyle
+    private let otherYearDayStyle: Date.FormatStyle
+    private let timeFormatter: DateFormatter
+    private let lock = NSLock()
+
+    init(now: Date, locale: Locale, timeZone: TimeZone, calendar: Calendar) {
+        self.calendar = calendar
+        let today = calendar.startOfDay(for: now)
+        self.todayStart = today
+        self.yesterdayStart = calendar.date(byAdding: .day, value: -1, to: today)
+        self.todayYear = calendar.component(.year, from: today)
+
+        let baseDayStyle = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone)
+            .weekday(.wide).month(.abbreviated).day()
+        self.sameYearDayStyle = baseDayStyle
+        self.otherYearDayStyle = baseDayStyle.year()
+
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.calendar = calendar
+        formatter.timeZone = timeZone
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        self.timeFormatter = formatter
+        self.dayPeriodSymbols = [formatter.amSymbol, formatter.pmSymbol]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+    }
+
+    func formatTime(_ date: Date) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return timeFormatter.string(from: date)
+    }
+
+    func formatDayHeader(_ date: Date, day: Date) -> String {
+        let style = calendar.component(.year, from: day) == todayYear ? sameYearDayStyle : otherYearDayStyle
+        return date.formatted(style)
+    }
+}
+
 struct MeetingsPageClock: Equatable {
     let calendar: Calendar
     let locale: Locale
     let timeZone: TimeZone
     let now: Date
+    private let cache: MeetingsPageClockCache
 
     init(now: Date, locale: Locale, timeZone: TimeZone, calendar: Calendar = Calendar(identifier: .gregorian)) {
         var calendar = calendar
@@ -342,7 +387,22 @@ struct MeetingsPageClock: Equatable {
         self.locale = locale
         self.timeZone = timeZone
         self.now = now
+        self.cache = MeetingsPageClockCache(now: now, locale: locale, timeZone: timeZone, calendar: calendar)
     }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.calendar == rhs.calendar
+            && lhs.locale == rhs.locale
+            && lhs.timeZone == rhs.timeZone
+            && lhs.now == rhs.now
+    }
+
+    var todayStart: Date { cache.todayStart }
+    var yesterdayStart: Date? { cache.yesterdayStart }
+    var dayPeriodSymbols: [String] { cache.dayPeriodSymbols }
+
+    func formatTime(_ date: Date) -> String { cache.formatTime(date) }
+    func formatDayHeader(_ date: Date, day: Date) -> String { cache.formatDayHeader(date, day: day) }
 
     /// The Mac's own settings (12/24-hour included) as of `now`.
     static func current(now: Date = Date()) -> MeetingsPageClock {

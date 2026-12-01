@@ -7,8 +7,17 @@ import Foundation
 @MainActor
 final class MeetingAudioPlaybackClock: ObservableObject {
     @Published private(set) var time: TimeInterval = 0
+    /// Monotonic counter incremented on explicit user jumps (seek, ±15 s skip,
+    /// transcript timestamp) so follow-along clears any manual-scroll pause
+    /// and scrolls once, without a second duplicate publish.
+    private(set) var jumpGeneration: UInt64 = 0
 
-    func publish(_ time: TimeInterval) {
+    func publish(_ time: TimeInterval, isExplicitJump: Bool = false) {
+        if isExplicitJump {
+            jumpGeneration &+= 1
+            self.time = time
+            return
+        }
         if self.time != time { self.time = time }
     }
 }

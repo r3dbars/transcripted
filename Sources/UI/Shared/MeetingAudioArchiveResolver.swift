@@ -22,14 +22,29 @@ struct MeetingAudioAttachment: Equatable, Sendable {
     /// don't rename. A failed meeting's raw recordings share one temp folder
     /// with every other failed meeting's, so those match by their files.
     let meetingKey: String
+    /// Derived once on init so rendering rows and menus never re-standardizes
+    /// or re-sorts the file list.
+    let playbackChoices: [MeetingAudioPlaybackChoice]
+    let retranscriptionInput: MeetingRetranscriptionInput?
 
     init(directoryURL: URL, urls: [URL], retranscriptionURLs: [URL]? = nil, folderIsMeetingsOwn: Bool = true) {
         self.directoryURL = directoryURL
         self.urls = urls
-        self.retranscriptionURLs = retranscriptionURLs ?? urls
+        let resolvedRetranscriptionURLs = retranscriptionURLs ?? urls
+        self.retranscriptionURLs = resolvedRetranscriptionURLs
         id = urls.map { $0.standardizedFileURL.path }.joined(separator: "|")
         directoryKey = directoryURL.standardizedFileURL.path
         meetingKey = folderIsMeetingsOwn ? directoryKey : id
+        playbackChoices = Self.buildPlaybackChoices(from: urls)
+        retranscriptionInput = MeetingRetranscriptionInput.make(from: resolvedRetranscriptionURLs)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.meetingKey == rhs.meetingKey
+            && lhs.id == rhs.id
+            && lhs.directoryURL == rhs.directoryURL
+            && lhs.urls == rhs.urls
+            && lhs.retranscriptionURLs == rhs.retranscriptionURLs
     }
 
     static func retainedAudio(urls: [URL]) -> MeetingAudioAttachment? {
@@ -49,7 +64,7 @@ struct MeetingAudioAttachment: Equatable, Sendable {
         playbackChoices.map(\.urls)
     }
 
-    var playbackChoices: [MeetingAudioPlaybackChoice] {
+    private static func buildPlaybackChoices(from urls: [URL]) -> [MeetingAudioPlaybackChoice] {
         if urls.count <= 1 {
             return urls.map { playbackChoice(for: $0) }
         }
@@ -75,7 +90,7 @@ struct MeetingAudioAttachment: Equatable, Sendable {
         playbackURLs.count > 1
     }
 
-    private func preferredAudioFiles(in urls: [URL]) -> [URL] {
+    private static func preferredAudioFiles(in urls: [URL]) -> [URL] {
         let preferredStems = ["playback", "recording", "system_audio", "microphone"]
         let preferredURLs = preferredStems.compactMap { firstAudioFile(named: $0, in: urls) }
         let preferredPaths = Set(preferredURLs.map { $0.standardizedFileURL.path })
@@ -83,7 +98,7 @@ struct MeetingAudioAttachment: Equatable, Sendable {
         return preferredURLs + remainingURLs
     }
 
-    private func playbackChoice(for url: URL) -> MeetingAudioPlaybackChoice {
+    private static func playbackChoice(for url: URL) -> MeetingAudioPlaybackChoice {
         let stem = url.deletingPathExtension().lastPathComponent
         let metadata = playbackChoiceMetadata(for: stem)
         return MeetingAudioPlaybackChoice(
@@ -94,7 +109,7 @@ struct MeetingAudioAttachment: Equatable, Sendable {
         )
     }
 
-    private func playbackChoiceMetadata(for stem: String) -> (title: String, symbolName: String) {
+    private static func playbackChoiceMetadata(for stem: String) -> (title: String, symbolName: String) {
         switch stem {
         case "playback":
             return ("Mix", "waveform")
@@ -109,17 +124,13 @@ struct MeetingAudioAttachment: Equatable, Sendable {
         }
     }
 
-    private func firstAudioFile(named stem: String, in urls: [URL]) -> URL? {
+    private static func firstAudioFile(named stem: String, in urls: [URL]) -> URL? {
         urls
             .filter { $0.deletingPathExtension().lastPathComponent == stem }
             .sorted { lhs, rhs in
                 lhs.pathExtension.localizedCaseInsensitiveCompare(rhs.pathExtension) == .orderedAscending
             }
             .first
-    }
-
-    var retranscriptionInput: MeetingRetranscriptionInput? {
-        MeetingRetranscriptionInput.make(from: retranscriptionURLs)
     }
 }
 

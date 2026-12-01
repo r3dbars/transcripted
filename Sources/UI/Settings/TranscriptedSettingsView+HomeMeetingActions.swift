@@ -191,11 +191,15 @@ extension TranscriptedSettingsView {
     /// rewritten together in one file write; saved identities continue through
     /// the canonical transactional global rename/merge service.
     var homeKnownPeopleOptions: [SpeakerNameChoice] {
-        SpeakerNameSuggestionSource.options(from: speakerPeopleModel.profiles, excluding: nil)
+        HomeKnownPeopleDirectoryCache.shared.entry(for: speakerPeopleModel).options
+    }
+
+    var homeKnownPeopleByLowercasedName: [String: SpeakerNameChoice] {
+        HomeKnownPeopleDirectoryCache.shared.entry(for: speakerPeopleModel).byLowercasedName
     }
 
     var homeSavedSpeakerIDs: Set<UUID> {
-        Set(speakerPeopleModel.profiles.map(\.id))
+        speakerPeopleModel.savedSpeakerIDs
     }
 
     func reloadExpandedMeetingPreview(_ preview: HomeMeetingPreview) {
@@ -208,8 +212,8 @@ extension TranscriptedSettingsView {
             guard !Task.isCancelled,
                   homeExpandedMeetingPreview?.id == preview.id else { return }
             switch readResult {
-            case .success(let markdown, let content):
-                homeExpandedMeetingPreview = preview.updatingMarkdown(markdown, content: content)
+            case .success(let markdown, let content, let timed):
+                homeExpandedMeetingPreview = preview.updatingMarkdown(markdown, content: content, timed: timed)
             case .failure(let message):
                 homeExpandedMeetingPreview = preview.updatingMarkdown("", readError: message)
             }
@@ -228,6 +232,7 @@ extension TranscriptedSettingsView {
         homeMeetingPreviewLoadTask?.cancel()
         homeExpandedMeetingPreview = nil
         withAnimation(Self.homeRowAnimation) {
+            homeMeetingOpenState.sync(openID: key)
             homeExpandedMeetingID = key
         }
     }
@@ -625,5 +630,38 @@ extension TranscriptedSettingsView {
             isPreparingModels: meetingSession.state == .loadingModels,
             hasMeetingWork: meetingSession.hasRuntimeDiagnosticsWork
         )
+    }
+}
+
+/// Caches the derived Meetings-page speaker option list and lowercased-name
+/// lookup keyed by `(model, profilesVersion)` so `SpeakerPeopleSettingsViewModel`
+/// stays standalone while `TranscriptedSettingsView` never re-maps 400+ people
+/// on every body pass.
+@MainActor
+private final class HomeKnownPeopleDirectoryCache {
+    struct Entry {
+        weak var model: SpeakerPeopleSettingsViewModel?
+        let version: UInt64
+        let options: [SpeakerNameChoice]
+        let byLowercasedName: [String: SpeakerNameChoice]
+    }
+
+    static let shared = HomeKnownPeopleDirectoryCache()
+    private var cached: Entry?
+
+    func entry(for model: SpeakerPeopleSettingsViewModel) -> Entry {
+        let version = model.profilesVersion
+        if let cached, cached.model === model, cached.version == version {
+            return cached
+        }
+        let options = SpeakerNameSuggestionSource.options(from: model.profiles, excluding: nil)
+        let built = Entry(
+            model: model,
+            version: version,
+            options: options,
+            byLowercasedName: HomeMeetingPerson.indexByLowercasedName(options)
+        )
+        cached = built
+        return built
     }
 }

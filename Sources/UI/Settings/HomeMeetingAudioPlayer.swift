@@ -101,9 +101,9 @@ struct HomeMeetingScrubber: View {
     let fallbackDuration: TimeInterval?
 
     @ObservedObject private var playback = MeetingAudioPlayback.shared
-    /// The playhead ticks on its own object; this bar is one of the few
-    /// views that follows it.
-    @ObservedObject private var clock = MeetingAudioPlayback.shared.clock
+    /// Updated from `playback.clock` only while this meeting is active so an
+    /// open failed row never ticks at 10 Hz while another meeting plays.
+    @State private var clockTime: TimeInterval = 0
     @State private var dragFraction: Double?
 
     private var isActive: Bool { playback.isActive(audio) }
@@ -114,7 +114,8 @@ struct HomeMeetingScrubber: View {
     }
 
     var body: some View {
-        let fraction = dragFraction ?? (isActive ? playback.progress(for: audio) : 0)
+        let liveFraction = isActive && total > 0 ? min(max(clockTime / total, 0), 1) : 0
+        let fraction = dragFraction ?? liveFraction
         // No times until the length is known (a failed meeting before it
         // plays), rather than "0:00 / 0:00".
         let clocks = HomeMeetingCardPresentation.scrubberClockTexts(fraction: fraction, total: total)
@@ -145,6 +146,16 @@ struct HomeMeetingScrubber: View {
         .monospacedDigit()
         .foregroundStyle(LibraryTokens.ink3)
         .lineLimit(1)
+        .onAppear {
+            if isActive { clockTime = playback.currentPlaybackTime(for: audio) }
+        }
+        .onReceive(playback.clock.$time) { time in
+            guard isActive else { return }
+            if clockTime != time { clockTime = time }
+        }
+        .onChange(of: isActive) { _, active in
+            clockTime = active ? playback.currentPlaybackTime(for: audio) : 0
+        }
     }
 
     private var selectedChoiceBinding: Binding<String?> {
@@ -200,11 +211,14 @@ struct HomeMeetingScrubber: View {
     }
 
     private func seek(to fraction: Double) {
+        let clamped = min(max(fraction, 0), 1)
         if isActive, playback.duration > 0 {
-            playback.seek(audio, progress: fraction)
-            if playback.isPaused { playback.resume() }
+            let wasPaused = playback.isPaused
+            let effectiveDuration = playback.duration
+            playback.seek(audio, progress: clamped)
+            if wasPaused, clamped * effectiveDuration < effectiveDuration - 0.05 { playback.resume() }
         } else if total > 0 {
-            playback.play(audio, from: fraction * total)
+            playback.play(audio, from: clamped * total)
         } else {
             playback.toggle(audio)
         }
@@ -225,14 +239,21 @@ struct HomeMeetingScrubber: View {
 /// their print; an unsaved voice by its transcript key. Text takes the darker
 /// readable shade on light windows (`SpeakerPrintTextInk`).
 enum HomeMeetingSpeakerColor {
-    static func color(for identity: HomeMeetingSpeakerIdentity) -> Color {
-        Color(nsColor: nsColor(colorIndex: HomeMeetingSpeakerPalette.colorIndex(
-            persistentSpeakerID: identity.persistentSpeakerID,
-            stableID: identity.stableID
-        )))
+    private static let paletteColors: [Color] = (0..<VoicePrintStyle.palette.count).map { index in
+        Color(nsColor: makeNSColor(colorIndex: index))
     }
 
-    private static func nsColor(colorIndex: Int) -> NSColor {
+    static func color(for identity: HomeMeetingSpeakerIdentity) -> Color {
+        let index = HomeMeetingSpeakerPalette.colorIndex(
+            persistentSpeakerID: identity.persistentSpeakerID,
+            stableID: identity.stableID
+        )
+        guard !paletteColors.isEmpty else { return LibraryTokens.ink }
+        let slot = ((index % paletteColors.count) + paletteColors.count) % paletteColors.count
+        return paletteColors[slot]
+    }
+
+    private static func makeNSColor(colorIndex: Int) -> NSColor {
         func make(_ ink: VoicePrintRGBA) -> NSColor {
             NSColor(srgbRed: ink.red, green: ink.green, blue: ink.blue, alpha: ink.alpha)
         }

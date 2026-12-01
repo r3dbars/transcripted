@@ -26,19 +26,35 @@ struct HomeMeetingPerson: Identifiable, Equatable {
 
     var id: String { name.lowercased() }
 
-    /// The names as the card lists them, matched to saved people by name.
-    static func resolve(_ names: [String], knownPeople: [SpeakerNameChoice]) -> [HomeMeetingPerson] {
+    private static let youStyle = VoicePrintStyle(seedString: "you")
+
+    /// Builds a lowercased-name lookup once for all cards on the Meetings page.
+    static func indexByLowercasedName(_ knownPeople: [SpeakerNameChoice]) -> [String: SpeakerNameChoice] {
         var saved: [String: SpeakerNameChoice] = [:]
+        saved.reserveCapacity(knownPeople.count)
         for person in knownPeople {
             let key = person.displayName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             if saved[key] == nil { saved[key] = person }
         }
-        return names.map { name in
+        return saved
+    }
+
+    /// The names as the card lists them, matched to saved people by name.
+    static func resolve(_ names: [String], knownPeople: [SpeakerNameChoice]) -> [HomeMeetingPerson] {
+        resolve(names, savedByLowercasedName: indexByLowercasedName(knownPeople))
+    }
+
+    /// O(names.count) lookup using a pre-indexed dictionary of saved people.
+    static func resolve(
+        _ names: [String],
+        savedByLowercasedName saved: [String: SpeakerNameChoice]
+    ) -> [HomeMeetingPerson] {
+        names.map { name in
             let key = name.lowercased()
             if key == "you" {
                 return HomeMeetingPerson(
                     name: name, isYou: true, colorIndex: nil,
-                    style: VoicePrintStyle(seedString: "you"), meetingCount: nil
+                    style: Self.youStyle, meetingCount: nil
                 )
             }
             if let match = saved[key] {
@@ -56,22 +72,32 @@ struct HomeMeetingPerson: Identifiable, Equatable {
 
 /// A person's colors on the Meetings page, light or dark window.
 enum HomeMeetingPersonInk {
+    private static let ringPalette: [Color] = (0..<VoicePrintStyle.palette.count).map { index in
+        Color(nsColor: DesignTokens.dynamic(
+            dark: ns(VoicePrintInk.personColor(colorIndex: index, tone: .dark)),
+            light: ns(VoicePrintInk.personColor(colorIndex: index, tone: .light))
+        ))
+    }
+
+    private static let textPalette: [Color] = (0..<VoicePrintStyle.palette.count).map { index in
+        Color(nsColor: DesignTokens.dynamic(
+            dark: ns(SpeakerPrintTextInk.hint(colorIndex: index, dark: true)),
+            light: ns(SpeakerPrintTextInk.hint(colorIndex: index, dark: false))
+        ))
+    }
+
     /// The print's ring color.
     static func ring(_ colorIndex: Int?) -> Color {
-        guard let colorIndex else { return youInk }
-        return Color(nsColor: DesignTokens.dynamic(
-            dark: ns(VoicePrintInk.personColor(colorIndex: colorIndex, tone: .dark)),
-            light: ns(VoicePrintInk.personColor(colorIndex: colorIndex, tone: .light))
-        ))
+        guard let colorIndex, !ringPalette.isEmpty else { return youInk }
+        let slot = ((colorIndex % ringPalette.count) + ringPalette.count) % ringPalette.count
+        return ringPalette[slot]
     }
 
     /// The same hue at a strength small text can be read in.
     static func text(_ colorIndex: Int?) -> Color {
-        guard let colorIndex else { return LibraryTokens.ink }
-        return Color(nsColor: DesignTokens.dynamic(
-            dark: ns(SpeakerPrintTextInk.hint(colorIndex: colorIndex, dark: true)),
-            light: ns(SpeakerPrintTextInk.hint(colorIndex: colorIndex, dark: false))
-        ))
+        guard let colorIndex, !textPalette.isEmpty else { return LibraryTokens.ink }
+        let slot = ((colorIndex % textPalette.count) + textPalette.count) % textPalette.count
+        return textPalette[slot]
     }
 
     /// You, on the mic track: a quiet paper ink rather than a hue.

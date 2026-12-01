@@ -7,7 +7,8 @@
 
 import Foundation
 
-func testHomeMeetingCard() {
+@MainActor
+func testHomeMeetingCard() async {
     let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
     typealias P = HomeMeetingCardPresentation
 
@@ -644,5 +645,40 @@ func testHomeMeetingCard() {
         let failedA = MeetingAudioAttachment.retainedAudio(urls: [temp.appendingPathComponent("meeting_100_mic.wav")])!
         let failedB = MeetingAudioAttachment.retainedAudio(urls: [temp.appendingPathComponent("meeting_200_mic.wav")])!
         assertTrue(failedA.meetingKey != failedB.meetingKey, "two failed meetings are never the same playing meeting")
+    }
+
+    runSuite("Preview content counts speaker lines once and skips unused fallback text") {
+        let markdown = "## Transcript\n\n**00:00**  [System/Maya Chen]\nHello.\n\n**00:09**  [Mic/You]\nHi.\n"
+        let parsed = HomeMeetingPreviewContent.make(from: markdown)
+        assertEqual(parsed.transcriptLines.count, 2)
+        assertEqual(parsed.speakerLineCount, 2)
+        assertEqual(parsed.fallbackText, "", "parsed dialogue rows don't materialize duplicate fallback text")
+
+        let plain = HomeMeetingPreviewContent.make(from: "Notes without timestamps.")
+        assertEqual(plain.transcriptLines.count, 0)
+        assertEqual(plain.speakerLineCount, 0)
+        assertEqual(plain.fallbackText, "Notes without timestamps.", "plain markdown keeps its fallback text")
+    }
+
+    runSuite("Two timed-line indexes with identical lines still compare equal by value") {
+        let markdown = "## Transcript\n\n**00:00**  [System/Maya Chen]\nHello.\n\n**00:12**  [Mic/You]\nHi.\n"
+        let lines = HomeMeetingPreviewContent.make(from: markdown).transcriptLines
+        let first = HomeMeetingTimedLines(lines)
+        let second = HomeMeetingTimedLines(lines)
+        assertTrue(first.identity != second.identity, "distinct builds carry distinct fast-path identities")
+        assertEqual(first, second, "value equality still holds when two instances parse the same lines")
+    }
+
+    runSuite("Explicit playback jumps advance jumpGeneration even on the same timestamp") {
+        let clock = MeetingAudioPlaybackClock()
+        assertEqual(clock.jumpGeneration, 0)
+        clock.publish(12)
+        assertEqual(clock.jumpGeneration, 0, "regular playback ticks don't count as explicit jumps")
+        assertEqual(clock.time, 12)
+        clock.publish(12, isExplicitJump: true)
+        assertEqual(clock.jumpGeneration, 1, "an explicit jump bumps generation even if the second didn't change")
+        clock.publish(30, isExplicitJump: true)
+        assertEqual(clock.jumpGeneration, 2)
+        assertEqual(clock.time, 30)
     }
 }

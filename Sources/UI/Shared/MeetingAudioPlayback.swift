@@ -22,17 +22,32 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
     /// The speeds the player offers, in the order its speed button steps.
     nonisolated static let playbackRates: [Float] = [1, 1.25, 1.5, 2]
 
-    @Published private(set) var activeAttachmentID: String?
-    @Published private(set) var isPlaying = false
+    @Published private(set) var activeAttachmentID: String? {
+        didSet {
+            if activeAttachmentID != oldValue { activePlayStateChanged.send() }
+        }
+    }
+    @Published private(set) var isPlaying = false {
+        didSet {
+            if isPlaying != oldValue { activePlayStateChanged.send() }
+        }
+    }
     @Published private(set) var isPaused = false
     @Published private(set) var isLoading = false
     @Published private(set) var unavailablePlaybackID: String?
+    /// Narrow signal for closed card play buttons: fires only when which
+    /// meeting is active or whether audio is playing changes, never on
+    /// duration probes, speed changes, or source picks.
+    let activePlayStateChanged = PassthroughSubject<Void, Never>()
     /// Not `@Published`: it ticks ten times a second and every play button
     /// observes this object. Views that follow the playhead watch `clock`.
-    private(set) var currentTime: TimeInterval = 0 {
-        didSet { clock.publish(currentTime) }
-    }
+    private(set) var currentTime: TimeInterval = 0
     let clock = MeetingAudioPlaybackClock()
+
+    private func setCurrentTime(_ newTime: TimeInterval, explicitJump: Bool = false) {
+        currentTime = newTime
+        clock.publish(newTime, isExplicitJump: explicitJump)
+    }
     @Published private(set) var duration: TimeInterval = 0
     @Published private(set) var activeChoiceID: String?
     /// The speed every meeting plays at, kept across meetings while the app runs.
@@ -42,8 +57,8 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
     @Published private(set) var probedDurations: [String: TimeInterval] = [:]
     /// Source stem ("microphone", "system_audio", ...) picked in the player,
     /// so a transcript timestamp click starts the same source the menu shows.
-    /// Keyed by the meeting's audio folder, not the file paths, so a pick
-    /// survives the Home rescan after WAV→M4A recompression.
+    /// Keyed by the meeting's `meetingKey`, so a pick survives the Home rescan
+    /// after WAV→M4A recompression without colliding across failed meetings.
     @Published private var pickedSourceStems: [String: String] = [:]
     /// The playing meeting's `meetingKey`: recompression after save gives the
     /// card a new `id` for the same meeting; it must stay the active one.
@@ -56,6 +71,7 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
     private var loadGeneration = 0
     /// The meeting whose files are opening right now, if any.
     private var loadingAttachmentID: String?
+    private var loadingMeetingKey: String?
     /// Latest requested playhead and pause state while an async file open is in
     /// flight, so scrubbing or pausing mid-load never snaps back.
     private var pendingStartTime: TimeInterval = 0
@@ -71,7 +87,11 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
         fallbackDuration: TimeInterval? = nil
     ) {
         let choiceID = (choice ?? preferredChoice(for: attachment))?.id
-        let matchesChoice = choice == nil || activeChoiceID == nil || Self.sameSource(activeChoiceID, choiceID)
+        let matchesChoice = choice == nil
+            || activeChoiceID == nil
+            || attachment.playbackChoices.count <= 1
+            || Self.sameSource(activeChoiceID, choiceID)
+            || Self.sameSource(activeChoice(for: attachment)?.id, choiceID)
         if matchesActive(attachment) && matchesChoice {
             if isPlaying {
                 pause()
@@ -137,13 +157,14 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
             return
         }
         let attachmentID = attachment.id
+        let meetingKey = attachment.meetingKey
         Task { @MainActor [weak self] in
             let measured = await Self.measureDuration(for: urls)
             guard let self else { return }
             self.probingAttachmentIDs.remove(attachmentID)
             if let measured, measured > 0 {
-                self.probedDurations[attachmentID] = measured
-                if self.activeAttachmentID == attachmentID, self.duration <= 0 {
+                self.probedDurations[attachmentID] = max(self.probedDurations[attachmentID] ?? 0, measured)
+                if (self.activeAttachmentID == attachmentID || self.activeMeetingKey == meetingKey), self.duration <= 0 {
                     self.duration = measured
                 }
             }
@@ -177,18 +198,20 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
             stopProgressTimer()
             releasePlayers()
             loadingAttachmentID = attachment.id
+            loadingMeetingKey = attachment.meetingKey
             isLoading = true
             unavailablePlaybackID = nil
-            activeAttachmentID = attachment.id
             activeMeetingKey = attachment.meetingKey
+            activeAttachmentID = attachment.id
             activeChoiceID = requestedChoice?.id
             pendingStartTime = clampedStart
             pendingStartPaused = startPaused
             // Never inherit a previous meeting's duration or guess from startTime.
             duration = known
-            currentTime = known > 0 ? min(clampedStart, known) : clampedStart
+            let initialTime = known > 0 ? min(clampedStart, known) : clampedStart
             isPlaying = !startPaused
             isPaused = startPaused
+            setCurrentTime(initialTime, explicitJump: clampedStart > 0)
         } else {
             // If a previous optimistic load had not produced live players yet,
             // clear its state now so cancelling it cannot leave a phantom Pause.
@@ -197,6 +220,7 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
                 clearActivePlaybackState()
             }
             loadingAttachmentID = attachment.id
+            loadingMeetingKey = attachment.meetingKey
             pendingStartTime = clampedStart
             pendingStartPaused = startPaused
         }
@@ -205,6 +229,7 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
             let loaded = await Self.openPlayers(for: candidates.map(\.urls))
             guard let self, generation == self.loadGeneration else { return }
             self.loadingAttachmentID = nil
+            self.loadingMeetingKey = nil
             self.isLoading = false
             guard let loaded, candidates.indices.contains(loaded.index) else {
                 if !rejectsStartPastEnd || (self.players.isEmpty && self.activeAttachmentID != nil) {
@@ -235,7 +260,7 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
     ) {
         let loadedDuration = loadedPlayers.map(\.duration).max() ?? 0
         if loadedDuration > 0 {
-            probedDurations[attachment.id] = loadedDuration
+            probedDurations[attachment.id] = max(probedDurations[attachment.id] ?? 0, loadedDuration)
         }
         // A transcript time can sit past the end of a shorter source (Mic vs
         // System). Starting there would finish instantly and reset the player,
@@ -251,22 +276,23 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
         stopProgressTimer()
         releasePlayers()
 
-        unavailablePlaybackID = nil
-        activeAttachmentID = attachment.id
-        activeMeetingKey = attachment.meetingKey
-        activeChoiceID = choice.id
-        players = loadedPlayers
-        duration = loadedDuration
-        currentTime = min(max(startTime, 0), loadedDuration)
-        isPlaying = !startPaused
-        isPaused = startPaused
-
-        for player in players {
+        let clampedStart = min(max(startTime, 0), loadedDuration)
+        for player in loadedPlayers {
             player.delegate = self
             player.enableRate = true
             player.rate = playbackRate
-            player.currentTime = min(currentTime, max(player.duration, 0))
+            player.currentTime = min(clampedStart, max(player.duration, 0))
         }
+
+        unavailablePlaybackID = nil
+        activeMeetingKey = attachment.meetingKey
+        activeAttachmentID = attachment.id
+        activeChoiceID = choice.id
+        players = loadedPlayers
+        duration = loadedDuration
+        isPlaying = !startPaused
+        isPaused = startPaused
+        setCurrentTime(clampedStart, explicitJump: clampedStart > 0)
 
         if startPaused {
             stopProgressTimer()
@@ -288,7 +314,7 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
             isPaused = true
             return
         }
-        currentTime = livePlayerTime() ?? currentTime
+        setCurrentTime(livePlayerTime() ?? currentTime)
         for player in players {
             player.pause()
         }
@@ -309,10 +335,10 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
         // If the playhead is parked at the very end, restart from 0:00 so Play
         // always works instead of stalling silently.
         if duration > 0, currentTime >= duration - 0.05 {
-            currentTime = 0
             for player in players {
                 player.currentTime = 0
             }
+            setCurrentTime(0, explicitJump: true)
         }
         let resumed = startPlayersTogether()
         isPlaying = resumed
@@ -325,6 +351,7 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
     func stop() {
         loadGeneration &+= 1
         loadingAttachmentID = nil
+        loadingMeetingKey = nil
         isLoading = false
         pendingStartTime = 0
         pendingStartPaused = false
@@ -337,23 +364,27 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
         seekSettleDeadline = 0
         stopProgressTimer()
         releasePlayers()
-        activeAttachmentID = nil
         activeMeetingKey = nil
+        activeAttachmentID = nil
         activeChoiceID = nil
         isPlaying = false
         isPaused = false
-        currentTime = 0
+        setCurrentTime(0)
         duration = 0
     }
 
     func stopIfActive(attachmentIDs: Set<String>) {
-        if let loadingAttachmentID, attachmentIDs.contains(loadingAttachmentID) {
+        // Also match the same meeting under its recompressed file names.
+        lazy var folders = attachmentIDs.compactMap {
+            $0.split(separator: "|").first.map { URL(fileURLWithPath: String($0)).deletingLastPathComponent().path }
+        }
+        if let loadingAttachmentID,
+           attachmentIDs.contains(loadingAttachmentID)
+            || (loadingMeetingKey != nil && folders.contains(where: { $0 == loadingMeetingKey })) {
             stop()
             return
         }
         guard let activeAttachmentID else { return }
-        // Also the same meeting under its recompressed file names.
-        let folders = attachmentIDs.compactMap { $0.split(separator: "|").first.map { URL(fileURLWithPath: String($0)).deletingLastPathComponent().path } }
         guard attachmentIDs.contains(activeAttachmentID) || folders.contains(where: { $0 == activeMeetingKey }) else { return }
         stop()
     }
@@ -395,7 +426,7 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
     }
 
     private static func pickKey(for attachment: MeetingAudioAttachment) -> String {
-        attachment.directoryKey
+        attachment.meetingKey
     }
 
     func activeChoice(for attachment: MeetingAudioAttachment) -> MeetingAudioPlaybackChoice? {
@@ -413,12 +444,15 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
         guard effectiveDuration > 0 else { return }
         let clampedProgress = min(max(progress, 0), 1)
         let targetTime = effectiveDuration * clampedProgress
-        currentTime = targetTime
         if isLoading {
             pendingStartTime = targetTime
+            setCurrentTime(targetTime, explicitJump: true)
             return
         }
 
+        // Update the underlying players BEFORE publishing `clock`
+        // so synchronous `clock` observers reading `currentPlaybackTime` never
+        // observe the pre-seek position.
         let wasPlaying = isPlaying
         for player in players {
             player.pause()
@@ -432,6 +466,7 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
                 isPaused = true
             }
         }
+        setCurrentTime(targetTime, explicitJump: true)
     }
 
     /// Plays the meeting from `time` seconds in. Used by transcript timestamps:
@@ -451,9 +486,9 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
             let clamped = max(time, 0)
             pendingStartTime = clamped
             pendingStartPaused = false
-            currentTime = clamped
             isPlaying = true
             isPaused = false
+            setCurrentTime(clamped, explicitJump: true)
             return
         }
 
@@ -525,7 +560,7 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
                 player.rate = clamped
                 player.currentTime = min(now, max(player.duration, 0))
             }
-            currentTime = now
+            setCurrentTime(now)
             startPlayersTogether()
         } else {
             players.forEach { $0.rate = clamped }
@@ -675,7 +710,7 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
     }
 
     private func updatePlaybackTime() {
-        currentTime = livePlayerTime() ?? 0
+        setCurrentTime(livePlayerTime() ?? 0)
     }
 
     private func playbackID(for attachment: MeetingAudioAttachment, choice: MeetingAudioPlaybackChoice?) -> String {
