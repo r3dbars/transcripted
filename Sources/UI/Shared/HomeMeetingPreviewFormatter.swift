@@ -361,6 +361,17 @@ struct HomeMeetingAutoRecognizedVoice: Equatable, Sendable {
 struct HomeMeetingPreviewContent {
     let fallbackText: String
     let transcriptLines: [HomeMeetingTranscriptLine]
+    /// Precomputed count of lines with a non-empty speaker label so the
+    /// opened card's menu check never scans 2,000+ rows on `@MainActor`.
+    let speakerLineCount: Int
+
+    init(fallbackText: String, transcriptLines: [HomeMeetingTranscriptLine], speakerLineCount: Int? = nil) {
+        self.fallbackText = fallbackText
+        self.transcriptLines = transcriptLines
+        self.speakerLineCount = speakerLineCount ?? transcriptLines.reduce(into: 0) { count, line in
+            if !line.speaker.isEmpty { count += 1 }
+        }
+    }
 
     static func make(from markdown: String) -> HomeMeetingPreviewContent {
         // v2 rows (`[01:43] **You:** text`) carry no channel; read them as
@@ -369,9 +380,18 @@ struct HomeMeetingPreviewContent {
         let markdown = TranscriptFrontmatterDialogue.bracketedLines(in: markdown)
         let readableLines = readableMarkdownLines(from: markdown)
         let speakers = frontmatterSpeakers(from: markdown)
+        let lines = parseTranscriptLines(readableLines, speakers: speakers)
+        let speakerLineCount = lines.reduce(into: 0) { count, line in
+            if !line.speaker.isEmpty { count += 1 }
+        }
+        // Only join the ~300 KB fallback text when no dialogue lines parsed.
+        let fallbackText = lines.isEmpty
+            ? readableLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            : ""
         return HomeMeetingPreviewContent(
-            fallbackText: readableLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines),
-            transcriptLines: parseTranscriptLines(readableLines, speakers: speakers)
+            fallbackText: fallbackText,
+            transcriptLines: lines,
+            speakerLineCount: speakerLineCount
         )
     }
 
@@ -408,6 +428,8 @@ struct HomeMeetingPreviewContent {
         speakers: [FrontmatterSpeaker]
     ) -> [HomeMeetingTranscriptLine] {
         var parsed: [HomeMeetingTranscriptLine] = []
+        parsed.reserveCapacity(lines.count / 2)
+        var identityCache: [String: HomeMeetingSpeakerIdentity] = [:]
         var pending: PendingTranscriptLine?
 
         func flushPending() {
@@ -431,9 +453,17 @@ struct HomeMeetingPreviewContent {
 
             if let marker = parseTranscriptMarker(trimmed) {
                 flushPending()
+                let identity: HomeMeetingSpeakerIdentity
+                if let cached = identityCache[marker.rawSpeakerLabel] {
+                    identity = cached
+                } else {
+                    let resolved = speakerIdentity(for: marker.rawSpeakerLabel, speakers: speakers)
+                    identityCache[marker.rawSpeakerLabel] = resolved
+                    identity = resolved
+                }
                 pending = PendingTranscriptLine(
                     time: marker.time,
-                    identity: speakerIdentity(for: marker.rawSpeakerLabel, speakers: speakers),
+                    identity: identity,
                     textParts: marker.remainder.isEmpty ? [] : [marker.remainder]
                 )
                 continue
@@ -595,12 +625,12 @@ struct HomeMeetingPreviewContent {
     }
 
     private static func frontmatterSpeakers(from markdown: String) -> [FrontmatterSpeaker] {
-        let lines = markdown.components(separatedBy: .newlines)
-        guard lines.first?.trimmingCharacters(in: .whitespacesAndNewlines) == "---" else { return [] }
-
+        // Scan only the YAML frontmatter block instead of splitting an entire
+        // multi-hour transcript into thousands of line strings.
         var speakers: [FrontmatterSpeaker] = []
         var inSpeakersBlock = false
         var current: [String: String]?
+        var sawOpeningFence = false
 
         func finishCurrent() {
             guard let current,
@@ -617,21 +647,32 @@ struct HomeMeetingPreviewContent {
             ))
         }
 
-        for line in lines.dropFirst() {
+        markdown.enumerateLines { line, stop in
+            if !sawOpeningFence {
+                guard line.trimmingCharacters(in: .whitespacesAndNewlines) == "---" else {
+                    stop = true
+                    return
+                }
+                sawOpeningFence = true
+                return
+            }
+
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed == "---" {
                 finishCurrent()
-                break
+                stop = true
+                return
             }
             if trimmed == "speakers:" {
                 inSpeakersBlock = true
-                continue
+                return
             }
-            guard inSpeakersBlock else { continue }
+            guard inSpeakersBlock else { return }
 
             if !line.hasPrefix("  "), !trimmed.isEmpty {
                 finishCurrent()
-                break
+                stop = true
+                return
             }
             if trimmed.hasPrefix("- ") {
                 finishCurrent()

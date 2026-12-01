@@ -87,8 +87,11 @@ struct HomeMeetingMenuAccessibilityActions: ViewModifier {
     let items: [HomeRowMenuItem]
 
     func body(content: Content) -> some View {
-        items.filter(\.isEnabled).reduce(AnyView(content)) { view, item in
-            AnyView(view.accessibilityAction(named: Text(item.title), item.action))
+        let enabled = items.filter(\.isEnabled)
+        content.accessibilityActions {
+            ForEach(enabled, id: \.title) { item in
+                Button(item.title, action: item.action)
+            }
         }
     }
 }
@@ -179,6 +182,12 @@ struct QuietMeetingCard: View {
     var escapeClosesCard: Bool = true
     let knownPeople: [SpeakerNameChoice]
     let savedSpeakerIDs: Set<UUID>
+    /// Pre-indexed lookup built once per page render (or cached on the
+    /// speaker model) so cards resolve their 2–6 participants in O(1) each.
+    var knownPeopleByLowercasedName: [String: SpeakerNameChoice]? = nil
+    /// Monotonic version from `SpeakerPeopleSettingsViewModel` so `drawsSame`
+    /// skips comparing 400+ people and speaker IDs in O(1).
+    var knownPeopleVersion: UInt64? = nil
     let onToggleExpanded: () -> Void
     /// Esc: closes the card and stops playback.
     let onCollapse: () -> Void
@@ -198,18 +207,17 @@ struct QuietMeetingCard: View {
     @State private var isHovering = false
     @State private var whoSpokeSession: HomeMeetingWhoSpokeSession?
     @State private var scrubActiveLineIndex: Int?
-    @State private var cachedTimedLines: HomeMeetingTimedLines = .empty
-    @State private var cachedTimedKey: String = ""
 
     private typealias P = HomeMeetingCardPresentation
     private typealias R = HomeMeetingRailPresentation
     private typealias Layout = HomeMeetingRowLayout
 
-    private var people: [HomeMeetingPerson] {
-        HomeMeetingPerson.resolve(
-            P.people(speakerNames: item.speakerNames, micVoices: item.micVoices, isImported: item.importedAt != nil),
-            knownPeople: knownPeople
-        )
+    private func resolvePeople() -> [HomeMeetingPerson] {
+        let names = P.people(speakerNames: item.speakerNames, micVoices: item.micVoices, isImported: item.importedAt != nil)
+        if let lookup = knownPeopleByLowercasedName {
+            return HomeMeetingPerson.resolve(names, savedByLowercasedName: lookup)
+        }
+        return HomeMeetingPerson.resolve(names, knownPeople: knownPeople)
     }
 
     private var timeText: String {
@@ -220,25 +228,27 @@ struct QuietMeetingCard: View {
         R.summaryParagraph(summary: item.summary, summaryLine: item.summaryLine)
     }
 
-    private var accessibilityLabel: String {
+    private func accessibilityLabel(time: String) -> String {
         P.accessibilityLabel(
             title: item.displayTitle,
             dayHeader: dayHeader.isEmpty ? P.dayHeader(for: item.listDate, clock: clock) : dayHeader,
-            time: timeText,
+            time: time,
             start: item.startDate,
             end: item.endDate
         )
     }
 
-    private var spokenSummary: String {
-        summaryText ?? P.fallbackLine(start: item.startDate, end: item.endDate, people: people.map(\.name)) ?? ""
+    private func spokenSummary(people: [HomeMeetingPerson], summary: String?) -> String {
+        summary ?? P.fallbackLine(start: item.startDate, end: item.endDate, people: people.map(\.name)) ?? ""
     }
 
     var body: some View {
+        let resolvedPeople = resolvePeople()
+        let resolvedSummary = summaryText
         VStack(alignment: .leading, spacing: 0) {
-            header
+            header(people: resolvedPeople, summary: resolvedSummary)
             if isExpanded {
-                openedBody
+                openedBody(summary: resolvedSummary)
                     .transition(.opacity)
             }
         }
@@ -261,17 +271,7 @@ struct QuietMeetingCard: View {
         .modifier(HomeMeetingRowSurface(isOpen: isExpanded, isHovering: isHovering, horizontalPadding: 0))
         .onHover { isHovering = $0 }
         .onChange(of: isExpanded) { _, expanded in
-            if !expanded {
-                scrubActiveLineIndex = nil
-            } else {
-                refreshCachedTimedLines()
-            }
-        }
-        .onChange(of: timedCacheKey) { _, _ in
-            refreshCachedTimedLines()
-        }
-        .onAppear {
-            if isExpanded { refreshCachedTimedLines() }
+            if !expanded { scrubActiveLineIndex = nil }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isExpanded)
         .animation(.easeOut(duration: 0.16), value: isHovering)
@@ -287,13 +287,15 @@ struct QuietMeetingCard: View {
     /// the opened header are the same keyboard stop and a click anywhere on
     /// the words opens or closes the card; the people stack, "voices to
     /// name" and the actions are their own controls in front of it.
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 0) {
+    private func header(people: [HomeMeetingPerson], summary: String?) -> some View {
+        let start = item.startDate ?? item.date
+        let startTime = P.timeText(for: start, clock: clock)
+        return VStack(alignment: .leading, spacing: 0) {
             titleRow
-            peopleRow
+            peopleRow(people: people, start: start)
                 .padding(.top, 5)
-            if !isExpanded, let summaryText {
-                Text(summaryText)
+            if !isExpanded, let summary {
+                Text(summary)
                     .font(LibraryTokens.body)
                     .foregroundStyle(LibraryTokens.ink2)
                     .lineSpacing(4)
@@ -315,8 +317,8 @@ struct QuietMeetingCard: View {
             .buttonStyle(.plain)
             .help(isExpanded ? "Close" : "")
             .homeMeetingRowKeys(onToggleExpanded)
-            .accessibilityLabel(Text(accessibilityLabel))
-            .accessibilityValue(Text(isExpanded ? "" : spokenSummary))
+            .accessibilityLabel(Text(accessibilityLabel(time: startTime)))
+            .accessibilityValue(Text(isExpanded ? "" : spokenSummary(people: people, summary: summary)))
             .accessibilityHint(Text(isExpanded ? "Closes the meeting" : "Opens the meeting"))
             .accessibilityIdentifier("transcripted.home.meeting.preview")
         }
@@ -363,8 +365,8 @@ struct QuietMeetingCard: View {
         }
     }
 
-    private var peopleRow: some View {
-        let range = R.timeRangeParts(start: item.startDate ?? item.date, end: item.endDate, clock: clock)
+    private func peopleRow(people: [HomeMeetingPerson], start: Date) -> some View {
+        let range = R.timeRangeParts(start: start, end: item.endDate, clock: clock)
         return HStack(alignment: .center, spacing: 8) {
             HStack(spacing: 6) {
                 Text(range.range)
@@ -412,10 +414,10 @@ struct QuietMeetingCard: View {
 
     // MARK: Opened
 
-    private var openedBody: some View {
+    private func openedBody(summary: String?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let summaryText {
-                Text(summaryText)
+            if let summary {
+                Text(summary)
                     .font(LibraryTokens.body)
                     .foregroundStyle(LibraryTokens.ink)
                     .lineSpacing(4)
@@ -457,6 +459,7 @@ struct QuietMeetingCard: View {
                 showsAllLines: showsAllLines,
                 knownPeople: knownPeople,
                 savedSpeakerIDs: savedSpeakerIDs,
+                knownPeopleVersion: knownPeopleVersion,
                 scrubActiveLineIndex: scrubActiveLineIndex,
                 onToggle: onToggleTranscript,
                 onShowAll: onShowAllLines,
@@ -472,23 +475,10 @@ struct QuietMeetingCard: View {
         return preview.content
     }
 
-    private var timedCacheKey: String {
-        guard let preview, preview.readError == nil else { return "" }
-        return "\(preview.id)#\(preview.content.transcriptLines.count)#\(preview.markdown.count)#\(preview.markdown.hashValue)"
-    }
-
+    /// Built once with the preview (`HomeMeetingPreview.timed`), never per render.
     private var activeTimedLines: HomeMeetingTimedLines {
-        if cachedTimedKey == timedCacheKey {
-            return cachedTimedLines
-        }
-        return openedContent.map { HomeMeetingTimedLines($0.transcriptLines) } ?? .empty
-    }
-
-    private func refreshCachedTimedLines() {
-        let key = timedCacheKey
-        guard key != cachedTimedKey else { return }
-        cachedTimedKey = key
-        cachedTimedLines = openedContent.map { HomeMeetingTimedLines($0.transcriptLines) } ?? .empty
+        guard let preview, preview.readError == nil else { return .empty }
+        return preview.timed
     }
 
     // MARK: Amber line
@@ -530,6 +520,72 @@ struct QuietMeetingCard: View {
     }
 }
 
+// MARK: - Skipping unchanged cards
+
+/// A card that re-renders only when something it draws changed. The
+/// Meetings page re-runs on every shell change (a search keystroke, the Copy
+/// checkmark, each percent of a transcription), and without this every card
+/// on the page re-ran with it. The card's closures are not compared: they
+/// capture the same meeting (compared through `item`) and the shell's live
+/// state, so the ones from the last real render still do the right thing.
+struct QuietMeetingCardRow: View, Equatable {
+    let card: QuietMeetingCard
+
+    var body: some View { card }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        MainActor.assumeIsolated { lhs.card.drawsSame(as: rhs.card) }
+    }
+}
+
+extension QuietMeetingCard {
+    func drawsSame(as other: QuietMeetingCard) -> Bool {
+        guard item == other.item
+            && dayHeader == other.dayHeader
+            && clock == other.clock
+            && isExpanded == other.isExpanded
+            && preview?.revision == other.preview?.revision
+            && isCopied == other.isCopied
+            && showsMicBoostHint == other.showsMicBoostHint
+            && voicesToName == other.voicesToName
+            && isTranscriptShown == other.isTranscriptShown
+            && showsAllLines == other.showsAllLines
+            && escapeClosesCard == other.escapeClosesCard
+            && (onOutsideCollapse == nil) == (other.onOutsideCollapse == nil)
+            && (makeWhoSpokeSession == nil) == (other.makeWhoSpokeSession == nil)
+            && menuItems.elementsEqual(other.menuItems, by: { $0.drawsSame(as: $1) }) else {
+            return false
+        }
+        if let lhsVersion = knownPeopleVersion, let rhsVersion = other.knownPeopleVersion {
+            return lhsVersion == rhsVersion
+        }
+        // Fast-path identical Array COW storage in O(1); closed cards never read
+        // `savedSpeakerIDs`, so only compare it for the single open card.
+        guard Self.sameKnownPeople(knownPeople, other.knownPeople) else { return false }
+        return !isExpanded || savedSpeakerIDs == other.savedSpeakerIDs
+    }
+
+    private static func sameKnownPeople(_ lhs: [SpeakerNameChoice], _ rhs: [SpeakerNameChoice]) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        let sameStorage = lhs.withUnsafeBufferPointer { lhsBuf in
+            rhs.withUnsafeBufferPointer { rhsBuf in
+                lhsBuf.baseAddress == rhsBuf.baseAddress
+            }
+        }
+        return sameStorage || lhs == rhs
+    }
+}
+
+extension HomeRowMenuItem {
+    /// Everything the ⋯ menu and the amber line show for this item (its
+    /// `id` is new every build, so it can't be compared).
+    func drawsSame(as other: HomeRowMenuItem) -> Bool {
+        title == other.title && symbolName == other.symbolName && isEnabled == other.isEnabled
+            && isDestructive == other.isDestructive && automationIdentifier == other.automationIdentifier
+            && isChecked == other.isChecked && placement == other.placement && toolTip == other.toolTip
+    }
+}
+
 // MARK: - Card actions
 
 /// A card action: a 27 pt glyph with a hover fill.
@@ -565,13 +621,28 @@ struct HomeCardIconButton: View {
 
 /// Play on a closed card: opens the card and starts its audio on the
 /// card's player. Pause while that meeting is playing.
+///
+/// Subscribes to `activePlayStateChanged` and stores only its own `isPlaying`
+/// boolean so probing durations, changing playback speed, or playing another
+/// meeting never re-renders all 300 closed cards' buttons.
 private struct HomeCardPlayAndOpenButton: View {
     let audio: MeetingAudioAttachment
     let onOpen: () -> Void
 
-    @ObservedObject private var playback = MeetingAudioPlayback.shared
+    @State private var isPlaying: Bool
 
-    private var isPlaying: Bool { playback.isActive(audio) && playback.isPlaying }
+    init(audio: MeetingAudioAttachment, onOpen: @escaping () -> Void) {
+        self.audio = audio
+        self.onOpen = onOpen
+        let playback = MeetingAudioPlayback.shared
+        _isPlaying = State(initialValue: playback.isActive(audio) && playback.isPlaying)
+    }
+
+    private func syncPlayingState() {
+        let playback = MeetingAudioPlayback.shared
+        let next = playback.isActive(audio) && playback.isPlaying
+        if next != isPlaying { isPlaying = next }
+    }
 
     var body: some View {
         HomeCardIconButton(
@@ -579,7 +650,8 @@ private struct HomeCardPlayAndOpenButton: View {
             help: isPlaying ? "Pause" : "Play & open",
             automationIdentifier: "transcripted.home.meeting.play"
         ) {
-            if isPlaying {
+            let playback = MeetingAudioPlayback.shared
+            if playback.isActive(audio) && playback.isPlaying {
                 playback.pause()
                 return
             }
@@ -591,5 +663,8 @@ private struct HomeCardPlayAndOpenButton: View {
                 playback.play(audio, choice: choice)
             }
         }
+        .onAppear { syncPlayingState() }
+        .onChange(of: audio.meetingKey) { _, _ in syncPlayingState() }
+        .onReceive(MeetingAudioPlayback.shared.activePlayStateChanged) { _ in syncPlayingState() }
     }
 }

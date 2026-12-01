@@ -12,14 +12,21 @@ struct HomeMeetingPreview: Identifiable {
     let audio: MeetingAudioAttachment?
     let markdown: String
     let content: HomeMeetingPreviewContent
+    /// The transcript lines with their start times, built once here so the
+    /// open card never re-derives them while it renders.
+    let timed: HomeMeetingTimedLines
     let readError: String?
+    /// New for every read or copy, so the Meetings list can tell "the same
+    /// preview" without comparing whole transcripts.
+    let revision = UUID()
 
-    /// Pass `content` when it was already parsed off main (see
-    /// `readMeetingMarkdown`); otherwise it's parsed here from `markdown`.
+    /// Pass `content` and `timed` when already parsed off main (see
+    /// `readMeetingMarkdown`); otherwise they are parsed here from `markdown`.
     init(
         item: RecentMeetingItem,
         markdown: String,
         content: HomeMeetingPreviewContent? = nil,
+        timed: HomeMeetingTimedLines? = nil,
         readError: String? = nil
     ) {
         id = item.id
@@ -28,7 +35,9 @@ struct HomeMeetingPreview: Identifiable {
         transcriptURL = item.transcriptURL
         audio = item.audio
         self.markdown = markdown
-        self.content = content ?? HomeMeetingPreviewContent.make(from: markdown)
+        let content = content ?? HomeMeetingPreviewContent.make(from: markdown)
+        self.content = content
+        self.timed = timed ?? HomeMeetingTimedLines(content.transcriptLines)
         self.readError = readError
     }
 
@@ -40,6 +49,7 @@ struct HomeMeetingPreview: Identifiable {
         audio: MeetingAudioAttachment?,
         markdown: String,
         content: HomeMeetingPreviewContent,
+        timed: HomeMeetingTimedLines? = nil,
         readError: String?
     ) {
         self.id = id
@@ -49,6 +59,7 @@ struct HomeMeetingPreview: Identifiable {
         self.audio = audio
         self.markdown = markdown
         self.content = content
+        self.timed = timed ?? HomeMeetingTimedLines(content.transcriptLines)
         self.readError = readError
     }
 
@@ -70,6 +81,7 @@ struct HomeMeetingPreview: Identifiable {
             audio: audio,
             markdown: markdown,
             content: content,
+            timed: timed,
             readError: readError
         )
     }
@@ -78,24 +90,27 @@ struct HomeMeetingPreview: Identifiable {
     func updatingMarkdown(
         _ markdown: String,
         content: HomeMeetingPreviewContent? = nil,
+        timed: HomeMeetingTimedLines? = nil,
         readError: String? = nil
     ) -> HomeMeetingPreview {
-        HomeMeetingPreview(
+        let resolvedContent = content ?? HomeMeetingPreviewContent.make(from: markdown)
+        return HomeMeetingPreview(
             id: id,
             title: title,
             date: date,
             transcriptURL: transcriptURL,
             audio: audio,
             markdown: markdown,
-            content: content ?? HomeMeetingPreviewContent.make(from: markdown),
+            content: resolvedContent,
+            timed: timed,
             readError: readError
         )
     }
 }
 
 enum HomeMeetingMarkdownReadResult {
-    /// The preview content is parsed on the same background read, so the
-    /// main actor only assigns it.
-    case success(String, HomeMeetingPreviewContent)
+    /// The preview content and timed-line index are built on the same
+    /// background read, so the main actor only assigns them.
+    case success(String, HomeMeetingPreviewContent, HomeMeetingTimedLines)
     case failure(String)
 }

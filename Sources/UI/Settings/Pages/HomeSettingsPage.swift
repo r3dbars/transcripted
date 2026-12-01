@@ -68,6 +68,10 @@ struct HomeSettingsPage: View {
     let onCollapseMeetingExpansion: (String?, Bool) -> Void
     let knownPeople: [SpeakerNameChoice]
     let savedSpeakerIDs: Set<UUID>
+    /// Pre-indexed lookup and monotonic version from `SpeakerPeopleSettingsViewModel`
+    /// so cards resolve participants and diff in O(1).
+    var knownPeopleByLowercasedName: [String: SpeakerNameChoice]? = nil
+    var knownPeopleVersion: UInt64? = nil
     let onAssignMeetingSpeakers: (RecentMeetingItem, [HomeMeetingSpeakerAssignment], @escaping (Bool) -> Void) -> Void
     let meetingRowMenuItems: (RecentMeetingItem) -> [HomeRowMenuItem]
     /// Voices a meeting still has to name, and opening its "Who spoke?" card.
@@ -91,10 +95,17 @@ struct HomeSettingsPage: View {
     var body: some View {
         ScrollViewReader { proxy in
             page
-                .onChange(of: homeExpandedMeetingID, initial: true) { _, openID in
-                    // A rename keeps the same card (no reset, no scroll).
-                    guard openState.sync(openID: openID), let openID else { return }
-                    scrollOpenRowIntoView(openID, proxy: proxy)
+                .onChange(of: homeExpandedMeetingID, initial: true) { oldID, openID in
+                    // Sync fallback when the shell hasn't already updated
+                    // `openState` synchronously; a rename keeps the same card
+                    // (no reset, no scroll).
+                    let didSync = openState.sync(openID: openID)
+                    guard let openID else { return }
+                    let isRename = oldID != nil && openState.renamedFromID == oldID
+                    let isFreshOpen = didSync || (oldID != openID && !isRename)
+                    if isFreshOpen {
+                        scrollOpenRowIntoView(openID, proxy: proxy)
+                    }
                 }
         }
         .onAppear {
@@ -205,19 +216,23 @@ struct HomeSettingsPage: View {
         // background rescan during the grace window dropped the trashed
         // file). Render them here so the Undo affordance never disappears
         // before its window closes.
-        let visibleRowIDs = Set(meetingDaySections.flatMap { $0.items }.compactMap { item -> String? in
-            if case .saved(let meeting) = item { return meeting.id }
-            return nil
-        })
-        let orphanedOffers = captureUndo.offers.filter {
-            !DictationUndoID.isDictationUndoID($0.id) && !visibleRowIDs.contains($0.id)
-        }
+        let orphanedOffers: [UndoOffer] = captureUndo.offers.isEmpty ? [] : {
+            let visibleRowIDs = Set(meetingDaySections.flatMap { $0.items }.compactMap { item -> String? in
+                if case .saved(let meeting) = item { return meeting.id }
+                return nil
+            })
+            return captureUndo.offers.filter {
+                !DictationUndoID.isDictationUndoID($0.id) && !visibleRowIDs.contains($0.id)
+            }
+        }()
+        let sections = daySections
+        let peopleLookup = knownPeopleByLowercasedName ?? Self.cachedPeopleLookup(for: knownPeople)
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(orphanedOffers) { offer in
                 UndoLineView(offer: offer, manager: captureUndo)
             }
-            homeMeetingsList
-            if !isSearchingMeetings && !homeViewModel.isLoading && daySections.isEmpty && setupChecklist.isShown {
+            homeMeetingsList(sections: sections, peopleLookup: peopleLookup)
+            if !isSearchingMeetings && !homeViewModel.isLoading && sections.isEmpty && setupChecklist.isShown {
                 TodaySetupChecklist(
                     state: setupChecklist,
                     onStep: onSetupStep,
@@ -229,9 +244,12 @@ struct HomeSettingsPage: View {
         }
     }
 
-    private var homeMeetingsList: some View {
+    private func homeMeetingsList(
+        sections: [HomeDaySection<MeetingsPageDayRow<HomeMeetingListItem>>],
+        peopleLookup: [String: SpeakerNameChoice]
+    ) -> some View {
         HomeCaptureListSection(
-            sections: daySections,
+            sections: sections,
             emptyMessage: meetingsEmptyMessage,
             emptyState: isSearchingMeetings ? nil : HomeListEmptyState(
                 symbolName: "waveform",
@@ -260,7 +278,7 @@ struct HomeSettingsPage: View {
             showsRowDividers: false,
             headerStyle: .label
         ) { row in
-            homeMeetingListRow(row.item, dayHeader: row.dayHeader)
+            homeMeetingListRow(row.item, dayHeader: row.dayHeader, peopleLookup: peopleLookup)
         }
     }
 
@@ -273,15 +291,39 @@ struct HomeSettingsPage: View {
         )
     }
 
+    /// One-entry fallback cache when a caller passes `knownPeople` without a
+    /// pre-indexed dictionary (keeps a strong reference to `source` so its
+    /// COW buffer address cannot be reused by a different array).
+    @MainActor private static var cachedLookupSource: [SpeakerNameChoice] = []
+    @MainActor private static var cachedLookupValue: [String: SpeakerNameChoice] = [:]
+
+    @MainActor
+    private static func cachedPeopleLookup(for people: [SpeakerNameChoice]) -> [String: SpeakerNameChoice] {
+        let sameStorage = people.count == cachedLookupSource.count && people.withUnsafeBufferPointer { lhs in
+            cachedLookupSource.withUnsafeBufferPointer { rhs in
+                lhs.baseAddress == rhs.baseAddress
+            }
+        }
+        if sameStorage { return cachedLookupValue }
+        let built = HomeMeetingPerson.indexByLowercasedName(people)
+        cachedLookupSource = people
+        cachedLookupValue = built
+        return built
+    }
+
     @ViewBuilder
-    private func homeMeetingListRow(_ item: HomeMeetingListItem, dayHeader: String) -> some View {
+    private func homeMeetingListRow(
+        _ item: HomeMeetingListItem,
+        dayHeader: String,
+        peopleLookup: [String: SpeakerNameChoice]
+    ) -> some View {
         switch item {
         case .saved(let meeting):
             if let offer = captureUndo.offer(for: meeting.id) {
                 UndoLineView(offer: offer, manager: captureUndo)
             } else {
                 let isExpanded = openState.isOpen(meeting.id, expandedID: homeExpandedMeetingID)
-                QuietMeetingCard(
+                QuietMeetingCardRow(card: QuietMeetingCard(
                     item: meeting,
                     dayHeader: dayHeader,
                     clock: clock,
@@ -300,9 +342,13 @@ struct HomeSettingsPage: View {
                     voicesToName: meetingVoicesToName(meeting),
                     isTranscriptShown: openState.isTranscriptShown(for: meeting.id),
                     showsAllLines: openState.showsAllLines(for: meeting.id),
-                    escapeClosesCard: !isSearchFocused,
+                    // Closed cards don't mount the Esc shortcut; keep their value
+                    // constant so focusing Search doesn't invalidate all 300 cards.
+                    escapeClosesCard: isExpanded ? !isSearchFocused : true,
                     knownPeople: knownPeople,
                     savedSpeakerIDs: savedSpeakerIDs,
+                    knownPeopleByLowercasedName: peopleLookup,
+                    knownPeopleVersion: knownPeopleVersion,
                     onToggleExpanded: { onOpenMeeting(meeting) },
                     onCollapse: { onCollapseMeetingExpansion(meeting.id, true) },
                     onOutsideCollapse: { onCollapseMeetingExpansion(meeting.id, false) },
@@ -310,15 +356,18 @@ struct HomeSettingsPage: View {
                     onWhoSpoke: { onWhoSpoke(meeting) },
                     makeWhoSpokeSession: { onClose in makeWhoSpokeSession(meeting, onClose) },
                     onToggleTranscript: {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { openState.toggleTranscript() }
+                        // Read live: an unchanged card keeps this closure across renders.
+                        withAnimation(AccessibilityDisplayPolicy.reduceMotion ? nil : .easeOut(duration: 0.2)) { openState.toggleTranscript() }
                     },
                     onShowAllLines: { openState.showAllLines() },
                     onAssignSpeakers: { assignments, completion in
                         onAssignMeetingSpeakers(meeting, assignments, completion)
                     }
-                )
+                ))
+                .equatable()
             }
         case .failed(let failedMeeting):
+            let failedOpen = homeExpandedMeetingID == MeetingsPageOpenState.failedMeetingKey(failedMeeting.id)
             HomeFailedMeetingInlineRow(
                 item: failedMeeting,
                 canRetry: canRetryFailedMeetings,
@@ -327,10 +376,10 @@ struct HomeSettingsPage: View {
                 onRevealAudio: { onRevealFailedMeetingAudio(failedMeeting) },
                 onClear: { onClearFailedMeeting(failedMeeting) },
                 audioAttachment: failedMeetingAudioAttachment(failedMeeting),
-                isOpen: homeExpandedMeetingID == MeetingsPageOpenState.failedMeetingKey(failedMeeting.id),
+                isOpen: failedOpen,
                 dayHeader: dayHeader,
                 clock: clock,
-                escapeClosesCard: !isSearchFocused,
+                escapeClosesCard: failedOpen ? !isSearchFocused : true,
                 onToggleOpen: { onToggleFailedMeeting(failedMeeting) },
                 onCollapse: { onCollapseMeetingExpansion(MeetingsPageOpenState.failedMeetingKey(failedMeeting.id), true) },
                 onOutsideCollapse: { onCollapseMeetingExpansion(MeetingsPageOpenState.failedMeetingKey(failedMeeting.id), false) }

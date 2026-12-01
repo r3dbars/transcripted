@@ -24,7 +24,7 @@ enum HomeMeetingRailPresentation {
         let startText = HomeMeetingCardPresentation.timeText(for: start, clock: clock)
         guard let end, end > start else { return (startText, nil) }
         let endText = HomeMeetingCardPresentation.timeText(for: end, clock: clock)
-        let range = "\(sharedPeriodTrimmed(startText, endText, locale: clock.locale)) \u{2013} \(endText)"
+        let range = "\(sharedPeriodTrimmed(startText, endText, symbols: clock.dayPeriodSymbols)) \u{2013} \(endText)"
         return (range, compactDuration(start: start, end: end))
     }
 
@@ -39,10 +39,8 @@ enum HomeMeetingRailPresentation {
     }
 
     /// The start time without its AM/PM when the end says the same one.
-    private static func sharedPeriodTrimmed(_ start: String, _ end: String, locale: Locale) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        for symbol in [formatter.amSymbol, formatter.pmSymbol].compactMap({ $0 }) where !symbol.isEmpty {
+    private static func sharedPeriodTrimmed(_ start: String, _ end: String, symbols: [String]) -> String {
+        for symbol in symbols where !symbol.isEmpty {
             let suffix = " " + symbol
             let narrow = "\u{202F}" + symbol
             for tail in [suffix, narrow] where start.hasSuffix(tail) && end.hasSuffix(tail) {
@@ -139,14 +137,17 @@ enum HomeMeetingRailPresentation {
     /// silence (the transcript only says when each line starts).
     static let longestLineSpan: TimeInterval = 45
 
-    /// The line being spoken at `time`: the last line that started at or
-    /// before it. `starts` is each line's start (nil when the line has no
-    /// usable time), in transcript order.
+    /// The line being spoken at `time`: the line with the latest start at or
+    /// before it (the later line on a tie). `starts` is each line's start (nil
+    /// when the line has no usable time), in transcript order. One line out
+    /// of order (an imported or hand-edited file) doesn't stop the search.
     static func activeLineIndex(starts: [TimeInterval?], at time: TimeInterval) -> Int? {
         var active: Int?
+        var activeStart = -TimeInterval.infinity
         for (index, start) in starts.enumerated() {
-            guard let start else { continue }
-            if start <= time { active = index } else { break }
+            guard let start, start <= time, start >= activeStart else { continue }
+            active = index
+            activeStart = start
         }
         return active
     }
@@ -183,5 +184,68 @@ enum HomeMeetingRailPresentation {
     /// played, scrubbed or skipped, until the card closes.
     static func showsMiniTranscript(hasStarted: Bool, isActive: Bool, hasLines: Bool) -> Bool {
         hasLines && (hasStarted || isActive)
+    }
+}
+
+/// An open meeting's transcript lines with their start times, read once per
+/// preview (`HomeMeetingPreview.timed`). Finding the line at a playhead time
+/// is a binary search, so following along costs the same on a 3-hour meeting
+/// as on a 5-minute one. Same answers as
+/// `HomeMeetingRailPresentation.activeLineIndex(starts:at:)`.
+struct HomeMeetingTimedLines: Equatable {
+    /// Immutable per-instance identity so SwiftUI diffs and `.onChange` checks
+    /// compare a 16-byte UUID in O(1) instead of 2,000+ transcript lines.
+    let identity = UUID()
+    let lines: [HomeMeetingTranscriptLine]
+    let starts: [TimeInterval?]
+    /// The timed lines' starts, ascending, and each one's line index (ties
+    /// keep transcript order, so the later line wins a tie).
+    private let sortedStarts: [TimeInterval]
+    private let sortedIndices: [Int]
+
+    init(_ lines: [HomeMeetingTranscriptLine]) {
+        self.lines = lines
+        let starts: [TimeInterval?] = lines.map { $0.startSeconds }
+        self.starts = starts
+        var timed: [(start: TimeInterval, index: Int)] = []
+        timed.reserveCapacity(starts.count)
+        for (index, start) in starts.enumerated() {
+            if let start { timed.append((start: start, index: index)) }
+        }
+        // Stable on ties: transcript order breaks them.
+        timed.sort { lhs, rhs in lhs.start == rhs.start ? lhs.index < rhs.index : lhs.start < rhs.start }
+        sortedStarts = timed.map { $0.start }
+        sortedIndices = timed.map { $0.index }
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        if lhs.identity == rhs.identity { return true }
+        return lhs.lines == rhs.lines && lhs.starts == rhs.starts
+    }
+
+    static let empty = HomeMeetingTimedLines([])
+
+    var hasTimedLines: Bool { !sortedStarts.isEmpty }
+
+    var lastTimestamp: TimeInterval? { sortedStarts.last }
+
+    func activeIndex(at time: TimeInterval) -> Int? {
+        var low = 0
+        var high = sortedStarts.count
+        while low < high {
+            let mid = (low + high) / 2
+            if sortedStarts[mid] <= time { low = mid + 1 } else { high = mid }
+        }
+        return low == 0 ? nil : sortedIndices[low - 1]
+    }
+
+    /// Who is speaking at `time` (see `speakingLineIndex(starts:at:)`).
+    func speakingIndex(at time: TimeInterval) -> Int? {
+        guard let index = activeIndex(at: time), let start = starts[index] else { return nil }
+        return time - start <= HomeMeetingRailPresentation.longestLineSpan ? index : nil
+    }
+
+    func speakingLine(at time: TimeInterval) -> HomeMeetingTranscriptLine? {
+        speakingIndex(at: time).map { lines[$0] }
     }
 }

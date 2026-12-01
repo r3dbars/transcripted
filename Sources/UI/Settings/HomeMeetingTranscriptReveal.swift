@@ -25,19 +25,43 @@ struct HomeMeetingTranscriptReveal: View {
     let showsAllLines: Bool
     let knownPeople: [SpeakerNameChoice]
     let savedSpeakerIDs: Set<UUID>
+    /// Monotonic speaker-profile version so `HomeMeetingTranscriptLineRow.==`
+    /// invalidates stale autocomplete closures in O(1) when profiles change.
+    var knownPeopleVersion: UInt64? = nil
     /// Live active line index while scrubbing the rail above, or nil when not scrubbing.
     var scrubActiveLineIndex: Int? = nil
     let onToggle: () -> Void
     let onShowAll: () -> Void
     let onAssignSpeakers: ([HomeMeetingSpeakerAssignment], @escaping (Bool) -> Void) -> Void
 
+    /// Play/pause and which meeting is loaded. The playhead itself comes from
+    /// `playback.clock`, read in `onReceive`, so a tick re-renders this view
+    /// only when the spoken line changes.
     @ObservedObject private var playback = MeetingAudioPlayback.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isExpandHovered = false
-    /// Measured intrinsic content height so short transcripts never leave blank space.
+    /// Measured content height, so short transcripts never leave blank space.
+    /// Clamped just past the tallest viewport: past that every height lays
+    /// out the same, and a lazy stack's estimate shifts as rows realize, so
+    /// writing it unclamped re-rendered the transcript every frame.
     @State private var measuredContentHeight: CGFloat = 0
     /// Pauses auto-follow for a few seconds after the reader manually scrolls.
     @State private var manualScrollPauseUntil: Date = .distantPast
+    /// True while the reader's fingers/wheel/momentum are actively scrolling so
+    /// a continuous >6 s drag never gets yanked mid-gesture.
+    @State private var isReaderScrolling = false
+    /// Timestamp of the last programmatic scroll so interrupting trackpad
+    /// momentum with Play / skip / scrub doesn't immediately re-arm the pause.
+    @State private var lastProgrammaticScrollAt: Date = .distantPast
+    /// The line at the playhead, updated from the clock only when it changes.
+    @State private var playheadLineIndex: Int?
+    /// Tracks explicit user jumps (`±15 s`, seek, timestamp) so follow-along
+    /// clears any manual-scroll pause and scrolls once (never twice).
+    @State private var lastHandledJumpGeneration: UInt64 = 0
+    @State private var sameLineJumpNonce: UInt64 = 0
+    /// Cancellable settle task for long-list reopen / viewport resize centering
+    /// so starting a scrub or scrolling cancels it cleanly.
+    @State private var settleScrollTask: Task<Void, Never>?
 
     private typealias P = HomeMeetingCardPresentation
 
@@ -54,10 +78,41 @@ struct HomeMeetingTranscriptReveal: View {
         isAudioActiveHere && playback.isPlaying
     }
 
+    private var canAutoFollow: Bool {
+        !isReaderScrolling && Date() >= manualScrollPauseUntil
+    }
+
+    private func clearManualScrollPause() {
+        isReaderScrolling = false
+        manualScrollPauseUntil = .distantPast
+        lastProgrammaticScrollAt = Date()
+    }
+
     private var activeLineIndex: Int? {
         if let scrubActiveLineIndex { return scrubActiveLineIndex }
         guard isAudioActiveHere else { return nil }
-        return timed.activeIndex(at: playback.currentTime)
+        return playheadLineIndex
+    }
+
+    private static let measuredHeightLimit = expandedMaxHeight + 16
+
+    private func noteContentHeight(_ height: CGFloat) {
+        guard height > 0 else { return }
+        let clamped = min(height, Self.measuredHeightLimit)
+        if abs(clamped - measuredContentHeight) > 0.5 { measuredContentHeight = clamped }
+    }
+
+    @discardableResult
+    private func refreshPlayheadLine(at time: TimeInterval? = nil) -> Int? {
+        let index: Int?
+        if let audio = item.audio, playback.isActive(audio) {
+            let resolvedTime = time ?? playback.currentPlaybackTime(for: audio)
+            index = timed.activeIndex(at: resolvedTime)
+        } else {
+            index = nil
+        }
+        if index != playheadLineIndex { playheadLineIndex = index }
+        return index
     }
 
     var body: some View {
@@ -71,6 +126,25 @@ struct HomeMeetingTranscriptReveal: View {
                 .padding(.top, 8)
         }
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.88), value: isShown)
+        .onReceive(playback.clock.$time) { time in
+            guard isAudioActiveHere else { return }
+            let previousLine = playheadLineIndex
+            let jumpGen = playback.clock.jumpGeneration
+            let wasExplicitJump = jumpGen != lastHandledJumpGeneration
+            if wasExplicitJump {
+                lastHandledJumpGeneration = jumpGen
+                clearManualScrollPause()
+            }
+            let nextLine = refreshPlayheadLine(at: time)
+            // When an explicit jump lands on the same long line while the
+            // reader was scrolled away, `.onChange(of: active)` won't fire,
+            // so bump a nonce to re-center once.
+            if wasExplicitJump, nextLine != nil, nextLine == previousLine {
+                sameLineJumpNonce &+= 1
+            }
+        }
+        .onChange(of: isAudioActiveHere) { _, _ in refreshPlayheadLine() }
+        .onChange(of: timed.identity) { _, _ in refreshPlayheadLine() }
     }
 
     @ViewBuilder
@@ -91,7 +165,7 @@ struct HomeMeetingTranscriptReveal: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 4)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                                measuredContentHeight = height
+                                noteContentHeight(height)
                             }
                     }
                     .frame(height: measuredContentHeight > 0 ? min(measuredContentHeight, cap) : nil)
@@ -102,6 +176,7 @@ struct HomeMeetingTranscriptReveal: View {
                 }
             } else {
                 let all = content.transcriptLines
+                let starts = timed.starts
                 // Computed ONCE per render before ForEach (never inside the loop).
                 let active = activeLineIndex
                 let cap = isShown ? Self.expandedMaxHeight : Self.compactMaxHeight
@@ -115,32 +190,45 @@ struct HomeMeetingTranscriptReveal: View {
                         LazyVStack(alignment: .leading, spacing: 2) {
                             ForEach(all.indices, id: \.self) { index in
                                 let line = all[index]
+                                let lineStart = index < starts.count ? starts[index] : line.startSeconds
                                 HomeMeetingTranscriptLineRow(
+                                    meetingID: item.id,
                                     line: line,
                                     index: index,
                                     audio: item.audio,
+                                    startSeconds: lineStart,
                                     isActive: index == active,
-                                    knownPeople: knownPeople,
                                     isSavedPerson: line.identity.persistentSpeakerID.map(savedSpeakerIDs.contains) ?? false,
+                                    knownPeople: knownPeople,
+                                    knownPeopleVersion: knownPeopleVersion,
                                     onPlayRequested: {
-                                        manualScrollPauseUntil = .distantPast
+                                        clearManualScrollPause()
                                     },
                                     onAssign: { assignment, completion in
                                         onAssignSpeakers([assignment], completion)
                                     }
                                 )
+                                .equatable()
                                 .id(index)
                             }
                         }
                         .padding(.vertical, 4)
                         .padding(.trailing, 4)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                            if height > 0 { measuredContentHeight = height }
+                            noteContentHeight(height)
                         }
                     }
                     .frame(height: viewportHeight)
-                    .onScrollPhaseChange { _, newPhase in
-                        if newPhase == .interacting || newPhase == .decelerating {
+                    .onScrollPhaseChange { oldPhase, newPhase in
+                        let interacting = newPhase == .interacting || newPhase == .decelerating
+                        isReaderScrolling = interacting
+                        if interacting {
+                            settleScrollTask?.cancel()
+                            settleScrollTask = nil
+                            manualScrollPauseUntil = Date().addingTimeInterval(Self.manualScrollGraceSeconds)
+                        } else if (oldPhase == .interacting || oldPhase == .decelerating),
+                                  newPhase == .idle,
+                                  Date().timeIntervalSince(lastProgrammaticScrollAt) > 0.25 {
                             manualScrollPauseUntil = Date().addingTimeInterval(Self.manualScrollGraceSeconds)
                         }
                     }
@@ -155,19 +243,56 @@ struct HomeMeetingTranscriptReveal: View {
                             .allowsHitTesting(false)
                         }
                     }
-                    .onChange(of: active) { _, newIndex in
+                    .onChange(of: scrubActiveLineIndex) { _, newScrub in
+                        if newScrub != nil {
+                            settleScrollTask?.cancel()
+                            settleScrollTask = nil
+                        }
+                    }
+                    .onChange(of: sameLineJumpNonce) { _, _ in
+                        guard isAudioActiveHere, let current = active else { return }
+                        scroll(proxy, to: current, immediate: true)
+                    }
+                    .onChange(of: active) { oldIndex, newIndex in
+                        settleScrollTask?.cancel()
+                        settleScrollTask = nil
                         guard let newIndex else { return }
                         if scrubActiveLineIndex != nil {
-                            manualScrollPauseUntil = .distantPast
+                            clearManualScrollPause()
                             scroll(proxy, to: newIndex, immediate: true)
-                        } else if isPlayingHere, Date() >= manualScrollPauseUntil {
-                            scroll(proxy, to: newIndex, immediate: false)
+                        } else if isAudioActiveHere, canAutoFollow {
+                            // Paused counts too: a skip or a VoiceOver step
+                            // while paused moves the highlight, so follow it.
+                            // A long jump lands at once rather than animating
+                            // through rows that aren't laid out yet.
+                            let isJump = oldIndex.map { abs($0 - newIndex) > 6 } ?? true
+                            scroll(proxy, to: newIndex, immediate: isJump)
                         }
                     }
                     .onChange(of: isPlayingHere) { _, playing in
-                        guard playing, let current = active else { return }
-                        manualScrollPauseUntil = .distantPast
-                        scroll(proxy, to: current, immediate: false)
+                        guard playing else { return }
+                        settleScrollTask?.cancel()
+                        settleScrollTask = nil
+                        clearManualScrollPause()
+                        guard let current = scrubActiveLineIndex ?? refreshPlayheadLine() else { return }
+                        scroll(proxy, to: current, immediate: current > 20)
+                    }
+                    .onChange(of: isShown) { _, _ in
+                        // Expand / Show less keeps the spoken line in view
+                        // unless the reader manually scrolled away to read.
+                        guard let current = active, isAudioActiveHere, canAutoFollow else { return }
+                        scrollAfterLayout(proxy, to: current, settleAfterResize: true)
+                    }
+                    .onAppear {
+                        // A card reopened (or a transcript that just loaded)
+                        // while its audio plays starts at the spoken line.
+                        lastHandledJumpGeneration = playback.clock.jumpGeneration
+                        guard let current = scrubActiveLineIndex ?? refreshPlayheadLine() else { return }
+                        scrollAfterLayout(proxy, to: current, settleAfterResize: current > 20)
+                    }
+                    .onDisappear {
+                        settleScrollTask?.cancel()
+                        settleScrollTask = nil
                     }
                 }
 
@@ -186,11 +311,34 @@ struct HomeMeetingTranscriptReveal: View {
         }
     }
 
+    /// After the current layout pass, so the rows (and a resized viewport) exist.
+    /// When jumping deep into a long `LazyVStack` or resizing the viewport, a
+    /// cancellable settle pass re-centers after estimated row heights resolve.
+    private func scrollAfterLayout(_ proxy: ScrollViewProxy, to index: Int, settleAfterResize: Bool = false) {
+        settleScrollTask?.cancel()
+        settleScrollTask = nil
+        lastProgrammaticScrollAt = Date()
+        DispatchQueue.main.async {
+            guard !isReaderScrolling else { return }
+            lastProgrammaticScrollAt = Date()
+            proxy.scrollTo(index, anchor: .center)
+        }
+        guard settleAfterResize else { return }
+        let settleDelayNs: UInt64 = reduceMotion ? 60_000_000 : 240_000_000
+        settleScrollTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: settleDelayNs)
+            guard !Task.isCancelled, isAudioActiveHere, canAutoFollow, playheadLineIndex == index else { return }
+            lastProgrammaticScrollAt = Date()
+            proxy.scrollTo(index, anchor: .center)
+        }
+    }
+
     private func scroll(_ proxy: ScrollViewProxy, to index: Int, immediate: Bool) {
+        lastProgrammaticScrollAt = Date()
         if reduceMotion || immediate {
             proxy.scrollTo(index, anchor: .center)
         } else {
-            withAnimation(.easeOut(duration: 0.26)) {
+            withAnimation(.easeOut(duration: 0.18)) {
                 proxy.scrollTo(index, anchor: .center)
             }
         }
@@ -232,13 +380,16 @@ struct HomeMeetingTranscriptReveal: View {
 
 // MARK: - Transcript line
 
-private struct HomeMeetingTranscriptLineRow: View {
+private struct HomeMeetingTranscriptLineRow: View, Equatable {
+    let meetingID: String
     let line: HomeMeetingTranscriptLine
     let index: Int
     let audio: MeetingAudioAttachment?
+    let startSeconds: TimeInterval?
     let isActive: Bool
-    let knownPeople: [SpeakerNameChoice]
     let isSavedPerson: Bool
+    let knownPeople: [SpeakerNameChoice]
+    let knownPeopleVersion: UInt64?
     let onPlayRequested: () -> Void
     let onAssign: (HomeMeetingSpeakerAssignment, @escaping (Bool) -> Void) -> Void
 
@@ -247,19 +398,36 @@ private struct HomeMeetingTranscriptLineRow: View {
     static let nameColumnWidth: CGFloat = 68
     static let timeSlotWidth: CGFloat = 52
 
-    private var playableStart: TimeInterval? {
-        guard audio != nil, !line.time.isEmpty else { return nil }
-        return line.startSeconds
-    }
-
-    private var clock: String? {
-        playableStart.map(MeetingAudioPlayback.clockText)
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        guard lhs.index == rhs.index
+            && lhs.isActive == rhs.isActive
+            && lhs.isSavedPerson == rhs.isSavedPerson
+            && lhs.startSeconds == rhs.startSeconds
+            && lhs.meetingID == rhs.meetingID
+            && lhs.audio?.id == rhs.audio?.id
+            && lhs.line == rhs.line else {
+            return false
+        }
+        if let lhsVersion = lhs.knownPeopleVersion, let rhsVersion = rhs.knownPeopleVersion {
+            return lhsVersion == rhsVersion
+        }
+        guard lhs.knownPeople.count == rhs.knownPeople.count else { return false }
+        let sameStorage = lhs.knownPeople.withUnsafeBufferPointer { lhsBuf in
+            rhs.knownPeople.withUnsafeBufferPointer { rhsBuf in
+                lhsBuf.baseAddress == rhsBuf.baseAddress
+            }
+        }
+        return sameStorage || lhs.knownPeople == rhs.knownPeople
     }
 
     var body: some View {
+        let playableStart = audio != nil ? startSeconds : nil
+        let clock = playableStart.map(MeetingAudioPlayback.clockText)
+        let accentColor = HomeMeetingRailInk.accent(for: line)
+
         HStack(alignment: .top, spacing: 8) {
             RoundedRectangle(cornerRadius: 1, style: .continuous)
-                .fill(HomeMeetingRailInk.accent(for: line))
+                .fill(accentColor)
                 .frame(width: 2, height: 15)
                 .padding(.top, 2)
                 .opacity(isActive ? 1 : 0)
@@ -267,7 +435,7 @@ private struct HomeMeetingTranscriptLineRow: View {
             if !line.speaker.isEmpty {
                 QuietMeetingSpeakerLabel(
                     identity: line.identity,
-                    knownPeople: knownPeople,
+                    knownPeopleProvider: { knownPeople },
                     isSavedPerson: isSavedPerson,
                     columnWidth: Self.nameColumnWidth,
                     showsChevronAtRest: false,
@@ -290,7 +458,7 @@ private struct HomeMeetingTranscriptLineRow: View {
                     Text(isHovering ? "\u{25B6}\u{FE0E} \(clock)" : clock)
                         .font(TextRole.small.font())
                         .monospacedDigit()
-                        .foregroundStyle(isActive ? HomeMeetingRailInk.accent(for: line) : LibraryTokens.ink3)
+                        .foregroundStyle(isActive ? accentColor : LibraryTokens.ink3)
                         .frame(width: Self.timeSlotWidth, alignment: .trailing)
                         .contentShape(Rectangle())
                 }

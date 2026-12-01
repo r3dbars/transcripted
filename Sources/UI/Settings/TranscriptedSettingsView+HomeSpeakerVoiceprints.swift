@@ -144,7 +144,7 @@ extension TranscriptedSettingsView {
         let transcript: HomeMeetingCardPresentation.TranscriptRead
         if let preview = homeOpenPreview(for: item, requireReadable: false) {
             transcript = preview.readError == nil
-                ? .loaded(speakerLineCount: preview.content.transcriptLines.filter { !$0.speaker.isEmpty }.count)
+                ? .loaded(speakerLineCount: preview.content.speakerLineCount)
                 : .failed
         } else {
             transcript = .notLoaded

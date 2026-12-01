@@ -343,6 +343,8 @@ extension TranscriptedSettingsView {
             },
             knownPeople: homeKnownPeopleOptions,
             savedSpeakerIDs: homeSavedSpeakerIDs,
+            knownPeopleByLowercasedName: homeKnownPeopleByLowercasedName,
+            knownPeopleVersion: speakerPeopleModel.profilesVersion,
             onAssignMeetingSpeakers: { meeting, assignments, completion in
                 guard let preview = homeExpandedMeetingPreview,
                       preview.id == homeExpandedMeetingID,

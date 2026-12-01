@@ -431,6 +431,7 @@ struct TranscriptedSettingsView: View {
         // The opened card reads this one transcript off the main thread, so
         // its line count and reveal are ready; closed rows never read one.
         withAnimation(Self.homeRowAnimation) {
+            homeMeetingOpenState.sync(openID: item.id)
             homeExpandedMeetingID = item.id
         }
         homeExpandedMeetingPreview = nil
@@ -439,8 +440,13 @@ struct TranscriptedSettingsView: View {
             let readResult = await Self.readMeetingMarkdown(at: item.transcriptURL)
             guard !Task.isCancelled, homeExpandedMeetingID == item.id else { return }
             switch readResult {
-            case .success(let markdown, let content):
-                homeExpandedMeetingPreview = HomeMeetingPreview(item: item, markdown: markdown, content: content)
+            case .success(let markdown, let content, let timed):
+                homeExpandedMeetingPreview = HomeMeetingPreview(
+                    item: item,
+                    markdown: markdown,
+                    content: content,
+                    timed: timed
+                )
                 HomeMeetingActionTelemetry.emit(
                     HomeMeetingActionTelemetry.previewEvents(loaded: true),
                     artifactDate: item.date
@@ -485,6 +491,7 @@ struct TranscriptedSettingsView: View {
             MeetingAudioPlayback.shared.stop()
         }
         withAnimation(Self.homeRowAnimation) {
+            homeMeetingOpenState.sync(openID: nil)
             homeExpandedMeetingID = nil
         }
         homeExpandedMeetingPreview = nil
@@ -502,7 +509,9 @@ struct TranscriptedSettingsView: View {
             let resolved = OwnFileResolver.resolveExistingFile(candidateURLs: [url]) ?? url
             do {
                 let markdown = try String(contentsOf: resolved, encoding: .utf8)
-                return .success(markdown, HomeMeetingPreviewContent.make(from: markdown))
+                let content = HomeMeetingPreviewContent.make(from: markdown)
+                let timed = HomeMeetingTimedLines(content.transcriptLines)
+                return .success(markdown, content, timed)
             } catch {
                 return .failure(error.localizedDescription)
             }

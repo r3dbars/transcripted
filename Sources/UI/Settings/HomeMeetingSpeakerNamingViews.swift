@@ -6,7 +6,7 @@ import SwiftUI
 /// "Who spoke?" card on Speakers.
 struct QuietMeetingSpeakerLabel: View {
     let identity: HomeMeetingSpeakerIdentity
-    let knownPeople: [SpeakerNameChoice]
+    let knownPeopleProvider: () -> [SpeakerNameChoice]
     let isSavedPerson: Bool
     /// The fixed name column, or nil to size to the name (the Meetings card's
     /// inline "Name text" lines).
@@ -15,6 +15,38 @@ struct QuietMeetingSpeakerLabel: View {
     /// Meetings transcript hides it until hover, so lines read as "Name words".
     var showsChevronAtRest = true
     let onAssign: (HomeMeetingSpeakerAssignment, @escaping (Bool) -> Void) -> Void
+
+    init(
+        identity: HomeMeetingSpeakerIdentity,
+        knownPeople: [SpeakerNameChoice],
+        isSavedPerson: Bool,
+        columnWidth: CGFloat? = 116,
+        showsChevronAtRest: Bool = true,
+        onAssign: @escaping (HomeMeetingSpeakerAssignment, @escaping (Bool) -> Void) -> Void
+    ) {
+        self.identity = identity
+        self.knownPeopleProvider = { knownPeople }
+        self.isSavedPerson = isSavedPerson
+        self.columnWidth = columnWidth
+        self.showsChevronAtRest = showsChevronAtRest
+        self.onAssign = onAssign
+    }
+
+    init(
+        identity: HomeMeetingSpeakerIdentity,
+        knownPeopleProvider: @escaping () -> [SpeakerNameChoice],
+        isSavedPerson: Bool,
+        columnWidth: CGFloat? = 116,
+        showsChevronAtRest: Bool = true,
+        onAssign: @escaping (HomeMeetingSpeakerAssignment, @escaping (Bool) -> Void) -> Void
+    ) {
+        self.identity = identity
+        self.knownPeopleProvider = knownPeopleProvider
+        self.isSavedPerson = isSavedPerson
+        self.columnWidth = columnWidth
+        self.showsChevronAtRest = showsChevronAtRest
+        self.onAssign = onAssign
+    }
 
     @State private var showsPicker = false
     @State private var isHovering = false
@@ -62,7 +94,7 @@ struct QuietMeetingSpeakerLabel: View {
         .popover(isPresented: $showsPicker, arrowEdge: .bottom) {
             HomeMeetingSpeakerPicker(
                 identity: identity,
-                knownPeople: knownPeople.filter { $0.id != identity.persistentSpeakerID },
+                knownPeople: knownPeopleProvider().filter { $0.id != identity.persistentSpeakerID },
                 isSavedPerson: isSavedPerson,
                 onCancel: { showsPicker = false },
                 onSave: { assignment, completion in

@@ -353,14 +353,16 @@ final class HomeViewModel: ObservableObject {
     ) -> [HomeDaySection<Item>] {
         let calendar = Calendar.current
         var buckets: [(day: Date, items: [Item])] = []
+        var bucketIndexByDay: [Date: Int] = [:]
 
         for item in items {
             let day = calendar.startOfDay(for: dateForItem(item))
             if let lastIndex = buckets.indices.last, buckets[lastIndex].day == day {
                 buckets[lastIndex].items.append(item)
-            } else if let existing = buckets.firstIndex(where: { $0.day == day }) {
+            } else if let existing = bucketIndexByDay[day] {
                 buckets[existing].items.append(item)
             } else {
+                bucketIndexByDay[day] = buckets.count
                 buckets.append((day: day, items: [item]))
             }
         }

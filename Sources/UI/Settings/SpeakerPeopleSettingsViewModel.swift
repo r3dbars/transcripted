@@ -6,6 +6,10 @@ import TranscriptedCore
 @MainActor
 final class SpeakerPeopleSettingsViewModel: ObservableObject {
     @Published var profiles: [SpeakerProfile] = []
+    /// Cached set of saved speaker IDs and monotonic version rebuilt once per
+    /// snapshot so the Meetings page never re-maps 400+ people per render.
+    private(set) var savedSpeakerIDs: Set<UUID> = []
+    private(set) var profilesVersion: UInt64 = 0
     @Published var searchText: String = ""
     @Published private(set) var reviewQueueItems: [SpeakerPendingReviewItem] = [] {
         didSet { reviewQueueTranscriptPaths = Self.transcriptPaths(of: reviewQueueItems); rebuildReviewStack() }
@@ -599,6 +603,8 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
         namingStandingsByProfileID = snapshot.namingStandingsByProfileID
         profileSurvivors = snapshot.profileSurvivors
         hasLoadedProfiles = true
+        savedSpeakerIDs = Set(snapshot.profiles.map(\.id))
+        profilesVersion &+= 1
         profiles = snapshot.profiles
     }
 
