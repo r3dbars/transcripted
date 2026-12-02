@@ -59,7 +59,8 @@ extension TranscriptIndex {
         dateFrom: String?,
         dateTo: String?,
         snippetsPerItem: Int = 3,
-        snippetItems: Int = 50,
+        // nil prepares every meeting for selection after meaning ranking.
+        snippetItems: Int? = 50,
         timeZone: TimeZone = .current,
         enabledKinds: Set<ContextKind> = [.meeting, .dictation, .writing]
     ) throws -> WordSearchOutcome {
@@ -180,14 +181,21 @@ extension TranscriptIndex {
                 // Snippets only for items that can be returned; the order and
                 // the counts come from the whole pool.
                 var sorted = SearchOrdering.sorted(meetings.items + entries.compactMap(context.entryItem), timeZone: timeZone)
-                for position in sorted.indices.prefix(max(0, snippetItems)) where sorted[position].group.kind == .meeting {
+                for position in sorted.indices.prefix(max(0, snippetItems ?? sorted.count)) where sorted[position].group.kind == .meeting {
                     let filename = sorted[position].group.filename
                     guard let plan = meetings.plans[filename] else { continue }
                     let speakerTurns = plan.labelSpeakers.isEmpty
                         ? []
                         : try firstTurns(of: plan.labelSpeakers, in: filename, limit: max(1, snippetsPerItem))
-                    sorted[position].group.snippets = context.meetingSnippets(plan, speakerTurns: speakerTurns) { words, summary, limit in
-                        self.summarySearchSnippets(words: words, summary: summary, limit: limit)
+                    // Speaker rows come from this transaction even when the
+                    // caller formats them after reading the live file stamps.
+                    let snippets = {
+                        context.meetingSnippets(plan, speakerTurns: speakerTurns, summarySnippets: Self.summarySearchSnippets)
+                    }
+                    if snippetItems == nil {
+                        sorted[position].deferredMeetingSnippets = snippets
+                    } else {
+                        sorted[position].group.snippets = snippets()
                     }
                 }
                 return WordSearchOutcome(

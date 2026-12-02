@@ -228,16 +228,17 @@ enum MeaningRanking {
     ) -> [RankedSearchItem] {
         let speakerNames = speaker.map(names(for:))
         return candidates.compactMap { candidate -> RankedSearchItem? in
+            let wordGroup = candidate.word?.resultGroup
             guard let position = candidate.position, let detail = details[snapshot.ids[position]] else {
                 // Word-only: the word match as it is, on the shared scale.
-                guard var group = candidate.word?.group else { return nil }
+                guard var group = wordGroup else { return nil }
                 group.score = SearchScoring.displayed(candidate.score)
                 return RankedSearchItem(group: group, score: candidate.score, strength: candidate.strength, terms: candidate.terms)
             }
             let item = snapshot.items[Int(snapshot.itemOf[position])]
             var group = meaningGroup(
                 item: item, isSummary: snapshot.isSummary[position], detail: detail, speakerNames: speakerNames,
-                queryWords: queryWords, snippetsPerItem: snippetsPerItem, wordSnippets: candidate.word?.group.snippets ?? []
+                queryWords: queryWords, snippetsPerItem: snippetsPerItem, wordSnippets: wordGroup?.snippets ?? []
             )
             group.score = SearchScoring.displayed(candidate.score)
             group.similarity = candidate.similarity.map(SearchScoring.displayed)

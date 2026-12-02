@@ -53,7 +53,7 @@ enum SemanticSearchFusion {
         let modeUsed: SearchMode = meaning == nil ? .lexical : request.requestedMode
         let pool = meaning?.items ?? words.items
         let poolCount = meaning?.outcome.poolCount ?? words.items.count
-        let results = pool.prefix(count).map(\.group)
+        let results = pool.prefix(count).map(\.resultGroup)
 
         // Nothing searched means nothing is known to be missing.
         let missing = !words.searched ? [] : request.query.terms.indices
