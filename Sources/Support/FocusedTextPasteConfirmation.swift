@@ -71,9 +71,13 @@ enum FocusedTextPasteConfirmationPolicy {
     /// True only when the focus plainly can't take text. An unknown role
     /// never counts, so an app that exposes little to Accessibility keeps
     /// today's likely-paste behavior.
-    static func isClearlyNotTextEntry(role: String?, valueIsSettable: Bool, hasEditableAncestor: Bool) -> Bool {
+    static func isClearlyNotTextEntry(
+        role: String?,
+        valueIsSettable: @autoclosure () -> Bool,
+        hasEditableAncestor: @autoclosure () -> Bool
+    ) -> Bool {
         guard let role, nonTextEntryRoles.contains(role) else { return false }
-        return !valueIsSettable && !hasEditableAncestor
+        return !valueIsSettable() && !hasEditableAncestor()
     }
 
     struct SelectionRange: Equatable {
@@ -309,20 +313,10 @@ struct FocusedTextPasteConfirmation {
     private let replacedSelectionLength: Int
     private let initialSelectionRange: FocusedTextPasteConfirmationPolicy.SelectionRange?
     private let changeObserver: FocusedTextChangeObserver?
-    private let focusedRole: String?
-    private let valueIsSettable: Bool
-    private let hasEditableAncestor: Bool
+    let focusIsClearlyNotTextEntry: Bool
 
     var canObservePaste: Bool {
         initialValue != nil || initialSelectionRange != nil || changeObserver != nil
-    }
-
-    var focusIsClearlyNotTextEntry: Bool {
-        FocusedTextPasteConfirmationPolicy.isClearlyNotTextEntry(
-            role: focusedRole,
-            valueIsSettable: valueIsSettable,
-            hasEditableAncestor: hasEditableAncestor
-        )
     }
 
     static func capture() -> FocusedTextPasteConfirmation? {
@@ -331,28 +325,39 @@ struct FocusedTextPasteConfirmation {
         ) else {
             return nil
         }
+        let initialValue = stringAttribute(kAXValueAttribute as CFString, from: element)
+        let replacedSelectionLength = stringAttribute(kAXSelectedTextAttribute as CFString, from: element)?.utf16.count ?? 0
+        let initialSelectionRange = selectionRangeAttribute(from: element)
+        let changeObserver = FocusedTextChangeObserver.start(for: element)
+        // These two AX requests can only change the answer for a role that refutes paste.
+        let focusIsClearlyNotTextEntry = FocusedTextPasteConfirmationPolicy.isClearlyNotTextEntry(
+            role: stringAttribute(kAXRoleAttribute as CFString, from: element),
+            valueIsSettable: isValueSettable(on: element),
+            hasEditableAncestor: hasEditableAncestor(on: element)
+        )
         return FocusedTextPasteConfirmation(
             focusedElement: element,
-            initialValue: stringAttribute(kAXValueAttribute as CFString, from: element),
-            replacedSelectionLength: stringAttribute(kAXSelectedTextAttribute as CFString, from: element)?.utf16.count ?? 0,
-            initialSelectionRange: selectionRangeAttribute(from: element),
-            changeObserver: FocusedTextChangeObserver.start(for: element),
-            focusedRole: stringAttribute(kAXRoleAttribute as CFString, from: element),
-            valueIsSettable: {
-                var settable = DarwinBoolean(false)
-                return AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable) == .success
-                    && settable.boolValue
-            }(),
-            hasEditableAncestor: {
-                // Web content lists these on anything inside a text box or
-                // editable region (Muse routes a paste from a button inside
-                // one), and not on the page around it (Claude's transcript).
-                var names: CFArray?
-                guard AXUIElementCopyAttributeNames(element, &names) == .success,
-                      let names = names as? [String] else { return false }
-                return names.contains("AXEditableAncestor") || names.contains("AXHighestEditableAncestor")
-            }()
+            initialValue: initialValue,
+            replacedSelectionLength: replacedSelectionLength,
+            initialSelectionRange: initialSelectionRange,
+            changeObserver: changeObserver,
+            focusIsClearlyNotTextEntry: focusIsClearlyNotTextEntry
         )
+    }
+
+    private static func isValueSettable(on element: AXUIElement) -> Bool {
+        var settable = DarwinBoolean(false)
+        return AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable) == .success
+            && settable.boolValue
+    }
+
+    private static func hasEditableAncestor(on element: AXUIElement) -> Bool {
+        // Web content lists these on anything inside a text box or editable
+        // region, including a button that can route paste to the composer.
+        var names: CFArray?
+        guard AXUIElementCopyAttributeNames(element, &names) == .success,
+              let names = names as? [String] else { return false }
+        return names.contains("AXEditableAncestor") || names.contains("AXHighestEditableAncestor")
     }
 
     func confirmationMode(

@@ -1856,6 +1856,29 @@ func testClipboardRestoringTextPaster() async {
         ), "a role we don't know isn't treated as a dead end")
     }
 
+    runSuite("Focus classification only asks AX questions that can change the decision") {
+        let cases: [(role: String?, settable: Bool, expected: [String])] = [
+            (nil, false, []),
+            ("AXUnknownRole", false, []),
+            ("AXTextArea", false, []),
+            ("AXButton", true, ["settable"]),
+            ("AXButton", false, ["settable", "ancestor"]),
+        ]
+        for row in cases {
+            var queries: [String] = []
+            func probe(_ name: String, returning value: Bool) -> Bool {
+                queries.append(name)
+                return value
+            }
+            _ = FocusedTextPasteConfirmationPolicy.isClearlyNotTextEntry(
+                role: row.role,
+                valueIsSettable: probe("settable", returning: row.settable),
+                hasEditableAncestor: probe("ancestor", returning: false)
+            )
+            assertEqual(queries, row.expected, "AX query order for role \(row.role ?? "missing")")
+        }
+    }
+
     runSuite("Spreadsheet cells, terminal windows and groups are never ruled out as paste targets") {
         // Each row: what AX reports for the focus, and whether a quick
         // clipboard read there is overruled as "Not pasted".

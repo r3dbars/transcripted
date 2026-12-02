@@ -73,6 +73,8 @@ private final class DateSearchTextCache: @unchecked Sendable {
 
     private let lock = NSLock()
     private var entries: [Key: String] = [:]
+    private var formatterCalendar: Calendar?
+    private var formatterLocale: Locale?
     private let mediumFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = .current
@@ -91,23 +93,30 @@ private final class DateSearchTextCache: @unchecked Sendable {
     func text(for date: Date, calendar: Calendar) -> String {
         let day = calendar.startOfDay(for: date)
         let today = calendar.startOfDay(for: Date())
+        let resolvedLocale = calendar.locale ?? .current
         let key = Key(
             day: day,
             today: today,
             calendarID: calendar.identifier,
             timeZoneID: calendar.timeZone.identifier,
-            localeID: (calendar.locale ?? .current).identifier
+            localeID: resolvedLocale.identifier
         )
         lock.lock()
         defer { lock.unlock() }
         if let cached = entries[key] { return cached }
-        let resolvedLocale = calendar.locale ?? .current
-        mediumFormatter.calendar = calendar
-        mediumFormatter.timeZone = calendar.timeZone
-        mediumFormatter.locale = resolvedLocale
-        numericFormatter.calendar = calendar
-        numericFormatter.timeZone = calendar.timeZone
-        numericFormatter.locale = resolvedLocale
+        // Assigning DateFormatter properties can invalidate its ICU state.
+        // Keep it configured across misses with an unchanged context.
+        if calendar == .autoupdatingCurrent || resolvedLocale == .autoupdatingCurrent
+            || calendar.timeZone == .autoupdatingCurrent
+            || formatterCalendar != calendar || formatterLocale != resolvedLocale {
+            for formatter in [mediumFormatter, numericFormatter] {
+                formatter.calendar = calendar
+                formatter.timeZone = calendar.timeZone
+                formatter.locale = resolvedLocale
+            }
+            formatterCalendar = calendar
+            formatterLocale = resolvedLocale
+        }
         let value = [
             HomeDaySectionLabel.label(for: day, calendar: calendar),
             mediumFormatter.string(from: date),
