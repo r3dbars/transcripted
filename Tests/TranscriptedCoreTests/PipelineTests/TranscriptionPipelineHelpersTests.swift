@@ -872,6 +872,9 @@ final class TranscriptionPipelineHelpersTests: XCTestCase {
         XCTAssertTrue(normalized.wasNormalized)
         XCTAssertEqual(normalized.samples.count, samples.count)
         XCTAssertGreaterThan(normalized.samples.map(abs).max() ?? 0, analysis.peak)
+
+        AudioSignalRecovery.normalizeForSpeechInPlace(samples: &samples, sampleRate: 16_000, analysis: analysis)
+        XCTAssertEqual(samples, normalized.samples)
     }
 
     func testAudioSignalRecoveryDoesNotNormalizeSilence() {

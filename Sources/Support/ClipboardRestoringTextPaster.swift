@@ -553,18 +553,11 @@ final class ClipboardRestoringTextPaster {
             return .copied(Self.pasteNotConfirmedMessage, reason: .pasteNotConfirmed)
         }
 
-        let confirmationMode: String
-        if pasteConfirmed != nil {
-            confirmationMode = "injected_confirmation"
-        } else {
-            confirmationMode = accessibilityConfirmation?.confirmationMode(
-                text,
-                clipboardWasRead: temporaryProvider?.didProvideData == true,
-                clipboardReadAt: temporaryProvider?.firstReadAt,
-                pasteDispatchedAt: pasteDispatchedAt
-            ) ?? "unknown"
-        }
-        guard isCurrentOperation() else { return cancelledOutcome }
+        // Keep the evidence from the successful poll. A second AX query can
+        // block on the target again or observe a later, unrelated change.
+        let confirmationMode = pasteConfirmed != nil
+            ? "injected_confirmation"
+            : accessibilityConfirmedMode ?? "unknown"
         lastConfirmationDiagnostic = ClipboardPasteConfirmationDiagnostic(
             event: "dictation_paste_confirmed",
             context: ["confirmation_mode": confirmationMode]

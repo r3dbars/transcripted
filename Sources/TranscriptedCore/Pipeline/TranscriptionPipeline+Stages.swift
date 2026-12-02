@@ -143,20 +143,31 @@ extension Transcription {
 
         var merged: [TranscriptionUtterance] = []
         var current = utterances[0]
+        var checkedGap = false
+        var gapIndex: GapInterruptionIndex?
+
+        func gapHasOtherSpeaker(speakerId: Int, from start: Double, to end: Double) -> Bool {
+            guard !interruptingSegments.isEmpty, end > start else { return false }
+            // A single query or a small list is cheaper to scan than to index.
+            if !checkedGap || interruptingSegments.count <= 32 {
+                checkedGap = true
+                return interruptingSegments.contains { segment in
+                    segment.speakerId != speakerId && segment.startTime < end && segment.endTime > start
+                }
+            }
+            if gapIndex == nil {
+                gapIndex = GapInterruptionIndex(segments: interruptingSegments)
+            }
+            return gapIndex?.hasOtherSpeaker(speakerId: speakerId, from: start, to: end) ?? false
+        }
 
         for next in utterances.dropFirst() {
             let sameSpeaker = current.speakerId == next.speakerId
                 && current.channel == next.channel
             let smallGap = (next.start - current.end) < maxGap
             let withinDurationCap = (next.end - current.start) <= maxDuration
-            let interrupted = gapHasOtherSpeaker(
-                speakerId: current.speakerId,
-                from: current.end,
-                to: next.start,
-                in: interruptingSegments
-            )
-
-            if sameSpeaker && smallGap && withinDurationCap && !interrupted {
+            if sameSpeaker && smallGap && withinDurationCap
+                && !gapHasOtherSpeaker(speakerId: current.speakerId, from: current.end, to: next.start) {
                 // Merge: extend current to cover both, join text
                 current = TranscriptionUtterance(
                     start: current.start,
@@ -177,19 +188,60 @@ extension Transcription {
         return merged
     }
 
-    /// True when a different diarized speaker occupies the open gap
-    /// `(from, to)`. Same-speaker occupancy does not block a merge.
-    nonisolated static func gapHasOtherSpeaker(
-        speakerId: Int,
-        from start: Double,
-        to end: Double,
-        in segments: [SpeakerSegment]
-    ) -> Bool {
-        guard end > start else { return false }
-        return segments.contains { segment in
-            segment.speakerId != speakerId
-                && segment.startTime < end
-                && segment.endTime > start
+    private struct GapInterruptionIndex {
+        private struct Prefix {
+            let start: Double
+            let furthestSpeaker: Int
+            let furthestEnd: Double
+            let furthestOtherEnd: Double
+        }
+
+        private let prefixes: [Prefix]
+
+        init(segments: [SpeakerSegment]) {
+            // A NaN timestamp could never match the original strict comparisons.
+            let ordered = segments.filter { !$0.startTime.isNaN && !$0.endTime.isNaN }
+                .sorted { $0.startTime < $1.startTime }
+            var furthestSpeaker = ordered.first?.speakerId ?? 0
+            var furthestEnd = -Double.infinity
+            var furthestOtherEnd = -Double.infinity
+            prefixes = ordered.map { segment in
+                // Keep the two furthest ends from distinct speakers. A query
+                // excludes at most one speaker, so one of these ends suffices.
+                if segment.endTime > furthestEnd {
+                    if segment.speakerId != furthestSpeaker {
+                        furthestOtherEnd = furthestEnd
+                        furthestSpeaker = segment.speakerId
+                    }
+                    furthestEnd = segment.endTime
+                } else if segment.speakerId != furthestSpeaker {
+                    furthestOtherEnd = max(furthestOtherEnd, segment.endTime)
+                }
+                return Prefix(
+                    start: segment.startTime,
+                    furthestSpeaker: furthestSpeaker,
+                    furthestEnd: furthestEnd,
+                    furthestOtherEnd: furthestOtherEnd
+                )
+            }
+        }
+
+        // Find the last prefix whose segments start before the open gap ends.
+        func hasOtherSpeaker(speakerId: Int, from start: Double, to end: Double) -> Bool {
+            var lower = 0
+            var upper = prefixes.count
+            while lower < upper {
+                let middle = lower + (upper - lower) / 2
+                if prefixes[middle].start < end {
+                    lower = middle + 1
+                } else {
+                    upper = middle
+                }
+            }
+            guard lower > 0 else { return false }
+            let prefix = prefixes[lower - 1]
+            let otherEnd = prefix.furthestSpeaker == speakerId ? prefix.furthestOtherEnd : prefix.furthestEnd
+            return otherEnd > start
         }
     }
 

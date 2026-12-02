@@ -101,6 +101,27 @@ enum DictationStoppedAudioRecoveryStore {
         return recovery
     }
 
+    /// Matches a selected import to its own checkpoint without reading other takes.
+    static func recovery(
+        forAudioURL sourceURL: URL,
+        directory: URL? = nil,
+        fileManager: FileManager = .default
+    ) -> DictationStoppedAudioRecovery? {
+        let folder = (directory ?? defaultDirectory).standardizedFileURL
+        let audioURL = sourceURL.standardizedFileURL
+        guard audioURL.isFileURL,
+              audioURL.pathExtension == "wav",
+              audioURL.deletingLastPathComponent().path == folder.path,
+              let metadata = try? readOwnedMetadata(for: audioURL, fileManager: fileManager) else {
+            return nil
+        }
+        return DictationStoppedAudioRecovery(
+            url: audioURL,
+            sessionID: metadata.sessionID,
+            createdAt: metadata.createdAt
+        )
+    }
+
     static func pendingRecoveries(
         limit: Int = 10,
         directory: URL? = nil,

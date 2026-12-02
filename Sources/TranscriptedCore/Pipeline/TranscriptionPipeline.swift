@@ -388,22 +388,14 @@ extension Transcription {
                     if splitLocalSpeakers {
                         // B) Mic diarization path (pure planning; speakerDB writes commit
                         // below alongside system identities after all STT + cancellation checks).
-                        let diarizationMicSamples = AudioSignalRecovery.normalizeForSpeech(
-                            samples: micSamples,
-                            sampleRate: 16000,
-                            analysis: micSignalAnalysis
-                        ).samples
-                        // Normalization above was the last use of the raw mic
-                        // buffer in this mode — release it so only the normalized
-                        // copy stays alive during mic diarization + transcription.
-                        // (`diarizationMicSamples` itself dies at the end of this
-                        // branch scope.)
-                        micSamples = []
+                        // The raw mic samples are unused after this point. Reuse their
+                        // storage so gain does not allocate a second full-track buffer.
+                        AudioSignalRecovery.normalizeForSpeechInPlace(samples: &micSamples, sampleRate: 16_000, analysis: micSignalAnalysis)
                         if diarizationRun == nil {
                             diarizationRun = await Self.diarizationRunDescriptor(of: diarization)
                         }
                         let micPlan = try await Self.planMicChannelWithDiarization(
-                            samples: diarizationMicSamples,
+                            samples: micSamples,
                             diarization: diarization,
                             parakeet: parakeet,
                             existingProfiles: existingProfiles,
@@ -412,6 +404,7 @@ extension Transcription {
                             language: languageContext,
                             onProgress: onProgress
                         )
+                        micSamples = []
                         pendingMicPlan = micPlan.isEmpty ? nil : micPlan
                     } else {
                         // A) Default: silence-split, single speaker

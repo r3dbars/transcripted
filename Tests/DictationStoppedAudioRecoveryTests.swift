@@ -69,6 +69,18 @@ func testDictationStoppedAudioRecovery() async {
             assertEqual(permissions, 0o600, "recovery audio should be owner-only")
             let discovered = DictationStoppedAudioRecoveryStore.pendingRecoveries(limit: 1, directory: directory)
             assertEqual(discovered, [recovery], "durable metadata lets the importer find the recording by its file")
+            assertEqual(
+                DictationStoppedAudioRecoveryStore.recovery(forAudioURL: recovery.url, directory: directory),
+                recovery,
+                "direct lookup should return the same checkpoint as discovery"
+            )
+            let externalURL = directory.appendingPathComponent("imports").appendingPathComponent(recovery.url.lastPathComponent)
+            try FileManager.default.createDirectory(at: externalURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: recovery.url, to: externalURL)
+            assertNil(
+                DictationStoppedAudioRecoveryStore.recovery(forAudioURL: externalURL, directory: directory),
+                "an imported copy outside the recovery folder must not own the checkpoint"
+            )
         } catch {
             assertTrue(false, "recovery WAV should persist: \(error)")
         }

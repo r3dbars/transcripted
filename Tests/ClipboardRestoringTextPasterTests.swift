@@ -604,6 +604,7 @@ func testClipboardRestoringTextPaster() async {
 
                 assertEqual(outcome, .pasted, "\(kind.rawValue) should confirm through its production adapter")
                 assertEqual(adapter.pasteCount, 1, "\(kind.rawValue) should receive exactly one paste gesture")
+                assertEqual(adapter.confirmationChecks, 1, "the successful poll also supplies the diagnostic")
                 assertEqual(
                     paster.lastConfirmationDiagnostic?.context["confirmation_mode"],
                     expectedMode,
@@ -3582,6 +3583,7 @@ private final class SyntheticPasteTargetAdapter: ClipboardPasteConfirmationSourc
     var isFocused = true
     var appliesPaste: Bool
     private(set) var pasteCount = 0
+    private(set) var confirmationChecks = 0
     private let initialText = "synthetic editor before"
     private var currentText = "synthetic editor before"
     private let initialSelection = FocusedTextPasteConfirmationPolicy.SelectionRange(location: 12, length: 0)
@@ -3619,6 +3621,7 @@ private final class SyntheticPasteTargetAdapter: ClipboardPasteConfirmationSourc
         clipboardReadAt: CFAbsoluteTime?,
         pasteDispatchedAt: CFAbsoluteTime
     ) -> String? {
+        confirmationChecks += 1
         guard isFocused else { return nil }
         switch kind {
         case .codex:

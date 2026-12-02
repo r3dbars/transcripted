@@ -9,8 +9,10 @@ extension MeetingAudioStorageManager {
 
     static func audioArchiveDirectoriesWithTranscripts(
         in meetingsFolder: URL,
-        fileManager: FileManager
+        fileManager: FileManager,
+        stopOnCancellation: Bool = false
     ) -> [(directory: URL, transcript: TranscriptInfo)] {
+        guard !stopOnCancellation || !Task.isCancelled else { return [] }
         let audioRoot = meetingsFolder.appendingPathComponent("audio", isDirectory: true)
         guard isSafeNonSymlinkDirectory(audioRoot, fileManager: fileManager) else { return [] }
         guard let directories = try? fileManager.contentsOfDirectory(
@@ -21,15 +23,18 @@ extension MeetingAudioStorageManager {
             return []
         }
 
-        return directories.compactMap { directory in
+        var entries: [(directory: URL, transcript: TranscriptInfo)] = []
+        for directory in directories {
+            if stopOnCancellation, Task.isCancelled { break }
             guard isAudioArchiveDirectory(directory, fileManager: fileManager),
                   let transcript = transcriptInfo(
                       forAudioDirectory: directory,
                       meetingsFolder: meetingsFolder,
                       fileManager: fileManager
-                  ) else { return nil }
-            return (directory, transcript)
+                  ) else { continue }
+            entries.append((directory, transcript))
         }
+        return entries
     }
 
     private static func isAudioArchiveDirectory(_ url: URL, fileManager: FileManager) -> Bool {

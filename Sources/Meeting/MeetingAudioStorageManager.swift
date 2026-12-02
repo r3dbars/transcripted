@@ -45,17 +45,21 @@ enum MeetingAudioStorageManager {
             retentionWindow: retentionWindow,
             now: now,
             fileManager: fileManager,
-            retentionWindowProvider: retentionWindowProvider
+            retentionWindowProvider: retentionWindowProvider,
+            stopOnCancellation: true
         )
 
         let directories = audioArchiveDirectoriesWithTranscripts(
             in: meetingsFolder,
-            fileManager: fileManager
+            fileManager: fileManager,
+            stopOnCancellation: true
         ).map(\.directory)
 
         var convertedFiles = 0
         var createdPlaybackMixes = 0
         for directory in directories {
+            guard !Task.isCancelled,
+                  isSafeNonSymlinkDirectory(directory.deletingLastPathComponent(), fileManager: fileManager) else { break }
             if await createPlaybackMixIfNeeded(
                 in: directory,
                 now: now,
@@ -65,12 +69,15 @@ enum MeetingAudioStorageManager {
             ) {
                 createdPlaybackMixes += 1
             }
+            guard !Task.isCancelled,
+                  isSafeNonSymlinkDirectory(directory.deletingLastPathComponent(), fileManager: fileManager) else { break }
             convertedFiles += await compressWAVAudio(
                 in: directory,
                 now: now,
                 fileManager: fileManager,
                 converter: converter,
-                validator: validator
+                validator: validator,
+                stopOnCancellation: true
             )
         }
 
@@ -130,20 +137,24 @@ enum MeetingAudioStorageManager {
         retentionWindow: AudioRetentionWindow? = nil,
         now: Date = Date(),
         fileManager: FileManager = .default,
-        retentionWindowProvider: @Sendable () -> AudioRetentionWindow = { AudioStoragePreferences.deleteAudioAfter() }
+        retentionWindowProvider: @Sendable () -> AudioRetentionWindow = { AudioStoragePreferences.deleteAudioAfter() },
+        stopOnCancellation: Bool = false
     ) -> Int {
         // An explicit window is an already-confirmed purge. Automatic callers
         // omit it and authorize each deletion from the current preference.
         // This early read only avoids an inventory when no deletion is due.
-        guard (retentionWindow ?? retentionWindowProvider()).days != nil else { return 0 }
+        guard (!stopOnCancellation || !Task.isCancelled),
+              (retentionWindow ?? retentionWindowProvider()).days != nil else { return 0 }
 
         let directories = audioArchiveDirectoriesWithTranscripts(
             in: meetingsFolder,
-            fileManager: fileManager
+            fileManager: fileManager,
+            stopOnCancellation: stopOnCancellation
         )
 
         var removedCount = 0
         for (directory, scanned) in directories {
+            if stopOnCancellation, Task.isCancelled { break }
             let stem = String(directory.lastPathComponent.dropLast("_audio".count))
             let transcriptURL = meetingsFolder.appendingPathComponent(stem).appendingPathExtension("md")
             // Star changes, identity checks and deletion share the same queue.
@@ -273,7 +284,8 @@ enum MeetingAudioStorageManager {
         now: Date = Date(),
         fileManager: FileManager = .default,
         converter: MeetingAudioFileConverting = AVFoundationMeetingAudioConverter(),
-        validator: MeetingAudioFileValidating = AVFoundationMeetingAudioValidator()
+        validator: MeetingAudioFileValidating = AVFoundationMeetingAudioValidator(),
+        stopOnCancellation: Bool = false
     ) async -> Int {
         guard isSafeNonSymlinkDirectory(audioDirectory, fileManager: fileManager) else { return 0 }
         removeStaleTemporaryAudioFiles(in: audioDirectory, now: now, fileManager: fileManager)
@@ -289,8 +301,10 @@ enum MeetingAudioStorageManager {
         restrictRetainedM4AFiles(files, fileManager: fileManager)
 
         var convertedCount = 0
-        for sourceURL in files where isWAVFile(sourceURL, fileManager: fileManager)
-            && isManagedRetainedAudioFile(sourceURL, fileManager: fileManager) {
+        for sourceURL in files {
+            if stopOnCancellation, Task.isCancelled { break }
+            guard isWAVFile(sourceURL, fileManager: fileManager),
+                  isManagedRetainedAudioFile(sourceURL, fileManager: fileManager) else { continue }
             let destinationURL = sourceURL.deletingPathExtension().appendingPathExtension("m4a")
 
             if validator.isCompleteReplacement(at: destinationURL, for: sourceURL, fileManager: fileManager) {

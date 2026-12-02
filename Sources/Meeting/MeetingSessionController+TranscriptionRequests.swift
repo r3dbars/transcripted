@@ -73,7 +73,9 @@ extension MeetingSessionController {
             updateDisplayStatus(.gettingReady, source: .controllerPhase)
         }
         let preparationTask = Task.detached(priority: .utility) {
-            try await MeetingImportedAudioPreparer.prepareImportedAudio(from: sourceURL)
+            let audio = try await MeetingImportedAudioPreparer.prepareImportedAudio(from: sourceURL)
+            let recovery = DictationStoppedAudioRecoveryStore.recovery(forAudioURL: sourceURL)
+            return (audio: audio, recovery: recovery)
         }
         let preparationToken = UUID()
         importPreparationTask = preparationTask
@@ -87,8 +89,9 @@ extension MeetingSessionController {
         }
 
         let preparedAudio: PreparedImportedMeetingAudio
+        let stoppedAudioRecovery: DictationStoppedAudioRecovery?
         do {
-            preparedAudio = try await preparationTask.value
+            (preparedAudio, stoppedAudioRecovery) = try await preparationTask.value
         } catch is CancellationError {
             // The user cancelled mid-import. The preparer already removed the
             // partial scratch copy, so just reset the visible state.
@@ -158,9 +161,6 @@ extension MeetingSessionController {
             return false
         }
 
-        let stoppedAudioRecovery = DictationStoppedAudioRecoveryStore
-            .pendingRecoveries(limit: Int.max)
-            .first { $0.url.standardizedFileURL == sourceURL.standardizedFileURL }
         let outcome: TranscriptionQueueCoordinator.QueueInsertionOutcome
         do {
             outcome = try transcriptionQueue.enqueueImportedAudioJob(
