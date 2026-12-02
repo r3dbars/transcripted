@@ -69,6 +69,7 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
     /// Bumped by every new start and by stop, so a file that finishes
     /// opening after the person asked for something else is dropped.
     private var loadGeneration = 0
+    private var openingTask: Task<(index: Int, box: LoadedPlayers)?, Never>?
     /// The meeting whose files are opening right now, if any.
     private var loadingAttachmentID: String?
     private var loadingMeetingKey: String?
@@ -190,6 +191,7 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
 
         loadGeneration &+= 1
         let generation = loadGeneration
+        openingTask?.cancel()
 
         // Keep previous players intact if rejectsStartPastEnd might still fail
         // on a shorter source; otherwise switch state optimistically right away
@@ -226,8 +228,12 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
         }
 
         Task { @MainActor [weak self] in
-            let loaded = await Self.openPlayers(for: candidates.map(\.urls))
+            guard self?.loadGeneration == generation else { return }
+            let opening = Self.openPlayers(for: candidates.map(\.urls))
+            self?.openingTask = opening
+            let loaded = await opening.value
             guard let self, generation == self.loadGeneration else { return }
+            self.openingTask = nil
             self.loadingAttachmentID = nil
             self.loadingMeetingKey = nil
             self.isLoading = false
@@ -350,6 +356,8 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
 
     func stop() {
         loadGeneration &+= 1
+        openingTask?.cancel()
+        openingTask = nil
         loadingAttachmentID = nil
         loadingMeetingKey = nil
         isLoading = false
@@ -660,8 +668,8 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
         await Task.detached(priority: .utility) { () -> TimeInterval? in
             var maxDuration: TimeInterval = 0
             for url in urls {
-                let playable = MeetingAudioPlaybackLoadingPolicy.playableURL(for: url)
-                if let file = try? AVAudioFile(forReading: playable), file.processingFormat.sampleRate > 0 {
+                if let file = MeetingAudioPlaybackLoadingPolicy.openRetainedFile(for: url, using: { try AVAudioFile(forReading: $0) }),
+                   file.processingFormat.sampleRate > 0 {
                     let secs = Double(file.length) / file.processingFormat.sampleRate
                     if secs > maxDuration { maxDuration = secs }
                 }
@@ -671,22 +679,28 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
     }
 
     /// Opens the first candidate whose files all open, off the main actor.
-    private nonisolated static func openPlayers(for candidates: [[URL]]) async -> (index: Int, box: LoadedPlayers)? {
-        await Task.detached(priority: .userInitiated) { () -> (index: Int, box: LoadedPlayers)? in
+    private nonisolated static func openPlayers(
+        for candidates: [[URL]]
+    ) -> Task<(index: Int, box: LoadedPlayers)?, Never> {
+        Task.detached(priority: .userInitiated) { () -> (index: Int, box: LoadedPlayers)? in
             for (index, urls) in candidates.enumerated() where !urls.isEmpty {
-                let opened = urls.compactMap { url -> AVAudioPlayer? in
-                    let playable = MeetingAudioPlaybackLoadingPolicy.playableURL(for: url)
-                    guard let player = try? AVAudioPlayer(contentsOf: playable) else { return nil }
+                var opened: [AVAudioPlayer] = []
+                for url in urls {
+                    guard !Task.isCancelled else { return nil }
+                    guard let player = MeetingAudioPlaybackLoadingPolicy.openRetainedFile(
+                        for: url, using: { try AVAudioPlayer(contentsOf: $0) }
+                    ) else { continue }
+                    guard !Task.isCancelled else { return nil }
                     player.enableRate = true
                     player.prepareToPlay()
-                    return player
+                    opened.append(player)
                 }
                 if opened.count == urls.count {
                     return (index, LoadedPlayers(players: opened))
                 }
             }
             return nil
-        }.value
+        }
     }
 
     private func startProgressTimer() {
@@ -741,6 +755,19 @@ enum MeetingAudioPlaybackLoadingPolicy {
     /// Resolve stem-rematched audio files after WAV→M4A recompression or moves.
     static func playableURL(for url: URL) -> URL {
         OwnFileResolver.resolveExistingFile(candidateURLs: [url]) ?? url
+    }
+
+    /// Compression can publish the M4A and remove the WAV between resolution and open.
+    static func openRetainedFile<T>(for url: URL, using open: (URL) throws -> T) -> T? {
+        let playable = playableURL(for: url)
+        guard !Task.isCancelled else { return nil }
+        if let file = try? open(playable) { return file }
+        guard !Task.isCancelled, playable.pathExtension.lowercased() == "wav" else { return nil }
+        let promoted = playable.deletingPathExtension().appendingPathExtension("m4a")
+        guard !FileManager.default.fileExists(atPath: playable.path),
+              (try? promoted.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+              !Task.isCancelled else { return nil }
+        return try? open(promoted)
     }
 
     /// Choice ids are "<file stem>:<path>"; the stem names the source.
