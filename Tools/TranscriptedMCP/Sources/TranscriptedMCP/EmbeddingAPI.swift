@@ -58,6 +58,15 @@ protocol PassageEmbedding: Sendable {
     /// Notes that a search wanted the model and it was not there, so the app
     /// can offer or start the download. Safe to call often.
     func noteModelWanted()
+
+    /// True while the app's own large local LLM helper (such as Meeting
+    /// Titles) is running, so background indexing yields instead of loading
+    /// both helpers into RAM at once. Interactive search queries still run.
+    func isYieldingToAppLLM() -> Bool
+}
+
+extension PassageEmbedding {
+    func isYieldingToAppLLM() -> Bool { false }
 }
 
 /// An embedder error that can mean "the process is still starting, ask again

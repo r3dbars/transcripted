@@ -35,8 +35,6 @@ func dispatchToolCall(
         return invalidAgentCaptureQueryInputResult(guidance)
     }
     let params = incoming.name == "search_meetings" ? RemovedTools.searchMeetingsAsSearch(incoming) : incoming
-    // Any tool call starts (or resumes) meaning indexing in the background.
-    index.meaning?.noteActivity()
 
     do {
         return try withAgentCaptureQueryTelemetry(params: params) {

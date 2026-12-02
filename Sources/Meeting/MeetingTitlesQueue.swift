@@ -36,10 +36,18 @@ final class MeetingTitlesQueue {
         /// How often meetings held for a speaker review are looked at again.
         var reviewPollInterval: Duration = .seconds(30)
         /// True while the rescan of saved meetings should wait (the Mac is
-        /// on battery). Only asked while such a job is queued.
+        /// on battery, busy with user input, thermally throttled, or in Low
+        /// Power Mode). Only asked while such a job is queued.
         var holdsCatchUp: @MainActor () -> Bool = { false }
         /// How often a waiting rescan asks again.
         var powerPollInterval: Duration = .seconds(30)
+        /// Maximum consecutive historical catch-up jobs (`waitsForPower`) to
+        /// run before stopping the 3.5 GB helper and pausing for
+        /// `catchUpBurstCooldown`. Nil means unbounded (tests).
+        var catchUpBurstLimit: Int? = nil
+        /// Pause between historical catch-up bursts while the helper is
+        /// stopped. Newly saved meetings cancel this pause immediately.
+        var catchUpBurstCooldown: Duration = .seconds(120)
         /// Optional hook invoked right before the titles helper starts so
         /// another local LLM helper can yield RAM first. Returning `false`
         /// means the other helper is still active, so the queue treats the app
@@ -253,6 +261,7 @@ final class MeetingTitlesQueue {
                 onDrained?()
             }
         }
+        var consecutiveCatchUpJobs = 0
         while true {
             guard environment.isEnabled() else {
                 pending.removeAll()
@@ -263,6 +272,7 @@ final class MeetingTitlesQueue {
                 guard !held.isEmpty else { break }
                 // Only meetings waiting on a speaker review are left.
                 activity = .waitingForBusy
+                consecutiveCatchUpJobs = 0
                 await stopEngine()
                 await environment.sleep(environment.reviewPollInterval)
                 pending.append(contentsOf: held.filter { job in !pending.contains { $0.key == job.key } })
@@ -271,16 +281,18 @@ final class MeetingTitlesQueue {
             }
             if observeBusy() {
                 activity = .waitingForBusy
+                consecutiveCatchUpJobs = 0
                 await stopEngine()
                 while observeBusy(), environment.isEnabled() {
                     await environment.sleep(environment.busyPollInterval)
                 }
                 continue
             }
-            // On battery the rescan waits; anything else queued goes first.
+            // On battery/active-use/thermal hold the rescan waits; anything else queued goes first.
             let holding = pending.contains(where: \.waitsForPower) && environment.holdsCatchUp()
             guard let next = pending.firstIndex(where: { !(holding && $0.waitsForPower) }) else {
                 activity = .waitingForPower
+                consecutiveCatchUpJobs = 0
                 await stopEngine()
                 // While the helper stopped: the queue was emptied, the feature
                 // went off, or something that needn't wait was queued.
@@ -299,6 +311,7 @@ final class MeetingTitlesQueue {
                 continue
             }
             let job = pending.remove(at: next)
+            if !job.waitsForPower { consecutiveCatchUpJobs = 0 }
             activity = .labeling
             let result = await runWatched(job)
             onJobFinished?(job, result)
@@ -307,9 +320,11 @@ final class MeetingTitlesQueue {
                 // Keep the job; the next save or a retry wakes the queue again.
                 pending.insert(job, at: 0)
                 activity = .engineUnavailable
+                consecutiveCatchUpJobs = 0
                 await stopEngine()
                 return
             case .cancelled:
+                consecutiveCatchUpJobs = 0
                 await stopEngine()
                 // Busy, not switched off: the meeting goes back to the front.
                 // A copy queued meanwhile stays where it is and takes this
@@ -329,7 +344,28 @@ final class MeetingTitlesQueue {
             case .awaitingSpeakerReview:
                 if !held.contains(where: { $0.key == job.key }) { held.append(job) }
             default:
-                break
+                if job.waitsForPower,
+                   result == .written || result == .unusableReply || result == .requestFailed,
+                   let burstLimit = environment.catchUpBurstLimit,
+                   burstLimit > 0 {
+                    consecutiveCatchUpJobs += 1
+                    if consecutiveCatchUpJobs >= burstLimit,
+                       pending.contains(where: \.waitsForPower),
+                       !pending.contains(where: { !$0.waitsForPower }) {
+                        consecutiveCatchUpJobs = 0
+                        activity = .waitingForPower
+                        await stopEngine()
+                        if pending.isEmpty || !environment.isEnabled() || pending.contains(where: { !$0.waitsForPower }) {
+                            continue
+                        }
+                        let sleep = environment.sleep
+                        let cooldown = environment.catchUpBurstCooldown
+                        let wait = Task { await sleep(cooldown) }
+                        powerWait = wait
+                        await wait.value
+                        powerWait = nil
+                    }
+                }
             }
         }
         activity = .idle
@@ -357,7 +393,11 @@ final class MeetingTitlesQueue {
                 guard let self else { return }
                 await self.environment.sleep(self.environment.runningPollInterval)
                 if Task.isCancelled { return }
-                if self.observeBusy() || !self.environment.isEnabled() {
+                if self.observeBusy()
+                    || !self.environment.isEnabled()
+                    || (job.waitsForPower
+                        && self.environment.holdsCatchUp()
+                        && !self.pending.contains(where: { $0.key == job.key && !$0.waitsForPower })) {
                     task.cancel()
                     return
                 }

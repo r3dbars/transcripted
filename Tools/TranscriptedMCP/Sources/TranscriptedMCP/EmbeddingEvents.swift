@@ -67,10 +67,17 @@ final class EmbeddingEventQueue {
         register(ident: UInt(fileDescriptor), filter: EVFILT_READ, flags: EV_ADD, fflags: 0, data: 0)
     }
 
-    /// Fires once after `seconds`; setting it again replaces it.
+    /// Fires once after `seconds` of continuous (sleep-inclusive) time;
+    /// setting it again replaces it.
     func setTimer(seconds: TimeInterval) {
         let milliseconds = Int(min(max(seconds, 0.001), 86_400) * 1_000)
-        register(ident: Self.timerIdentifier, filter: EVFILT_TIMER, flags: EV_ADD | EV_ONESHOT, fflags: 0, data: max(1, milliseconds))
+        register(
+            ident: Self.timerIdentifier,
+            filter: EVFILT_TIMER,
+            flags: EV_ADD | EV_ONESHOT,
+            fflags: UInt32(NOTE_MACH_CONTINUOUS_TIME),
+            data: max(1, milliseconds)
+        )
     }
 
     /// Blocks until at least one event (or the timeout, when given).
@@ -145,12 +152,42 @@ enum EmbeddingIdlePolicy {
     /// clock, that time has not moved: it stops a server whose idle window
     /// would otherwise stretch when the wall clock is set back.
     static func decide(now: Date, lastUsed: Date?, unchangedFor: TimeInterval, idle: TimeInterval) -> EmbeddingIdleDecision {
+        decide(now: now, lastUsed: lastUsed, lastQueryUsed: lastUsed, unchangedFor: unchangedFor, idle: idle, backgroundIdle: idle)
+    }
+
+    /// Separate query and background-indexing windows: an interactive search
+    /// query keeps the server warm for `idle` (3 min on <32 GB, 10 min on
+    /// 32 GB+), while background document indexing alone only lingers for
+    /// `min(backgroundIdle, idle)` (60 s in production).
+    static func decide(
+        now: Date,
+        lastUsed: Date?,
+        lastQueryUsed: Date?,
+        unchangedFor: TimeInterval,
+        idle: TimeInterval,
+        backgroundIdle: TimeInterval
+    ) -> EmbeddingIdleDecision {
         guard let lastUsed else { return .stop }
-        if unchangedFor >= idle { return .stop }
-        let elapsed = now.timeIntervalSince(lastUsed)
-        if elapsed >= idle { return .stop }
-        let wallRemaining = elapsed < 0 ? idle : idle - elapsed
-        return .checkAgain(after: max(0.001, min(wallRemaining, idle - unchangedFor)))
+        let effectiveBackgroundIdle = min(backgroundIdle, idle)
+
+        let bgElapsed = now.timeIntervalSince(lastUsed)
+        let bgRemaining = bgElapsed < 0 ? effectiveBackgroundIdle : effectiveBackgroundIdle - bgElapsed
+
+        let queryRemaining: TimeInterval
+        if let lastQueryUsed {
+            let queryElapsed = now.timeIntervalSince(lastQueryUsed)
+            queryRemaining = queryElapsed < 0 ? idle : idle - queryElapsed
+        } else {
+            queryRemaining = 0
+        }
+
+        let wallRemaining = max(bgRemaining, queryRemaining)
+        if wallRemaining <= 0 { return .stop }
+
+        let monotonicLimit = queryRemaining > bgRemaining ? idle : effectiveBackgroundIdle
+        if unchangedFor >= monotonicLimit { return .stop }
+
+        return .checkAgain(after: max(0.001, min(wallRemaining, monotonicLimit - unchangedFor)))
     }
 }
 

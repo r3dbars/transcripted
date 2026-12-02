@@ -81,7 +81,7 @@ struct TranscriptedMCP {
             // (another helper held the lock, or a pass failed and backed off).
             FileWatcher(
                 directory: directory,
-                onPeriodicTick: offset == 0 ? { index.meaning?.noteLibraryChanged() } : nil
+                onPeriodicTick: offset == 0 ? { index.meaning?.notePeriodicTick() } : nil
             ) {
                 do {
                     try index.reconcile(

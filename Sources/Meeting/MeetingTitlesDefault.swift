@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import IOKit.ps
 
@@ -92,14 +93,171 @@ enum MeetingTitlesDownloadWait: Equatable, Sendable {
 }
 
 /// The rescan of saved meetings can be hundreds of jobs on a first run, so
-/// it waits while the Mac runs on battery. A just-saved meeting doesn't.
-/// Low Power Mode alone holds nothing: a Mac that keeps it on while plugged
-/// in would never catch up.
+/// it waits while the Mac runs on battery, in Low Power Mode, under thermal
+/// load, or while the person is actively using the Mac. A just-saved meeting
+/// doesn't wait for any of those.
 enum MeetingTitlesPower {
     /// False on a desktop Mac and whenever the system won't say.
     static func isOnBattery() -> Bool {
         guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let source = IOPSGetProvidingPowerSourceType(snapshot)?.takeUnretainedValue() else { return false }
         return (source as String) == kIOPMBatteryPowerKey
+    }
+}
+
+enum MeetingTitlesSystemIdle {
+    /// Seconds since the last mouse, keyboard, or trackpad event across the
+    /// user's session. Uses CoreGraphics' combined session state (no extra
+    /// permissions required).
+    static func secondsSinceLastInput() -> TimeInterval {
+        guard let anyEvent = CGEventType(rawValue: ~0) else { return 0 }
+        let seconds = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyEvent)
+        return seconds.isFinite && seconds >= 0 ? seconds : 0
+    }
+}
+
+/// Pacing and safety gates for historical meeting backfill (`waitsForPower`).
+/// Newly saved meetings bypass this policy and label immediately.
+enum MeetingTitlesCatchUpPolicy {
+    static let highMemoryThresholdBytes: UInt64 = 32 * 1_073_741_824
+
+    static func idleRequiredSeconds(physicalMemoryBytes: UInt64) -> TimeInterval {
+        physicalMemoryBytes < highMemoryThresholdBytes ? 180 : 60
+    }
+
+    static func burstLimit(physicalMemoryBytes: UInt64) -> Int {
+        physicalMemoryBytes < highMemoryThresholdBytes ? 5 : 10
+    }
+
+    static func burstCooldown(physicalMemoryBytes: UInt64) -> Duration {
+        physicalMemoryBytes < highMemoryThresholdBytes ? .seconds(120) : .seconds(60)
+    }
+
+    static func shouldHold(
+        isOnBattery: Bool,
+        isLowPowerMode: Bool,
+        thermalState: ProcessInfo.ThermalState,
+        idleSeconds: TimeInterval,
+        physicalMemoryBytes: UInt64
+    ) -> Bool {
+        if isOnBattery || isLowPowerMode { return true }
+        if thermalState == .serious || thermalState == .critical { return true }
+        return idleSeconds < idleRequiredSeconds(physicalMemoryBytes: physicalMemoryBytes)
+    }
+
+    static func shouldHoldNow(
+        physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
+    ) -> Bool {
+        shouldHold(
+            isOnBattery: MeetingTitlesPower.isOnBattery(),
+            isLowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
+            thermalState: ProcessInfo.processInfo.thermalState,
+            idleSeconds: MeetingTitlesSystemIdle.secondsSinceLastInput(),
+            physicalMemoryBytes: physicalMemoryBytes
+        )
+    }
+}
+
+/// Remembers meetings whose labeling request failed (`requestFailed`) keyed on
+/// file stamp (size + mtime) so one permanently timing-out transcript doesn't
+/// reload the 3.5 GB helper on every launch. Editing or retranscribing the
+/// file changes its stamp and clears the backoff automatically.
+enum MeetingTitlesFailureBackoff {
+    struct Entry: Codable, Equatable, Sendable {
+        var size: Int64
+        var modifiedAt: TimeInterval
+        var failures: Int
+        var retryAfter: TimeInterval
+    }
+
+    static let defaultsKey = "meetingTitlesRequestFailureBackoffV1"
+    static let failuresBeforeBackoff = 2
+    static let backoffDuration: TimeInterval = 24 * 60 * 60
+    static let maxEntries = 200
+
+    static func snapshot(defaults: UserDefaults = .standard) -> [String: Entry] {
+        load(defaults: defaults)
+    }
+
+    static func isBackedOff(
+        url: URL,
+        fileSize: Int64,
+        modifiedAt: TimeInterval,
+        entries: [String: Entry],
+        now: Date = Date()
+    ) -> Bool {
+        let key = url.standardizedFileURL.path
+        guard let entry = entries[key] else { return false }
+        guard entry.size == fileSize, abs(entry.modifiedAt - modifiedAt) < 0.01 else { return false }
+        return entry.failures >= failuresBeforeBackoff && now.timeIntervalSince1970 < entry.retryAfter
+    }
+
+    static func isBackedOff(
+        url: URL,
+        fileSize: Int64,
+        modifiedAt: TimeInterval,
+        defaults: UserDefaults = .standard,
+        now: Date = Date()
+    ) -> Bool {
+        isBackedOff(url: url, fileSize: fileSize, modifiedAt: modifiedAt, entries: load(defaults: defaults), now: now)
+    }
+
+    static func recordFailure(
+        url: URL,
+        defaults: UserDefaults = .standard,
+        now: Date = Date()
+    ) {
+        guard let stamp = fileStamp(for: url) else { return }
+        let key = url.standardizedFileURL.path
+        var map = load(defaults: defaults)
+        let prior = map[key]
+        let sameFile = prior.map { $0.size == stamp.size && abs($0.modifiedAt - stamp.modifiedAt) < 0.01 } ?? false
+        let nextFailures = sameFile ? (prior?.failures ?? 0) + 1 : 1
+        let retryAfter = nextFailures >= failuresBeforeBackoff
+            ? now.timeIntervalSince1970 + backoffDuration
+            : now.timeIntervalSince1970
+        map[key] = Entry(
+            size: stamp.size,
+            modifiedAt: stamp.modifiedAt,
+            failures: nextFailures,
+            retryAfter: retryAfter
+        )
+        save(trimmed(map), defaults: defaults)
+    }
+
+    static func clear(url: URL, defaults: UserDefaults = .standard) {
+        let key = url.standardizedFileURL.path
+        var map = load(defaults: defaults)
+        guard map.removeValue(forKey: key) != nil else { return }
+        save(map, defaults: defaults)
+    }
+
+    private static func fileStamp(for url: URL) -> (size: Int64, modifiedAt: TimeInterval)? {
+        guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+              let size = values.fileSize,
+              let modified = values.contentModificationDate else { return nil }
+        return (Int64(size), modified.timeIntervalSince1970)
+    }
+
+    private static func load(defaults: UserDefaults) -> [String: Entry] {
+        guard let data = defaults.data(forKey: defaultsKey),
+              let map = try? JSONDecoder().decode([String: Entry].self, from: data) else { return [:] }
+        return map
+    }
+
+    private static func save(_ map: [String: Entry], defaults: UserDefaults) {
+        if map.isEmpty {
+            defaults.removeObject(forKey: defaultsKey)
+            return
+        }
+        if let data = try? JSONEncoder().encode(map) {
+            defaults.set(data, forKey: defaultsKey)
+        }
+    }
+
+    private static func trimmed(_ map: [String: Entry]) -> [String: Entry] {
+        guard map.count > maxEntries else { return map }
+        let kept = map.sorted { $0.value.retryAfter > $1.value.retryAfter }.prefix(maxEntries)
+        return Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
     }
 }

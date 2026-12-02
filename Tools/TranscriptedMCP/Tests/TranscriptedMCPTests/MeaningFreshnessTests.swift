@@ -46,7 +46,7 @@ final class MeaningFreshnessTests: MeaningFixtureCase {
         XCTAssertTrue(snippets.contains { $0.contains("basil") }, "it is found by its words meanwhile")
 
         held.release()
-        _ = call(index, "status")
+        index.meaning?.noteActivity()
         await index.meaning?.waitUntilIdle()
         XCTAssertEqual(try storedPassages(containing: "balked"), 0)
         XCTAssertEqual(try storedPassages(containing: "tomato"), 0)

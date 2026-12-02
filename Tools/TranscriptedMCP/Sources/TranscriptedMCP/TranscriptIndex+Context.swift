@@ -96,15 +96,15 @@ extension TranscriptIndex {
         noteBackgroundActivity: Bool = true
     ) throws -> ContextSearchResult {
         let parsed = SearchQuery(query)
-        if noteBackgroundActivity {
-            meaning?.noteActivity()
-        }
 
         var state: MeaningState?
         var paused = false
         var vectorRun: (snapshot: MeaningSnapshot, vector: [Float], coverage: [Int64: Set<Int>])?
         var embeddingFailed = false
         if mode != .lexical {
+            if noteBackgroundActivity {
+                meaning?.noteActivity()
+            }
             if let meaning {
                 let plan = meaning.plan()
                 state = plan.state

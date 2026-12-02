@@ -301,6 +301,7 @@ final class EmbeddingStateTests: XCTestCase {
         try store.prepareDirectory()
         try store.writeState(sampleState(supervisor: 4242))
         store.touchLastUsed(at: start)
+        store.touchLastQueryUsed(at: start)
         let supervisor = try supervisor(clock: clock)
 
         guard case .checkAgain(let first) = supervisor.idleCheck() else { return XCTFail("stopped at once") }
@@ -308,8 +309,9 @@ final class EmbeddingStateTests: XCTestCase {
         clock.advance(599)
         guard case .checkAgain = supervisor.idleCheck() else { return XCTFail("stopped early") }
 
-        // A client call just before the deadline pushes it out again.
+        // A query call just before the deadline pushes it out again.
         store.touchLastUsed(at: clock.now())
+        store.touchLastQueryUsed(at: clock.now())
         clock.advance(2)
         guard case .checkAgain(let later) = supervisor.idleCheck() else { return XCTFail("ignored the new use") }
         XCTAssertEqual(later, 598, accuracy: 0.01)
@@ -318,6 +320,45 @@ final class EmbeddingStateTests: XCTestCase {
         clock.advance(598)
         XCTAssertEqual(supervisor.idleCheck(), .stop)
         XCTAssertEqual(store.readState(), .missing, "the record is withdrawn in the same locked step")
+    }
+
+    func testBackgroundIndexingLingersBrieflyWithoutExtendingQueryWindow() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let clock = EmbeddingTestClock(start)
+        let store = root.store
+        try store.prepareDirectory()
+        try store.writeState(sampleState(supervisor: 4242))
+        // Background document pass only touches last-used, never last-query-used.
+        store.touchLastUsed(at: start)
+        let supervisor = try supervisor(clock: clock, idle: 600)
+
+        guard case .checkAgain(let first) = supervisor.idleCheck() else { return XCTFail("stopped at once") }
+        XCTAssertEqual(first, EmbeddingTimings.defaultBackgroundIdle, accuracy: 0.01)
+        clock.advance(EmbeddingTimings.defaultBackgroundIdle)
+        XCTAssertEqual(supervisor.idleCheck(), .stop, "background-only work exits after 60 s, not 600 s")
+    }
+
+    func testDefaultIdleIsTieredByMacMemoryAndOverridable() {
+        let sixteenGB: UInt64 = 16 * 1_073_741_824
+        let thirtyTwoGB: UInt64 = 32 * 1_073_741_824
+        XCTAssertEqual(EmbeddingTimings.defaultIdle(physicalMemoryBytes: sixteenGB), 180)
+        XCTAssertEqual(EmbeddingTimings.defaultIdle(physicalMemoryBytes: thirtyTwoGB), 600)
+        XCTAssertEqual(EmbeddingEnvironment.idle(from: [:], physicalMemoryBytes: sixteenGB), 180)
+        XCTAssertEqual(EmbeddingEnvironment.idle(from: [EmbeddingEnvironment.idleSeconds: "90"], physicalMemoryBytes: sixteenGB), 90)
+        XCTAssertEqual(EmbeddingEnvironment.idle(from: [EmbeddingEnvironment.idleSeconds: "9999"], physicalMemoryBytes: sixteenGB), 600)
+    }
+
+    func testAppLLMAdvisoryLockSignalsActiveAndClearsOnClose() throws {
+        let store = root.store
+        try store.prepareDirectory()
+        XCTAssertFalse(store.isAppLLMActive())
+        let fd = open(root.layout.appLLMLockURL.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        XCTAssertEqual(flock(fd, LOCK_EX | LOCK_NB), 0)
+        XCTAssertTrue(store.isAppLLMActive(), "an exclusive flock held by the app signals MCP to yield")
+        _ = flock(fd, LOCK_UN)
+        close(fd)
+        XCTAssertFalse(store.isAppLLMActive(), "releasing the lock lets MCP resume")
     }
 
     func testAWallClockSetBackDoesNotKeepAnUnusedServerAlive() throws {

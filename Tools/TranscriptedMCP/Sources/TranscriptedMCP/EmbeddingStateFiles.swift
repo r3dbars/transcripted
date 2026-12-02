@@ -270,8 +270,35 @@ final class EmbeddingStateStore: @unchecked Sendable {
     }
 
     func lastUsed() -> Date? {
+        Self.modificationDate(of: layout.lastUsedURL)
+    }
+
+    /// Touched only by interactive search queries (`embedQuery`), so background
+    /// indexing does not extend the full query idle window.
+    func touchLastQueryUsed(at date: Date? = nil) {
+        Self.touch(layout.lastQueryUsedURL, at: date)
+    }
+
+    func lastQueryUsed() -> Date? {
+        Self.modificationDate(of: layout.lastQueryUsedURL)
+    }
+
+    /// True while the app holds an exclusive advisory flock on `app-llm.lock`
+    /// (for example while the 3.5 GB Meeting Titles helper is running).
+    func isAppLLMActive() -> Bool {
+        let fd = open(layout.appLLMLockURL.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        if flock(fd, LOCK_SH | LOCK_NB) != 0 {
+            return errno == EWOULDBLOCK
+        }
+        _ = flock(fd, LOCK_UN)
+        return false
+    }
+
+    private static func modificationDate(of url: URL) -> Date? {
         var info = stat()
-        guard lstat(layout.lastUsedURL.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
         return Date(timeIntervalSince1970: TimeInterval(info.st_mtimespec.tv_sec)
             + TimeInterval(info.st_mtimespec.tv_nsec) / 1_000_000_000)
     }

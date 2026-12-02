@@ -116,7 +116,12 @@ hashes the model again at launch and when Settings opens, and deletes and
 downloads it again if it really is damaged. Storage › Free up space removes the
 `agent-search` folder whenever Smart search is off (or in a build without the
 feature). The `agentSearchModelEnabled` preference records the user's explicit
-opt-in or opt-out state. Per-source MCP visibility (Meetings, Dictations,
+opt-in or opt-out state (`defaults write com.justinbetker.draft agentSearchModelEnabled -bool false`
+also turns it off from Terminal). The shared MCP embedding helper unloads
+automatically after 3 minutes of search inactivity on Macs under 32 GB (10
+minutes on 32 GB+, or 60 seconds after background indexing alone); power users
+can override the idle timeout (1–600 s) with `TRANSCRIPTED_EMBEDDING_IDLE_SECONDS`
+in their MCP client environment. Per-source MCP visibility (Meetings, Dictations,
 Writing) is stored in
 `~/Library/Application Support/Transcripted/mcp-search-config.json` (0600,
 read live by `transcripted-mcp`). Both stay when the capture library moves.

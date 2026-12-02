@@ -95,6 +95,10 @@ final class SharedServerEmbedder: PassageEmbedding, @unchecked Sendable {
         store.touchWanted()
     }
 
+    func isYieldingToAppLLM() -> Bool {
+        store.isAppLLMActive()
+    }
+
     // MARK: - Requests
 
     private enum Kind {
@@ -133,8 +137,13 @@ final class SharedServerEmbedder: PassageEmbedding, @unchecked Sendable {
                                   connection: connection, timeout: timeout)
         }
         let vectors = try EmbeddingWire.decodeEmbeddings(data, expectedCount: inputs.count, dimensions: identity.dimensions)
-        // Only a call that got its vectors counts as use.
+        // Only a call that got its vectors counts as use. Queries extend the
+        // full idle window; background document passes only refresh `last-used`
+        // so they linger briefly instead of pinning the server in RAM.
         store.touchLastUsed()
+        if kind == .query {
+            store.touchLastQueryUsed()
+        }
         return vectors
     }
 

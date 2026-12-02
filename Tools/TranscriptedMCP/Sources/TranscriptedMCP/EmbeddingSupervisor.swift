@@ -74,7 +74,11 @@ final class EmbeddingSupervisor {
     private var scanningOutput = false
     private var scanner = EmbeddingOutputScanner(marker: EmbeddingServerFlags.unknownArchitectureMarker)
     private var seenLastUsed: Date?
+    private var seenLastQueryUsed: Date?
     private var seenLastUsedAtUptime: TimeInterval = 0
+    private var pressurePipeRead: Int32 = -1
+    private var pressurePipeWrite: Int32 = -1
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
 
     init(layout: EmbeddingLayout, timings: EmbeddingTimings, clock: any EmbeddingClock,
          selfExecutable: String, me: EmbeddingProcessStamp) {
@@ -125,8 +129,9 @@ final class EmbeddingSupervisor {
         guard events.watchExit(server.pid), events.watchExit(guardian.pid) else { return finish(code: 0) }
         guard watchRecords(events), modelPathStillNamesVerifiedFile() else { return finish(code: 0) }
         if serverOutput >= 0 { events.watchReadable(serverOutput) }
+        installMemoryPressureWatch(events)
         reapOrphans()
-        events.setTimer(seconds: timings.idle)
+        events.setTimer(seconds: min(timings.backgroundIdle, timings.idle))
         while true {
             for event in events.wait(timeout: nil) {
                 switch event {
@@ -134,8 +139,12 @@ final class EmbeddingSupervisor {
                     return finish(code: 0)
                 case .changed(.records):
                     if !recordStillNamesMe() { return finish(code: 0) }
-                case .readable:
-                    drainServerOutput()
+                case .readable(let fd):
+                    if fd == pressurePipeRead {
+                        if handleMemoryPressurePipe() { return finish(code: 0) }
+                    } else {
+                        drainServerOutput()
+                    }
                 case .timer:
                     reapOrphans()
                     switch idleCheck() {
@@ -147,6 +156,62 @@ final class EmbeddingSupervisor {
                 }
             }
         }
+    }
+
+    private func installMemoryPressureWatch(_ events: EmbeddingEventQueue) {
+        var pipeEnds: [Int32] = [-1, -1]
+        guard pipe(&pipeEnds) == 0 else { return }
+        for end in pipeEnds {
+            _ = fcntl(end, F_SETFD, FD_CLOEXEC)
+            _ = fcntl(end, F_SETFL, O_NONBLOCK)
+        }
+        guard events.watchReadable(pipeEnds[0]) else {
+            close(pipeEnds[0])
+            close(pipeEnds[1])
+            return
+        }
+        pressurePipeRead = pipeEnds[0]
+        pressurePipeWrite = pipeEnds[1]
+        let writeFD = pipeEnds[1]
+        let source = DispatchSource.makeMemoryPressureSource(
+            eventMask: [.warning, .critical],
+            queue: DispatchQueue.global(qos: .utility)
+        )
+        source.setEventHandler { [weak source] in
+            guard let source else { return }
+            var byte: UInt8 = source.data.contains(.critical) ? 2 : 1
+            _ = write(writeFD, &byte, 1)
+        }
+        source.setCancelHandler {
+            close(writeFD)
+        }
+        source.resume()
+        memoryPressureSource = source
+    }
+
+    /// Drains pressure signals from the self-pipe. `.critical` (2) always
+    /// stops the server immediately; `.warning` (1) stops unless an active
+    /// search query ran within the last 30 seconds (prevents reload thrashing
+    /// on 16 GB Macs during an active search).
+    private func handleMemoryPressurePipe() -> Bool {
+        guard pressurePipeRead >= 0 else { return false }
+        var highest: UInt8 = 0
+        var buffer = [UInt8](repeating: 0, count: 64)
+        while true {
+            let count = read(pressurePipeRead, &buffer, buffer.count)
+            if count > 0 {
+                for index in 0..<count { highest = max(highest, buffer[index]) }
+                continue
+            }
+            if count < 0, errno == EINTR { continue }
+            break
+        }
+        if highest >= 2 { return true }
+        guard highest == 1 else { return false }
+        if let lastQuery = store.lastQueryUsed(), clock.now().timeIntervalSince(lastQuery) < 30 {
+            return false
+        }
+        return true
     }
 
     // MARK: - Start
@@ -204,6 +269,7 @@ final class EmbeddingSupervisor {
                 store.clearFailure()
                 store.touchLastUsed()
                 seenLastUsed = store.lastUsed()
+                seenLastQueryUsed = store.lastQueryUsed()
                 seenLastUsedAtUptime = clock.uptime()
                 return
             case .exited:
@@ -277,7 +343,10 @@ final class EmbeddingSupervisor {
         guard pipe(&pipeEnds) == 0 else { throw StartFailure.launchFailed }
         for end in pipeEnds { _ = fcntl(end, F_SETFD, FD_CLOEXEC) }
         _ = fcntl(pipeEnds[0], F_SETFL, O_NONBLOCK)
-        var environment: [String: String] = [EmbeddingEnvironment.apiKey: key]
+        var environment: [String: String] = [
+            EmbeddingEnvironment.apiKey: key,
+            EmbeddingEnvironment.metalResidencyKeepAlive: EmbeddingEnvironment.metalResidencyKeepAliveSeconds,
+        ]
         for name in ["HOME", "TMPDIR"] {
             if let value = ProcessInfo.processInfo.environment[name] { environment[name] = value }
         }
@@ -473,16 +542,20 @@ final class EmbeddingSupervisor {
     private func decideIdle() -> EmbeddingIdleDecision {
         guard store.readState().state?.supervisor == me else { return .stop }
         let lastUsed = store.lastUsed()
+        let lastQueryUsed = store.lastQueryUsed()
         let uptime = clock.uptime()
-        if lastUsed != seenLastUsed {
+        if lastUsed != seenLastUsed || lastQueryUsed != seenLastQueryUsed {
             seenLastUsed = lastUsed
+            seenLastQueryUsed = lastQueryUsed
             seenLastUsedAtUptime = uptime
         }
         let decision = EmbeddingIdlePolicy.decide(
             now: clock.now(),
             lastUsed: lastUsed,
+            lastQueryUsed: lastQueryUsed,
             unchangedFor: uptime - seenLastUsedAtUptime,
-            idle: timings.idle
+            idle: timings.idle,
+            backgroundIdle: timings.backgroundIdle
         )
         if decision == .stop { store.removeState() }
         return decision
@@ -510,9 +583,20 @@ final class EmbeddingSupervisor {
         closeServerOutput()
         if let model { close(model.descriptor) }
         model = nil
-        for descriptor in [programWatch, recordsWatch] where descriptor >= 0 { close(descriptor) }
+        if let source = memoryPressureSource {
+            source.cancel()
+            memoryPressureSource = nil
+            // `pressurePipeWrite` is closed by `source.setCancelHandler` so no
+            // concurrent event handler can ever write to a closed descriptor.
+            pressurePipeWrite = -1
+        }
+        for descriptor in [programWatch, recordsWatch, pressurePipeRead, pressurePipeWrite] where descriptor >= 0 {
+            close(descriptor)
+        }
         programWatch = -1
         recordsWatch = -1
+        pressurePipeRead = -1
+        pressurePipeWrite = -1
         return code
     }
 }

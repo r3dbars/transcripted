@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Security
 
@@ -24,16 +25,33 @@ final class MeetingTitlesLlamaServer: MeetingTitlesEngineHost, MeetingTitlesEngi
         var requiresBundleSeal = true
         var healthTimeout: Duration = .seconds(180)
         var requestTimeout: TimeInterval = 600
+        /// Optional advisory flock path held while the 3.5 GB helper is alive
+        /// so `transcripted-mcp` defers background embedding batches instead of
+        /// loading both helpers at once. Nil in tests and harnesses.
+        var activeLockURL: URL? = nil
 
         static var bundled: Configuration {
-            Configuration(helperURL: Bundle.main.bundleURL
-                .appendingPathComponent("Contents/Helpers/llama-server", isDirectory: false))
+            let lockURL: URL? = AutomatedLaunchEnvironment.isActive()
+                ? nil
+                : FileManager.default.transcriptedAppSupportRootURL
+                    .appendingPathComponent("mcp/embedding-server/app-llm.lock", isDirectory: false)
+            return Configuration(
+                helperURL: Bundle.main.bundleURL
+                    .appendingPathComponent("Contents/Helpers/llama-server", isDirectory: false),
+                activeLockURL: lockURL
+            )
         }
 
-        init(helperURL: URL, ports: ClosedRange<Int> = MeetingTitlesLlamaServer.defaultPorts, requiresBundleSeal: Bool = true) {
+        init(
+            helperURL: URL,
+            ports: ClosedRange<Int> = MeetingTitlesLlamaServer.defaultPorts,
+            requiresBundleSeal: Bool = true,
+            activeLockURL: URL? = nil
+        ) {
             self.helperURL = helperURL
             self.ports = ports
             self.requiresBundleSeal = requiresBundleSeal
+            self.activeLockURL = activeLockURL
         }
 
         init(helperURL: URL, port: Int, requiresBundleSeal: Bool = true) {
@@ -42,7 +60,9 @@ final class MeetingTitlesLlamaServer: MeetingTitlesEngineHost, MeetingTitlesEngi
     }
 
     /// The tested flags. `-c 40960` holds the whole transcript of a long
-    /// meeting (see `MeetingTitlesFit`); one slot; all layers on the GPU.
+    /// meeting (see `MeetingTitlesFit`); one slot; all layers on the GPU;
+    /// `--cache-ram 0` disables the unused 8 GiB prompt cache (requests send
+    /// `cache_prompt: false`); `--poll 0` avoids idle CPU spin.
     static func launchArguments(port: Int) -> [String] {
         [
             "-m", "/dev/fd/0",
@@ -54,10 +74,14 @@ final class MeetingTitlesLlamaServer: MeetingTitlesEngineHost, MeetingTitlesEngi
             "-fa", "on",
             "--jinja",
             "--no-webui",
+            "--cache-ram", "0",
+            "--poll", "0",
         ]
     }
 
     static let apiKeyEnvironmentVariable = "LLAMA_API_KEY"
+    static let metalResidencyKeepAliveEnvironmentVariable = "GGML_METAL_RESIDENCY_KEEP_ALIVE_S"
+    static let metalResidencyKeepAliveSeconds = "15"
 
     private let configuration: Configuration
     private let openModel: @Sendable () throws -> FileHandle
@@ -66,6 +90,7 @@ final class MeetingTitlesLlamaServer: MeetingTitlesEngineHost, MeetingTitlesEngi
     private var apiKey: String?
     /// The port the running child listens on.
     private var port: Int?
+    private var activeLockFD: Int32 = -1
     private let session: URLSession
 
     init(configuration: Configuration, openModel: @escaping @Sendable () throws -> FileHandle) {
@@ -132,20 +157,29 @@ final class MeetingTitlesLlamaServer: MeetingTitlesEngineHost, MeetingTitlesEngi
         child.arguments = Self.launchArguments(port: port)
         var environment = ProcessInfo.processInfo.environment
         environment[Self.apiKeyEnvironmentVariable] = key
+        if environment[Self.metalResidencyKeepAliveEnvironmentVariable] == nil {
+            environment[Self.metalResidencyKeepAliveEnvironmentVariable] = Self.metalResidencyKeepAliveSeconds
+        }
         child.environment = environment
         child.standardInput = model
         child.standardOutput = FileHandle.nullDevice
         child.standardError = FileHandle.nullDevice
+        let lockFD = Self.acquireActiveLock(at: configuration.activeLockURL)
         do {
             try child.run()
         } catch {
+            Self.releaseActiveLock(lockFD)
             throw MeetingTitlesEngineError.launchFailed
         }
-        lock.withLock {
+        let previousLockFD: Int32 = lock.withLock {
+            let previous = activeLockFD
             process = child
             apiKey = key
             self.port = port
+            activeLockFD = lockFD
+            return previous
         }
+        Self.releaseActiveLock(previousLockFD)
         do {
             try await waitUntilHealthy(child, port: port)
         } catch {
@@ -177,13 +211,23 @@ final class MeetingTitlesLlamaServer: MeetingTitlesEngineHost, MeetingTitlesEngi
         return result == 0
     }
 
-    func stop() async {
-        let child: Process? = lock.withLock {
-            defer { process = nil; apiKey = nil; port = nil }
-            return process
+    deinit {
+        let fd: Int32 = lock.withLock {
+            defer { activeLockFD = -1 }
+            return activeLockFD
         }
-        guard let child else { return }
-        await Task.detached(priority: .utility) { Self.shutDownNow(child) }.value
+        Self.releaseActiveLock(fd)
+    }
+
+    func stop() async {
+        let (child, fd): (Process?, Int32) = lock.withLock {
+            defer { process = nil; apiKey = nil; port = nil; activeLockFD = -1 }
+            return (process, activeLockFD)
+        }
+        if let child {
+            await Task.detached(priority: .utility) { Self.shutDownNow(child) }.value
+        }
+        Self.releaseActiveLock(fd)
     }
 
     /// At launch: the same strict rule as before each start (sole listener
@@ -199,11 +243,33 @@ final class MeetingTitlesLlamaServer: MeetingTitlesEngineHost, MeetingTitlesEngi
 
     /// Synchronous stop for app termination.
     func stopNow() {
-        let child: Process? = lock.withLock {
-            defer { process = nil; apiKey = nil; port = nil }
-            return process
+        let (child, fd): (Process?, Int32) = lock.withLock {
+            defer { process = nil; apiKey = nil; port = nil; activeLockFD = -1 }
+            return (process, activeLockFD)
         }
         Self.shutDownNow(child)
+        Self.releaseActiveLock(fd)
+    }
+
+    private static func acquireActiveLock(at url: URL?) -> Int32 {
+        guard let url else { return -1 }
+        let dir = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let fd = open(url.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return -1 }
+        for attempt in 0..<3 {
+            if flock(fd, LOCK_EX | LOCK_NB) == 0 { return fd }
+            guard errno == EWOULDBLOCK || errno == EINTR, attempt < 2 else { break }
+            usleep(5_000)
+        }
+        close(fd)
+        return -1
+    }
+
+    private static func releaseActiveLock(_ fd: Int32) {
+        guard fd >= 0 else { return }
+        _ = flock(fd, LOCK_UN)
+        close(fd)
     }
 
     private func waitUntilHealthy(_ child: Process, port: Int) async throws {

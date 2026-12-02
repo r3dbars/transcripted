@@ -49,7 +49,7 @@ func testMeetingTitlesDisplay() {
         assertEqual(Copy.state(isEnabled: false, status: .notDownloaded, activity: .idle), .caption("3.1 GB download"))
         assertEqual(Copy.state(isEnabled: true, status: .ready, activity: .idle), .caption("On"))
         assertEqual(Copy.state(isEnabled: true, status: .ready, activity: .waitingForBusy), .caption("Waiting until you're done"))
-        assertEqual(Copy.state(isEnabled: true, status: .ready, activity: .waitingForPower), .caption("Catching up when plugged in"))
+        assertEqual(Copy.state(isEnabled: true, status: .ready, activity: .waitingForPower), .caption("Catching up when idle on power"))
         assertEqual(Copy.state(isEnabled: true, status: .waiting(.firstMeeting), activity: .idle), .waiting("Downloads after your first meeting"))
         assertEqual(Copy.state(isEnabled: true, status: .waiting(.diskSpace), activity: .idle), .waiting("Waiting for more free space"))
         assertEqual(Copy.state(isEnabled: true, status: .waiting(.checking), activity: .idle), .caption("3.1 GB download"),

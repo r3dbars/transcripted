@@ -82,10 +82,40 @@ final class MeetingTitlesController: ObservableObject {
     private var launched = false
     private let notificationCenter: NotificationCenter
     private var libraryObserver: NSObjectProtocol?
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
+    /// Memory-pressure hysteresis: `.warning` holds historical catch-up without
+    /// thrashing a brand-new meeting on 16 GB Macs; `.critical` stops the
+    /// helper and holds everything until `.normal`.
+    private var underWarningMemoryPressure = false
+    private var underCriticalMemoryPressure = false
+    private struct WrittenFileStamp: Equatable {
+        let inode: UInt64
+        let size: Int64
+        let modifiedSeconds: Int
+        let modifiedNanoseconds: Int
+
+        static func of(_ path: String) -> WrittenFileStamp? {
+            var info = stat()
+            guard lstat(path, &info) == 0 else { return nil }
+            return WrittenFileStamp(
+                inode: UInt64(info.st_ino),
+                size: Int64(info.st_size),
+                modifiedSeconds: info.st_mtimespec.tv_sec,
+                modifiedNanoseconds: info.st_mtimespec.tv_nsec
+            )
+        }
+    }
+
+    /// Tracks the exact on-disk stamp of files this controller just wrote so
+    /// its own artifact-change broadcast doesn't re-enqueue them, while any
+    /// real edit (such as a speaker rename moments later) still triggers a
+    /// relabel immediately.
+    private var recentlyWrittenStamps: [String: (stamp: WrittenFileStamp, recordedAt: Date)] = [:]
 
     static let shared: MeetingTitlesController = {
         let store = MeetingTitlesModelStore.sharedMeetingTitles
         let server = MeetingTitlesLlamaServer(configuration: .bundled, openModel: { try store.openVerifiedModel() })
+        let memoryBytes = ProcessInfo.processInfo.physicalMemory
         return MeetingTitlesController(
             store: store,
             host: server,
@@ -95,11 +125,13 @@ final class MeetingTitlesController: ObservableObject {
                 CaptureLibraryChangeBroadcaster.shared.noteArtifactsChanged(transcriptURLs: [url])
             },
             onByDefault: MeetingTitlesDefault.isOn(
-                physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory,
+                physicalMemoryBytes: memoryBytes,
                 offerDismissed: UserDefaults.standard.bool(forKey: MeetingTitlesPreferences.offerDismissedKey),
                 isAutomatedLaunch: MeetingTitlesDefault.isAutomatedLaunch()
             ),
-            holdsCatchUp: { MeetingTitlesPower.isOnBattery() }
+            holdsCatchUp: { MeetingTitlesCatchUpPolicy.shouldHoldNow(physicalMemoryBytes: memoryBytes) },
+            catchUpBurstLimit: MeetingTitlesCatchUpPolicy.burstLimit(physicalMemoryBytes: memoryBytes),
+            catchUpBurstCooldown: MeetingTitlesCatchUpPolicy.burstCooldown(physicalMemoryBytes: memoryBytes)
         )
     }()
 
@@ -111,6 +143,8 @@ final class MeetingTitlesController: ObservableObject {
         onMeetingChanged: @escaping @MainActor (URL) -> Void = { _ in },
         onByDefault: Bool = false,
         holdsCatchUp: @escaping @MainActor () -> Bool = { false },
+        catchUpBurstLimit: Int? = nil,
+        catchUpBurstCooldown: Duration = .seconds(120),
         notificationCenter: NotificationCenter = .default,
         removeModelFiles: (@Sendable () throws -> ModelCacheCleanupResult)? = nil,
         queueEnvironment: ((MeetingTitlesController) -> MeetingTitlesQueue.Environment)? = nil
@@ -126,11 +160,19 @@ final class MeetingTitlesController: ObservableObject {
         self.modelStatus = store.isInstalled ? .ready : .notDownloaded
         let environment = queueEnvironment?(self) ?? MeetingTitlesQueue.Environment(
             isEnabled: { [weak self] in self?.canRunJobs ?? false },
-            isBusy: { [weak self] in self?.busyProvider() ?? false },
+            isBusy: { [weak self] in
+                guard let self else { return true }
+                return self.underCriticalMemoryPressure || self.busyProvider()
+            },
             isAwaitingSpeakerReview: { [weak self] url, captureID in
                 self?.speakerReviewProvider(url, captureID) ?? false
             },
-            holdsCatchUp: holdsCatchUp,
+            holdsCatchUp: { [weak self] in
+                guard let self else { return true }
+                return self.underWarningMemoryPressure || self.underCriticalMemoryPressure || holdsCatchUp()
+            },
+            catchUpBurstLimit: catchUpBurstLimit,
+            catchUpBurstCooldown: catchUpBurstCooldown,
             beforeEngineStart: { [weak self] in
                 guard let self else { return false }
                 guard let hook = self.beforeServerStart else { return true }
@@ -147,8 +189,22 @@ final class MeetingTitlesController: ObservableObject {
             }
         }
         queue.onJobFinished = { [weak self] job, result in
-            // Home and Today re-read the row, so a new title shows while open.
-            if result == .written { self?.onMeetingChanged(job.transcriptURL) }
+            guard let self else { return }
+            switch result {
+            case .written:
+                MeetingTitlesFailureBackoff.clear(url: job.transcriptURL, defaults: self.defaults)
+                if let stamp = WrittenFileStamp.of(job.key) {
+                    self.recentlyWrittenStamps[job.key] = (stamp, Date())
+                }
+                // Home and Today re-read the row, so a new title shows while open.
+                self.onMeetingChanged(job.transcriptURL)
+            case .unusableReply, .tooShort:
+                MeetingTitlesFailureBackoff.clear(url: job.transcriptURL, defaults: self.defaults)
+            case .requestFailed:
+                MeetingTitlesFailureBackoff.recordFailure(url: job.transcriptURL, defaults: self.defaults)
+            default:
+                break
+            }
         }
     }
 
@@ -172,6 +228,7 @@ final class MeetingTitlesController: ObservableObject {
         let host = self.host
         Task.detached(priority: .utility) { await host.reapOrphaned() }
         observeLibraryChanges()
+        installMemoryPressureHandler()
         guard isEnabled else { return }
         if modelStatus == .ready {
             startBackfill()
@@ -180,8 +237,38 @@ final class MeetingTitlesController: ObservableObject {
         }
     }
 
+    private func installMemoryPressureHandler() {
+        guard memoryPressureSource == nil else { return }
+        let source = DispatchSource.makeMemoryPressureSource(
+            eventMask: [.normal, .warning, .critical],
+            queue: DispatchQueue.global(qos: .utility)
+        )
+        source.setEventHandler { [weak self, weak source] in
+            guard let source else { return }
+            let event = source.data
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if event.contains(.critical) {
+                    self.underWarningMemoryPressure = true
+                    self.underCriticalMemoryPressure = true
+                    await self.queue.yieldEngineToExternalCaller()
+                } else if event.contains(.warning) {
+                    self.underWarningMemoryPressure = true
+                } else if event.contains(.normal) {
+                    self.underWarningMemoryPressure = false
+                    self.underCriticalMemoryPressure = false
+                    self.queue.wake()
+                }
+            }
+        }
+        source.resume()
+        memoryPressureSource = source
+    }
+
     /// Synchronous helper stop for app termination.
     func shutDownNow() {
+        memoryPressureSource?.cancel()
+        memoryPressureSource = nil
         downloadTask?.cancel()
         queue.cancelAll()
         (host as? MeetingTitlesLlamaServer)?.stopNow()
@@ -410,9 +497,23 @@ final class MeetingTitlesController: ObservableObject {
             startBackfill()
             return
         }
+        let now = Date()
+        recentlyWrittenStamps = recentlyWrittenStamps.filter { now.timeIntervalSince($0.value.recordedAt) < 5 }
         let jobs = ids
             .filter { $0.hasSuffix(".md") && !$0.hasSuffix(".summary.md") }
-            .map { MeetingTitlesJob(transcriptURL: URL(fileURLWithPath: $0), titleRule: .fromFile) }
+            .compactMap { path -> MeetingTitlesJob? in
+                let url = URL(fileURLWithPath: path)
+                let key = url.standardizedFileURL.path
+                if let recorded = recentlyWrittenStamps[key],
+                   let current = WrittenFileStamp.of(key),
+                   current == recorded.stamp {
+                    recentlyWrittenStamps.removeValue(forKey: key)
+                    return nil
+                }
+                recentlyWrittenStamps.removeValue(forKey: key)
+                return MeetingTitlesJob(transcriptURL: url, titleRule: .fromFile)
+            }
+        guard !jobs.isEmpty else { return }
         queue.enqueueBackfill(jobs)
     }
 
@@ -548,9 +649,10 @@ final class MeetingTitlesController: ObservableObject {
     /// another go. These jobs wait while the Mac is on battery.
     private func startBackfill() {
         guard canRunJobs, backfillTask == nil, let directory = meetingsDirectory() else { return }
+        let failureBackoff = MeetingTitlesFailureBackoff.snapshot(defaults: defaults)
         backfillTask = Task { [weak self] in
             let jobs = await Task.detached(priority: .utility) {
-                Self.backfillJobs(in: directory)
+                Self.backfillJobs(in: directory, failureBackoff: failureBackoff)
             }.value
             guard let self else { return }
             self.backfillTask = nil
@@ -577,9 +679,10 @@ final class MeetingTitlesController: ObservableObject {
     nonisolated static func backfillJobs(
         in directory: URL,
         fileManager: FileManager = .default,
+        failureBackoff: [String: MeetingTitlesFailureBackoff.Entry] = [:],
         now: Date = Date()
     ) -> [MeetingTitlesJob] {
-        let keys: [URLResourceKey] = [.isRegularFileKey, .contentModificationDateKey]
+        let keys: [URLResourceKey] = [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey]
         guard let urls = try? fileManager.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]
         ) else { return [] }
@@ -590,6 +693,14 @@ final class MeetingTitlesController: ObservableObject {
                   resources.isRegularFile == true,
                   let document = try? TranscriptFrontmatter.readDocument(from: url),
                   document.values["capture_type"] == "meeting" else { continue }
+            if !failureBackoff.isEmpty,
+               let size = resources.fileSize,
+               let modified = resources.contentModificationDate,
+               MeetingTitlesFailureBackoff.isBackedOff(
+                url: url, fileSize: Int64(size), modifiedAt: modified.timeIntervalSince1970, entries: failureBackoff, now: now
+               ) {
+                continue
+            }
             let values = document.values
             if MeetingTitlesFrontmatterWriter.isCurrentVersion(values: values) {
                 let tooShort = MeetingTitlesFrontmatterWriter.NoSummaryStatus.tooShort.rawValue

@@ -38,6 +38,10 @@ struct EmbeddingLayout: Sendable, Equatable {
     var lockURL: URL { serverDirectory.appendingPathComponent("lock", isDirectory: false) }
     var stateURL: URL { serverDirectory.appendingPathComponent("state.json", isDirectory: false) }
     var lastUsedURL: URL { serverDirectory.appendingPathComponent("last-used", isDirectory: false) }
+    var lastQueryUsedURL: URL { serverDirectory.appendingPathComponent("last-query-used", isDirectory: false) }
+    /// Advisory flock held by the app while its 3.5 GB Meeting Titles helper is
+    /// running so background embedding batches defer instead of overlapping.
+    var appLLMLockURL: URL { serverDirectory.appendingPathComponent("app-llm.lock", isDirectory: false) }
     var wantedURL: URL { serverDirectory.appendingPathComponent("wanted", isDirectory: false) }
     var failureURL: URL { serverDirectory.appendingPathComponent("failure.json", isDirectory: false) }
     /// "The model file with this size and modification time failed its hash."
@@ -47,11 +51,25 @@ struct EmbeddingLayout: Sendable, Equatable {
 /// How long each step may take. Production uses the defaults; tests and the
 /// live check shorten `idle` through `EmbeddingEnvironment.idleSeconds`.
 struct EmbeddingTimings: Sendable, Equatable {
-    static let defaultIdle: TimeInterval = 600
+    static let maxIdle: TimeInterval = 600
+    static let lowMemoryIdle: TimeInterval = 180
+    static let highMemoryThresholdBytes: UInt64 = 32 * 1_073_741_824
+    static let defaultBackgroundIdle: TimeInterval = 60
 
-    /// The supervisor stops the server when nobody used it successfully for
-    /// this long.
-    var idle: TimeInterval = EmbeddingTimings.defaultIdle
+    /// RAM-tiered idle stop after a search query: 3 minutes on <32 GB Macs,
+    /// 10 minutes on 32 GB+ Macs.
+    static func defaultIdle(physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory) -> TimeInterval {
+        physicalMemoryBytes < highMemoryThresholdBytes ? lowMemoryIdle : maxIdle
+    }
+
+    static var defaultIdle: TimeInterval { defaultIdle() }
+
+    /// The supervisor stops the server when no search query used it for this
+    /// long.
+    var idle: TimeInterval = EmbeddingTimings.defaultIdle()
+    /// Shorter linger after background document indexing when no search query
+    /// arrived recently, so background re-embeds never pin 677 MB in RAM.
+    var backgroundIdle: TimeInterval = EmbeddingTimings.defaultBackgroundIdle
     /// Supervisor: everything from its own start (signature check, model
     /// hash, server load) to a healthy server must finish within this.
     var serverStart: TimeInterval = 60
@@ -123,6 +141,8 @@ enum EmbeddingServerFlags {
             "-ngl", "99",
             "--no-webui",
             "--no-slots",
+            "--cache-ram", "0",
+            "--poll", "0",
             "-lv", "1",
         ]
     }
@@ -133,7 +153,12 @@ enum EmbeddingEnvironment {
     /// Read by llama-server for `--api-key`. Set only in the server's own
     /// environment, never in anyone's arguments.
     static let apiKey = "LLAMA_API_KEY"
-    /// Shortens (never lengthens) the idle stop. For tests and live checks.
+    /// Shortens the Metal residency heartbeat window so an idle server parks
+    /// its ~142 wakeups/s thread in ~20 s instead of ~250 s.
+    static let metalResidencyKeepAlive = "GGML_METAL_RESIDENCY_KEEP_ALIVE_S"
+    static let metalResidencyKeepAliveSeconds = "15"
+    /// Overrides the idle stop (1...600 s). Supported for power users, tests,
+    /// and live checks.
     static let idleSeconds = "TRANSCRIPTED_EMBEDDING_IDLE_SECONDS"
     /// Debug builds only: a stand-in model pin as "bytes:sha256".
     static let testModelPin = "TRANSCRIPTED_EMBEDDING_TEST_MODEL_PIN"
@@ -141,11 +166,14 @@ enum EmbeddingEnvironment {
     /// Passed through from a helper to the supervisor it starts.
     static let passThrough = ["HOME", "TMPDIR", "TRANSCRIPTED_DISABLE_FILE_LOGGER"]
 
-    static func idle(from environment: [String: String]) -> TimeInterval {
+    static func idle(
+        from environment: [String: String],
+        physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
+    ) -> TimeInterval {
         guard let raw = environment[idleSeconds], let seconds = TimeInterval(raw), seconds.isFinite else {
-            return EmbeddingTimings.defaultIdle
+            return EmbeddingTimings.defaultIdle(physicalMemoryBytes: physicalMemoryBytes)
         }
-        return min(max(seconds, 1), EmbeddingTimings.defaultIdle)
+        return min(max(seconds, 1), EmbeddingTimings.maxIdle)
     }
 
     /// The model pin a supervisor should check. Release builds always use

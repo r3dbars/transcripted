@@ -65,8 +65,9 @@ enum MeaningState: Equatable {
 /// index, embeds them through the shared embedder, keeps what ranking needs
 /// in memory, and answers what state meaning search is in.
 ///
-/// Indexing starts on the first tool call (`noteActivity`), never at process
-/// start: clients launch helpers that are never asked anything. It runs in
+/// Indexing starts on the first semantic search (`mode != .lexical` calls
+/// `noteActivity`), never at process start or on non-search tools: clients
+/// launch helpers that are never asked to search by meaning. It runs in
 /// the background, embeds only while the embedder is `.ready`, in batches of
 /// at most `EmbeddingLimits.documentsPerCall` (the pass is in
 /// the end of this file). A cross-process lock
@@ -199,12 +200,27 @@ final class MeaningSearch: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// The word index changed. Indexing catches up only once a tool call
+    /// The word index changed. Indexing catches up only once a semantic search
     /// has started it.
     func noteLibraryChanged() {
         lock.lock()
         dirty = true
         if started { scheduleLocked() }
+        lock.unlock()
+    }
+
+    /// Five-minute watcher tick: retries a previously backed-off pass or
+    /// waiting refusals without running SQLite sync on a clean index.
+    func notePeriodicTick() {
+        lock.lock()
+        guard started else {
+            lock.unlock()
+            return
+        }
+        if failures > 0 || refusalsWaiting {
+            dirty = true
+        }
+        scheduleLocked()
         lock.unlock()
     }
 
@@ -226,7 +242,7 @@ final class MeaningSearch: @unchecked Sendable {
 
     private func backgroundLoop() async {
         while true {
-            let result = await indexNow()
+            let result = await indexNow(yieldToAppLLM: true)
             switch afterPass(result) {
             case .again:
                 continue
@@ -502,19 +518,22 @@ extension MeaningSearch {
     /// meaning tables never keep text the word index no longer has. The
     /// background loop calls it; tests call it directly.
     @discardableResult
-    func indexNow(onProgress: (@Sendable (Int, Int) -> Void)? = nil) async -> PassResult {
+    func indexNow(yieldToAppLLM: Bool = false, onProgress: (@Sendable (Int, Int) -> Void)? = nil) async -> PassResult {
         // Changes noted from here on need another pass.
         lock.withLock {
             dirty = false
             refusalsWaiting = false
         }
-        let result = await pass(onProgress: onProgress)
+        let result = await pass(yieldToAppLLM: yieldToAppLLM, onProgress: onProgress)
         record(result)
         return result
     }
 
-    private func pass(onProgress: (@Sendable (Int, Int) -> Void)? = nil) async -> PassResult {
+    private func pass(yieldToAppLLM: Bool = false, onProgress: (@Sendable (Int, Int) -> Void)? = nil) async -> PassResult {
         guard embedder.availability() == .ready else { return mirrorRemovals() }
+        // Yield background indexing before touching SQLite or starting the
+        // embedding server while the app runs its 3.5 GB LLM helper.
+        if yieldToAppLLM, embedder.isYieldingToAppLLM() { return .lockBusy }
         guard let descriptor = Self.tryLock(at: lockPath) else { return .lockBusy }
         defer { Self.unlock(descriptor) }
         let identity = embedder.identity
@@ -549,6 +568,7 @@ extension MeaningSearch {
                 tried.formUnion(hashes)
                 let batch = try store.documents(for: hashes)
                 guard !batch.isEmpty else { continue }
+                if yieldToAppLLM, embedder.isYieldingToAppLLM() { return .lockBusy }
                 let vectors = try await embed(batch)
                 var good: [(hash: Data, vector: [Float])] = []
                 var bad: [Data] = []

@@ -368,6 +368,80 @@ func testMeetingTitlesDefault() async {
         assertEqual(fixture.values(old)["ai_summary_version"], "1")
         assertEqual(fixture.changes.entries, ["old.md on power"], "it was labeled only once the Mac was plugged in")
     }
+
+    runSuite("Catch-up holds on active input, Low Power Mode, and serious thermals, and bursts on 16 GB Macs") {
+        let sixteenGB: UInt64 = 16 * 1_073_741_824
+        let thirtyTwoGB: UInt64 = 32 * 1_073_741_824
+        assertTrue(MeetingTitlesCatchUpPolicy.shouldHold(
+            isOnBattery: false, isLowPowerMode: true, thermalState: .nominal, idleSeconds: 600, physicalMemoryBytes: thirtyTwoGB
+        ), "Low Power Mode holds catch-up")
+        assertTrue(MeetingTitlesCatchUpPolicy.shouldHold(
+            isOnBattery: false, isLowPowerMode: false, thermalState: .serious, idleSeconds: 600, physicalMemoryBytes: thirtyTwoGB
+        ), "serious thermal state holds catch-up")
+        assertTrue(MeetingTitlesCatchUpPolicy.shouldHold(
+            isOnBattery: false, isLowPowerMode: false, thermalState: .nominal, idleSeconds: 120, physicalMemoryBytes: sixteenGB
+        ), "active 16 GB Mac (<3 min idle) holds catch-up")
+        assertFalse(MeetingTitlesCatchUpPolicy.shouldHold(
+            isOnBattery: false, isLowPowerMode: false, thermalState: .nominal, idleSeconds: 200, physicalMemoryBytes: sixteenGB
+        ), "idle plugged-in 16 GB Mac allows catch-up")
+        assertEqual(MeetingTitlesCatchUpPolicy.burstLimit(physicalMemoryBytes: sixteenGB), 5)
+        assertEqual(MeetingTitlesCatchUpPolicy.burstLimit(physicalMemoryBytes: thirtyTwoGB), 10)
+    }
+
+    await runSuite("Historical catch-up stops the helper between bursts and cools down") {
+        let directory = MeetingTitlesFixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let jobs = (1...3).map { index -> MeetingTitlesJob in
+            let url = MeetingTitlesFixtures.writeMeeting(
+                MeetingTitlesFixtures.meetingMarkdown(title: "Meeting with Priya and Marcus"), named: "burst-\(index).md", in: directory
+            )
+            return MeetingTitlesJob(transcriptURL: url, titleRule: .fromFile)
+        }
+        let host = FakeTitlesHost()
+        let clock = TitlesTestClock()
+        let cooldown: Duration = .seconds(9)
+        let cooldownLog = ChangeLog()
+        let queue = MeetingTitlesQueue(host: host, environment: .init(
+            isEnabled: { true },
+            isBusy: { false },
+            sleep: { interval in
+                if interval == cooldown { cooldownLog.append("cooldown") }
+                await clock.sleep(interval)
+            },
+            now: { clock.now },
+            catchUpBurstLimit: 2,
+            catchUpBurstCooldown: cooldown
+        ))
+        queue.enqueueBackfill(jobs, waitsForPower: true)
+        await queue.waitUntilIdle()
+        assertEqual(cooldownLog.entries.count, 1, "one cooldown after the first burst of 2 jobs")
+        assertEqual(host.startCount, 3, "starts once per job on FakeTitlesHost")
+        assertTrue(host.events.contains("stop"), "helper stops during burst cooldown")
+    }
+
+    runSuite("Repeated request failures back off per file stamp until the file changes") {
+        let directory = MeetingTitlesFixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = MeetingTitlesFixtures.writeMeeting(
+            MeetingTitlesFixtures.meetingMarkdown(title: "Meeting with Priya and Marcus"), named: "failing.md", in: directory
+        )
+        let suite = "MeetingTitlesBackoffTest-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let now = Date()
+        MeetingTitlesFailureBackoff.recordFailure(url: url, defaults: defaults, now: now)
+        assertEqual(MeetingTitlesController.backfillJobs(
+            in: directory, failureBackoff: MeetingTitlesFailureBackoff.snapshot(defaults: defaults), now: now
+        ).count, 1, "one failure still retries")
+        MeetingTitlesFailureBackoff.recordFailure(url: url, defaults: defaults, now: now)
+        assertEqual(MeetingTitlesController.backfillJobs(
+            in: directory, failureBackoff: MeetingTitlesFailureBackoff.snapshot(defaults: defaults), now: now
+        ).count, 0, "two consecutive failures back off for 24 h")
+        assertEqual(MeetingTitlesController.backfillJobs(
+            in: directory, failureBackoff: MeetingTitlesFailureBackoff.snapshot(defaults: defaults),
+            now: now.addingTimeInterval(MeetingTitlesFailureBackoff.backoffDuration + 1)
+        ).count, 1, "retries again once backoff expires")
+    }
 }
 
 /// A Mac on battery until `plugIn`.

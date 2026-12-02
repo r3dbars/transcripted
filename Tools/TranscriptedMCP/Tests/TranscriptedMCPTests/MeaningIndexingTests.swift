@@ -25,18 +25,31 @@ final class MeaningIndexingTests: MeaningFixtureCase {
         index.meaning?.snapshot()?.vectorCount ?? 0
     }
 
-    func testNothingIsEmbeddedUntilTheFirstToolCallOfAnyKind() async throws {
+    func testNothingIsEmbeddedUntilASemanticSearchRuns() async throws {
         try writeLibrary()
         let index = try makeMeaningIndex()
         // The word index is built and the watcher could fire; still nothing.
         try reconcile(index)
         XCTAssertTrue(embedder.documentCalls.isEmpty)
-        XCTAssertNil(index.meaning?.store.generation(), "no meaning tables before a tool call")
+        XCTAssertNil(index.meaning?.store.generation(), "no meaning tables before semantic search")
 
+        // Non-search and lexical-only calls must never wake the embedding model.
         _ = call(index, "list_meetings")
+        _ = call(index, "status")
+        _ = try search(index, "flight", mode: .lexical)
+        await index.meaning?.waitUntilIdle()
+        XCTAssertTrue(embedder.documentCalls.isEmpty, "non-search and lexical calls never boot embeddings")
+
+        _ = try hybrid(index, "pricing pushback")
         await index.meaning?.waitUntilIdle()
         XCTAssertEqual(embedder.embeddedDocuments.count, 3, "one meeting window and two entries")
         XCTAssertEqual(index.meaningState, .ready)
+
+        // Periodic watcher tick on a clean index does no extra embedding.
+        let callsBeforeTick = embedder.documentCalls.count
+        index.meaning?.notePeriodicTick()
+        await index.meaning?.waitUntilIdle()
+        XCTAssertEqual(embedder.documentCalls.count, callsBeforeTick)
     }
 
     func testEveryPassageIsEmbeddedOnceInBatchesOfAtMostThirtyTwo() async throws {
