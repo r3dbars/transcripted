@@ -161,6 +161,16 @@ func testWhisperSilenceHallucination() {
         }
     }
 
+    runSuite("A short spoken word is kept when its voiced run crosses the opening half-second") {
+        let pulse = vowel(seconds: 0.08, pitch: 180, level: 0.2)
+        let boundary = rate / 2
+        let samples = [Float](repeating: 0, count: boundary - pulse.count / 2)
+            + pulse + [Float](repeating: 0, count: boundary)
+        assertFalse(WhisperVoicedSpeechGate.hasVoicedSpeech(samples[..<boundary]), "the opening alone cannot confirm voice")
+        assertFalse(WhisperVoicedSpeechGate.hasVoicedSpeech(samples[boundary...]), "the ending alone cannot confirm voice")
+        assertTrue(WhisperVoicedSpeechGate.hasVoicedSpeech(samples), "the full run confirms voice")
+    }
+
     runSuite("Whisper's stock silence lines are dropped from audio with no voice") {
         let invented = [
             "Kiitos.", "Kiitos kun katsoit!", "Kiitos. Kiitos.", " kiitos ", "Thank you.", "you",

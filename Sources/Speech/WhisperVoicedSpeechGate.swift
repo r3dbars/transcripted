@@ -69,6 +69,9 @@ enum WhisperVoicedSpeechGate {
     /// Audio filtered and scanned per block, so an hour-long segment costs
     /// a few hundred kilobytes, not a filtered copy of the whole thing.
     static let blockSamples = 160_000
+    /// Give the existing five-frame early stop a chance after half a second
+    /// of input, before filtering and summing the rest of the first block.
+    private static let firstScanSamples = 8_000
 
     /// Longest run of consecutive voiced frames with a steady pitch, counting
     /// no further than `stopAt`.
@@ -91,15 +94,40 @@ enum WhisperVoicedSpeechGate {
         var blockStart = samples.startIndex
         while blockStart < samples.endIndex, scan.longest < stopAt {
             let blockEnd = min(samples.endIndex, blockStart + blockSamples)
-            var block = Array(samples[blockStart..<blockEnd])
-            for index in filters.indices {
-                filters[index].apply(to: &block)
+            let carriedSamples = pending.count
+            pending.append(contentsOf: samples[blockStart..<blockEnd])
+            var squareSums = [Double](repeating: 0, count: pending.count + 1)
+            var frameStart = 0
+            var filteredEnd = carriedSamples
+            var summedEnd = 0
+            if blockStart == samples.startIndex, stopAt == minimumVoicedRun, pending.count > firstScanSamples {
+                for index in filters.indices {
+                    filters[index].apply(to: &pending, range: 0..<firstScanSamples)
+                }
+                accumulateSquares(in: pending, range: 0..<firstScanSamples, sums: &squareSums)
+                frameStart = scan.scanFrames(in: pending, sums: squareSums, from: 0, through: firstScanSamples)
+                if scan.longest >= stopAt { return scan.longest }
+                filteredEnd = firstScanSamples
+                summedEnd = firstScanSamples
             }
-            pending += block
-            pending.removeFirst(scan.scanFrames(in: pending))
+            for index in filters.indices {
+                filters[index].apply(to: &pending, range: filteredEnd..<pending.count)
+            }
+            // Resume with the same filter state, frame grid, and squared-energy
+            // prefix sum the full block would have used.
+            accumulateSquares(in: pending, range: summedEnd..<pending.count, sums: &squareSums)
+            let nextFrame = scan.scanFrames(in: pending, sums: squareSums, from: frameStart, through: pending.count)
+            pending.removeFirst(nextFrame)
             blockStart = blockEnd
         }
         return scan.longest
+    }
+
+    private static func accumulateSquares(in buffer: [Float], range: Range<Int>, sums: inout [Double]) {
+        // Running sum of squares, so each lag's energy is one subtraction.
+        for index in range {
+            sums[index + 1] = sums[index] + Double(buffer[index] * buffer[index])
+        }
     }
 
     /// Run-length state carried from one block to the next.
@@ -116,25 +144,20 @@ enum WhisperVoicedSpeechGate {
 
         /// Scans every whole frame in `buffer`, which starts at a frame
         /// boundary, and returns where the next frame starts.
-        mutating func scanFrames(in buffer: [Float]) -> Int {
-            // Running sum of squares, so each lag's energy is one subtraction.
-            var squareSums = [Double](repeating: 0, count: buffer.count + 1)
-            for index in buffer.indices {
-                squareSums[index + 1] = squareSums[index] + Double(buffer[index] * buffer[index])
-            }
-            var start = 0
+        mutating func scanFrames(in buffer: [Float], sums: [Double], from frameStart: Int, through end: Int) -> Int {
+            var start = frameStart
             buffer.withUnsafeBufferPointer { pointer in
                 guard let base = pointer.baseAddress else { return }
-                while start + frameSamples + maximumLag + 1 <= pointer.count, longest < stopAt {
+                while start + frameSamples + maximumLag + 1 <= end, longest < stopAt {
                     defer { start += hopSamples }
-                    let energy = squareSums[start + frameSamples] - squareSums[start]
+                    let energy = sums[start + frameSamples] - sums[start]
                     let rms = Float((energy / Double(frameSamples)).squareRoot())
                     guard rms >= minimumFrameRMS,
                           let lag = pitchLag(
                               base: base,
                               start: start,
                               energy: energy,
-                              squareSums: squareSums,
+                              squareSums: sums,
                               correlations: &correlations
                           ) else {
                         run = 0
@@ -150,7 +173,7 @@ enum WhisperVoicedSpeechGate {
                     longest = max(longest, run)
                 }
             }
-            return min(start, buffer.count)
+            return start
         }
     }
 
@@ -224,8 +247,8 @@ enum WhisperVoicedSpeechGate {
             return (cos(omega), sin(omega) / 2.0.squareRoot())
         }
 
-        mutating func apply(to samples: inout [Float]) {
-            for index in samples.indices {
+        mutating func apply(to samples: inout [Float], range: Range<Int>) {
+            for index in range {
                 let x = samples[index]
                 let y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
                 x2 = x1
