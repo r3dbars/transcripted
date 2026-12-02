@@ -53,7 +53,7 @@ func testDictationAudioRetentionPolicy() {
             let fixture = try DictationRetentionFixture()
             defer { fixture.close() }
             let policy = DictationRetentionPolicy(.thirtyDays)
-            let manager = DictationPendingPolicyFileManager(folder: fixture.audioFolder) { policy.set(.sevenDays) }
+            let manager = DictationRetentionFileManager(audio: fixture.audioFolder, changeOnSecondFile: false) { policy.set(.sevenDays) }
             let removed = DictationAudioArchive.prune(
                 window: .thirtyDays, now: DictationRetentionFixture.now, dictationsFolder: fixture.root,
                 fileManager: manager, currentKeepWindow: { policy.current }

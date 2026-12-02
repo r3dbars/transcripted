@@ -308,7 +308,7 @@ enum DictationAudioArchive {
         if days > 0 {
             let cutoff = now.addingTimeInterval(-TimeInterval(days) * 86_400)
             unlockStorageMutation()
-            let needsSweep = mayHaveExpiredAudio(in: audioFolder, before: cutoff, fileManager: fileManager)
+            let needsSweep = mayHaveExpiredAudio(in: audioFolder, descriptor: fd, before: cutoff, fileManager: fileManager)
             lockStorageMutation()
             if !needsSweep {
                 guard let currentDays = policy().days, currentDays < days else { return pendingRemoved }
@@ -330,11 +330,8 @@ enum DictationAudioArchive {
             if initialWindow != .off {
                 guard let days = policy().days else { continue }
                 if days > 0 {
-                    var entry = stat()
                     let cutoff = now.timeIntervalSince1970 - TimeInterval(days) * 86_400
-                    if fstatat(fd, name, &entry, AT_SYMLINK_NOFOLLOW) == 0,
-                       Double(entry.st_birthtimespec.tv_sec) > cutoff,
-                       Double(entry.st_mtimespec.tv_sec) > cutoff { continue }
+                    if canSkipEntry(name, descriptor: fd, cutoff: cutoff) { continue }
                 }
             }
             let url = audioFolder.appendingPathComponent(name, isDirectory: false)
@@ -361,17 +358,20 @@ enum DictationAudioArchive {
         return removed
     }
 
-    private static func mayHaveExpiredAudio(in folder: URL, before cutoff: Date, fileManager: FileManager) -> Bool {
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .creationDateKey, .contentModificationDateKey]
-        guard let files = try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))
-        else { return true }
-        return files.contains { file in
-            guard isOurFileName(file.lastPathComponent) else { return false }
-            guard let info = try? file.resourceValues(forKeys: keys) else { return true }
-            if info.isRegularFile == false { return false }
-            guard let date = info.creationDate ?? info.contentModificationDate else { return true }
-            return date < cutoff
+    private static func mayHaveExpiredAudio(in folder: URL, descriptor: Int32, before cutoff: Date, fileManager: FileManager) -> Bool {
+        guard let names = try? fileManager.contentsOfDirectory(atPath: folder.path) else { return true }
+        return names.contains { name in
+            (name.hasSuffix(".m4a") || name.hasSuffix(".wav"))
+                && !canSkipEntry(name, descriptor: descriptor, cutoff: cutoff.timeIntervalSince1970)
+                && isOurFileName(name)
         }
+    }
+
+    private static func canSkipEntry(_ name: String, descriptor: Int32, cutoff: TimeInterval) -> Bool {
+        var entry = stat()
+        guard fstatat(descriptor, name, &entry, AT_SYMLINK_NOFOLLOW) == 0 else { return false }
+        return (entry.st_mode & S_IFMT) != S_IFREG
+            || (Double(entry.st_birthtimespec.tv_sec) > cutoff && Double(entry.st_mtimespec.tv_sec) > cutoff)
     }
 
     // MARK: - Names
