@@ -249,15 +249,11 @@ enum SpeakerReviewQueueScanner {
             guard let markdown = readMarkdownPreview(from: url) else {
                 return []
             }
-            if let fingerprint, !hasPendingSpeakers(in: markdown) {
-                noPendingSpeakersCache.insert(url, fingerprint: fingerprint)
-                return []
-            }
-
             guard let summary = pendingSummary(
                 in: markdown,
                 transcriptURL: url
             ) else {
+                if let fingerprint { noPendingSpeakersCache.insert(url, fingerprint: fingerprint) }
                 return []
             }
             if let fingerprint {
@@ -321,8 +317,7 @@ enum SpeakerReviewQueueScanner {
             let sampleText: String?
             /// The retained-audio preview window when the voice plays from
             /// the mixed recording, and when it plays from its own channel.
-            /// Both windows and `sampleText` come from the same transcript
-            /// turn (`SpeakerReviewSamplePolicy`).
+            /// Each source has its own best playable turn and matching quote.
             let mixedWindow: SampleWindow?
             let channelWindow: SampleWindow?
         }
@@ -357,8 +352,10 @@ enum SpeakerReviewQueueScanner {
     ) -> PendingSummary? {
         guard let document = TranscriptFrontmatter.document(in: markdown) else { return nil }
 
+        let speakers = frontmatterSpeakers(from: document.lines)
+        let pendingSpeakers = speakers.filter { $0.source == "db_pending" }
+        guard !pendingSpeakers.isEmpty else { return nil }
         let meetingDuration = TranscriptFrontmatter.durationSeconds(from: document.values["duration"])
-        let pendingSpeakers = frontmatterSpeakers(from: document.lines).filter { $0.source == "db_pending" }
         let transcriptLines = HomeMeetingPreviewContent.make(from: markdown).transcriptLines
         // v2 rows as `[MM:SS] [Mic/Name] text`, so the label search below finds them.
         let bracketedBody = TranscriptFrontmatter.body(in: TranscriptFrontmatterDialogue.bracketedLines(in: markdown))
@@ -372,38 +369,23 @@ enum SpeakerReviewQueueScanner {
             meetingDuration: meetingDuration,
             isImported: document.values["imported_at"] != nil,
             speakers: pendingSpeakers.map { speaker in
-                let identity = (
+                let windows = SpeakerReviewSamplePolicy.playableWindows(
                     persistentSpeakerID: speaker.dbId,
                     diarizerSpeakerID: speaker.id,
-                    channel: speaker.channel == .mic ? HomeMeetingSpeakerChannel.mic : .system
-                )
-                let mixedSample = SpeakerReviewSamplePolicy.sample(
-                    persistentSpeakerID: identity.persistentSpeakerID,
-                    diarizerSpeakerID: identity.diarizerSpeakerID,
-                    channel: identity.channel,
+                    channel: speaker.channel == .mic ? .mic : .system,
                     in: transcriptLines,
-                    meetingDuration: meetingDurationSeconds,
-                    requiredWindow: .mixed
+                    meetingDuration: meetingDurationSeconds
                 )
-                let channelSample = SpeakerReviewSamplePolicy.sample(
-                    persistentSpeakerID: identity.persistentSpeakerID,
-                    diarizerSpeakerID: identity.diarizerSpeakerID,
-                    channel: identity.channel,
-                    in: transcriptLines,
-                    meetingDuration: meetingDurationSeconds,
-                    requiredWindow: .channel
-                )
-                let quoteSample = mixedSample ?? channelSample
                 return PendingSummary.Speaker(
                     speaker: speaker,
-                    sampleText: quoteSample.flatMap { cleanedSample($0.line.text) }
+                    sampleText: (windows.mixed ?? windows.channel).flatMap { cleanedSample($0.text) }
                         ?? sampleText(in: bracketedBody, speakerName: speaker.name, channel: speaker.channel),
-                    mixedWindow: sampleWindow(from: mixedSample?.mixedWindow),
-                    channelWindow: sampleWindow(from: channelSample?.channelWindow)
+                    mixedWindow: sampleWindow(from: windows.mixed),
+                    channelWindow: sampleWindow(from: windows.channel)
                 )
             },
-            recognizedNames: recognizedNames(in: document.lines),
-            meetingSpeakers: frontmatterSpeakers(from: document.lines).map {
+            recognizedNames: recognizedNames(in: speakers),
+            meetingSpeakers: speakers.map {
                 SpeakerMeetingSpeakerRow(diarizerSpeakerId: $0.id, channel: $0.channel, profileID: $0.dbId, source: $0.source)
             },
             hasLineWindows: !transcriptLines.isEmpty
@@ -528,9 +510,9 @@ enum SpeakerReviewQueueScanner {
 
     /// Remote voices the meeting named on its own: `db` speakers with a name,
     /// each name once.
-    static func recognizedNames(in frontmatterLines: [String]) -> [String] {
+    private static func recognizedNames(in speakers: [FrontmatterSpeaker]) -> [String] {
         var seen = Set<String>()
-        return frontmatterSpeakers(from: frontmatterLines).compactMap { speaker in
+        return speakers.compactMap { speaker in
             let name = speaker.name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard speaker.source == "db", speaker.channel == .system, !name.isEmpty,
                   seen.insert(name.lowercased()).inserted else { return nil }

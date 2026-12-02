@@ -196,13 +196,9 @@ final class WhisperEngine: ObservableObject {
         }
     }
 
-    /// Transcribes meeting segments through WhisperKit's batch API, one at a
-    /// time (`WhisperMeetingBatchPolicy`), and returns one text per segment,
-    /// in order. Every segment gets the
-    /// same decode options as `transcribeSamples`, and WhisperKit decodes each
-    /// one on its own, so a segment's text is the same as a one-by-one call;
-    /// only the wall time changes. Throws if any segment fails, and the
-    /// pipeline then transcribes the batch one by one.
+    /// Decode each eligible segment in its own native reservation so a waiting
+    /// dictation can run between turns. Keep one ordered result per input.
+    /// Errors propagate to the pipeline's existing single-segment retry path.
     func transcribeMeetingSegments(
         _ segments: [[Float]],
         source: AudioSource,
@@ -218,79 +214,82 @@ final class WhisperEngine: ObservableObject {
         if !isModelLoaded(for: model) {
             await initialize(model: model)
         }
-        return try await operationGate.run {
-            try Task.checkCancellation()
+        try Task.checkCancellation()
+        func requireSelectedPipe() throws -> WhisperKit {
             guard let whisperKit, isModelLoaded(for: model) else {
                 throw NSError(domain: "WhisperEngine", code: 2, userInfo: [
                     NSLocalizedDescriptionKey: "\(model.title) is not loaded."
                 ])
             }
+            return whisperKit
+        }
 
-            // Same short-segment rule as `transcribeSamples`: those come back
-            // empty without a model call.
-            let eligible = segments.indices.filter {
-                TranscriptedConstants.hasMinimumParakeetAudioSamples(segments[$0].count)
-            }
-            var texts = Array(repeating: "", count: segments.count)
-            guard !eligible.isEmpty else { return texts }
-
-            let startTime = CFAbsoluteTimeGetCurrent()
-            let results = await whisperKit.transcribeWithResults(
-                audioArrays: eligible.map { segments[$0] },
-                decodeOptions: Self.decodeOptions(
-                    languageCode: languageCode,
-                    concurrentWorkerCount: WhisperMeetingBatchPolicy.concurrentWorkerCount
-                )
-            )
-            try Task.checkCancellation()
-            guard results.count == eligible.count else {
-                throw NSError(domain: "WhisperEngine", code: 4, userInfo: [
-                    NSLocalizedDescriptionKey: "Whisper returned \(results.count) results for \(eligible.count) segments."
-                ])
-            }
-            var droppedWindows = 0
-            var unvoicedSegments = 0
-            for (index, result) in zip(eligible, results) {
-                switch result {
-                case .success(let segmentResults):
-                    let kept = await Self.keptTexts(segmentResults.map { result in
-                        (result.text, result.segments.map {
-                            .init(text: $0.text, seek: $0.seek, start: $0.start, end: $0.end)
-                        })
-                    }, samples: segments[index])
-                    try Task.checkCancellation()
-                    droppedWindows += kept.droppedWindows
-                    if kept.voicedWindows == 0, kept.unvoicedWindows > 0 { unvoicedSegments += 1 }
-                    texts[index] = SegmentedEngineTranscript(segmentTexts: kept.texts).text
-                case .failure(let error):
-                    if error is CancellationError { throw CancellationError() }
-                    throw error
-                }
-            }
-
-            let elapsed = CFAbsoluteTimeGetCurrent() - startTime
-            let audioDuration = eligible.reduce(0.0) {
-                $0 + Double(segments[$1].count) / TranscriptedConstants.parakeetSampleRate
-            }
-            AppLogger.transcription.info("WHISPER | \(model.title) transcribed \(eligible.count) meeting segments in \(String(format: "%.2f", elapsed))s")
-            EventReporter.shared.capture(
-                level: .info,
-                engine: model.engineName,
-                event: "meeting_segment_transcribed",
-                message: "Whisper batch transcribed in \(String(format: "%.2f", elapsed))s",
-                context: [
-                    "model": model.rawValue,
-                    "elapsed_s": String(format: "%.3f", elapsed),
-                    "audio_duration_s": String(format: "%.2f", audioDuration),
-                    "rtf": String(format: "%.3f", audioDuration > 0 ? elapsed / audioDuration : 0),
-                    "segments": "\(eligible.count)",
-                    "source": source == .microphone ? "microphone" : "system",
-                    "unvoiced_segments": "\(unvoicedSegments)",
-                    "dropped_windows": "\(droppedWindows)",
-                ]
-            )
+        let eligible = segments.indices.filter {
+            TranscriptedConstants.hasMinimumParakeetAudioSamples(segments[$0].count)
+        }
+        var texts = Array(repeating: "", count: segments.count)
+        guard let first = eligible.first else {
+            try await operationGate.run { _ = try requireSelectedPipe() }
             return texts
         }
+
+        let options = Self.decodeOptions(
+            languageCode: languageCode,
+            concurrentWorkerCount: WhisperMeetingBatchPolicy.concurrentWorkerCount
+        )
+        // Keep the batch wall-time measurement from its first native admission
+        // through the final filter, including any intervening dictation.
+        var startTime: CFAbsoluteTime = 0
+        let decoded = try await WhisperMeetingBatchPolicy.decodeEach(eligible, on: operationGate) { index in
+            let pipe = try requireSelectedPipe()
+            if index == first { startTime = CFAbsoluteTimeGetCurrent() }
+            let results = await pipe.transcribeWithResults(audioArrays: [segments[index]], decodeOptions: options)
+            try Task.checkCancellation()
+            guard results.count == 1, let result = results.first else {
+                throw NSError(domain: "WhisperEngine", code: 4, userInfo: [
+                    NSLocalizedDescriptionKey: "Whisper returned \(results.count) results for one segment."
+                ])
+            }
+            let windows = try result.get().map { result in
+                (result.text, result.segments.map {
+                    WhisperHallucinationFilter.DecodedWindow(text: $0.text, seek: $0.seek, start: $0.start, end: $0.end)
+                })
+            }
+            return windows
+        }
+
+        var droppedWindows = 0
+        var unvoicedSegments = 0
+        for (index, windows) in zip(eligible, decoded) {
+            try Task.checkCancellation()
+            let kept = await Self.keptTexts(windows, samples: segments[index])
+            try Task.checkCancellation()
+            droppedWindows += kept.droppedWindows
+            if kept.voicedWindows == 0, kept.unvoicedWindows > 0 { unvoicedSegments += 1 }
+            texts[index] = SegmentedEngineTranscript(segmentTexts: kept.texts).text
+        }
+        let elapsed = CFAbsoluteTimeGetCurrent() - startTime
+        let audioDuration = eligible.reduce(0.0) {
+            $0 + Double(segments[$1].count) / TranscriptedConstants.parakeetSampleRate
+        }
+        AppLogger.transcription.info("WHISPER | \(model.title) transcribed \(eligible.count) meeting segments in \(String(format: "%.2f", elapsed))s")
+        EventReporter.shared.capture(
+            level: .info,
+            engine: model.engineName,
+            event: "meeting_segment_transcribed",
+            message: "Whisper batch transcribed in \(String(format: "%.2f", elapsed))s",
+            context: [
+                "model": model.rawValue,
+                "elapsed_s": String(format: "%.3f", elapsed),
+                "audio_duration_s": String(format: "%.2f", audioDuration),
+                "rtf": String(format: "%.3f", audioDuration > 0 ? elapsed / audioDuration : 0),
+                "segments": "\(eligible.count)",
+                "source": source == .microphone ? "microphone" : "system",
+                "unvoiced_segments": "\(unvoicedSegments)",
+                "dropped_windows": "\(droppedWindows)",
+            ]
+        )
+        return texts
     }
 
     /// Classify only the audio that produced each decoding window, off the
