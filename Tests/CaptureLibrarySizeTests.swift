@@ -1,6 +1,17 @@
 import Foundation
 
-func testCaptureLibrarySize() {
+func testCaptureLibrarySize() async {
+    await runSuite("Cancelled capture inventory reports an unknown size") {
+        await Task {
+            withCaptureSizeFixture { root in
+                try writeSizeFixture(10, to: root.appendingPathComponent("meetings/sample.md"))
+                withUnsafeCurrentTask { $0?.cancel() }
+                assertNil(CaptureLibrarySize.measureCaptureBytes(at: root))
+                assertNil(CaptureLibrarySize.measureBytes(at: root))
+            }
+        }.value
+    }
+
     runSuite("CaptureLibrarySize sums regular files and skips symlinked folders") {
         withCaptureSizeFixture { fixture in
             let fileManager = FileManager.default
