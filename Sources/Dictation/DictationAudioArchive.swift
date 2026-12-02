@@ -2,6 +2,7 @@
 // Kept dictation audio: one file per take under <capture-library>/dictations/audio/.
 
 import AVFoundation
+import Darwin
 import Foundation
 
 /// Where a finished take's audio goes when the user keeps dictation audio
@@ -280,8 +281,6 @@ enum DictationAudioArchive {
     ) -> Int {
         lockStorageMutation()
         defer { unlockStorageMutation() }
-        // This front door already runs at launch and after a retention change.
-        // Custom-library fixtures do not read the real recovery directory.
         let policy = currentKeepWindow ?? {
             dictationsFolder == nil ? AudioStoragePreferences.dictationAudioKeepWindow() : window
         }
@@ -294,13 +293,50 @@ enum DictationAudioArchive {
                 onDiscard: { _ in pendingRemoved += 1 }
             )
         }
-        guard initialWindow.days != nil else { return pendingRemoved }
+        guard let days = initialWindow.days else { return pendingRemoved }
         let folder = dictationsFolder ?? DictationStoragePaths.transcriptsFolder
         let audioFolder = audioFolder(in: folder)
-        guard isPlainDirectory(audioFolder, fileManager: fileManager),
+        let fd = open(audioFolder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return pendingRemoved }
+        defer { close(fd) }
+        var directory = stat()
+        guard fstat(fd, &directory) == 0 else { return pendingRemoved }
+
+        // A finite-window sweep can have nothing to remove. Screen the files
+        // without making foreground saves wait for the inventory.
+        // A tighter policy or any potential expiry gets a fresh locked sweep.
+        if days > 0 {
+            let cutoff = now.addingTimeInterval(-TimeInterval(days) * 86_400)
+            unlockStorageMutation()
+            let needsSweep = mayHaveExpiredAudio(in: audioFolder, before: cutoff, fileManager: fileManager)
+            lockStorageMutation()
+            if !needsSweep {
+                guard let currentDays = policy().days, currentDays < days else { return pendingRemoved }
+            }
+        }
+        func sameDirectory() -> Bool {
+            var current = stat()
+            return lstat(audioFolder.path, &current) == 0
+                && current.st_dev == directory.st_dev && current.st_ino == directory.st_ino
+        }
+        guard sameDirectory(),
               let names = try? fileManager.contentsOfDirectory(atPath: audioFolder.path) else { return pendingRemoved }
         var removed = pendingRemoved
         for name in names where isOurFileName(name) {
+            // When only a few takes expired, skip Foundation's per-file
+            // attributes for entries whose birth and modification times
+            // both rule out expiry. Older or ambiguous dates use the full
+            // Foundation policy below, including its creation-date fallback.
+            if initialWindow != .off {
+                guard let days = policy().days else { continue }
+                if days > 0 {
+                    var entry = stat()
+                    let cutoff = now.timeIntervalSince1970 - TimeInterval(days) * 86_400
+                    if fstatat(fd, name, &entry, AT_SYMLINK_NOFOLLOW) == 0,
+                       Double(entry.st_birthtimespec.tv_sec) > cutoff,
+                       Double(entry.st_mtimespec.tv_sec) > cutoff { continue }
+                }
+            }
             let url = audioFolder.appendingPathComponent(name, isDirectory: false)
             guard let attributes = try? fileManager.attributesOfItem(atPath: url.path),
                   attributes[.type] as? FileAttributeType == .typeRegular else { continue }
@@ -311,11 +347,31 @@ enum DictationAudioArchive {
             guard let days = policy().days else { continue }
             let cutoff = now.addingTimeInterval(-TimeInterval(days) * 86_400)
             guard days == 0 || (date.map { $0 < cutoff } ?? false) else { continue }
-            if (try? fileManager.removeItem(at: url)) != nil {
-                removed += 1
-            }
+            // A relocated archive or a replacement file with the same name
+            // does not inherit the original file's expiry decision.
+            var leaf = stat()
+            guard sameDirectory(),
+                  fstatat(fd, name, &leaf, AT_SYMLINK_NOFOLLOW) == 0,
+                  (leaf.st_mode & S_IFMT) == S_IFREG,
+                  (attributes[.systemFileNumber] as? NSNumber)?.uint64Value == UInt64(leaf.st_ino),
+                  (attributes[.systemNumber] as? NSNumber)?.uint32Value == UInt32(bitPattern: leaf.st_dev)
+            else { continue }
+            if unlinkat(fd, name, 0) == 0 { removed += 1 }
         }
         return removed
+    }
+
+    private static func mayHaveExpiredAudio(in folder: URL, before cutoff: Date, fileManager: FileManager) -> Bool {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .creationDateKey, .contentModificationDateKey]
+        guard let files = try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))
+        else { return true }
+        return files.contains { file in
+            guard isOurFileName(file.lastPathComponent) else { return false }
+            guard let info = try? file.resourceValues(forKeys: keys) else { return true }
+            if info.isRegularFile == false { return false }
+            guard let date = info.creationDate ?? info.contentModificationDate else { return true }
+            return date < cutoff
+        }
     }
 
     // MARK: - Names

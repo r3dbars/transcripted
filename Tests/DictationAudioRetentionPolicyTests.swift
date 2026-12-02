@@ -48,6 +48,74 @@ func testDictationAudioRetentionPolicy() {
             } catch { assertTrue(false, "owned explicit dictation fixture failed: \(error)") }
         }
     }
+    runSuite("A tighter retention window after a clean inventory still prunes eligible takes") {
+        do {
+            let fixture = try DictationRetentionFixture()
+            defer { fixture.close() }
+            let policy = DictationRetentionPolicy(.thirtyDays)
+            let manager = DictationPendingPolicyFileManager(folder: fixture.audioFolder) { policy.set(.sevenDays) }
+            let removed = DictationAudioArchive.prune(
+                window: .thirtyDays, now: DictationRetentionFixture.now, dictationsFolder: fixture.root,
+                fileManager: manager, currentKeepWindow: { policy.current }
+            )
+            assertTrue(manager.didInterleave)
+            assertEqual(removed, 1)
+            assertFalse(FileManager.default.fileExists(atPath: fixture.audio.path))
+        } catch { assertTrue(false, "owned policy tightening fixture failed: \(error)") }
+    }
+    runSuite("Retention does not delete from a replacement archive directory") {
+        for useSymlink in [false, true] {
+            do {
+                let fixture = try DictationRetentionFixture()
+                defer { fixture.close() }
+                let other = try DictationRetentionFixture()
+                defer { other.close() }
+                let fm = FileManager.default
+                let otherTake = other.audioFolder.appendingPathComponent(fixture.audio.lastPathComponent)
+                try fm.copyItem(at: fixture.audio, to: otherTake)
+                let manager = DictationRetentionFileManager(audio: fixture.audioFolder, changeOnSecondFile: false) {
+                    do {
+                        try fm.moveItem(at: fixture.audioFolder, to: fixture.root.appendingPathComponent("previous"))
+                        if useSymlink {
+                            try fm.createSymbolicLink(at: fixture.audioFolder, withDestinationURL: other.audioFolder)
+                        } else {
+                            try fm.moveItem(at: other.audioFolder, to: fixture.audioFolder)
+                        }
+                    } catch { assertTrue(false, "fixture must swap the archive during inventory: \(error)") }
+                }
+                let removed = DictationAudioArchive.prune(window: .off, dictationsFolder: fixture.root, fileManager: manager)
+                assertTrue(manager.didInterleave)
+                assertEqual(removed, 0)
+                assertTrue(fm.fileExists(atPath: fixture.audio.path))
+            } catch { assertTrue(false, "owned archive replacement fixture failed: \(error)") }
+        }
+    }
+    runSuite("Replacing an expired take preserves the new file") {
+        do {
+            let fixture = try DictationRetentionFixture()
+            defer { fixture.close() }
+            let replacement = fixture.root.appendingPathComponent("new-take")
+            let bytes = Data("new capture".utf8)
+            try bytes.write(to: replacement)
+            let fm = FileManager.default
+            var policyReads = 0
+            let removed = DictationAudioArchive.prune(
+                window: .sevenDays, now: DictationRetentionFixture.now, dictationsFolder: fixture.root,
+                currentKeepWindow: {
+                    policyReads += 1
+                    if policyReads == 2 {
+                        do {
+                            try fm.removeItem(at: fixture.audio)
+                            try fm.moveItem(at: replacement, to: fixture.audio)
+                        } catch { assertTrue(false, "fixture must replace the expired take: \(error)") }
+                    }
+                    return .sevenDays
+                }
+            )
+            assertEqual(removed, 0)
+            assertEqual(try Data(contentsOf: fixture.audio), bytes)
+        } catch { assertTrue(false, "owned replacement take fixture failed: \(error)") }
+    }
     runSuite("Pending committed dictation retention rechecks policy after receipt inventory") {
         for (current, committed) in [(DictationAudioKeepWindow.thirtyDays, true), (.forever, true), (.sevenDays, true), (.off, false)] {
             do {
