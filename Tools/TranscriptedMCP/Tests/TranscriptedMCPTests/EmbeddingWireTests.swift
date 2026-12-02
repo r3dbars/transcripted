@@ -169,11 +169,18 @@ final class EmbeddingWireTests: XCTestCase {
     // MARK: - Settings
 
     func testIdleSettingCanOnlyShortenTheStop() {
-        XCTAssertEqual(EmbeddingEnvironment.idle(from: [:]), 600)
+        let sixteenGB: UInt64 = 16 * 1_073_741_824
+        let thirtyTwoGB: UInt64 = 32 * 1_073_741_824
+
+        XCTAssertEqual(EmbeddingEnvironment.idle(from: [:]), EmbeddingTimings.defaultIdle)
+        XCTAssertEqual(EmbeddingEnvironment.idle(from: [:], physicalMemoryBytes: sixteenGB), 180)
+        XCTAssertEqual(EmbeddingEnvironment.idle(from: [:], physicalMemoryBytes: thirtyTwoGB), 600)
         XCTAssertEqual(EmbeddingEnvironment.idle(from: [EmbeddingEnvironment.idleSeconds: "3"]), 3)
         XCTAssertEqual(EmbeddingEnvironment.idle(from: [EmbeddingEnvironment.idleSeconds: "86400"]), 600)
         XCTAssertEqual(EmbeddingEnvironment.idle(from: [EmbeddingEnvironment.idleSeconds: "0"]), 1)
-        XCTAssertEqual(EmbeddingEnvironment.idle(from: [EmbeddingEnvironment.idleSeconds: "soon"]), 600)
+        XCTAssertEqual(EmbeddingEnvironment.idle(from: [EmbeddingEnvironment.idleSeconds: "soon"]), EmbeddingTimings.defaultIdle)
+        XCTAssertEqual(EmbeddingEnvironment.idle(from: [EmbeddingEnvironment.idleSeconds: "soon"], physicalMemoryBytes: sixteenGB), 180)
+        XCTAssertEqual(EmbeddingEnvironment.idle(from: [EmbeddingEnvironment.idleSeconds: "soon"], physicalMemoryBytes: thirtyTwoGB), 600)
     }
 
     func testServerArgumentsKeepTheServerPrivate() {
