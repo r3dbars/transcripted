@@ -79,6 +79,18 @@ SYNCED_VALUES = [
              ("helper", ("layout-path", "modelFailureURL"))),
         ],
     },
+    {
+        "name": "mcp search sources config file name",
+        "files": {
+            "app": "Sources/Support/MCPSearchSourcesStore.swift",
+            "helper": "Tools/TranscriptedMCP/Sources/TranscriptedMCP/MCPSearchSourcesConfig.swift",
+        },
+        "values": [
+            ("search sources config filename", "text",
+             ("app", ("regex", r'static let fileName = "([^"]+)"')),
+             ("helper", ("regex", r'static let fileName = "([^"]+)"'))),
+        ],
+    },
 ]
 
 

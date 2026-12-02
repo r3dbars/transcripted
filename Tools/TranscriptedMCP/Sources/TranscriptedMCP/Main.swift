@@ -12,22 +12,36 @@ struct TranscriptedMCP {
 
         let startupStartedAt = ProcessInfo.processInfo.systemUptime
 
-        if CommandLine.arguments.contains("--help") || CommandLine.arguments.contains("-h") {
-            print(Self.helpText)
-            return
-        }
-
-        if CommandLine.arguments.contains("--version") {
-            print("transcripted-mcp \(serverVersion)")
-            return
-        }
-
-        if CommandLine.arguments.contains("--self-test") {
-            try runSelfTest()
-            return
+        if let command = CommandLine.arguments.dropFirst().first {
+            switch command {
+            case "--help", "-h":
+                print(Self.helpText)
+                return
+            case "--version":
+                print("transcripted-mcp \(serverVersion)")
+                return
+            case "--self-test":
+                try runSelfTest()
+                return
+            case "--inspect-index":
+                try SearchIndexCLI.runInspectIndex(supportRoot: supportRoot())
+                return
+            case "--index-now":
+                try await SearchIndexCLI.runIndexNow(supportRoot: supportRoot())
+                return
+            case "--compare-search":
+                let query = CommandLine.arguments.count > 2
+                    ? CommandLine.arguments[2]
+                    : SearchIndexCLI.readQueryFromStdin()
+                try SearchIndexCLI.runCompareSearch(query: query, supportRoot: supportRoot())
+                return
+            default:
+                break
+            }
         }
 
         let directories = TranscriptedDataDirectories.resolve()
+        let sourcesLoader = MCPSearchSourcesLoader(supportRoot: supportRoot())
 
         log("Starting transcripted-mcp v\(serverVersion)")
 
@@ -52,7 +66,8 @@ struct TranscriptedMCP {
             index = try TranscriptIndex(
                 indexDir: directories.indexDir,
                 embedder: EmbeddingBackend.shared(supportRoot: supportRoot()),
-                meetingTitle: { frontmatterMeetingTitle(for: $0, meetingDirs: meetingDirs) }
+                meetingTitle: { frontmatterMeetingTitle(for: $0, meetingDirs: meetingDirs) },
+                enabledKinds: { sourcesLoader.current().enabledKinds }
             )
         } catch {
             log("MCP startup failed during lexical index preparation")
@@ -107,7 +122,9 @@ struct TranscriptedMCP {
             )
         )
 
-        await registerToolHandlers(server: server, index: index, directories: directories)
+        await registerToolHandlers(server: server, index: index, directories: directories) {
+            sourcesLoader.current()
+        }
 
         // Start stdio transport
         let transport = CompanionTransport()
@@ -126,12 +143,15 @@ struct TranscriptedMCP {
     private static let helpText = """
     OVERVIEW: Local read-only MCP server for Transcripted meetings, dictations, and writing.
 
-    USAGE: transcripted-mcp [--self-test] [--version] [--help]
+    USAGE: transcripted-mcp [--self-test] [--inspect-index] [--index-now] [--compare-search <query>] [--version] [--help]
 
     OPTIONS:
-      --self-test   Verify directory resolution and SQLite indexing, then exit.
-      --version     Show the version.
-      -h, --help    Show help information.
+      --self-test               Verify directory resolution and SQLite indexing, then exit.
+      --inspect-index           Print a read-only JSON snapshot of searchable and skipped files.
+      --index-now               Reconcile and run one meaning-index pass, streaming progress lines.
+      --compare-search <query>  Compare word-only and hybrid search results as JSON, then exit.
+      --version                 Show the version.
+      -h, --help                Show help information.
 
     ENVIRONMENT:
       TRANSCRIPTED_DATA_DIR         Shared root with meetings/, dictations/, and writing/.
@@ -145,11 +165,18 @@ struct TranscriptedMCP {
     """
 
     /// The app's Application Support folder, which holds the search model
-    /// and the embedding program, unless `TRANSCRIPTED_SUPPORT_ROOT` names
-    /// another (tests and harnesses).
+    /// and the embedding program, unless `TRANSCRIPTED_SUPPORT_ROOT` or
+    /// `TRANSCRIPTED_CONTAINER_DIR` names another (tests and harnesses).
     static func supportRoot(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
         if let override = environment["TRANSCRIPTED_SUPPORT_ROOT"]?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
             return URL(fileURLWithPath: (override as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        if let container = environment["TRANSCRIPTED_CONTAINER_DIR"]?.trimmingCharacters(in: .whitespacesAndNewlines), !container.isEmpty {
+            let containerURL = URL(fileURLWithPath: (container as NSString).expandingTildeInPath, isDirectory: true)
+            return containerURL
+                .appendingPathComponent("Library", isDirectory: true)
+                .appendingPathComponent("Application Support", isDirectory: true)
+                .appendingPathComponent("Transcripted", isDirectory: true)
         }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)

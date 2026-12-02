@@ -68,7 +68,8 @@ func emptyResult(
     scope: EmptyResultScope,
     searchedDirectories: [URL],
     index: TranscriptIndex,
-    dateRange: ResolvedDateRange? = nil
+    dateRange: ResolvedDateRange? = nil,
+    enabledKinds: Set<ContextKind> = [.meeting, .dictation, .writing]
 ) throws -> CallTool.Result {
     let counts = try index.counts()
     let directories = uniquePaths(searchedDirectories)
@@ -108,14 +109,18 @@ func emptyResult(
                 : "No writing matched these filters — try widening the date range or changing the query."
         )
     case .mixed:
+        let meetingsCount = enabledKinds.contains(.meeting) ? counts.meetings : 0
+        let dictationsCount = enabledKinds.contains(.dictation) ? counts.dictationDays : 0
+        let writingDaysCount = enabledKinds.contains(.writing) ? counts.writingDays : 0
+        let writingEntriesCount = enabledKinds.contains(.writing) ? counts.writingEntries : 0
         payload = EmptyQueryResult(
             searchedDirectories: directories,
-            indexedMeetings: counts.meetings,
-            indexedDictationDays: counts.dictationDays,
+            indexedMeetings: enabledKinds.contains(.meeting) ? meetingsCount : nil,
+            indexedDictationDays: enabledKinds.contains(.dictation) ? dictationsCount : nil,
             indexedDictationEntries: nil,
-            indexedWritingDays: counts.writingDays,
-            indexedWritingEntries: counts.writingEntries,
-            hint: counts.meetings == 0 && counts.dictationDays == 0 && counts.writingDays == 0
+            indexedWritingDays: enabledKinds.contains(.writing) ? writingDaysCount : nil,
+            indexedWritingEntries: enabledKinds.contains(.writing) ? writingEntriesCount : nil,
+            hint: meetingsCount == 0 && dictationsCount == 0 && writingDaysCount == 0
                 ? "Nothing is indexed — check that the directories above contain capture Markdown, or call the status tool."
                 : "No items matched these filters — try widening the date range or changing the query."
         )

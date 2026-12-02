@@ -8,12 +8,17 @@ import TranscriptedCaptureKit
 // descriptions live in ToolCatalog.swift; tool bodies live in the
 // ToolHandlers+*.swift files alongside this one.
 
-func registerToolHandlers(server: Server, index: TranscriptIndex, directories: TranscriptedDataDirectories) async {
+func registerToolHandlers(
+    server: Server,
+    index: TranscriptIndex,
+    directories: TranscriptedDataDirectories,
+    sources: @escaping @Sendable () -> MCPSearchSourcesConfig = { .allEnabled }
+) async {
     await server.withMethodHandler(ListTools.self) { _ in
         .init(tools: ToolCatalog.tools)
     }
     await server.withMethodHandler(CallTool.self) { params in
-        dispatchToolCall(params: params, index: index, directories: directories, time: .live())
+        dispatchToolCall(params: params, index: index, directories: directories, time: .live(), sources: sources())
     }
 }
 
@@ -23,7 +28,8 @@ func dispatchToolCall(
     params incoming: CallTool.Parameters,
     index: TranscriptIndex,
     directories: TranscriptedDataDirectories,
-    time: MCPTimeContext
+    time: MCPTimeContext,
+    sources: MCPSearchSourcesConfig = .allEnabled
 ) -> CallTool.Result {
     if let guidance = RemovedTools.guidance(for: incoming.name) {
         return invalidAgentCaptureQueryInputResult(guidance)
@@ -36,20 +42,44 @@ func dispatchToolCall(
         return try withAgentCaptureQueryTelemetry(params: params) {
             switch params.name {
             case "list_meetings":
+                guard sources.meetings else {
+                    return emptyOrMissingAgentCaptureQueryResult("Meetings are turned off in Transcripted › Agent.")
+                }
                 return try handleListMeetings(params: params, index: index, meetingDirs: directories.meetingDirs, time: time)
             case "read_meeting":
+                guard sources.meetings else {
+                    return emptyOrMissingAgentCaptureQueryResult("Meetings are turned off in Transcripted › Agent.")
+                }
                 return try handleReadMeeting(params: params, meetingDirs: directories.meetingDirs, time: time)
             case "list_dictations":
+                guard sources.dictations else {
+                    return emptyOrMissingAgentCaptureQueryResult("Dictations are turned off in Transcripted › Agent.")
+                }
                 return try handleListDictations(params: params, index: index, dictationDirs: directories.dictationDirs, time: time)
             case "read_dictation":
+                guard sources.dictations else {
+                    return emptyOrMissingAgentCaptureQueryResult("Dictations are turned off in Transcripted › Agent.")
+                }
                 return try handleReadDictation(
-                    params: params, dictationDirs: directories.dictationDirs, meetingDirs: directories.meetingDirs, time: time
+                    params: params,
+                    dictationDirs: directories.dictationDirs,
+                    meetingDirs: sources.meetings ? directories.meetingDirs : [],
+                    time: time
                 )
             case "list_writing":
+                guard sources.writing else {
+                    return emptyOrMissingAgentCaptureQueryResult("Writing is turned off in Transcripted › Agent.")
+                }
                 return try handleListWriting(params: params, index: index, writingDirs: directories.writingDirs, time: time)
             case "read_writing":
+                guard sources.writing else {
+                    return emptyOrMissingAgentCaptureQueryResult("Writing is turned off in Transcripted › Agent.")
+                }
                 return try handleReadWriting(
-                    params: params, writingDirs: directories.writingDirs, meetingDirs: directories.meetingDirs, time: time
+                    params: params,
+                    writingDirs: directories.writingDirs,
+                    meetingDirs: sources.meetings ? directories.meetingDirs : [],
+                    time: time
                 )
             case "search", "search_context":
                 return try handleSearch(
@@ -58,7 +88,8 @@ func dispatchToolCall(
                     meetingDirs: directories.meetingDirs,
                     dictationDirs: directories.dictationDirs,
                     writingDirs: directories.writingDirs,
-                    time: time
+                    time: time,
+                    enabledKinds: sources.enabledKinds
                 )
             case "recent_context":
                 return try handleRecentContext(
@@ -67,14 +98,18 @@ func dispatchToolCall(
                     meetingDirs: directories.meetingDirs,
                     dictationDirs: directories.dictationDirs,
                     writingDirs: directories.writingDirs,
-                    time: time
+                    time: time,
+                    enabledKinds: sources.enabledKinds
                 )
             case "who_is":
+                guard sources.meetings else {
+                    return emptyOrMissingAgentCaptureQueryResult("Meetings are turned off in Transcripted › Agent.")
+                }
                 return try handleWhoIs(params: params, index: index)
             case "status":
                 // status takes no arguments and ignores any it is sent:
                 // some clients add a placeholder key to argument-less tools.
-                return try handleStatus(index: index, directories: directories, time: time)
+                return try handleStatus(index: index, directories: directories, time: time, sources: sources)
             default:
                 return invalidAgentCaptureQueryInputResult(RemovedTools.unknownToolMessage(params.name))
             }

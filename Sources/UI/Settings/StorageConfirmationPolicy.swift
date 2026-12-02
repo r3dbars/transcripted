@@ -89,8 +89,8 @@ enum StorageConfirmationPolicy {
         }
         if removesAgentSearchModel {
             message += agentSearchIsAvailable
-                ? " The agent search model goes too, since no agent is connected. It downloads again by itself when you connect one."
-                : " A leftover agent search model goes too. This version of Transcripted doesn't use it."
+                ? " Smart search is off, so its download goes too. You can turn it back on anytime in Agent."
+                : " A leftover Smart search download goes too. This version of Transcripted doesn't use it."
         }
         return message
     }

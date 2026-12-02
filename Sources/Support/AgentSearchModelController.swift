@@ -1,43 +1,43 @@
 import Combine
 import Foundation
 
-/// Owns "Better search for agents", which is automatic: no switch. The
-/// model downloads only for someone who uses an agent (the app installed the
-/// helper, or a helper asked for the model), checked at launch, when
-/// Settings opens and after a Connect; nothing polls. That automatic
-/// download skips expensive and constrained networks and waits for the next
-/// check; "Try again" after a failure may use any network. When the helper
-/// says the model failed its hash (`mcp/embedding-server/model-failure.json`
-/// exists), the same check hashes it again against the app's pin and
-/// downloads it again if it really is damaged. The hidden
-/// `AgentSearchPreferences` key turns it all off and removes the model.
-/// Nothing here logs or reports transcript text, titles, paths or names.
+/// Owns the opt-in "Smarter search" (EmbeddingGemma 2) model lifecycle.
+///
+/// Off by default until the user explicitly clicks Turn on in Transcripted › Search
+/// (existing installs that already have the pinned model on disk stay on).
+/// When off, `launch()` and `checkForAgentUse()` do no network work and no
+/// helper-marker scans so app launch stays completely free of overhead.
+///
+/// When the helper reports a hash mismatch (`mcp/embedding-server/model-failure.json`),
+/// a launch or Settings check re-hashes the model off the main thread once per
+/// failure file and re-downloads it only if it is actually damaged.
+/// Nothing here logs or reports transcript text, titles, paths, or names.
 @MainActor
 final class AgentSearchModelController: ObservableObject {
     enum ModelStatus: Equatable {
         case notDownloaded
         case downloading(received: Int64, total: Int64)
-        /// The automatic download found only a hotspot or Low Data Mode
+        /// A resumed background download found only a hotspot or Low Data Mode
         /// network. Tried again at the next launch or Settings open.
         case waitingForNetwork
         case ready
         case failed(PinnedModelFailure)
     }
 
-    /// The hidden support setting, read again at every check.
     @Published private(set) var isEnabled: Bool
     @Published private(set) var modelStatus: ModelStatus
-    /// What the last check found; the status row shows only once it's true
-    /// (or a download or the model exists).
+    /// Whether an MCP agent helper is installed on this Mac (informational only;
+    /// users may opt into Smarter search before or after connecting an agent).
     @Published private(set) var agentInUse = false
 
     /// `AgentSearchFeature.bundledServerCanLoadSearchModel` in the app.
-    /// While false there's no row, no download and no marker check.
     let isFeatureAvailable: Bool
     let store: PinnedModelStore
     private let defaults: UserDefaults
     private let agentIsInUse: () -> Bool
+    private let ensureProgramInstalled: @Sendable () -> Bool
     private let modelFailureMarker: URL?
+    private let wantedMarkerURL: URL?
     private let removeModelFiles: @Sendable () throws -> ModelCacheCleanupResult
     private var downloadTask: Task<Void, Never>?
     private var downloadGeneration = 0
@@ -46,6 +46,10 @@ final class AgentSearchModelController: ObservableObject {
     private var modelRemoval: Task<ModelCacheCleanupResult, Error>?
     /// The hash check the helper's failure file asked for.
     private var modelCheck: Task<Void, Never>?
+    /// Background copy/verify of `mcp/llama-server` before download/ready.
+    private var programSyncTask: Task<Void, Never>?
+    private var programSyncGeneration = 0
+    private var hasSyncedProgramThisLaunch = false
     /// The failure file this process already answered, so a helper's file
     /// left behind costs one re-hash per launch, not one per Settings open.
     private var answeredFailureMarker: MarkerStamp?
@@ -56,14 +60,24 @@ final class AgentSearchModelController: ObservableObject {
             store: paths.modelStore(asset: .agentSearch),
             defaults: .standard,
             isFeatureAvailable: AgentSearchFeature.bundledServerCanLoadSearchModel,
-            // Harness launches never count as someone using an agent.
             agentIsInUse: {
-                !AutomatedLaunchEnvironment.isActive() && AgentSearchUsePolicy.agentIsInUse(
-                    paths: paths,
-                    bundledHelperURL: ClaudeDesktopIntegrationInstaller.bundledMCPBinaryURL()
-                )
+                // Stat-only check on main actor — never read or copy multi-MB binaries here.
+                guard !AutomatedLaunchEnvironment.isActive() else { return false }
+                let fm = FileManager.default
+                return fm.fileExists(atPath: paths.installedHelperURL.path)
+                    || fm.fileExists(atPath: paths.wantedMarkerURL.path)
             },
-            modelFailureMarker: AutomatedLaunchEnvironment.isActive() ? nil : paths.modelFailureURL
+            ensureProgramInstalled: {
+                guard !AutomatedLaunchEnvironment.isActive() else { return true }
+                let outcome = AgentSearchProgramSync.sync(
+                    bundledHelperURL: ClaudeDesktopIntegrationInstaller.bundledMCPBinaryURL(),
+                    programURL: paths.programURL,
+                    featureAvailable: AgentSearchFeature.bundledServerCanLoadSearchModel
+                )
+                return outcome == .installed || outcome == .unchanged
+            },
+            modelFailureMarker: AutomatedLaunchEnvironment.isActive() ? nil : paths.modelFailureURL,
+            wantedMarkerURL: AutomatedLaunchEnvironment.isActive() ? nil : paths.wantedMarkerURL
         )
     }()
 
@@ -72,45 +86,98 @@ final class AgentSearchModelController: ObservableObject {
         defaults: UserDefaults,
         isFeatureAvailable: Bool,
         agentIsInUse: @escaping () -> Bool,
+        ensureProgramInstalled: (@Sendable () -> Bool)? = nil,
         modelFailureMarker: URL? = nil,
+        wantedMarkerURL: URL? = nil,
         removeModelFiles: (@Sendable () throws -> ModelCacheCleanupResult)? = nil
     ) {
         self.store = store
         self.defaults = defaults
         self.isFeatureAvailable = isFeatureAvailable
         self.agentIsInUse = agentIsInUse
+        self.ensureProgramInstalled = ensureProgramInstalled ?? { true }
         self.modelFailureMarker = modelFailureMarker
+        self.wantedMarkerURL = wantedMarkerURL
         let modelsRoot = store.rootDirectory.deletingLastPathComponent()
         self.removeModelFiles = removeModelFiles ?? {
             try ModelCacheInventory.removeAgentSearchModels(modelsRootDirectory: modelsRoot)
         }
-        self.isEnabled = AgentSearchPreferences.isEnabled(userDefaults: defaults)
-        self.modelStatus = store.isInstalled ? .ready : .notDownloaded
+        let installed = store.isInstalled
+        self.isEnabled = AgentSearchPreferences.isEnabled(
+            userDefaults: defaults,
+            modelInstalledOnDisk: installed
+        )
+        self.modelStatus = installed ? .ready : .notDownloaded
     }
 
-    /// The model is wanted on this Mac: Storage lists it as in use and Free
-    /// up space leaves it alone. False with no agent in use, with the hidden
-    /// setting off, or in a build without the feature.
-    var modelIsInUse: Bool { isFeatureAvailable && isEnabled && agentInUse }
+    /// True while Smarter search is opted in on a build that supports it.
+    /// Storage lists the model as in use and Free up space leaves it alone.
+    var modelIsInUse: Bool { isFeatureAvailable && isEnabled }
 
-    // MARK: - When to download
+    // MARK: - Opt-in lifecycle
 
-    /// Called once at launch: resumes or starts the download, retrying one
-    /// that failed or waited for a network last time, if an agent is in use.
+    /// Explicit user opt-in from Transcripted › Agent ("Turn on").
+    /// Verifies/copies `mcp/llama-server` off-main first, then downloads over any network.
+    func enable() {
+        guard isFeatureAvailable else { return }
+        AgentSearchPreferences.setEnabled(true, userDefaults: defaults)
+        isEnabled = true
+        guard modelRemoval == nil, downloadTask == nil, modelCheck == nil, programSyncTask == nil else { return }
+        syncProgramThenProceed(network: .any, forceSync: true)
+    }
+
+    /// Called right after an AI tool is connected: turns Smart search on
+    /// automatically over Wi-Fi unless the user previously opted out.
+    func enableOnAgentConnect() {
+        guard isFeatureAvailable else { return }
+        agentInUse = true
+        guard !AgentSearchPreferences.explicitOptOut(userDefaults: defaults) else { return }
+        isEnabled = true
+        guard modelRemoval == nil, downloadTask == nil, modelCheck == nil, programSyncTask == nil else { return }
+        syncProgramThenProceed(network: .avoidCostly, forceSync: true)
+    }
+
+    /// Explicit user opt-out from Transcripted › Search ("Turn off & remove").
+    /// Cancels any active download/check/sync and removes the model files off the main thread.
+    func disableAndRemoveModel() {
+        AgentSearchPreferences.setEnabled(false, userDefaults: defaults)
+        isEnabled = false
+        programSyncTask?.cancel()
+        programSyncTask = nil
+        cancelDownload()
+        if let wantedMarkerURL {
+            Task.detached(priority: .utility) {
+                try? FileManager.default.removeItem(at: wantedMarkerURL)
+            }
+        }
+        let needsCleanup = unwindingDownload != nil
+            || modelCheck != nil
+            || FileManager.default.fileExists(atPath: store.rootDirectory.path)
+        if modelRemoval == nil, needsCleanup {
+            _ = startRemoval()
+        } else {
+            modelStatus = .notDownloaded
+        }
+    }
+
+    /// Called once at launch: zero work when Smarter search is off.
+    /// When already opted in, resumes an interrupted download or repairs a damaged model.
     func launch() {
         if case .failed = modelStatus { modelStatus = store.isInstalled ? .ready : .notDownloaded }
         checkForAgentUse()
     }
 
-    /// Settings opened (or an agent was just connected): start the download
-    /// if an agent is now in use, or repair a model the helper rejected. A
-    /// failed download waits for Try again; one waiting for a network goes
-    /// again.
+    /// Settings opened (or an agent was just connected):
+    /// - No agent connected & not opted in: does zero network/program work.
+    /// - Agent connected (unless user explicitly opted out) or opted in:
+    ///   verifies/repairs the installed model, or downloads/resumes over Wi-Fi.
     func checkForAgentUse() {
         guard isFeatureAvailable else { return }
-        guard refreshHiddenSetting() else { return }
-        agentInUse = agentIsInUse()
-        guard modelRemoval == nil, downloadTask == nil, modelCheck == nil else { return }
+        guard refreshEnabledSetting() else { return }
+        guard modelRemoval == nil, downloadTask == nil, modelCheck == nil, programSyncTask == nil else { return }
+        if !hasSyncedProgramThisLaunch {
+            syncProgramInBackgroundOnce()
+        }
         if store.isInstalled {
             if startModelCheckIfHelperRejectedIt() { return }
             modelStatus = .ready
@@ -118,35 +185,29 @@ final class AgentSearchModelController: ObservableObject {
         }
         if case .failed = modelStatus { return }
         if modelStatus == .ready { modelStatus = .notDownloaded }
-        guard agentInUse else { return }
         startDownload(network: .avoidCostly)
     }
 
-    /// "Try again" after a failed download. Someone asked, so any network.
+    /// "Try again" / "Download on this network" after a failure or wait. User asked directly, so any network.
     func retry() {
-        guard isFeatureAvailable, isEnabled, downloadTask == nil, modelRemoval == nil, modelCheck == nil else { return }
-        if store.isInstalled {
-            modelStatus = .ready
-            return
-        }
-        startDownload(network: .any)
+        guard isFeatureAvailable, isEnabled, downloadTask == nil, modelRemoval == nil, modelCheck == nil, programSyncTask == nil else { return }
+        syncProgramThenProceed(network: .any, forceSync: !hasSyncedProgramThisLaunch)
     }
 
-    /// Storage › Free up space: removes `models/agent-search` only if the
-    /// model still isn't in use when the removal starts (an agent may have
-    /// been connected since the click).
+    /// Storage › Free up space: removes `models/agent-search` only while Smarter search is off.
     func removeModelWhileOff() async throws -> ModelCacheCleanupResult {
-        if isFeatureAvailable, AgentSearchPreferences.isEnabled(userDefaults: defaults) {
-            agentInUse = agentIsInUse()
-        }
+        _ = refreshEnabledSetting()
         guard !modelIsInUse else { return .empty }
+        programSyncTask?.cancel()
+        programSyncTask = nil
         cancelDownload()
         return try await startRemoval().value
     }
 
-    /// Waits for a running download, check or removal (tests).
+    /// Waits for a running download, check, program sync, or removal (tests & view model).
     func waitUntilIdle() async {
-        while downloadTask != nil || modelRemoval != nil || modelCheck != nil {
+        while downloadTask != nil || modelRemoval != nil || modelCheck != nil || programSyncTask != nil {
+            if let programSyncTask { await programSyncTask.value }
             if let downloadTask { await downloadTask.value }
             if let modelRemoval { _ = try? await modelRemoval.value }
             if let modelCheck { await modelCheck.value }
@@ -154,19 +215,78 @@ final class AgentSearchModelController: ObservableObject {
         }
     }
 
-    // MARK: - Hidden setting
+    // MARK: - Preference sync
 
-    /// Reads the support-only key again. Off stops a download and removes
-    /// whatever is on disk; returns whether it's on.
-    private func refreshHiddenSetting() -> Bool {
-        isEnabled = AgentSearchPreferences.isEnabled(userDefaults: defaults)
+    private func refreshEnabledSetting() -> Bool {
+        let installed = store.isInstalled
+        let explicitOptOut = AgentSearchPreferences.explicitOptOut(userDefaults: defaults)
+        let inUse = explicitOptOut ? false : agentIsInUse()
+        agentInUse = inUse
+        isEnabled = AgentSearchPreferences.isEnabled(
+            userDefaults: defaults,
+            modelInstalledOnDisk: installed,
+            agentConnected: inUse
+        )
         guard !isEnabled else { return true }
-        agentInUse = false
+        programSyncTask?.cancel()
+        programSyncTask = nil
         cancelDownload()
-        if modelRemoval == nil, FileManager.default.fileExists(atPath: store.rootDirectory.path) {
+        // Only auto-remove if the user explicitly set the preference to false.
+        if explicitOptOut,
+           modelRemoval == nil,
+           FileManager.default.fileExists(atPath: store.rootDirectory.path) {
             _ = startRemoval()
         }
         return false
+    }
+
+    private func syncProgramInBackgroundOnce() {
+        let ensureProgram = self.ensureProgramInstalled
+        hasSyncedProgramThisLaunch = true
+        Task { [weak self] in
+            let ok = await Task.detached(priority: .utility) {
+                ensureProgram()
+            }.value
+            if !ok {
+                self?.hasSyncedProgramThisLaunch = false
+            }
+        }
+    }
+
+    private func syncProgramThenProceed(network: PinnedModelNetworkAccess, forceSync: Bool) {
+        if !forceSync && hasSyncedProgramThisLaunch {
+            if store.isInstalled {
+                modelStatus = .ready
+            } else {
+                startDownload(network: network)
+            }
+            return
+        }
+        let ensureProgram = self.ensureProgramInstalled
+        programSyncGeneration += 1
+        let generation = programSyncGeneration
+        if !store.isInstalled {
+            modelStatus = .downloading(received: store.partialBytes, total: store.asset.expectedBytes)
+        }
+        programSyncTask = Task { [weak self] in
+            let ok = await Task.detached(priority: .utility) {
+                ensureProgram()
+            }.value
+            guard let self, self.programSyncGeneration == generation else { return }
+            self.programSyncTask = nil
+            guard !Task.isCancelled, self.isEnabled else { return }
+            guard ok else {
+                self.hasSyncedProgramThisLaunch = false
+                self.modelStatus = .failed(.installationFailed)
+                return
+            }
+            self.hasSyncedProgramThisLaunch = true
+            if self.store.isInstalled {
+                self.modelStatus = .ready
+            } else {
+                self.startDownload(network: network)
+            }
+        }
     }
 
     // MARK: - Repair
@@ -194,6 +314,10 @@ final class AgentSearchModelController: ObservableObject {
         guard let marker = modelFailureMarker, let stamp = Self.stamp(of: marker),
               stamp != answeredFailureMarker else { return false }
         answeredFailureMarker = stamp
+        // Persist opt-in explicitly before any repair deletion so an upgraded
+        // user whose preference key was unset doesn't silently opt out if the
+        // app quits while re-downloading.
+        AgentSearchPreferences.setEnabled(true, userDefaults: defaults)
         let store = self.store
         modelCheck = Task { [weak self] in
             let result = await Task.detached(priority: .utility) { store.verifyInstalledModelAgain() }.value
@@ -205,7 +329,7 @@ final class AgentSearchModelController: ObservableObject {
                 return
             }
             self.modelStatus = .notDownloaded
-            if self.agentInUse { self.startDownload(network: .avoidCostly) }
+            self.startDownload(network: .avoidCostly)
         }
         return true
     }
@@ -225,14 +349,15 @@ final class AgentSearchModelController: ObservableObject {
     }
 
     /// Starts (or joins) the removal at once, so a download can't start in
-    /// between: it first waits for a cancelled download to let go of the
-    /// partial file.
+    /// between: it first waits for a cancelled download or hash check to finish.
     private func startRemoval() -> Task<ModelCacheCleanupResult, Error> {
         if let modelRemoval { return modelRemoval }
         let unwinding = unwindingDownload
+        let pendingCheck = modelCheck
         let remove = removeModelFiles
         let removal = Task { () throws -> ModelCacheCleanupResult in
             await unwinding?.value
+            await pendingCheck?.value
             return try await Task.detached(priority: .utility) { try remove() }.value
         }
         modelRemoval = removal
@@ -242,11 +367,9 @@ final class AgentSearchModelController: ObservableObject {
             self.modelRemoval = nil
             self.unwindingDownload = nil
             self.modelStatus = self.store.isInstalled ? .ready : .notDownloaded
-            // An agent connected while removing (Free up space) gets its
-            // download now. With the hidden setting off, nothing more: a
-            // removal that failed waits for the next launch.
-            if AgentSearchPreferences.isEnabled(userDefaults: self.defaults) {
-                self.checkForAgentUse()
+            // If the user opted back in while removal was finishing, honor it now.
+            if self.isEnabled {
+                self.syncProgramThenProceed(network: .any, forceSync: true)
             }
         }
         return removal

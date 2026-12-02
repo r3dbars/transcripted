@@ -63,6 +63,7 @@ enum MeaningRanking {
         let speaker: String?
         let dateFrom: String?
         let dateTo: String?
+        var enabledKinds: Set<ContextKind> = [.meeting, .dictation, .writing]
     }
 
     struct Candidate {
@@ -118,7 +119,7 @@ enum MeaningRanking {
             return abs(live - snapshot.fileStamps[file]) < 0.0005
         }
         let itemInScope: [Bool] = snapshot.items.map { item in
-            guard scope.kind.includes(item.kind), fileLive[Int(item.file)] else { return false }
+            guard scope.kind.includes(item.kind), scope.enabledKinds.contains(item.kind), fileLive[Int(item.file)] else { return false }
             if let from = scope.dateFrom, item.date < from { return false }
             if let to = scope.dateTo, item.date > to { return false }
             return speakerNames == nil || item.kind == .meeting

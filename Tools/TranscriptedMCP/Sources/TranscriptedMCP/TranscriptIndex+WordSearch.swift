@@ -60,30 +60,37 @@ extension TranscriptIndex {
         dateTo: String?,
         snippetsPerItem: Int = 3,
         snippetItems: Int = 50,
-        timeZone: TimeZone = .current
+        timeZone: TimeZone = .current,
+        enabledKinds: Set<ContextKind> = [.meeting, .dictation, .writing]
     ) throws -> WordSearchOutcome {
-        let scope: [(table: WordTable, inScope: Bool)] = [
-            (Self.utteranceTable, kind.includes(.meeting)),
-            (Self.summaryTable, kind.includes(.meeting) && speaker == nil),
-            (Self.dictationTable, kind.includes(.dictation) && speaker == nil),
-            (Self.writingTable, kind.includes(.writing) && speaker == nil),
+        let meetingsEnabled = enabledKinds.contains(.meeting)
+        let dictationsEnabled = enabledKinds.contains(.dictation)
+        let writingEnabled = enabledKinds.contains(.writing)
+        let includeMeetings = kind.includes(.meeting) && meetingsEnabled
+        let includeDictations = kind.includes(.dictation) && dictationsEnabled
+        let includeWriting = kind.includes(.writing) && writingEnabled
+        let scope: [(table: WordTable, enabled: Bool, inScope: Bool)] = [
+            (Self.utteranceTable, meetingsEnabled, includeMeetings),
+            (Self.summaryTable, meetingsEnabled, includeMeetings && speaker == nil),
+            (Self.dictationTable, dictationsEnabled, includeDictations && speaker == nil),
+            (Self.writingTable, writingEnabled, includeWriting && speaker == nil),
         ]
         let searchesAnything = scope.contains { $0.inScope }
         guard !query.isEmpty, searchesAnything else {
             return WordSearchOutcome(items: [], presentTerms: [], requiresEveryTerm: query.requiresEveryTerm, searched: searchesAnything)
         }
-        let labelsInScope = kind.includes(.meeting) && speaker == nil
+        let labelsInScope = includeMeetings && speaker == nil
         return try queue.sync {
             try inReadTransaction {
-                // Library-wide weights, whatever the filters, so scores mean
-                // the same thing in every scope. In-scope frequencies decide
-                // which words are common.
+                // Enabled-library weights, whatever the query filters, so scores
+                // mean the same thing in every scope without leaking disabled
+                // sources into IDF frequencies.
                 var totalRows = 0
                 var rowsInScope = 0
                 var libraryFrequency = [Int](repeating: 0, count: query.terms.count)
                 var scopeFrequency = [Int](repeating: 0, count: query.terms.count)
                 var termRows: [String: [Set<Int64>]] = [:]
-                for (table, inScope) in scope {
+                for (table, enabled, inScope) in scope where enabled {
                     let rows = try wordSearchCount("SELECT COUNT(*) FROM \(table.content)", bindings: [])
                     totalRows += rows
                     if inScope { rowsInScope += rows }
@@ -104,20 +111,22 @@ extension TranscriptIndex {
                     if inScope { termRows[table.fts] = sets }
                 }
 
-                // A meeting's named speakers count as one more row of it.
-                let meetingRows = try wordSearchCount("SELECT COUNT(*) FROM meetings", bindings: [])
-                totalRows += meetingRows
-                if labelsInScope { rowsInScope += meetingRows }
+                // A meeting's named speakers count as one more row of it (only when Meetings is enabled).
                 var labels: [String: SpeakerLabelMatch] = [:]
-                for index in query.terms.indices {
-                    let found = try speakerLabelMeetings(match: query.matchExpression(forTermAt: index, columns: ["speaker_name"]))
-                    libraryFrequency[index] += found.count
-                    guard labelsInScope else { continue }
-                    scopeFrequency[index] += found.count
-                    for (filename, hit) in found where Self.date(hit.date, isWithin: dateFrom, dateTo) {
-                        labels[filename, default: SpeakerLabelMatch(date: hit.date, datetime: hit.datetime, terms: [], speakers: [])]
-                            .terms.insert(index)
-                        labels[filename]?.speakers.formUnion(hit.speakers)
+                if meetingsEnabled {
+                    let meetingRows = try wordSearchCount("SELECT COUNT(*) FROM meetings", bindings: [])
+                    totalRows += meetingRows
+                    if labelsInScope { rowsInScope += meetingRows }
+                    for index in query.terms.indices {
+                        let found = try speakerLabelMeetings(match: query.matchExpression(forTermAt: index, columns: ["speaker_name"]))
+                        libraryFrequency[index] += found.count
+                        guard labelsInScope else { continue }
+                        scopeFrequency[index] += found.count
+                        for (filename, hit) in found where Self.date(hit.date, isWithin: dateFrom, dateTo) {
+                            labels[filename, default: SpeakerLabelMatch(date: hit.date, datetime: hit.datetime, terms: [], speakers: [])]
+                                .terms.insert(index)
+                            labels[filename]?.speakers.formUnion(hit.speakers)
+                        }
                     }
                 }
 
@@ -131,7 +140,7 @@ extension TranscriptIndex {
                 var turns: [String: MeetingTurnCandidates] = [:]
                 var summaries: [String: SummaryCandidate] = [:]
                 var entries: [EntryCandidate] = []
-                if kind.includes(.meeting) {
+                if includeMeetings {
                     turns = try meetingTurnCandidates(query: query, speaker: speaker, dateFrom: dateFrom, dateTo: dateTo) {
                         terms(for: $0, in: Self.utteranceTable)
                     }
@@ -139,12 +148,12 @@ extension TranscriptIndex {
                         summaries = try summaryCandidates(query: query, dateFrom: dateFrom, dateTo: dateTo) { terms(for: $0, in: Self.summaryTable) }
                     }
                 }
-                if kind.includes(.dictation), speaker == nil {
+                if includeDictations, speaker == nil {
                     entries += try entryCandidates(kind: .dictation, table: Self.dictationTable, query: query, dateFrom: dateFrom, dateTo: dateTo) {
                         terms(for: $0, in: Self.dictationTable)
                     }
                 }
-                if kind.includes(.writing), speaker == nil {
+                if includeWriting, speaker == nil {
                     entries += try entryCandidates(kind: .writing, table: Self.writingTable, query: query, dateFrom: dateFrom, dateTo: dateTo) {
                         terms(for: $0, in: Self.writingTable)
                     }

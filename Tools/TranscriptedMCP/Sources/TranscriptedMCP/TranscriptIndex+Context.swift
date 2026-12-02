@@ -91,10 +91,14 @@ extension TranscriptIndex {
         maxItems: Int = 10,
         mode: SearchMode = .lexical,
         snippetsPerItem: Int = 3,
-        timeZone: TimeZone = .current
+        timeZone: TimeZone = .current,
+        enabledKinds: Set<ContextKind> = [.meeting, .dictation, .writing],
+        noteBackgroundActivity: Bool = true
     ) throws -> ContextSearchResult {
         let parsed = SearchQuery(query)
-        meaning?.noteActivity()
+        if noteBackgroundActivity {
+            meaning?.noteActivity()
+        }
 
         var state: MeaningState?
         var paused = false
@@ -107,7 +111,7 @@ extension TranscriptIndex {
                 paused = plan.paused
                 // A search wanted meaning and this Mac is not set up for it:
                 // leave the marker the app reads to finish the setup.
-                if plan.state == .modelMissing || plan.state == .unavailable(reason: MeaningSearch.notSetUpReason) {
+                if noteBackgroundActivity, plan.state == .modelMissing || plan.state == .unavailable(reason: MeaningSearch.notSetUpReason) {
                     meaning.embedder.noteModelWanted()
                 }
                 if !parsed.isEmpty, plan.state.allowsMeaning, let snapshot = plan.snapshot {
@@ -126,11 +130,15 @@ extension TranscriptIndex {
         // snippets; word search alone only builds them for the top items.
         let words = try wordSearch(
             query: parsed, speaker: speaker, kind: kind, dateFrom: dateFrom, dateTo: dateTo,
-            snippetsPerItem: snippetsPerItem, snippetItems: vectorRun == nil ? maxItems : Int.max, timeZone: timeZone
+            snippetsPerItem: snippetsPerItem, snippetItems: vectorRun == nil ? maxItems : Int.max,
+            timeZone: timeZone, enabledKinds: enabledKinds
         )
         var run: SemanticSearchFusion.MeaningRun?
         if let vectorRun, let meaning {
-            let scope = MeaningRanking.Scope(kind: kind, speaker: speaker, dateFrom: dateFrom, dateTo: dateTo)
+            let scope = MeaningRanking.Scope(
+                kind: kind, speaker: speaker, dateFrom: dateFrom, dateTo: dateTo,
+                enabledKinds: enabledKinds
+            )
             let outcome = MeaningRanking.rank(
                 snapshot: vectorRun.snapshot, query: vectorRun.vector, coverage: vectorRun.coverage,
                 termCount: parsed.terms.count, scope: scope, words: words,
@@ -160,10 +168,137 @@ extension TranscriptIndex {
         return reply
     }
 
-    func listRecentContext(kind: ContextKind, count: Int, dateFrom: String? = nil, dateTo: String? = nil, timeZone: TimeZone = .current) throws -> RecentContextResult {
+    /// Runs a single FTS5 word search and optionally fuses meaning vectors to
+    /// produce both lexical-only and hybrid replies in one pass (avoiding
+    /// duplicate FTS5 scans and unbounded snippet hydration).
+    func compareSearchContext(
+        query: String,
+        maxItems: Int = 5,
+        snippetsPerItem: Int = 2,
+        timeZone: TimeZone = .current,
+        enabledKinds: Set<ContextKind> = [.meeting, .dictation, .writing]
+    ) throws -> (lexical: ContextSearchResult, hybrid: ContextSearchResult?, meaningState: MeaningState?, semanticReady: Bool) {
+        let parsed = SearchQuery(query)
+        let boundedSnippetItems = max(maxItems * 4, 24)
+
+        var state: MeaningState?
+        var paused = false
+        var vectorRun: (snapshot: MeaningSnapshot, vector: [Float], coverage: [Int64: Set<Int>])?
+        var embeddingFailed = false
+        if let meaning {
+            let plan = meaning.plan()
+            state = plan.state
+            paused = plan.paused
+            if !parsed.isEmpty, plan.state.allowsMeaning, let snapshot = plan.snapshot {
+                if let vector = meaning.queryVector(query) {
+                    vectorRun = (snapshot, vector, meaning.coverage(for: parsed))
+                } else {
+                    embeddingFailed = true
+                }
+            }
+        } else {
+            state = meaningState
+        }
+
+        let words = try wordSearch(
+            query: parsed,
+            speaker: nil,
+            kind: .all,
+            dateFrom: nil,
+            dateTo: nil,
+            snippetsPerItem: snippetsPerItem,
+            snippetItems: vectorRun == nil ? maxItems : boundedSnippetItems,
+            timeZone: timeZone,
+            enabledKinds: enabledKinds
+        )
+
+        var lexicalReply = SemanticSearchFusion.reply(
+            SemanticSearchFusion.Request(
+                query: parsed,
+                requestedMode: .lexical,
+                meaningState: nil,
+                kind: .all,
+                speaker: nil,
+                maxItems: maxItems,
+                queryEmbeddingFailed: false,
+                meaningPaused: false
+            ),
+            words: words,
+            meaning: nil
+        )
+        SearchSnippetWindow.apply(to: &lexicalReply, words: parsed.terms.map(\.word))
+
+        var run: SemanticSearchFusion.MeaningRun?
+        if let vectorRun, let meaning {
+            let scope = MeaningRanking.Scope(
+                kind: .all,
+                speaker: nil,
+                dateFrom: nil,
+                dateTo: nil,
+                enabledKinds: enabledKinds
+            )
+            let outcome = MeaningRanking.rank(
+                snapshot: vectorRun.snapshot,
+                query: vectorRun.vector,
+                coverage: vectorRun.coverage,
+                termCount: parsed.terms.count,
+                scope: scope,
+                words: words,
+                mode: .hybrid,
+                liveStamps: try fileStamps(),
+                timeZone: timeZone
+            )
+            if outcome.vectorsInScope > 0 {
+                let shown = outcome.ordered.prefix(max(1, maxItems))
+                let details = meaning.store.passageDetails(ids: MeaningRanking.detailIDs(shown, snapshot: vectorRun.snapshot))
+                let items = MeaningRanking.items(
+                    shown,
+                    snapshot: vectorRun.snapshot,
+                    details: details,
+                    speaker: nil,
+                    queryWords: parsed.terms.map(\.word),
+                    snippetsPerItem: snippetsPerItem
+                )
+                run = SemanticSearchFusion.MeaningRun(outcome: outcome, items: items)
+            }
+        }
+
+        let semanticReady = run != nil && !embeddingFailed && !paused
+        var hybridReply: ContextSearchResult?
+        if semanticReady {
+            var reply = SemanticSearchFusion.reply(
+                SemanticSearchFusion.Request(
+                    query: parsed,
+                    requestedMode: .hybrid,
+                    meaningState: state,
+                    kind: .all,
+                    speaker: nil,
+                    maxItems: maxItems,
+                    queryEmbeddingFailed: embeddingFailed,
+                    meaningPaused: paused
+                ),
+                words: words,
+                meaning: run
+            )
+            SearchSnippetWindow.apply(to: &reply, words: parsed.terms.map(\.word))
+            hybridReply = reply
+        }
+
+        let finalState = embeddingFailed ? (meaning?.state() ?? state) : state
+        return (lexicalReply, hybridReply, finalState, semanticReady)
+    }
+
+    func listRecentContext(
+        kind: ContextKind,
+        count: Int,
+        dateFrom: String? = nil,
+        dateTo: String? = nil,
+        timeZone: TimeZone = .current,
+        enabledKinds: Set<ContextKind> = [.meeting, .dictation, .writing]
+    ) throws -> RecentContextResult {
         var items: [RecentContextItem] = []
 
-        if kind.includes(.meeting) {
+        if kind.includes(.meeting), enabledKinds.contains(.meeting) {
             let meetings = try queryMeetings(
                 count: count,
                 dateFrom: dateFrom,
@@ -190,11 +325,11 @@ extension TranscriptIndex {
             })
         }
 
-        if kind.includes(.dictation) {
+        if kind.includes(.dictation), enabledKinds.contains(.dictation) {
             items.append(contentsOf: try listRecentDictationEntries(count: count, dateFrom: dateFrom, dateTo: dateTo))
         }
 
-        if kind.includes(.writing) {
+        if kind.includes(.writing), enabledKinds.contains(.writing) {
             items.append(contentsOf: try listRecentWritingEntries(count: count, dateFrom: dateFrom, dateTo: dateTo))
         }
 

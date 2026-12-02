@@ -268,4 +268,29 @@ struct MeaningSnapshot {
         doneCount = zip(vectorRow, hashes).reduce(0) { $1.0 >= 0 || refused.contains($1.1) ? $0 + 1 : $0 }
         referencedRows = Set(vectorRow.filter { $0 >= 0 }).count
     }
+
+    /// Passage, done, and vector counts restricted to the currently enabled sources.
+    func counts(for enabledKinds: Set<ContextKind>) -> (passages: Int, done: Int, vectors: Int) {
+        if enabledKinds.contains(.meeting) && enabledKinds.contains(.dictation) && enabledKinds.contains(.writing) {
+            return (passageCount, doneCount, vectorCount)
+        }
+        if enabledKinds.isEmpty {
+            return (0, 0, 0)
+        }
+        var passages = 0
+        var done = 0
+        var vectors = 0
+        for index in ids.indices {
+            let itemIndex = Int(itemOf[index])
+            guard itemIndex >= 0, itemIndex < items.count, enabledKinds.contains(items[itemIndex].kind) else { continue }
+            passages += 1
+            if vectorRow[index] >= 0 {
+                vectors += 1
+                done += 1
+            } else if refused.contains(hashes[index]) {
+                done += 1
+            }
+        }
+        return (passages, done, vectors)
+    }
 }

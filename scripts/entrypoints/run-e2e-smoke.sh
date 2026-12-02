@@ -53,6 +53,7 @@ SWIFT_SOURCES=(
     "Sources/TranscriptedCore/Logging/LogPrivacySanitizer.swift"
     "Sources/TranscriptedCore/Utilities/FilePermissions.swift"
     "Tools/TranscriptedMCP/Sources/TranscriptedMCP/DataDirectories.swift"
+    "Tools/TranscriptedMCP/Sources/TranscriptedMCP/MCPSearchSourcesConfig.swift"
     "Tools/TranscriptedMCP/Sources/TranscriptedMCP/Models.swift"
     "Tools/TranscriptedMCP/Sources/TranscriptedMCP/NameVariants.swift"
     "Tools/TranscriptedMCP/Sources/TranscriptedMCP/PathSecurity.swift"

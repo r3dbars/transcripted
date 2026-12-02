@@ -56,7 +56,7 @@ final class MeaningStatusTests: MeaningFixtureCase {
         let payload = try status(index)
         XCTAssertEqual(payload.semanticSearch, "model_not_installed")
         let detail = try XCTUnwrap(payload.semanticSearchDetail)
-        XCTAssertTrue(detail.contains("downloads it by itself"), detail)
+        XCTAssertTrue(detail.contains("Transcripted › Agent"), detail)
         XCTAssertFalse(detail.contains("Settings"), "there is no switch to point at")
         XCTAssertTrue(detail.contains("words only"), detail)
     }

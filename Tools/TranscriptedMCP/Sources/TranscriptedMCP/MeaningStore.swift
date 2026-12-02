@@ -406,40 +406,69 @@ final class MeaningStore: @unchecked Sendable {
 
     // MARK: - Vectors (writer only)
 
-    /// Every distinct passage hash with no vector for `identity`, newest day
-    /// first, leaving out hashes refused `maxAttempts` times or refused after
-    /// `refusedBefore`. Read once per pass, not per batch.
-    func pendingHashes(identity: String, maxAttempts: Int, refusedBefore: Int64) throws -> [Data] {
-        try queue.sync {
+    private static func kindFilter(_ enabledKinds: Set<ContextKind>) -> (placeholders: String, bindings: [SQLBinding])? {
+        let allowed = enabledKinds.filter { $0 != .all }.map(\.rawValue).sorted()
+        guard !allowed.isEmpty else { return nil }
+        return (allowed.map { _ in "?" }.joined(separator: ", "), allowed.map { .text($0) })
+    }
+
+    /// Distinct passage hashes for `enabledKinds` without a vector for `identity`.
+    func pendingHashes(
+        identity: String, maxAttempts: Int, refusedBefore: Int64,
+        enabledKinds: Set<ContextKind> = [.meeting, .dictation, .writing]
+    ) throws -> [Data] {
+        guard let filter = Self.kindFilter(enabledKinds) else { return [] }
+        return try queue.sync {
             var hashes: [Data] = []
             let sql = """
                 SELECT p.hash FROM meaning_passages p
-                WHERE NOT EXISTS (SELECT 1 FROM meaning_vectors v WHERE v.hash = p.hash AND v.identity = ?)
-                  AND NOT EXISTS (
-                      SELECT 1 FROM meaning_refused r WHERE r.hash = p.hash AND r.identity = ?
-                      AND (r.attempts >= ? OR r.last_at > ?)
-                  )
+                WHERE p.kind IN (\(filter.placeholders))
+                  AND NOT EXISTS (SELECT 1 FROM meaning_vectors v WHERE v.hash = p.hash AND v.identity = ?)
+                  AND NOT EXISTS (SELECT 1 FROM meaning_refused r WHERE r.hash = p.hash AND r.identity = ? AND (r.attempts >= ? OR r.last_at > ?))
                 GROUP BY p.hash ORDER BY MAX(p.date) DESC, MIN(p.id)
                 """
-            try rowsLocked(sql, [.text(identity), .text(identity), .int(maxAttempts), .int(Int(refusedBefore))]) { stmt in
-                hashes.append(Self.blob(stmt, 0))
-            }
+            let bindings = filter.bindings + [.text(identity), .text(identity), .int(maxAttempts), .int(Int(refusedBefore))]
+            try rowsLocked(sql, bindings) { hashes.append(Self.blob($0, 0)) }
             return hashes
         }
     }
 
-    /// True when some passage was refused fewer than `maxAttempts` times and
-    /// still waits for another try.
-    func refusalsWaiting(identity: String, maxAttempts: Int) throws -> Bool {
-        try queue.sync {
-            var waiting = false
-            try rowsLocked(
+    /// Lightweight count of embedded vs total passages for the given enabled sources.
+    func passageProgress(
+        identity: String, maxAttempts: Int,
+        enabledKinds: Set<ContextKind> = [.meeting, .dictation, .writing]
+    ) throws -> (embedded: Int, total: Int) {
+        guard let filter = Self.kindFilter(enabledKinds) else { return (0, 0) }
+        return try queue.sync {
+            let sql = """
+                SELECT COUNT(*),
+                       SUM(CASE WHEN EXISTS (SELECT 1 FROM meaning_vectors v WHERE v.hash = p.hash AND v.identity = ?)
+                                 OR EXISTS (SELECT 1 FROM meaning_refused r WHERE r.hash = p.hash AND r.identity = ? AND r.attempts >= ?)
+                           THEN 1 ELSE 0 END)
+                FROM meaning_passages p WHERE p.kind IN (\(filter.placeholders))
                 """
+            var total = 0, done = 0
+            try rowsLocked(sql, [.text(identity), .text(identity), .int(maxAttempts)] + filter.bindings) { stmt in
+                total = Int(sqlite3_column_int64(stmt, 0))
+                done = Int(sqlite3_column_int64(stmt, 1))
+            }
+            return (done, total)
+        }
+    }
+
+    /// True when some passage in `enabledKinds` was refused fewer than `maxAttempts` times.
+    func refusalsWaiting(
+        identity: String, maxAttempts: Int,
+        enabledKinds: Set<ContextKind> = [.meeting, .dictation, .writing]
+    ) throws -> Bool {
+        guard let filter = Self.kindFilter(enabledKinds) else { return false }
+        return try queue.sync {
+            var waiting = false
+            let sql = """
                 SELECT 1 FROM meaning_refused r WHERE r.identity = ? AND r.attempts < ?
-                AND EXISTS (SELECT 1 FROM meaning_passages p WHERE p.hash = r.hash) LIMIT 1
-                """,
-                [.text(identity), .int(maxAttempts)]
-            ) { _ in waiting = true }
+                AND EXISTS (SELECT 1 FROM meaning_passages p WHERE p.hash = r.hash AND p.kind IN (\(filter.placeholders))) LIMIT 1
+                """
+            try rowsLocked(sql, [.text(identity), .int(maxAttempts)] + filter.bindings) { _ in waiting = true }
             return waiting
         }
     }

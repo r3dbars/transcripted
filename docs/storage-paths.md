@@ -94,31 +94,32 @@ once take turns on; a later pin's partial is named
 library moves. Storage › Free up space
 removes the `meeting-titles` folder while the feature is off.
 
-The agent search model (Settings › Agent › Better search for agents, automatic
-with no switch; `AgentSearchFeature.bundledServerCanLoadSearchModel` turns the
-whole feature off in code) lives at:
+The Smart search model (Settings › Agent › What your AI can read › Smart search;
+`AgentSearchFeature.bundledServerCanLoadSearchModel` turns the whole feature
+off in code) lives at:
 `~/Library/Application Support/Transcripted/models/agent-search/embeddinggemma-2-Q8_0.gguf`
 (310 MB, owner-only, excluded from backup;
 `embeddinggemma-2-Q8_0.gguf.2188ac1deca4.partial` while downloading, named
 for the pin's sha256 so an older pin's bytes are never resumed, plus
 `embeddinggemma-2-Q8_0.gguf.lock`, which two copies of the app running at once
-take turns on). The app downloads it by itself only once an agent is in use:
-the helper below is installed, or a helper left `mcp/embedding-server/wanted`
-(then only once `mcp/llama-server` below is copied and usable, since a helper
-the app didn't install never got the program from an install). That download
-skips personal hotspot and Low Data Mode networks and tries again at the next
-launch or Settings open.
+take turns on). Off until an AI tool is connected (0 MB before connecting);
+connecting an agent turns Smart search on automatically over Wi-Fi unless the
+user explicitly turned it off (`agentSearchModelEnabled` set to `false` via
+"Turn off & free 310 MB" in the Smart search info popover). Interrupted
+downloads resume quietly off personal hotspot and Low Data Mode networks at
+launch or when Settings opens.
 The file present at its pinned size is the whole signal; there is no manifest,
 and the helper checks the sha256 itself before it starts the model. When that
 check fails, the helper leaves the model in place and writes
 `mcp/embedding-server/model-failure.json`; while that file exists, the app
 hashes the model again at launch and when Settings opens, and deletes and
 downloads it again if it really is damaged. Storage › Free up space removes the
-`agent-search` folder only while no agent uses it (or in a build without the
-feature); there is no separate Remove. A support-only defaults key,
-`agentSearchModelEnabled` set to false, removes the folder at the next launch
-or Settings open and stops it coming back. It stays when the capture library
-moves.
+`agent-search` folder whenever Smart search is off (or in a build without the
+feature). The `agentSearchModelEnabled` preference records the user's explicit
+opt-in or opt-out state. Per-source MCP visibility (Meetings, Dictations,
+Writing) is stored in
+`~/Library/Application Support/Transcripted/mcp-search-config.json` (0600,
+read live by `transcripted-mcp`). Both stay when the capture library moves.
 
 Closed, secret-scrubbed writing waiting for its day-file save is owned by
 `~/Library/Application Support/Transcripted/writing/Pending Entries/pending-writing.json`.

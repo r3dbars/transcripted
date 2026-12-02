@@ -30,14 +30,16 @@ final class TranscriptIndex: @unchecked Sendable {
         embedder: (any PassageEmbedding)? = nil,
         meetingTitle: @escaping @Sendable (String) -> String? = { _ in nil },
         meaningSettings: MeaningSearch.Settings = MeaningSearch.Settings(),
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        enabledKinds: @escaping @Sendable () -> Set<ContextKind> = { [.meeting, .dictation, .writing] }
     ) throws {
         self.indexPath = indexDir.appendingPathComponent("mcp_index.sqlite")
         self.reconcileLockPath = indexDir.appendingPathComponent("mcp_index.reconcile.lock", isDirectory: false)
         self.meaning = embedder.map {
             MeaningSearch(
                 indexPath: indexDir.appendingPathComponent("mcp_index.sqlite"), embedder: $0,
-                meetingTitle: meetingTitle, now: now, settings: meaningSettings
+                meetingTitle: meetingTitle, now: now, settings: meaningSettings,
+                enabledKinds: enabledKinds
             )
         }
         let setupLockPath = indexDir.appendingPathComponent("mcp_index.setup.lock", isDirectory: false)
@@ -46,6 +48,55 @@ final class TranscriptIndex: @unchecked Sendable {
                 try self.openAndSetup()
             }
         }
+    }
+
+    /// Lightweight read-only open for one-shot compare searches when the SQLite
+    /// index already exists at the current schema version. Skips `setup.lock`,
+    /// `PRAGMA quick_check`, and `CREATE TABLE` DDL. Returns `nil` when the index
+    /// does not exist yet or needs schema setup/reconciliation first.
+    init?(
+        readOnlyIndexDir indexDir: URL,
+        embedder: (any PassageEmbedding)? = nil,
+        meetingTitle: @escaping @Sendable (String) -> String? = { _ in nil },
+        now: @escaping @Sendable () -> Date = { Date() },
+        meaningSettings: MeaningSearch.Settings = MeaningSearch.Settings(),
+        enabledKinds: @escaping @Sendable () -> Set<ContextKind> = { [.meeting, .dictation, .writing] }
+    ) {
+        let dbURL = indexDir.appendingPathComponent("mcp_index.sqlite")
+        guard FileManager.default.fileExists(atPath: dbURL.path) else { return nil }
+        self.indexPath = dbURL
+        self.reconcileLockPath = indexDir.appendingPathComponent("mcp_index.reconcile.lock", isDirectory: false)
+        self.meaning = embedder.map {
+            MeaningSearch(
+                indexPath: dbURL, embedder: $0,
+                meetingTitle: meetingTitle, now: now, settings: meaningSettings,
+                enabledKinds: enabledKinds
+            )
+        }
+        let opened: Bool = queue.sync {
+            var handle: OpaquePointer?
+            guard sqlite3_open_v2(
+                dbURL.path,
+                &handle,
+                SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX,
+                nil
+            ) == SQLITE_OK, let handle else {
+                if let handle { sqlite3_close(handle) }
+                return false
+            }
+            self.db = handle
+            sqlite3_busy_timeout(handle, 5000)
+            // Require the current schema version and at least the core tables
+            // (so an empty DB created by an interrupted cold run falls back to
+            // the normal setup + reconcile path).
+            guard storedUserVersion() >= Self.schemaVersion else {
+                sqlite3_close(handle)
+                self.db = nil
+                return false
+            }
+            return true
+        }
+        guard opened else { return nil }
     }
 
     deinit {

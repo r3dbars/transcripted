@@ -714,7 +714,10 @@ extension TranscriptedSettingsView {
     }
 
     private var connectAgentPage: some View {
-        AgentConnectionSettingsPage(writingController: writingController)
+        AgentConnectionSettingsPage(
+            writingController: writingController,
+            isWindowOpen: navigation.isWindowOpen
+        )
     }
 
     var aboutPage: some View {

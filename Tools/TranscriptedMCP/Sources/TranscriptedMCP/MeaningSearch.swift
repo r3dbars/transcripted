@@ -52,7 +52,7 @@ enum MeaningState: Equatable {
             }
             return "The meaning index is being built (\(progress ?? "")); until it is done, captures not yet indexed are found by their words."
         case .modelMissing:
-            return "Meaning search is not ready: the search model is not on this Mac yet. Transcripted downloads it by itself once an agent is connected and the app has been opened; until then search matches words only."
+            return "Meaning search is off: turn on Smart search in Transcripted › Agent to search by meaning; until then search matches exact words only."
         case .unavailable(let reason):
             var sentence = reason.trimmingCharacters(in: .whitespacesAndNewlines)
             while sentence.hasSuffix(".") { sentence.removeLast() }
@@ -136,6 +136,7 @@ final class MeaningSearch: @unchecked Sendable {
     let meetingTitle: @Sendable (String) -> String?
     let now: @Sendable () -> Date
     let settings: Settings
+    let enabledKinds: @Sendable () -> Set<ContextKind>
 
     let lock = NSLock()
     private var started = false
@@ -155,13 +156,17 @@ final class MeaningSearch: @unchecked Sendable {
     /// The current cool-down began because the process was still starting.
     private var queryCooldownIsStart = false
     private var queryInFlight = false
+    /// Enabled sources observed during the last pass, so live config changes
+    /// mark the index dirty and kick off embedding for newly re-enabled kinds.
+    private var lastSyncedEnabledKinds: Set<ContextKind>?
 
     init(
         indexPath: URL,
         embedder: any PassageEmbedding,
         meetingTitle: @escaping @Sendable (String) -> String? = { _ in nil },
         now: @escaping @Sendable () -> Date = { Date() },
-        settings: Settings = Settings()
+        settings: Settings = Settings(),
+        enabledKinds: @escaping @Sendable () -> Set<ContextKind> = { [.meeting, .dictation, .writing] }
     ) {
         self.embedder = embedder
         self.store = MeaningStore(dbPath: indexPath)
@@ -169,6 +174,7 @@ final class MeaningSearch: @unchecked Sendable {
         self.meetingTitle = meetingTitle
         self.now = now
         self.settings = settings
+        self.enabledKinds = enabledKinds
     }
 
     var identity: EmbeddingIdentity { embedder.identity }
@@ -176,13 +182,17 @@ final class MeaningSearch: @unchecked Sendable {
     // MARK: - When to index
 
     /// A tool call arrived: start indexing the first time, and again when the
-    /// library changed, a retry is due, or the model came back.
+    /// library changed, a retry is due, enabled sources changed, or the model came back.
     func noteActivity() {
         let modelBack = lock.withLock { waitingForModel } && embedder.availability() == .ready
+        let currentKinds = enabledKinds()
         lock.lock()
         started = true
         if modelBack {
             waitingForModel = false
+            dirty = true
+        }
+        if lastSyncedEnabledKinds != currentKinds {
             dirty = true
         }
         scheduleLocked()
@@ -302,17 +312,18 @@ final class MeaningSearch: @unchecked Sendable {
         guard let snapshot = loadedSnapshot() else {
             return Plan(state: failed ? notAnswering : .indexing(done: 0, total: nil), snapshot: nil, paused: false)
         }
-        if failed, snapshot.vectorCount == 0 {
+        let counts = snapshot.counts(for: enabledKinds())
+        if failed, counts.vectors == 0 {
             return Plan(state: notAnswering, snapshot: nil, paused: false)
         }
-        let usable = snapshot.vectorCount > 0 ? snapshot : nil
+        let usable = counts.vectors > 0 ? snapshot : nil
         let state: MeaningState
         if !snapshot.synced {
-            state = .indexing(done: snapshot.doneCount, total: nil, stalled: failed)
-        } else if snapshot.doneCount >= snapshot.passageCount {
+            state = .indexing(done: counts.done, total: nil, stalled: failed)
+        } else if counts.done >= counts.passages {
             state = .ready
         } else {
-            state = .indexing(done: snapshot.doneCount, total: snapshot.passageCount, stalled: failed)
+            state = .indexing(done: counts.done, total: counts.passages, stalled: failed)
         }
         return Plan(state: state, snapshot: usable, paused: false)
     }
@@ -491,18 +502,18 @@ extension MeaningSearch {
     /// meaning tables never keep text the word index no longer has. The
     /// background loop calls it; tests call it directly.
     @discardableResult
-    func indexNow() async -> PassResult {
+    func indexNow(onProgress: (@Sendable (Int, Int) -> Void)? = nil) async -> PassResult {
         // Changes noted from here on need another pass.
         lock.withLock {
             dirty = false
             refusalsWaiting = false
         }
-        let result = await pass()
+        let result = await pass(onProgress: onProgress)
         record(result)
         return result
     }
 
-    private func pass() async -> PassResult {
+    private func pass(onProgress: (@Sendable (Int, Int) -> Void)? = nil) async -> PassResult {
         guard embedder.availability() == .ready else { return mirrorRemovals() }
         guard let descriptor = Self.tryLock(at: lockPath) else { return .lockBusy }
         defer { Self.unlock(descriptor) }
@@ -511,16 +522,25 @@ extension MeaningSearch {
             // A newer helper owns these tables; read them, never write.
             guard try store.prepareSchema() else { return .complete }
             var signature = try syncPassages()
+            var activeKinds = enabledKinds()
             try store.pruneVectors(identity: identity.key, now: seconds(now()), staleAfter: settings.staleIdentitySeconds)
-            var pending = try pendingHashes(identity)
+            var pending = try pendingHashes(identity, enabledKinds: activeKinds)
+            let initialTotal = pending.count
             var tried: Set<Data> = []
             var cursor = 0
             var embedded = 0
+            if let onProgress, initialTotal > 0 {
+                onProgress(0, initialTotal)
+            }
             while !Task.isCancelled {
                 let current = try store.lexicalSignature()
-                if current != signature {
-                    signature = try syncPassages()
-                    pending = try pendingHashes(identity).filter { !tried.contains($0) }
+                let currentKinds = enabledKinds()
+                if current != signature || currentKinds != activeKinds {
+                    if current != signature {
+                        signature = try syncPassages()
+                    }
+                    activeKinds = currentKinds
+                    pending = try pendingHashes(identity, enabledKinds: activeKinds).filter { !tried.contains($0) }
                     cursor = 0
                 }
                 guard cursor < pending.count else { break }
@@ -542,12 +562,20 @@ extension MeaningSearch {
                 try store.writeVectors(good, identity: identity.key, at: seconds(now()))
                 try store.recordRefusals(bad, identity: identity.key, at: seconds(now()))
                 embedded += good.count
+                onProgress?(min(tried.count, max(initialTotal, tried.count)), max(initialTotal, tried.count))
             }
             if embedded > 0 {
                 log("Meaning index embedded passages (count_bucket=\(MCPLogPrivacy.countBucket(embedded)))")
             }
-            let waiting = try store.refusalsWaiting(identity: identity.key, maxAttempts: settings.refusalAttempts)
-            lock.withLock { refusalsWaiting = waiting }
+            let waiting = try store.refusalsWaiting(
+                identity: identity.key,
+                maxAttempts: settings.refusalAttempts,
+                enabledKinds: activeKinds
+            )
+            lock.withLock {
+                refusalsWaiting = waiting
+                lastSyncedEnabledKinds = activeKinds
+            }
             announceReadyIfComplete()
             return .complete
         } catch {
@@ -558,11 +586,12 @@ extension MeaningSearch {
     }
 
     /// Hashes to embed this pass: no vector, not refused for good, and not
-    /// refused within the last `retryBase` seconds.
-    private func pendingHashes(_ identity: EmbeddingIdentity) throws -> [Data] {
+    /// refused within the last `retryBase` seconds, restricted to `enabledKinds`.
+    private func pendingHashes(_ identity: EmbeddingIdentity, enabledKinds: Set<ContextKind>) throws -> [Data] {
         try store.pendingHashes(
             identity: identity.key, maxAttempts: settings.refusalAttempts,
-            refusedBefore: seconds(now()) - Int64(settings.retryBase)
+            refusedBefore: seconds(now()) - Int64(settings.retryBase),
+            enabledKinds: enabledKinds
         )
     }
 
@@ -593,6 +622,9 @@ extension MeaningSearch {
     /// Brings the passages in line with the word index: removes those of
     /// files it no longer has (read from the passages themselves, so nothing
     /// is missed) and cuts new and changed files again, newest first.
+    /// Keeps passages for temporarily disabled sources so toggling a source
+    /// off and back on does not discard its existing vectors (`pendingHashes`
+    /// and query ranking gate by `enabledKinds`).
     /// Returns the word index signature it worked from.
     private func syncPassages() throws -> String {
         let signature = try store.lexicalSignature()

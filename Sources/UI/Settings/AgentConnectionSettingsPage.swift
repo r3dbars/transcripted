@@ -1,15 +1,15 @@
 import AppKit
 import SwiftUI
 
-/// Settings' Agent page, connecting first: one status line, then a row per
-/// detected agent (connected ones stay listed with a check), the universal
-/// copy-prompt row, and Get Claude Desktop when it isn't installed. The
-/// capture folders follow behind Folders.
-/// Every row points the agent's own config at the same installed
-/// `transcripted-mcp` helper. There is no Disconnect: the connector has no
-/// safe way to remove its entry from an agent's config yet.
+/// Settings' Agent page, designed around a simple two-step flow:
+/// 1. Connect an AI tool (once connected, shows a green checkmark and collapses
+///    the other connect options behind "Connect another tool").
+/// 2. Choose what your AI can read (Smart search automatically turns on once
+///    connected, followed by Meetings, Dictations, and unified Writing controls),
+///    plus a single collapsed disclosure for Files, Skipped & Folders.
 struct AgentConnectionSettingsPage: View {
     let writingController: WritingController
+    var isWindowOpen: Bool = true
 
     private enum RowPhase: Equatable {
         case idle
@@ -18,9 +18,6 @@ struct AgentConnectionSettingsPage: View {
         case failed(String)
     }
 
-    private let meetingsFolderURL = AgentConnectionGuide.meetingsFolder
-    private let dictationsFolderURL = AgentConnectionGuide.dictationsFolder
-    private let writingFolderURL = AgentConnectionGuide.writingFolder
     @State private var detectedAgents: Set<AgentMCPAgent> = []
     @State private var connectedAgents: Set<AgentMCPAgent> = []
     @State private var rowPhases: [AgentMCPAgent: RowPhase] = [:]
@@ -29,106 +26,164 @@ struct AgentConnectionSettingsPage: View {
     @State private var configRepairNotices: [AgentMCPAgent: String] = [:]
     @State private var claudeDesktopSelfTest: TranscriptedMCPSelfTest?
     @State private var copiedLocalAgentPrompt = false
-    @State private var copiedFolderPaths = false
-    @State private var showAdvancedAgentSetup = false
+    @State private var showOtherConnectTools = false
     /// False until the first detection pass finishes, so the empty state
     /// doesn't flash "No agents found" while it's still looking.
     @State private var hasLoadedAgentStates = false
 
+    private var hasConnectedAgent: Bool {
+        !connectedAgents.isEmpty
+    }
+
+    private var connectedAgentList: [AgentMCPAgent] {
+        AgentMCPAgent.allCases.filter { connectedAgents.contains($0) }
+    }
+
+    private var unconnectedDetectedAgents: [AgentMCPAgent] {
+        AgentMCPAgent.allCases.filter { detectedAgents.contains($0) && !connectedAgents.contains($0) }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 22) {
             SettingsPageIntro(
                 title: "Agent",
-                summary: "Let your AI tools read your meetings, dictations and writing."
+                summary: "Connect your AI and choose what it can read on this Mac."
             )
-            VStack(alignment: .leading, spacing: 10) {
-                statusLine
-                agentListSection
+
+            connectSection
+
+            if hasConnectedAgent {
+                AgentSearchSection(
+                    writingController: writingController,
+                    isWindowOpen: isWindowOpen
+                )
+            } else {
+                preconnectReassurance
             }
-            .frame(maxWidth: 620, alignment: .leading)
-            AgentSearchSettingsRow()
-            WritingCaptureSettingsCard(controller: writingController)
-            advancedSection
         }
+        .frame(maxWidth: 620, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("transcripted.settings.page.agent")
         .onAppear(perform: refreshAgentStates)
     }
 
-    // MARK: - Status line
+    // MARK: - Step 1: Connect
 
-    private var statusLine: some View {
-        HStack(spacing: 8) {
-            if connectedAgents.isEmpty {
-                Text(emptyStatusText)
-                    .font(LibraryTokens.body)
-                    .foregroundStyle(LibraryTokens.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                // Connected is fine, not live: neutral ink.
-                Circle()
-                    .fill(LibraryTokens.ink2)
-                    .frame(width: 6, height: 6)
+    private var connectSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            LibrarySectionLabel(text: hasConnectedAgent ? "Connected" : "Step 1 · Connect an AI tool")
 
-                Text(connectedStatusText)
-                    .font(LibraryTokens.body)
-                    .foregroundStyle(Color.primary)
+            SettingsCard {
+                VStack(spacing: 0) {
+                    if hasConnectedAgent {
+                        ForEach(Array(connectedAgentList.enumerated()), id: \.element.id) { index, agent in
+                            agentRow(agent, isPrimaryUnconnected: false)
+                            if index < connectedAgentList.count - 1 || showOtherConnectTools {
+                                Divider()
+                                    .foregroundStyle(LibraryTokens.hairline)
+                                    .padding(.leading, 44)
+                            }
+                        }
+
+                        if showOtherConnectTools {
+                            unconnectedToolRows
+                        }
+
+                        expandOtherToolsButton
+                    } else {
+                        if !hasLoadedAgentStates {
+                            HStack(spacing: 8) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("Looking for AI tools on this Mac…")
+                                    .font(LibraryTokens.meta)
+                                    .foregroundStyle(LibraryTokens.ink2)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                        } else {
+                            unconnectedToolRows
+                        }
+                    }
+                }
             }
         }
-        .accessibilityElement(children: .combine)
     }
 
-    private var emptyStatusText: String {
-        guard hasLoadedAgentStates else { return "Looking for agents on this Mac…" }
-        if detectedAgents.isEmpty {
-            return "No agents found on this Mac. Copy the prompt into any chat, or get Claude Desktop."
+    @ViewBuilder
+    private var unconnectedToolRows: some View {
+        let unconnected = unconnectedDetectedAgents
+        ForEach(Array(unconnected.enumerated()), id: \.element.id) { index, agent in
+            agentRow(agent, isPrimaryUnconnected: !hasConnectedAgent && index == 0)
+            Divider()
+                .foregroundStyle(LibraryTokens.hairline)
+                .padding(.leading, 44)
         }
-        return "Pick one to connect."
+
+        if hasLoadedAgentStates, !detectedAgents.contains(.claudeDesktop) {
+            getClaudeDesktopRow
+            Divider()
+                .foregroundStyle(LibraryTokens.hairline)
+                .padding(.leading, 44)
+        }
+
+        copyPromptRow
     }
 
-    /// "Connected · <first agent> reads your meetings and dictations", naming
-    /// the first connected agent (in `AgentMCPAgent.allCases` order) and
-    /// folding the rest into "and N more".
-    private var connectedStatusText: String {
-        let ordered = AgentMCPAgent.allCases.filter { connectedAgents.contains($0) }
-        guard let first = ordered.first else { return "" }
-        let remainder = ordered.count - 1
-        let subject = remainder > 0 ? "\(first.displayName) and \(remainder) more" : first.displayName
-        let justConnected = ordered.filter { rowPhases[$0] == .connected }
-        if justConnected.count == 1, let agent = justConnected.first {
-            return "Connected · Restart \(agent.displayName) to finish"
+    private var expandOtherToolsButton: some View {
+        Button {
+            showOtherConnectTools.toggle()
+        } label: {
+            HStack(spacing: 8) {
+                Text(otherToolsDisclosureTitle)
+                    .font(LibraryTokens.meta)
+                    .foregroundStyle(LibraryTokens.ink2)
+                Spacer(minLength: 8)
+                Image(systemName: showOtherConnectTools ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(LibraryTokens.ink3)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(LibraryTokens.raisedFill.opacity(0.6))
+            .contentShape(Rectangle())
         }
-        if justConnected.count > 1 {
-            return "Connected · Restart your agents to finish"
+        .buttonStyle(.plain)
+        .overlay(alignment: .top) {
+            Divider().foregroundStyle(LibraryTokens.hairline)
         }
-        return "Connected · \(subject) reads your meetings and dictations"
+        .accessibilityIdentifier("transcripted.settings.agent.more-tools")
+    }
+
+    private var otherToolsDisclosureTitle: String {
+        if showOtherConnectTools {
+            return "Hide other tools"
+        }
+        let names = unconnectedDetectedAgents.prefix(2).map(\.displayName)
+        if names.isEmpty {
+            return "Connect another tool or copy setup prompt"
+        }
+        return "Connect another tool (\(names.joined(separator: ", ")), or copy prompt)"
+    }
+
+    private var preconnectReassurance: some View {
+        Text(SearchSettingsCopy.preconnectReassurance)
+            .font(LibraryTokens.meta)
+            .foregroundStyle(LibraryTokens.ink2)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(
+                RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
+                    .strokeBorder(LibraryTokens.hairline, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            )
     }
 
     // MARK: - Agent rows
 
-    private var agentListSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(AgentMCPAgent.allCases) { agent in
-                if shouldShowRow(for: agent) {
-                    agentRow(agent)
-                }
-            }
-
-            if hasLoadedAgentStates, !detectedAgents.contains(.claudeDesktop) {
-                getClaudeDesktopRow
-            }
-
-            copyPromptRow
-        }
-    }
-
-    /// Every detected agent keeps its row; connected ones show a check, so
-    /// you can see what's wired up.
-    private func shouldShowRow(for agent: AgentMCPAgent) -> Bool {
-        detectedAgents.contains(agent)
-    }
-
-    private func agentRow(_ agent: AgentMCPAgent) -> some View {
+    private func agentRow(_ agent: AgentMCPAgent, isPrimaryUnconnected: Bool) -> some View {
         let phase = rowPhases[agent] ?? .idle
         let isConnected = connectedAgents.contains(agent)
 
@@ -142,31 +197,44 @@ struct AgentConnectionSettingsPage: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(agent.displayName)
                         .font(LibraryTokens.rowTitle)
-
+                        .foregroundStyle(LibraryTokens.ink)
                     Text(agentRowDetail(agent, isConnected: isConnected, phase: phase))
                         .font(LibraryTokens.meta)
                         .foregroundStyle(LibraryTokens.ink2)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 Spacer(minLength: 12)
 
-                if isConnected, phase != .connecting {
-                    Label("Connected", systemImage: "checkmark")
-                        .labelStyle(.titleAndIcon)
-                        .font(LibraryTokens.meta)
-                        .foregroundStyle(LibraryTokens.ink2)
-                        .accessibilityIdentifier("transcripted.settings.agent.connected.\(agent.rawValue)")
+                if phase == .connecting {
+                    ProgressView()
+                        .controlSize(.small)
+                } else if isConnected {
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(LibraryTokens.accent)
+                        Text("Connected")
+                            .font(LibraryTokens.meta.weight(.medium))
+                            .foregroundStyle(LibraryTokens.ink2)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("transcripted.settings.agent.connected.\(agent.rawValue)")
+                } else if isPrimaryUnconnected {
+                    Button(connectButtonTitle(for: phase)) {
+                        connect(agent)
+                    }
+                    .buttonStyle(.transcriptedPrimary)
+                    .accessibilityIdentifier("transcripted.settings.agent.connect.\(agent.rawValue)")
                 } else {
                     SettingsInlineActionButton(
-                        title: phase == .connecting ? "Connecting…" : "Connect",
-                        symbolName: phase == .connecting ? "hourglass" : "link",
-                        tone: .accent,
+                        title: connectButtonTitle(for: phase),
+                        tone: .neutral,
                         automationIdentifier: "transcripted.settings.agent.connect.\(agent.rawValue)"
                     ) {
                         connect(agent)
                     }
-                    .disabled(phase == .connecting)
                 }
             }
 
@@ -192,8 +260,8 @@ struct AgentConnectionSettingsPage: View {
                     .foregroundStyle(LibraryTokens.ink2)
             }
         }
+        .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .libraryRowDivider()
     }
 
     private var copyPromptRow: some View {
@@ -206,8 +274,8 @@ struct AgentConnectionSettingsPage: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Something else")
                     .font(LibraryTokens.rowTitle)
-
-                Text("Any other app or chat: paste one prompt.")
+                    .foregroundStyle(LibraryTokens.ink)
+                Text("Copy a setup prompt for any AI")
                     .font(LibraryTokens.meta)
                     .foregroundStyle(LibraryTokens.ink2)
                     .lineLimit(1)
@@ -237,12 +305,10 @@ struct AgentConnectionSettingsPage: View {
                 )
             }
         }
+        .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .libraryRowDivider()
     }
 
-    /// Claude Desktop isn't installed: listed like the others, with Get in
-    /// place of Connect.
     private var getClaudeDesktopRow: some View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: agentSymbol(.claudeDesktop))
@@ -253,6 +319,7 @@ struct AgentConnectionSettingsPage: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(AgentMCPAgent.claudeDesktop.displayName)
                     .font(LibraryTokens.rowTitle)
+                    .foregroundStyle(LibraryTokens.ink)
                 Text("Not on this Mac")
                     .font(LibraryTokens.meta)
                     .foregroundStyle(LibraryTokens.ink2)
@@ -269,8 +336,8 @@ struct AgentConnectionSettingsPage: View {
                 openClaudeDesktopDownload()
             }
         }
+        .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .libraryRowDivider()
     }
 
     private func agentSymbol(_ agent: AgentMCPAgent) -> String {
@@ -283,14 +350,15 @@ struct AgentConnectionSettingsPage: View {
     }
 
     private func agentRowDetail(_ agent: AgentMCPAgent, isConnected: Bool, phase: RowPhase) -> String {
-        // Just connected: the status line already says to restart, so the
-        // row only names what kind of app it is.
-        if isConnected && phase == .idle {
+        if isConnected {
+            if phase == .connected {
+                return "Restart \(agent.displayName) to finish."
+            }
             switch agent {
             case .claudeDesktop:
-                return "Restart Claude Desktop after Transcripted updates."
+                return "Desktop app · restart after updates"
             case .claudeCode, .codex, .cursor:
-                return "Restart \(agent.displayName) if it's running."
+                return "\(agentKind(agent)) · restart if running"
             }
         }
         return agentKind(agent)
@@ -306,66 +374,37 @@ struct AgentConnectionSettingsPage: View {
         }
     }
 
-    // MARK: - Advanced
+    private func connectButtonTitle(for phase: RowPhase) -> String {
+        if case .failed = phase { return "Try again" }
+        return "Connect"
+    }
 
-    private var advancedSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            AgentSetupDetailsDisclosure(isExpanded: $showAdvancedAgentSetup) {
-                folderDetails
-            }
-            Link("Transcribe files from Terminal", destination: AgentConnectionGuide.cliDocumentationURL)
+    /// Plain-words failure line plus a subtle "Copy Details" reveal for the raw
+    /// error. The triggering control (Connect / Try again) is the retry.
+    @ViewBuilder
+    private func failureNotice(
+        message: String,
+        details: String?,
+        detailsAutomationIdentifier: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(message, systemImage: "exclamationmark.triangle.fill")
                 .font(LibraryTokens.meta)
-                .help("Import files from Terminal or automate a folder")
-                .accessibilityIdentifier("transcripted.settings.agent.cli-docs")
-        }
-    }
+                .foregroundStyle(LibraryTokens.attention)
+                .fixedSize(horizontal: false, vertical: true)
 
-    private var folderDetails: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            AgentFolderRow(
-                name: "Meetings",
-                path: meetingsFolderURL.path,
-                isAvailable: folderExists(meetingsFolderURL)
-            ) {
-                reveal(meetingsFolderURL)
-            }
-
-            AgentFolderRow(
-                name: "Dictations",
-                path: dictationsFolderURL.path,
-                isAvailable: folderExists(dictationsFolderURL)
-            ) {
-                reveal(dictationsFolderURL)
-            }
-
-            AgentFolderRow(
-                name: "Writing",
-                path: writingFolderURL.path,
-                isAvailable: folderExists(writingFolderURL)
-            ) {
-                reveal(writingFolderURL)
-            }
-
-            SettingsInlineActionButton(
-                title: copiedFolderPaths ? "Copied" : "Copy folder paths",
-                symbolName: "folder",
-                automationIdentifier: "transcripted.settings.agent.copy-folder-paths"
-            ) {
-                ActivationTelemetry.trackAgentPromptAction(
-                    promptKind: .folderPaths,
-                    actionKind: .copied,
-                    agentTarget: .fallbackFolder,
-                    surface: .agentSettings
-                )
-                copyText(
-                    AgentConnectionGuide.folderPathsText,
-                    showingCopiedFeedback: $copiedFolderPaths
-                )
+            if let details {
+                Button(AgentSetupFailureCopy.detailsTitle) {
+                    copyText(details)
+                }
+                .buttonStyle(.transcriptedQuiet)
+                .controlSize(.small)
+                .accessibilityIdentifier(detailsAutomationIdentifier)
             }
         }
     }
 
-    // MARK: - State refresh
+    // MARK: - Detection & connect
 
     private func refreshAgentStates() {
         Task {
@@ -393,35 +432,6 @@ struct AgentConnectionSettingsPage: View {
             rowPhases = rowPhases.filter { $0.value == .connecting }
         }
     }
-
-    // MARK: - Failure notice
-
-    /// Plain-words failure line plus a subtle "Copy Details" reveal for the raw
-    /// error. The triggering control (Connect / Set up / Open) is the retry.
-    @ViewBuilder
-    private func failureNotice(
-        message: String,
-        details: String?,
-        detailsAutomationIdentifier: String
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label(message, systemImage: "exclamationmark.triangle.fill")
-                .font(LibraryTokens.meta)
-                .foregroundStyle(LibraryTokens.attention)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if let details {
-                Button(AgentSetupFailureCopy.detailsTitle) {
-                    copyText(details)
-                }
-                .buttonStyle(.transcriptedQuiet)
-                .controlSize(.small)
-                .accessibilityIdentifier(detailsAutomationIdentifier)
-            }
-        }
-    }
-
-    // MARK: - Connect
 
     private func connect(_ agent: AgentMCPAgent) {
         guard rowPhases[agent] != .connecting else { return }
@@ -488,8 +498,10 @@ struct AgentConnectionSettingsPage: View {
 
                 rowPhases[agent] = .connected
                 connectedAgents.insert(agent)
-                // The helper is installed now, so an agent is in use.
-                AgentSearchModelController.shared.checkForAgentUse()
+                showOtherConnectTools = false
+                // Connecting an agent turns Smart search on automatically over Wi-Fi
+                // unless the user previously opted out.
+                AgentSearchModelController.shared.enableOnAgentConnect()
                 if agent == .claudeDesktop {
                     claudeDesktopSelfTest = outcome.selfTest
                     AgentSetupLifecycleTelemetry.track(
@@ -503,9 +515,6 @@ struct AgentConnectionSettingsPage: View {
                     )
                 }
                 if let backupURL = outcome.replacedConfigBackupURL {
-                    // An unreadable config was backed up and replaced — that
-                    // dropped the user's other MCP servers, so say so instead
-                    // of reporting a clean "Connected".
                     configRepairNotices[agent] = AgentSetupFailureCopy.replacedSettingsFile(
                         agentName: agent.displayName,
                         backupFilename: backupURL.lastPathComponent
@@ -601,14 +610,5 @@ struct AgentConnectionSettingsPage: View {
             priorStatus: .notInstalled
         )
         NSWorkspace.shared.open(url)
-    }
-
-    private func folderExists(_ url: URL) -> Bool {
-        FileManager.default.fileExists(atPath: url.path)
-    }
-
-    private func reveal(_ url: URL) {
-        let target = folderExists(url) ? url : url.deletingLastPathComponent()
-        NSWorkspace.shared.activateFileViewerSelecting([target])
     }
 }

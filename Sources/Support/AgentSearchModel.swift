@@ -104,15 +104,32 @@ struct AgentSearchPaths: Equatable, Sendable {
     }
 }
 
-/// A support-only off switch with no UI. Missing means on. Setting it to
-/// false (`defaults write <bundle id> agentSearchModelEnabled -bool false`)
-/// stops a download and removes the model at the next launch or Settings
-/// open, and nothing downloads again until the key is deleted.
+/// Preference for Smart search (EmbeddingGemma 2).
+///
+/// Zero-cost until an agent is connected: off when no agent is connected and
+/// no model is on disk. Once an agent is connected (or a model is already on
+/// disk), Smart search turns on automatically unless the user explicitly turns
+/// it off from Transcripted › Agent (`ⓘ` › Turn off & free 310 MB).
 enum AgentSearchPreferences {
     static let enabledKey = "agentSearchModelEnabled"
 
-    static func isEnabled(userDefaults: UserDefaults = .standard) -> Bool {
-        userDefaults.object(forKey: enabledKey) as? Bool ?? true
+    static func isEnabled(
+        userDefaults: UserDefaults = .standard,
+        modelInstalledOnDisk: Bool = false,
+        agentConnected: Bool = false
+    ) -> Bool {
+        if let explicit = userDefaults.object(forKey: enabledKey) as? Bool {
+            return explicit
+        }
+        return modelInstalledOnDisk || agentConnected
+    }
+
+    static func explicitOptOut(userDefaults: UserDefaults = .standard) -> Bool {
+        (userDefaults.object(forKey: enabledKey) as? Bool) == false
+    }
+
+    static func setEnabled(_ enabled: Bool, userDefaults: UserDefaults = .standard) {
+        userDefaults.set(enabled, forKey: enabledKey)
     }
 }
 

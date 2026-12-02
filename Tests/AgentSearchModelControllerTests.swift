@@ -10,7 +10,7 @@ func testAgentSearchModelController() async {
         fileName: "tiny-search.gguf", expectedBytes: Int64(good.count), sha256: goodHash
     )
 
-    await runSuite("With the feature switched off, nothing downloads, the marker is never checked and no row shows") {
+    await runSuite("With the feature switched off, nothing downloads and no use checks run") {
         let fixture = ControllerFixture(asset: tinyAsset, fetcher: ControllerFetcher(body: good), featureAvailable: false)
         defer { fixture.cleanUp() }
         fixture.useAgent()
@@ -18,160 +18,133 @@ func testAgentSearchModelController() async {
         let controller = fixture.controller()
         controller.launch()
         controller.checkForAgentUse()
+        controller.enable()
         controller.retry()
         await controller.waitUntilIdle()
         assertEqual(fixture.fetcher.requestCount, 0, "no download")
         assertEqual(fixture.useChecks.count, 0, "no use or marker check")
         assertFalse(controller.modelIsInUse)
-        assertFalse(fixture.showsRow(controller))
     }
 
-    await runSuite("Someone who never connects an agent never downloads the model and sees no row") {
+    await runSuite("Without a connected agent, launch never downloads or holds the model in use") {
         let fixture = ControllerFixture(asset: tinyAsset, fetcher: ControllerFetcher(body: good))
         defer { fixture.cleanUp() }
         let controller = fixture.controller()
         controller.launch()
         controller.checkForAgentUse()
         await controller.waitUntilIdle()
-        assertEqual(fixture.fetcher.requestCount, 0)
+        assertFalse(controller.isEnabled, "off when no agent is connected")
+        assertEqual(fixture.fetcher.requestCount, 0, "never downloads without a connected agent")
         assertEqual(controller.modelStatus, .notDownloaded)
-        assertFalse(fixture.showsRow(controller))
+        assertFalse(controller.modelIsInUse)
     }
 
-    await runSuite("At launch, with an agent in use, the model downloads by itself, off costly networks, and the row says it's on") {
+    await runSuite("Connecting an agent enables Smart search automatically over Wi-Fi unless explicitly opted out") {
         let fixture = ControllerFixture(asset: tinyAsset, fetcher: ControllerFetcher(body: good))
         defer { fixture.cleanUp() }
-        fixture.useAgent()
         let controller = fixture.controller()
-        controller.launch()
+        controller.enableOnAgentConnect()
         await controller.waitUntilIdle()
+        assertTrue(controller.isEnabled)
+        assertEqual(controller.modelStatus, .ready)
+        assertEqual(fixture.fetcher.costlyNetworksAllowed, [false], "auto-enable on connect avoids costly hotspots")
+        assertTrue(controller.modelIsInUse)
+
+        // Explicit opt-out stays off even if another agent is connected later.
+        controller.disableAndRemoveModel()
+        await controller.waitUntilIdle()
+        controller.enableOnAgentConnect()
+        await controller.waitUntilIdle()
+        assertFalse(controller.isEnabled, "explicit opt-out stays off across future connects")
+        assertEqual(fixture.fetcher.requestCount, 1, "must not re-download after explicit opt-out")
+    }
+
+    await runSuite("Explicit enable downloads over any network and marks Smarter search ready") {
+        let fixture = ControllerFixture(asset: tinyAsset, fetcher: ControllerFetcher(body: good))
+        defer { fixture.cleanUp() }
+        let controller = fixture.controller()
+        controller.enable()
+        await controller.waitUntilIdle()
+        assertTrue(controller.isEnabled)
         assertEqual(controller.modelStatus, .ready)
         assertTrue(FileManager.default.fileExists(atPath: fixture.paths.modelsDirectory.appendingPathComponent("tiny-search.gguf").path))
-        assertEqual(fixture.fetcher.costlyNetworksAllowed, [false], "the automatic download skips hotspots and Low Data Mode")
-        assertTrue(fixture.showsRow(controller))
+        assertEqual(fixture.fetcher.costlyNetworksAllowed, [true], "explicit opt-in uses any network")
         assertTrue(controller.modelIsInUse)
     }
 
-    await runSuite("Opening Settings or connecting an agent starts the download") {
+    await runSuite("Existing installs that already have the model on disk stay enabled on launch") {
         let fixture = ControllerFixture(asset: tinyAsset, fetcher: ControllerFetcher(body: good))
         defer { fixture.cleanUp() }
+        fixture.writeInstalledModel(good)
         let controller = fixture.controller()
+        assertTrue(controller.isEnabled, "preserves existing downloaded model")
+        assertEqual(controller.modelStatus, .ready)
+        assertTrue(controller.modelIsInUse)
         controller.launch()
         await controller.waitUntilIdle()
-        assertEqual(fixture.fetcher.requestCount, 0)
-        fixture.useAgent()
-        controller.checkForAgentUse()
-        await controller.waitUntilIdle()
-        assertEqual(fixture.fetcher.requestCount, 1)
-        assertEqual(controller.modelStatus, .ready)
+        assertEqual(fixture.fetcher.requestCount, 0, "already installed, no re-download")
     }
 
-    await runSuite("The support-only setting, turned off, stops a download and removes what's on disk at the next check") {
+    await runSuite("disableAndRemoveModel cancels an in-flight download and deletes the model directory") {
         let fetcher = ControllerFetcher(body: good, stallsFirstFetch: true)
         let fixture = ControllerFixture(asset: tinyAsset, fetcher: fetcher)
         defer { fixture.cleanUp() }
-        fixture.useAgent()
         let controller = fixture.controller()
-        controller.launch()
+        controller.enable()
         while !fetcher.hasStalled { try? await Task.sleep(for: .milliseconds(2)) }
         assertTrue(fixture.store.partialBytes > 0, "part of the model arrived")
-        fixture.supportTurnsOff()
-        controller.checkForAgentUse()
+        controller.disableAndRemoveModel()
         await controller.waitUntilIdle()
+        assertFalse(controller.isEnabled)
         assertEqual(controller.modelStatus, .notDownloaded)
         assertFalse(FileManager.default.fileExists(atPath: fixture.paths.modelsDirectory.path), "the partial is gone")
         assertFalse(controller.modelIsInUse)
-        assertFalse(fixture.showsRow(controller), "nothing in the UI mentions it")
         assertEqual(fetcher.requestCount, 1)
     }
 
-    await runSuite("The support-only setting, off at launch, removes a downloaded model, and deleting it downloads again") {
+    await runSuite("Explicitly turning off removes a downloaded model and stays off across relaunches") {
         let fixture = ControllerFixture(asset: tinyAsset, fetcher: ControllerFetcher(body: good))
         defer { fixture.cleanUp() }
-        fixture.useAgent()
         let first = fixture.controller()
-        first.launch()
+        first.enable()
         await first.waitUntilIdle()
         assertTrue(fixture.store.isInstalled)
 
-        fixture.supportTurnsOff()
+        first.disableAndRemoveModel()
+        await first.waitUntilIdle()
+        assertFalse(fixture.store.isInstalled, "the model is removed")
+
         let relaunched = fixture.controller()
         relaunched.launch()
-        await relaunched.waitUntilIdle()
-        assertFalse(fixture.store.isInstalled, "the model is removed")
         relaunched.retry()
         relaunched.checkForAgentUse()
         await relaunched.waitUntilIdle()
-        assertEqual(fixture.fetcher.requestCount, 1, "nothing downloads while it's off")
-
-        fixture.defaults.removeObject(forKey: AgentSearchPreferences.enabledKey)
-        relaunched.checkForAgentUse()
-        await relaunched.waitUntilIdle()
-        assertTrue(fixture.store.isInstalled)
-        assertEqual(fixture.fetcher.requestCount, 2)
+        assertFalse(relaunched.isEnabled)
+        assertEqual(fixture.fetcher.requestCount, 1, "nothing downloads while turned off")
     }
 
-    await runSuite("An agent pointed by hand at a helper the app never installed gets the program, then the model") {
-        let fixture = ControllerFixture(asset: tinyAsset, fetcher: ControllerFetcher(body: good))
-        defer { fixture.cleanUp() }
-        fixture.writeBundledProgram()
-        fixture.helperAskedForModel()
-        let controller = fixture.controller()
-        controller.launch()
-        await controller.waitUntilIdle()
-        assertTrue(AgentSearchProgramSync.helperCanRun(fixture.paths.programURL), "the program is where the helper runs it")
-        assertEqual(fixture.fetcher.requestCount, 1)
-        assertEqual(controller.modelStatus, .ready)
-    }
-
-    await runSuite("A helper's request never downloads a model when this build has no program to go with it") {
-        let fixture = ControllerFixture(asset: tinyAsset, fetcher: ControllerFetcher(body: good))
-        defer { fixture.cleanUp() }
-        fixture.helperAskedForModel()
-        let controller = fixture.controller()
-        controller.launch()
-        controller.checkForAgentUse()
-        await controller.waitUntilIdle()
-        assertEqual(fixture.fetcher.requestCount, 0, "a model the helper could never run isn't downloaded")
-        assertEqual(controller.modelStatus, .notDownloaded)
-        assertFalse(controller.agentInUse)
-    }
-
-    await runSuite("Free up space removes the model when no agent uses it") {
+    await runSuite("Free up space removes an old model while Smarter search is off and leaves it alone while on") {
         let fixture = ControllerFixture(asset: tinyAsset, fetcher: ControllerFetcher(body: good))
         defer { fixture.cleanUp() }
         fixture.writeInstalledModel(good)
+        fixture.supportTurnsOff()
         let controller = fixture.controller()
-        controller.launch()
-        await controller.waitUntilIdle()
         assertFalse(controller.modelIsInUse)
-        let result = try? await controller.removeModelWhileOff()
-        assertEqual(result?.removedBytes, Int64(good.count))
+        let removed = try? await controller.removeModelWhileOff()
+        assertEqual(removed?.removedBytes, Int64(good.count))
         assertFalse(fixture.store.isInstalled)
-        assertEqual(fixture.fetcher.requestCount, 0, "it doesn't come back without an agent")
-    }
 
-    await runSuite("Free up space keeps the model when an agent was connected after the click") {
-        let fixture = ControllerFixture(asset: tinyAsset, fetcher: ControllerFetcher(body: good))
-        defer { fixture.cleanUp() }
-        fixture.writeInstalledModel(good)
-        let controller = fixture.controller()
-        controller.launch()
+        controller.enable()
         await controller.waitUntilIdle()
-        // Free up space is clicked here, with no agent in use...
-        assertFalse(controller.modelIsInUse)
-        // ...and an agent is connected before its removal starts.
-        fixture.useAgent()
-        let result = try? await controller.removeModelWhileOff()
-        assertEqual(result, .empty, "nothing is removed")
-        assertTrue(fixture.store.isInstalled)
         assertTrue(controller.modelIsInUse)
+        let kept = try? await controller.removeModelWhileOff()
+        assertEqual(kept, .empty)
+        assertTrue(fixture.store.isInstalled)
     }
 
     await runSuite("Free up space removes an old download in a build without the feature") {
         let fixture = ControllerFixture(asset: tinyAsset, fetcher: ControllerFetcher(body: good), featureAvailable: false)
         defer { fixture.cleanUp() }
-        fixture.useAgent()
         fixture.writeInstalledModel(good)
         let controller = fixture.controller()
         let result = try? await controller.removeModelWhileOff()
@@ -180,28 +153,14 @@ func testAgentSearchModelController() async {
         assertEqual(fixture.fetcher.requestCount, 0)
     }
 
-    await runSuite("Free up space leaves the model alone while an agent uses it") {
-        let fixture = ControllerFixture(asset: tinyAsset, fetcher: ControllerFetcher(body: good))
-        defer { fixture.cleanUp() }
-        fixture.useAgent()
-        let controller = fixture.controller()
-        controller.launch()
-        await controller.waitUntilIdle()
-        let result = try? await controller.removeModelWhileOff()
-        assertEqual(result, .empty)
-        assertTrue(fixture.store.isInstalled)
-    }
-
-    await runSuite("A failed download shows why, waits for Try again in Settings, and tries again at launch") {
+    await runSuite("A failed download shows why, waits for Try again, and retries at launch when enabled") {
         let fetcher = ControllerFetcher(body: good, status: 403)
         let fixture = ControllerFixture(asset: tinyAsset, fetcher: fetcher)
         defer { fixture.cleanUp() }
-        fixture.useAgent()
         let controller = fixture.controller()
-        controller.launch()
+        controller.enable()
         await controller.waitUntilIdle()
         assertEqual(controller.modelStatus, .failed(.serverRejectedRequest))
-        assertTrue(fixture.showsRow(controller), "the row shows the failure")
         controller.checkForAgentUse()
         await controller.waitUntilIdle()
         assertEqual(fetcher.requestCount, 1, "opening Settings doesn't retry a failure")
@@ -215,26 +174,24 @@ func testAgentSearchModelController() async {
         let relaunchFetcher = ControllerFetcher(body: good, status: 403)
         let second = ControllerFixture(asset: tinyAsset, fetcher: relaunchFetcher)
         defer { second.cleanUp() }
-        second.useAgent()
         let failing = second.controller()
-        failing.launch()
+        failing.enable()
         await failing.waitUntilIdle()
         relaunchFetcher.status = 200
         failing.launch()
         await failing.waitUntilIdle()
-        assertEqual(failing.modelStatus, .ready, "the next launch tries again")
+        assertEqual(failing.modelStatus, .ready, "the next launch retries an enabled unfinished download")
     }
 
-    await runSuite("On a hotspot or Low Data Mode the download waits quietly and goes at the next Settings open") {
+    await runSuite("Resuming an enabled download on a hotspot waits quietly for Wi-Fi") {
         let fetcher = ControllerFetcher(body: good, onlyCostlyNetwork: true)
         let fixture = ControllerFixture(asset: tinyAsset, fetcher: fetcher)
         defer { fixture.cleanUp() }
-        fixture.useAgent()
+        AgentSearchPreferences.setEnabled(true, userDefaults: fixture.defaults)
         let controller = fixture.controller()
         controller.launch()
         await controller.waitUntilIdle()
         assertEqual(controller.modelStatus, .waitingForNetwork, "waiting, not failed")
-        assertTrue(fixture.showsRow(controller))
         controller.checkForAgentUse()
         await controller.waitUntilIdle()
         assertEqual(controller.modelStatus, .waitingForNetwork, "still only a hotspot")
@@ -244,13 +201,12 @@ func testAgentSearchModelController() async {
         controller.checkForAgentUse()
         await controller.waitUntilIdle()
         assertEqual(controller.modelStatus, .ready)
-        assertEqual(fetcher.costlyNetworksAllowed, [false, false, false], "every automatic try stays off costly networks")
+        assertEqual(fetcher.costlyNetworksAllowed, [false, false, false], "background resumes stay off costly networks")
     }
 
     await runSuite("When the helper reports the model damaged, the app hashes it again and downloads a good copy") {
         let fixture = ControllerFixture(asset: tinyAsset, fetcher: ControllerFetcher(body: good))
         defer { fixture.cleanUp() }
-        fixture.useAgent()
         var damaged = good
         damaged[700] ^= 0xFF
         fixture.writeInstalledModel(damaged)
@@ -266,7 +222,6 @@ func testAgentSearchModelController() async {
     await runSuite("When the helper reports the model damaged but the app's hash matches, nothing changes") {
         let fixture = ControllerFixture(asset: tinyAsset, fetcher: ControllerFetcher(body: good))
         defer { fixture.cleanUp() }
-        fixture.useAgent()
         fixture.writeInstalledModel(good)
         fixture.helperRejectedModel()
         let controller = fixture.controller()
@@ -282,7 +237,6 @@ func testAgentSearchModelController() async {
     await runSuite("Without the helper's report, the app doesn't re-hash or replace the model") {
         let fixture = ControllerFixture(asset: tinyAsset, fetcher: ControllerFetcher(body: good))
         defer { fixture.cleanUp() }
-        fixture.useAgent()
         var damaged = good
         damaged[700] ^= 0xFF
         fixture.writeInstalledModel(damaged)
@@ -291,6 +245,52 @@ func testAgentSearchModelController() async {
         await controller.waitUntilIdle()
         assertEqual(fixture.fetcher.requestCount, 0)
         assertEqual(try? Data(contentsOf: fixture.store.modelURL), damaged, "the helper checks it before every start")
+    }
+    await runSuite("Enabling fails cleanly without downloading when program sync fails") { @MainActor in
+        let fetcher = ControllerFetcher(body: good)
+        let fixture = ControllerFixture(asset: tinyAsset, fetcher: fetcher)
+        defer { fixture.cleanUp() }
+        let controller = AgentSearchModelController(
+            store: fixture.store,
+            defaults: fixture.defaults,
+            isFeatureAvailable: true,
+            agentIsInUse: { false },
+            ensureProgramInstalled: { false },
+            modelFailureMarker: fixture.paths.modelFailureURL,
+            wantedMarkerURL: fixture.paths.wantedMarkerURL
+        )
+        controller.enable()
+        await controller.waitUntilIdle()
+
+        assertEqual(controller.modelStatus, .failed(.installationFailed))
+        assertEqual(fetcher.requestCount, 0, "must not download 310 MB when llama-server sync fails")
+    }
+
+    await runSuite("Disabling Smarter search cleans up any stale wanted marker") { @MainActor in
+        let fetcher = ControllerFetcher(body: good)
+        let fixture = ControllerFixture(asset: tinyAsset, fetcher: fetcher)
+        defer { fixture.cleanUp() }
+        try? FileManager.default.createDirectory(
+            at: fixture.paths.wantedMarkerURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        FileManager.default.createFile(atPath: fixture.paths.wantedMarkerURL.path, contents: Data())
+        fixture.writeInstalledModel(good)
+
+        let controller = AgentSearchModelController(
+            store: fixture.store,
+            defaults: fixture.defaults,
+            isFeatureAvailable: true,
+            agentIsInUse: { false },
+            ensureProgramInstalled: { true },
+            modelFailureMarker: fixture.paths.modelFailureURL,
+            wantedMarkerURL: fixture.paths.wantedMarkerURL
+        )
+        controller.disableAndRemoveModel()
+        await controller.waitUntilIdle()
+
+        assertFalse(controller.isEnabled)
+        assertFalse(fixture.store.isInstalled)
     }
 }
 
@@ -318,38 +318,18 @@ private final class ControllerFixture {
         self.featureAvailable = featureAvailable
     }
 
-    /// The app installed the helper for a client.
     func useAgent() {
         try? FileManager.default.createDirectory(at: paths.mcpDirectory, withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: paths.installedHelperURL.path, contents: Data("#!/bin/sh\n".utf8))
     }
 
-    /// A helper the app didn't install searched without the model.
-    func helperAskedForModel() {
-        try? FileManager.default.createDirectory(
-            at: paths.wantedMarkerURL.deletingLastPathComponent(), withIntermediateDirectories: true
-        )
-        FileManager.default.createFile(atPath: paths.wantedMarkerURL.path, contents: Data())
-    }
-
-    /// A fake app bundle's helper folder: the helper's URL, with or without
-    /// the program next to it (`writeBundledProgram`).
     var bundledHelper: URL { root.appendingPathComponent("Bundle/Contents/Helpers/transcripted-mcp") }
 
-    func writeBundledProgram() {
-        let program = AgentSearchProgramSync.bundledProgramURL(besideBundledHelper: bundledHelper)
-        try? FileManager.default.createDirectory(at: program.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? "#!/bin/sh\n".write(to: program, atomically: true, encoding: .utf8)
-        try? FileManager.default.setAttributes([.posixPermissions: NSNumber(value: 0o755)], ofItemAtPath: program.path)
-    }
-
-    /// A model file already on disk (from an earlier download).
     func writeInstalledModel(_ data: Data) {
         try? FileManager.default.createDirectory(at: paths.modelsDirectory, withIntermediateDirectories: true)
         try? data.write(to: store.modelURL)
     }
 
-    /// The helper's hash check failed on the model on disk.
     func helperRejectedModel() {
         try? FileManager.default.createDirectory(
             at: paths.modelFailureURL.deletingLastPathComponent(), withIntermediateDirectories: true
@@ -357,18 +337,8 @@ private final class ControllerFixture {
         FileManager.default.createFile(atPath: paths.modelFailureURL.path, contents: Data("{}".utf8))
     }
 
-    /// What `defaults write ... agentSearchModelEnabled -bool false` does.
     func supportTurnsOff() {
         defaults.set(false, forKey: AgentSearchPreferences.enabledKey)
-    }
-
-    func showsRow(_ controller: AgentSearchModelController) -> Bool {
-        AgentSearchSettingsCopy.showsRow(
-            featureAvailable: controller.isFeatureAvailable,
-            isEnabled: controller.isEnabled,
-            status: controller.modelStatus,
-            agentInUse: controller.agentInUse
-        )
     }
 
     func controller() -> AgentSearchModelController {
@@ -396,10 +366,6 @@ private final class ControllerFixture {
     }
 }
 
-/// Serves `body` with `status`. With `stallsFirstFetch`, the first fetch
-/// writes half the body and then waits until it is cancelled, like a slow
-/// connection. With `onlyCostlyNetwork`, the only network is a hotspot, and a
-/// request that refuses expensive networks fails the way URLSession fails it.
 private final class ControllerFetcher: PinnedModelFetching, @unchecked Sendable {
     private let body: Data
     private let lock = NSLock()
@@ -418,7 +384,6 @@ private final class ControllerFetcher: PinnedModelFetching, @unchecked Sendable 
     }
 
     var requestCount: Int { lock.withLock { requests } }
-    /// Per request: whether it allowed expensive and constrained networks.
     var costlyNetworksAllowed: [Bool] { lock.withLock { costlyAllowed } }
     var onlyCostlyNetwork: Bool {
         get { lock.withLock { costlyOnly } }

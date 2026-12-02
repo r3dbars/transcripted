@@ -509,6 +509,7 @@ struct StatusResult: Codable {
     var semanticSearchDetail: String? = nil
     /// "embedded/total" passages while indexing.
     var semanticProgress: String? = nil
+    var enabledSources: MCPSearchSourcesConfig? = nil
     let meetingDirectories: [String]
     let dictationDirectories: [String]
     let writingDirectories: [String]
@@ -532,6 +533,7 @@ struct StatusResult: Codable {
         case semanticSearch = "semantic_search"
         case semanticSearchDetail = "semantic_search_detail"
         case semanticProgress = "semantic_progress"
+        case enabledSources = "enabled_sources"
         case meetingDirectories = "meeting_directories"
         case dictationDirectories = "dictation_directories"
         case writingDirectories = "writing_directories"

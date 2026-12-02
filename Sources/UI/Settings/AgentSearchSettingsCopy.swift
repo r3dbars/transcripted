@@ -1,12 +1,11 @@
 import Foundation
 
-/// Words for "Better search for agents" (`AgentSearchModelController`), kept
-/// out of the views so they can be tested. The row only reports what's
-/// happening; there is nothing to turn on or off.
+/// Words for "Smarter search" (`AgentSearchModelController`), kept
+/// out of the views so they can be tested.
 enum AgentSearchSettingsCopy {
-    static let title = "Better search for agents"
+    static let title = "Smart search"
 
-    static let info = "Transcripted downloads a 310 MB model by itself the first time you connect an agent. It lets agents find things even when you word them differently, and it runs on this Mac. On a hotspot or in Low Data Mode, the download waits for another network."
+    static let info = "Smart search downloads a 310 MB local model when you connect an AI tool. It helps AI tools find your notes by meaning even when you word things differently, and runs on this Mac."
 
     enum State: Equatable {
         case caption(String)
@@ -14,29 +13,17 @@ enum AgentSearchSettingsCopy {
         case failed(String)
     }
 
-    /// The row shows once an agent is in use, or a download or the model
-    /// exists; never in a build without the feature or with the support-only
-    /// setting off.
-    static func showsRow(
-        featureAvailable: Bool,
-        isEnabled: Bool,
-        status: AgentSearchModelController.ModelStatus,
-        agentInUse: Bool
-    ) -> Bool {
-        featureAvailable && isEnabled && (agentInUse || status != .notDownloaded)
-    }
-
     static func state(status: AgentSearchModelController.ModelStatus) -> State {
         switch status {
         case .notDownloaded:
-            return .caption("Not downloaded yet")
+            return .caption("Off")
         case .downloading(let received, let total):
             let fraction = total > 0 ? min(1, max(0, Double(received) / Double(total))) : 0
             return .progress(fraction, "\(wholeMegabytes(received)) of \(wholeMegabytes(total))")
         case .waitingForNetwork:
             return .caption("Waiting for Wi-Fi")
         case .ready:
-            return .caption("On for your agents")
+            return .caption("On")
         case .failed(let failure):
             return .failed(message(for: failure))
         }
@@ -59,7 +46,7 @@ enum AgentSearchSettingsCopy {
 
     // MARK: - Storage
 
-    static let storageTitle = "Agent search"
+    static let storageTitle = "Smart search"
 
     /// The Free up space breakdown line, sized like the other models. In a
     /// build without the feature it shows only when an old download is

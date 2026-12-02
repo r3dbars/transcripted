@@ -10,7 +10,8 @@ func handleSearch(
     meetingDirs: [URL],
     dictationDirs: [URL] = [],
     writingDirs: [URL] = [],
-    time: MCPTimeContext = .live()
+    time: MCPTimeContext = .live(),
+    enabledKinds: Set<ContextKind> = [.meeting, .dictation, .writing]
 ) throws -> CallTool.Result {
     let args: SearchArguments
     do { args = try SearchArguments(params, time: time) } catch { return invalidInputResult(error) }
@@ -22,6 +23,13 @@ func handleSearch(
     let dateTo = args.dates.to
     let mode = args.mode
 
+    if kind != .all && !enabledKinds.contains(kind) {
+        return emptyOrMissingAgentCaptureQueryResult("\(disabledSourceLabel(for: kind)) turned off in Transcripted › Agent.")
+    }
+    if enabledKinds.isEmpty {
+        return emptyOrMissingAgentCaptureQueryResult("All search sources are turned off in Transcripted › Agent.")
+    }
+
     var results = try index.searchContext(
         query: query,
         speaker: speaker,
@@ -30,7 +38,8 @@ func handleSearch(
         dateTo: dateTo,
         maxItems: count,
         mode: mode,
-        timeZone: time.timeZone
+        timeZone: time.timeZone,
+        enabledKinds: enabledKinds
     )
 
     hydrateMeetingTitles(in: &results.results, kind: \.kind, filename: \.filename, title: \.title, meetingDirs: meetingDirs)
@@ -46,7 +55,8 @@ func handleSearch(
             dictationDirs: dictationDirs,
             writingDirs: writingDirs,
             index: index,
-            dateRange: extras.dateRange
+            dateRange: extras.dateRange,
+            enabledKinds: enabledKinds
         )
         return try searchEmptyResult(empty, reply: results, kind: kind)
     }
@@ -70,7 +80,8 @@ func handleRecentContext(
     meetingDirs: [URL],
     dictationDirs: [URL],
     writingDirs: [URL] = [],
-    time: MCPTimeContext = .live()
+    time: MCPTimeContext = .live(),
+    enabledKinds: Set<ContextKind> = [.meeting, .dictation, .writing]
 ) throws -> CallTool.Result {
     let kind: ContextKind
     let list: ListArguments
@@ -82,12 +93,20 @@ func handleRecentContext(
         return invalidInputResult(error)
     }
 
+    if kind != .all && !enabledKinds.contains(kind) {
+        return emptyOrMissingAgentCaptureQueryResult("\(disabledSourceLabel(for: kind)) turned off in Transcripted › Agent.")
+    }
+    if enabledKinds.isEmpty {
+        return emptyOrMissingAgentCaptureQueryResult("All search sources are turned off in Transcripted › Agent.")
+    }
+
     var result = try index.listRecentContext(
         kind: kind,
         count: list.count,
         dateFrom: list.dates.from,
         dateTo: list.dates.to,
-        timeZone: time.timeZone
+        timeZone: time.timeZone,
+        enabledKinds: enabledKinds
     )
     hydrateMeetingTitles(in: &result.items, kind: \.kind, filename: \.filename, title: \.title, meetingDirs: meetingDirs)
     time.localizeTimestamps(in: &result.items, at: \.datetime)
@@ -99,7 +118,8 @@ func handleRecentContext(
             dictationDirs: dictationDirs,
             writingDirs: writingDirs,
             index: index,
-            dateRange: list.dates.echo
+            dateRange: list.dates.echo,
+            enabledKinds: enabledKinds
         )
     }
     result.dateRange = list.dates.echo
@@ -173,21 +193,26 @@ private func contextEmptyResult(
     dictationDirs: [URL],
     writingDirs: [URL],
     index: TranscriptIndex,
-    dateRange: ResolvedDateRange? = nil
+    dateRange: ResolvedDateRange? = nil,
+    enabledKinds: Set<ContextKind> = [.meeting, .dictation, .writing]
 ) throws -> CallTool.Result {
     switch kind {
     case .meeting:
-        return try emptyResult(scope: .meetings, searchedDirectories: meetingDirs, index: index, dateRange: dateRange)
+        return try emptyResult(scope: .meetings, searchedDirectories: meetingDirs, index: index, dateRange: dateRange, enabledKinds: enabledKinds)
     case .dictation:
-        return try emptyResult(scope: .dictations, searchedDirectories: dictationDirs, index: index, dateRange: dateRange)
+        return try emptyResult(scope: .dictations, searchedDirectories: dictationDirs, index: index, dateRange: dateRange, enabledKinds: enabledKinds)
     case .writing:
-        return try emptyResult(scope: .writing, searchedDirectories: writingDirs, index: index, dateRange: dateRange)
+        return try emptyResult(scope: .writing, searchedDirectories: writingDirs, index: index, dateRange: dateRange, enabledKinds: enabledKinds)
     case .all:
+        let dirs = (enabledKinds.contains(.meeting) ? meetingDirs : [])
+            + (enabledKinds.contains(.dictation) ? dictationDirs : [])
+            + (enabledKinds.contains(.writing) ? writingDirs : [])
         return try emptyResult(
             scope: .mixed,
-            searchedDirectories: meetingDirs + dictationDirs + writingDirs,
+            searchedDirectories: dirs,
             index: index,
-            dateRange: dateRange
+            dateRange: dateRange,
+            enabledKinds: enabledKinds
         )
     }
 }
@@ -225,6 +250,15 @@ private func searchEmptyResult(_ empty: CallTool.Result, reply: ContextSearchRes
     }
     let data = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
     return textResult(String(data: data, encoding: .utf8) ?? text, isError: empty.isError ?? false)
+}
+
+private func disabledSourceLabel(for kind: ContextKind) -> String {
+    switch kind {
+    case .meeting: return "Meetings are"
+    case .dictation: return "Dictations are"
+    case .writing: return "Writing is"
+    case .all: return "All sources are"
+    }
 }
 
 private func artifactKind(for kinds: [ContextKind]) -> String {
