@@ -58,7 +58,8 @@ enum RecentMeetingsScanner {
         // Only a listed, valid meeting can enlarge the window. Parse it once,
         // without audio, so an absent or nonmeeting target stays bounded.
         let targetIndex = throughTranscriptURL.flatMap { target in
-            candidates.firstIndex { key($0.url) == key(target) }
+            lazy var targetKey = key(target)
+            return candidates.firstIndex { key($0.url) == targetKey }
         }
         let targetRow = targetIndex.flatMap { row(candidates[$0]) }
         var items: [RecentMeetingItem] = []
