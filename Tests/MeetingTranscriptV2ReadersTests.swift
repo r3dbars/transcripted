@@ -173,6 +173,15 @@ private func testScannersAndPromptReadV2Rows() {
         RecentMeetingSpeakerStatus.transcriptSpeakerLabels(in: markdown),
         ["Mic/You", "System/Speaker 1", "Mic/Lee"]
     )
+    let (directory, _) = writeReaderFixture(markdown)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let scanned = RecentMeetingsScanner.loadSearchIndex(directory: directory, cache: nil) ?? []
+    let search = HomeMeetingSearchIndex(scanned: scanned)
+    let matches = search.search(query: "Lee", limit: 10).items
+    assertEqual(matches.count, 1, "the cold index finds a v2 speaker by name")
+    assertEqual(matches.first?.speakerNames, ["Lee"], "only named speakers should be searchable")
+    assertEqual(matches.first?.micVoices, ["You", "Lee"], "qualified and inferred mic voices keep their order")
+
     let turns = MeetingTitlesTranscript.turns(fromMeetingMarkdown: markdown)
     assertEqual(turns.map(\.speaker), ["You", "Unknown speaker", "Lee"])
     assertEqual(turns.map(\.startSeconds), [0, 4, 3602])

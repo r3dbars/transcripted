@@ -215,6 +215,14 @@ enum RecentMeetingSpeakerStatus: Equatable, Sendable {
             .compactMap { speakerLabel(fromTranscriptLine: $0) }
     }
 
+    static func transcriptSpeakerLabels(
+        in markdown: String, frontmatter: TranscriptFrontmatterDocument?
+    ) -> [String] {
+        TranscriptFrontmatterDialogue.speakerLabels(
+            in: markdown, frontmatter: frontmatter, parseLegacy: speakerLabel(fromTranscriptLine:)
+        )
+    }
+
     private static func speakerLabel(fromTranscriptLine rawLine: String) -> String? {
         let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !line.isEmpty else { return nil }
