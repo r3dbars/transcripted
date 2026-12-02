@@ -27,6 +27,30 @@ struct WritingDayFileStoreTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: sandbox.writing.path) == ["Writing_2026-09-25.md"])
     }
 
+    @Test("Replay accepts a whole metadata line even after a body lookalike or duplicate ID", arguments: [
+        ("writing-123", "writing-123"),
+        ("café", "cafe\u{301}"),
+        ("\u{16D68}", "\u{16D67}\u{16D67}"),
+    ])
+    func replayRequiresMetadata(savedID: String, replayID: String) throws {
+        let sandbox = try Sandbox()
+        defer { sandbox.remove() }
+        let marker = "Entry ID: `\(savedID)`"
+        let name = "Writing_2026-09-25.md"
+        let decoys = "## First\n\nWords: 2\n\n\(marker)\n\n## Malformed\n\(marker)"
+        let url = try WritingDayFileStore.append(section: decoys, header: marker, fileName: name, in: sandbox.writing)
+        let before = try Data(contentsOf: url)
+        let genuine = "## Second\n\nWords: 2\n\(marker)\n\nText"
+        try WritingDayFileStore.append(section: genuine, header: marker, fileName: name, in: sandbox.writing, entryID: replayID)
+        let appended = try Data(contentsOf: url)
+        #expect(appended == before + Data(("\n\n" + genuine).utf8))
+
+        try WritingDayFileStore.append(section: genuine, header: marker, fileName: name, in: sandbox.writing)
+        let duplicated = try Data(contentsOf: url)
+        try WritingDayFileStore.append(section: "unexpected", header: marker, fileName: name, in: sandbox.writing, entryID: replayID)
+        #expect(try Data(contentsOf: url) == duplicated)
+    }
+
     @Test("An existing day file that can't be read is never overwritten")
     func refusesToClobber() throws {
         let sandbox = try Sandbox()

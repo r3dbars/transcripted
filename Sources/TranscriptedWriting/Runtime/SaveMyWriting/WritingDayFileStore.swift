@@ -37,16 +37,38 @@ enum WritingDayFileStore {
         // inspect metadata only, never a matching line inside the text body.
         if let entryID, let existing,
            let text = String(data: existing, encoding: .utf8),
-           text.components(separatedBy: "\n## ").dropFirst().contains(where: { section in
-               section.components(separatedBy: "\n\n").dropFirst().first?
-                   .components(separatedBy: "\n").contains("Entry ID: `\(entryID)`") == true
-           }) {
+           containsEntryID(entryID, in: text) {
             guard SecureLocalStorage.synchronizeOwnerOnlyDirectory(at: folder) else { throw StoreError.writeFailed }
             return destination
         }
         let contents = WritingDayFileFormatter.contents(appending: section, to: existing, header: header)
         try writeAtomically(contents, to: destination, in: folder)
         return destination
+    }
+
+    private static func containsEntryID(_ id: String, in text: String) -> Bool {
+        let marker = "Entry ID: `\(id)`"
+        // Foundation substring search can miss canonically equivalent IDs.
+        // For non-ASCII IDs, locate the label and let String equality check the line.
+        let needle = id.utf8.allSatisfy { $0 < 128 } ? marker : "Entry ID:"
+        let separator = "\n## "
+        var remainder = text[...]
+        while let hit = remainder.range(of: needle) {
+            let nextHeading = text[hit.upperBound...].range(of: separator)
+            if let heading = remainder[..<hit.lowerBound].range(of: separator, options: .backwards) {
+                // Use the same paragraph and line boundaries as the day-file format.
+                let end = nextHeading?.lowerBound ?? text.endIndex
+                let section = String(text[heading.upperBound..<end])
+                if section.components(separatedBy: "\n\n").dropFirst().first?
+                    .components(separatedBy: "\n").contains(marker) == true {
+                    return true
+                }
+            }
+            // A body lookalike can precede a genuine entry with the same ID.
+            guard let nextHeading else { break }
+            remainder = text[nextHeading.lowerBound...]
+        }
+        return false
     }
 
     /// Reads a day file directly inside `directory`. `nil` when it doesn't
