@@ -10,15 +10,15 @@ import Foundation
 /// 2. No speech worth keeping: show the no-speech note, then drop the audio.
 /// 3. Probably a wrong-language guess with text held back: offer Paste Anyway,
 ///    and keep the audio in case the guess was wrong.
-/// 4. The audio is saved and the take was long (see
-///    `DictationFailedTakePolicy`): say why and offer to transcribe it.
+/// 4. The audio is saved and the take was long, or it needs recovery and
+///    its short checkpoint is eligible for cleanup: offer to transcribe it.
 /// 5. The audio is saved but the take was short: say why and drop the
 ///    audio. Saying it again is quicker than any recovery. If the model never
 ///    consumed the take, its audio is still in memory, and memory audio with
 ///    no WAV blocks the next take and Quit
 ///    (`DictationTerminationAdmissionPolicy`), so then the WAV stays (with no
 ///    button) and the next launch's cleanup deletes it.
-/// 6. Audio that needs recovery but has no saved WAV: offer the no-paste
+/// 6. Recovery audio still in memory with no saved WAV: offer the no-paste
 ///    checkpoint retry instead of calling it empty speech.
 /// 7. Otherwise: just say why.
 ///
@@ -48,7 +48,8 @@ enum DictationEmptyTranscriptPolicy {
         pressDuration: TimeInterval,
         hasHeldBackText: Bool,
         hasSavedRecording: Bool,
-        audioStillInMemory: Bool
+        audioStillInMemory: Bool,
+        canOfferShortRecording: Bool = false
     ) -> Decision {
         let isMisTap = reason.isAccidentalStart(pressDuration: pressDuration)
         let action: Action
@@ -60,13 +61,14 @@ enum DictationEmptyTranscriptPolicy {
         } else if reason == .otherLanguage, hasHeldBackText {
             action = .offerPasteAnyway
         } else if hasSavedRecording {
-            if DictationFailedTakePolicy.keepsSavedRecording(takeLength: pressDuration) {
+            if (reason == .audioNeedsRecovery && canOfferShortRecording)
+                || DictationFailedTakePolicy.keepsSavedRecording(takeLength: pressDuration) {
                 action = .offerSavedRecording
             } else {
                 action = .showMessage
                 discardsSavedRecording = DictationFailedTakePolicy.canDropSavedRecording(audioStillInMemory: audioStillInMemory)
             }
-        } else if reason == .audioNeedsRecovery {
+        } else if reason == .audioNeedsRecovery && audioStillInMemory {
             action = .offerCheckpointRetry
         } else {
             action = .showMessage

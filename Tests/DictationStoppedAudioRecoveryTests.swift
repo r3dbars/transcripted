@@ -134,6 +134,34 @@ func testDictationStoppedAudioRecovery() async {
         }
     }
 
+    runSuite("Offering a failed short take allows the next launch to clean its checkpoint") {
+        let directory = makeRecoveryTestDirectory("temporary-empty-take")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recordedAt = Date(timeIntervalSinceReferenceDate: 500)
+        let nextLaunch = Date(timeIntervalSinceReferenceDate: 1_000)
+        do {
+            let shortRecording = try DictationStoppedAudioRecoveryStore.persist(
+                samples16k: Array(repeating: 0.1, count: 16_000), sessionID: UUID(), createdAt: recordedAt,
+                retentionRequested: true, directory: directory
+            )!
+            assertFalse(DictationStoppedAudioRecoveryStore.prepareShortTakeForTranscription(shortRecording, directory: directory))
+            let recovery = try DictationStoppedAudioRecoveryStore.persist(
+                samples16k: Array(repeating: 0.1, count: 32_000), sessionID: UUID(), createdAt: recordedAt,
+                retentionRequested: true, directory: directory
+            )!
+            let wrongSession = DictationStoppedAudioRecovery(url: recovery.url, sessionID: UUID(), createdAt: recordedAt)
+            assertFalse(DictationStoppedAudioRecoveryStore.prepareShortTakeForTranscription(wrongSession, directory: directory))
+            assertEqual(DictationStoppedAudioRecoveryStore.purgeLeftovers(createdBefore: nextLaunch, directory: directory), 0)
+            assertTrue(DictationStoppedAudioRecoveryStore.prepareShortTakeForTranscription(recovery, directory: directory))
+            assertEqual(DictationStoppedAudioRecoveryStore.recovery(forAudioURL: recovery.url, directory: directory), recovery)
+            assertEqual(DictationStoppedAudioRecoveryStore.purgeLeftovers(createdBefore: recordedAt, directory: directory), 0)
+            assertEqual(DictationStoppedAudioRecoveryStore.purgeLeftovers(createdBefore: nextLaunch, directory: directory), 1)
+            assertNil(DictationStoppedAudioRecoveryStore.recovery(forAudioURL: recovery.url, directory: directory))
+        } catch {
+            assertTrue(false, "checkpoint fixture should persist: \(error)")
+        }
+    }
+
     runSuite("Launch cleanup deletes recordings from an earlier run and keeps this run's") {
         let directory = makeRecoveryTestDirectory("purge")
         defer { try? FileManager.default.removeItem(at: directory) }

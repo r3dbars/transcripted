@@ -19,7 +19,7 @@ func testDictationNoSpeechPresentationPolicy() {
             trigger: "physical_key",
             reason: .audioNeedsRecovery
         )
-        assertEqual(message, "Didn't catch that. Try again.", "the audio is already gone, so say it plainly")
+        assertEqual(message, "Captured audio didn't turn into text. Try dictating again.")
         assertFalse(message.contains(DictationSavedAudioActionCopy.transcribeTitle), "no button to name: nothing was kept")
         assertFalse(message.contains("saved"), "don't promise a recording that was deleted")
         assertFalse(message.contains("No speech heard"), "audio activity must not be dismissed as silence")

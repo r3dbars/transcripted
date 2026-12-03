@@ -18,8 +18,8 @@ Sources, all read-only:
   * PostHog: one HogQL query grouped by ``app_version``, release builds only
     (``build_channel = 'release'``), covering devices, unclean exits, stalls,
     meeting start failures, call-audio loss (mic-only-by-choice meetings
-    excluded), transcript failures, dictation start latency and failures, the
-    system-audio prompt answers and launch warmup.
+    excluded), transcript failures, dictation start latency and failures,
+    post-start empty dictation takes, system-audio prompt answers and warmup.
 
 Verdict and exit code follow check-crash-free-rate.py (unknown is never green):
     ok       exit 0  every source answered, enough data, nothing worse
@@ -131,6 +131,8 @@ POSTHOG_FIELDS = (
     "prompt_mic_only",
     "launch_warmups",
     "launch_warmups_ready",
+    "dictation_linked_starts",
+    "dictation_empty_takes",
 )
 
 
@@ -161,6 +163,16 @@ def posthog_versions_query(new: str, old: str, minutes: int) -> str:
         "event = 'meeting_recording_stopped' "
         f"AND coalesce(properties['session_id'], '') NOT IN {mic_only_sessions}"
     )
+    # Correlate on the anonymous install, version, and take ID within the
+    # comparison window. A terminal can arrive twice or without its start.
+    take_id = "coalesce(toString(properties['correlation_id']), '')"
+    take = f"(properties['app_version'], distinct_id, {take_id})"
+    linked_starts = f"""(
+      SELECT {take} FROM events
+      WHERE {window_filter(minutes)}
+        AND properties['app_version'] IN ({versions})
+        AND event = 'dictation_started' AND notEmpty({take_id})
+    )"""
     return f"""SELECT
   properties['app_version'] AS app_version,
   uniq(distinct_id) AS devices,
@@ -185,7 +197,9 @@ def posthog_versions_query(new: str, old: str, minutes: int) -> str:
   countIf(event = 'meeting_system_audio_prompt_answered' AND properties['tcc_status_after'] = 'authorized') AS prompt_allowed,
   countIf(event = 'meeting_system_audio_prompt_answered' AND properties['outcome'] LIKE 'mic_only%') AS prompt_mic_only,
   countIf(event = 'launch_models_warmed') AS launch_warmups,
-  countIf(event = 'launch_models_warmed' AND properties['dictation_ready'] = 'true' AND properties['meeting_recording_ready'] = 'true') AS launch_warmups_ready
+  countIf(event = 'launch_models_warmed' AND properties['dictation_ready'] = 'true' AND properties['meeting_recording_ready'] = 'true') AS launch_warmups_ready,
+  uniqExactIf({take}, event = 'dictation_started' AND notEmpty({take_id})) AS dictation_linked_starts,
+  uniqExactIf({take}, event IN ('dictation_no_speech', 'dictation_audio_needs_recovery') AND {take} IN {linked_starts}) AS dictation_empty_takes
 FROM events
 WHERE {window_filter(minutes)}
   AND properties['app_version'] IN ({versions})
@@ -265,6 +279,7 @@ def metrics_for(counts: dict[str, int] | None, sentry: dict[str, Any] | None) ->
         # Every dictation_started counts here, not only the ones carrying the
         # latency bucket (#1781), so versions before 1.1.62 get a real rate.
         "dictation_start_fail_rate": ratio(get("dictation_start_fails"), get("dictation_starts") + get("dictation_start_fails")),
+        "dictation_empty_take_rate": ratio(get("dictation_empty_takes"), get("dictation_linked_starts")),
         "prompt_allowed_rate": ratio(get("prompt_allowed"), get("prompt_answers")),
         "prompt_mic_only_rate": ratio(get("prompt_mic_only"), get("prompt_answers")),
         "launch_ready_rate": ratio(get("launch_warmups_ready"), get("launch_warmups")),
@@ -286,6 +301,7 @@ ROWS = (
     ("dictation_slow_start_rate", "Dictation starts over 1s %", False),
     ("dictation_first_slow_start_rate", "First dictation after launch over 1s %", False),
     ("dictation_start_fail_rate", "Dictation start failures %", False),
+    ("dictation_empty_take_rate", "Started dictations with no speech or audio recovery %", False),
     ("prompt_allowed_rate", "Call-audio prompt: allowed %", True),
     ("prompt_mic_only_rate", "Call-audio prompt: mic only %", None),
     ("launch_ready_rate", "Models ready after launch warmup %", True),
@@ -571,9 +587,9 @@ def run_self_test() -> int:
     fixture = {
         "results": [
             # new: 40 devices, meetings 30 ok + 3 failed, dictation 200 starts
-            ["1.1.62", 40, 120, 1, 0, 30, 3, 1, 4, 24, 1, 26, 1, 200, 200, 10, 40, 6, 2, 12, 9, 3, 110, 104],
+            ["1.1.62", 40, 120, 1, 0, 30, 3, 1, 4, 24, 1, 26, 1, 200, 200, 10, 40, 6, 2, 12, 9, 3, 110, 104, 195, 11],
             # old: no latency buckets or prompt events yet (pre-#1781)
-            ["1.1.61", 60, 200, 2, 1, 50, 1, 0, 0, 49, 2, 45, 2, 300, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0],
+            ["1.1.61", 60, 200, 2, 1, 50, 1, 0, 0, 49, 2, 45, 2, 300, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0, 298, 3],
         ]
     }
     rows = parse_posthog_rows(fixture)
@@ -587,11 +603,14 @@ def run_self_test() -> int:
     assert old_m["dictation_start_fail_rate"]["value"] == 9.1, old_m["dictation_start_fail_rate"]
     assert old_m["dictation_slow_start_rate"]["value"] is None
     assert old_m["prompt_allowed_rate"]["value"] is None
+    assert new_m["dictation_empty_take_rate"] == {"value": 5.6, "num": 11, "den": 195}
+    assert old_m["dictation_empty_take_rate"]["value"] == 1.0
 
     flags, thin, judged = compare(new_m, old_m)
     joined = "\n".join(flags)
     assert "Crash-free sessions" in joined, flags
     assert "Meeting start failures" in joined, flags
+    assert "Started dictations with no speech or audio recovery" in joined, flags
     assert "Call-audio prompt" not in joined, flags  # no old-version baseline
     assert judged > 0
     verdict, code, line = verdict_for(flags, [], True, 300, judged)
