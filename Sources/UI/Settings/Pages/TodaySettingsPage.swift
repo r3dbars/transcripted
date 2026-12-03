@@ -2,13 +2,11 @@ import SwiftUI
 
 /// The Stats page (kept under the `.today` route for stable automation ids
 /// and analytics continuity): quiet-paper KPI cards across Today / 7 days /
-/// 30 days / All time, a 7-day activity bar strip, streak & capture-mix
-/// breakdowns, and a Recent Meetings quick jump. Pure view assembly; all disk
+/// 30 days / All time, an interactive 7-day activity bar strip, and streak &
+/// capture-mix breakdowns with hover-for-detail. Pure view assembly; all disk
 /// reads run off-main in `TodayViewModel` with zero per-minute timers.
 struct TodaySettingsPage: View {
     @ObservedObject var todayViewModel: TodayViewModel
-    let onOpenRecentItem: (TodayRecentItem) -> Void
-    let onOpenMeetings: () -> Void
     let onStartMeeting: () -> Void
     let onImportAudioFile: () -> Void
     /// The person's own dictation key and behavior, for the empty state.
@@ -48,13 +46,13 @@ struct TodaySettingsPage: View {
                 )
             } else if todayViewModel.hasLoaded || overview.hasAnyCapture {
                 kpiGrid
+                    .zIndex(2)
                 StatsSevenDayCard(
                     days: overview.dailyActivity,
                     activeDaysLast7: overview.streak.activeDaysLast7,
                     showsWriting: overview.hasWriting
                 )
                 breakdownRow
-                recentMeetingsSection
             } else {
                 Text("Loading…")
                     .font(LibraryTokens.meta)
@@ -78,16 +76,11 @@ struct TodaySettingsPage: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(alignment: .bottom, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Stats")
-                    .font(LibraryTokens.title)
-                    .foregroundStyle(LibraryTokens.ink)
-                Text("Local activity stored on this Mac.")
-                    .font(LibraryTokens.meta)
-                    .foregroundStyle(LibraryTokens.ink2)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        HStack(alignment: .center, spacing: 16) {
+            Text("Stats")
+                .font(LibraryTokens.title)
+                .foregroundStyle(LibraryTokens.ink)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
             if overview.hasAnyCapture {
                 StatsRangeControl(selection: $selectedRange)
@@ -98,56 +91,34 @@ struct TodaySettingsPage: View {
     // MARK: Summary KPI cards
 
     private var kpiGrid: some View {
-        let meetingSubtitle: String = {
-            if summary.meetings == 0 { return "No meetings in range" }
-            if summary.meetingDurationSeconds > 0 {
-                return "\(TodayCopy.duration(seconds: summary.meetingDurationSeconds)) recorded"
-            }
-            return "Duration not recorded"
-        }()
-
-        let meetingTimeSubtitle = TodayCopy.meetingTimeSubtitle(for: summary)
-
-        let dictationsSubtitle: String = {
-            if summary.dictations == 0 { return "No dictations in range" }
-            return TodayCopy.words(summary.dictationWords)
-        }()
-
-        let wordsSubtitle: String = {
-            if summary.totalWords == 0 { return "Dictations & notes" }
-            if summary.writingWords > 0 && summary.dictationWords > 0 {
-                return "\(TodayFormatterCache.decimalString(summary.dictationWords)) dictated · \(TodayFormatterCache.decimalString(summary.writingWords)) written"
-            }
-            if summary.writingWords > 0 {
-                return "From writing"
-            }
-            return "From dictations"
-        }()
-
-        return HStack(spacing: 12) {
+        HStack(spacing: 12) {
             StatsKPICard(
                 label: "Meetings",
                 value: TodayFormatterCache.decimalString(summary.meetings),
-                subtitle: meetingSubtitle,
-                streamColor: LibraryTokens.meetingsStream
+                detail: TodayCopy.meetingsDetail(for: summary),
+                streamColor: LibraryTokens.meetingsStream,
+                tooltipAlignment: .bottomLeading
             )
             StatsKPICard(
                 label: "Meeting time",
                 value: TodayCopy.duration(seconds: summary.meetingDurationSeconds),
-                subtitle: meetingTimeSubtitle,
-                streamColor: nil
+                detail: TodayCopy.meetingTimeSubtitle(for: summary),
+                streamColor: nil,
+                tooltipAlignment: .bottom
             )
             StatsKPICard(
                 label: "Dictations",
                 value: TodayFormatterCache.decimalString(summary.dictations),
-                subtitle: dictationsSubtitle,
-                streamColor: LibraryTokens.dictationStream
+                detail: TodayCopy.dictationsDetail(for: summary),
+                streamColor: LibraryTokens.dictationStream,
+                tooltipAlignment: .bottom
             )
             StatsKPICard(
-                label: "Words captured",
+                label: "Words",
                 value: TodayFormatterCache.decimalString(summary.totalWords),
-                subtitle: wordsSubtitle,
-                streamColor: nil
+                detail: TodayCopy.wordsDetail(for: summary),
+                streamColor: nil,
+                tooltipAlignment: .bottomTrailing
             )
         }
         .accessibilityElement(children: .contain)
@@ -158,67 +129,13 @@ struct TodaySettingsPage: View {
 
     private var breakdownRow: some View {
         HStack(alignment: .top, spacing: 12) {
-            StatsStreakCard(streak: overview.streak)
+            StatsStreakCard(streak: overview.streak, activeToday: overview.today.hasAnyCapture)
             StatsCaptureMixCard(
                 segments: overview.captureMix(for: selectedRange),
                 rangeTitle: selectedRange.title
             )
         }
-    }
-
-    // MARK: Recent meetings quick jump
-
-    private var recentMeetingsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                LibrarySectionLabel(text: "Recent meetings")
-                Spacer(minLength: 12)
-                Button(action: onOpenMeetings) {
-                    HStack(spacing: 4) {
-                        Text("Open Meetings")
-                        Image(systemName: "arrow.right")
-                            .font(.system(size: 10, weight: .regular))
-                    }
-                    .font(LibraryTokens.meta)
-                    .foregroundStyle(LibraryTokens.ink2)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("transcripted.today.open-meetings")
-            }
-
-            if snapshot.recentMeetings.isEmpty {
-                HStack(spacing: 12) {
-                    Text("No meetings recorded yet.")
-                        .font(LibraryTokens.body)
-                        .foregroundStyle(LibraryTokens.ink2)
-                    Spacer(minLength: 12)
-                    Button("Record a meeting", action: onStartMeeting)
-                        .buttonStyle(.transcriptedSecondary)
-                        .controlSize(.small)
-                }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .statsCardSurface()
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(snapshot.recentMeetings.enumerated()), id: \.element.id) { index, item in
-                        StatsRecentMeetingRow(item: item, referenceDate: snapshot.builtAt) {
-                            onOpenRecentItem(item)
-                        }
-                        if index + 1 < snapshot.recentMeetings.count {
-                            Rectangle()
-                                .fill(LibraryTokens.hairline)
-                                .frame(height: 1)
-                                .padding(.horizontal, 12)
-                        }
-                    }
-                }
-                .padding(.vertical, 4)
-                .statsCardSurface()
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("transcripted.today.recent-meetings")
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -236,14 +153,46 @@ extension TodayRecentItem.Kind {
 
 private extension View {
     /// The library card (Meetings and Dictations): the card fill and a
-    /// whisper of shadow on light windows for depth, no hairline.
-    func statsCardSurface() -> some View {
+    /// whisper of shadow on light windows for depth; subtly lifts on hover.
+    func statsCardSurface(isHovering: Bool = false) -> some View {
         self
             .background(
                 RoundedRectangle(cornerRadius: LibraryTokens.radiusRaised, style: .continuous)
-                    .fill(HomeMeetingCardSurface.fill)
+                    .fill(isHovering ? HomeMeetingCardSurface.liftedFill : HomeMeetingCardSurface.fill)
                     .shadow(color: HomeMeetingCardSurface.shadow, radius: 1, y: 1)
             )
+            .overlay(
+                RoundedRectangle(cornerRadius: LibraryTokens.radiusRaised, style: .continuous)
+                    .strokeBorder(isHovering ? DesignTokens.hairline : Color.clear, lineWidth: 1)
+            )
+    }
+}
+
+/// Floating matte hover detail pill matching the scrub-rail and VoicePrint tooltips.
+private struct StatsHoverPill: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .medium))
+            .monospacedDigit()
+            .foregroundStyle(Color.white.opacity(0.92))
+            .lineLimit(1)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
+                    .fill(HomeMeetingCardSurface.tooltipFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+            .environment(\.colorScheme, .dark)
+            .fixedSize()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -302,13 +251,15 @@ private struct StatsRangeControl: View {
 private struct StatsKPICard: View {
     let label: String
     let value: String
-    let subtitle: String
+    let detail: String
     let streamColor: Color?
+    let tooltipAlignment: Alignment
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovering = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 if let streamColor {
                     Circle()
@@ -318,11 +269,11 @@ private struct StatsKPICard: View {
                 Text(label.uppercased())
                     .font(LibraryTokens.label)
                     .tracking(LibraryTokens.labelTracking)
-                    .foregroundStyle(LibraryTokens.ink3)
+                    .foregroundStyle(isHovering ? LibraryTokens.ink2 : LibraryTokens.ink3)
                     .lineLimit(1)
             }
             Text(value)
-                .font(.system(size: 24, weight: .semibold))
+                .font(.system(size: 26, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(LibraryTokens.ink)
                 .lineLimit(1)
@@ -330,15 +281,25 @@ private struct StatsKPICard: View {
                 // A range switch rolls the digits instead of swapping them.
                 .contentTransition(.numericText())
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: value)
-            Text(subtitle)
-                .font(LibraryTokens.small)
-                .foregroundStyle(LibraryTokens.ink2)
-                .lineLimit(1)
         }
-        .padding(14)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .statsCardSurface()
-        .accessibilityElement(children: .combine)
+        .statsCardSurface(isHovering: isHovering)
+        .contentShape(RoundedRectangle(cornerRadius: LibraryTokens.radiusRaised, style: .continuous))
+        .overlay(alignment: tooltipAlignment) {
+            if isHovering {
+                StatsHoverPill(text: detail)
+                    .alignmentGuide(.bottom) { d in d[.top] - 6 }
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -3)))
+            }
+        }
+        .zIndex(isHovering ? 1 : 0)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovering)
+        .onHover { isHovering = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue("\(value), \(detail)")
     }
 }
 
@@ -349,33 +310,58 @@ private struct StatsSevenDayCard: View {
     let activeDaysLast7: Int
     let showsWriting: Bool
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hoveredDayID: TimeInterval?
+
     private static let maxBarHeight: CGFloat = 68
 
     private var peakCaptures: Int {
         max(1, days.map(\.totalCaptures).max() ?? 1)
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                LibrarySectionLabel(
-                    text: "Last 7 days",
-                    trailing: "\(activeDaysLast7) of \(TodayStatsBuilder.activityDayCount) active"
-                )
-                Spacer(minLength: 8)
-                legend
-            }
+    private var hoveredDay: TodayActivityDay? {
+        hoveredDayID.flatMap { id in days.first { $0.id == id } }
+    }
 
-            HStack(alignment: .bottom, spacing: 10) {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("LAST 7 DAYS")
+                        .font(LibraryTokens.label)
+                        .tracking(LibraryTokens.labelTracking)
+                        .foregroundStyle(LibraryTokens.ink3)
+                        .fixedSize()
+                    if hoveredDay == nil {
+                        Text("\(activeDaysLast7)/\(TodayStatsBuilder.activityDayCount) active")
+                            .font(LibraryTokens.small)
+                            .monospacedDigit()
+                            .foregroundStyle(LibraryTokens.ink3)
+                            .fixedSize()
+                    }
+                }
+                Spacer(minLength: 8)
+                if let day = hoveredDay {
+                    dayHoverReadout(day)
+                } else {
+                    legend
+                }
+            }
+            .frame(minHeight: 16)
+
+            HStack(alignment: .bottom, spacing: 6) {
                 ForEach(days) { day in
                     dayColumn(day)
                 }
             }
             .frame(maxWidth: .infinity)
         }
-        .padding(16)
+        .padding(.horizontal, 16)
+        .padding(.top, 16)
+        .padding(.bottom, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .statsCardSurface()
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hoveredDayID)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("transcripted.today.activity-7d")
     }
@@ -399,8 +385,55 @@ private struct StatsSevenDayCard: View {
         }
     }
 
+    private func dayHoverReadout(_ day: TodayActivityDay) -> some View {
+        HStack(spacing: 10) {
+            Text(TodayCopy.dayHoverTitle(day))
+                .font(TextRole.small.font(weight: .medium))
+                .foregroundStyle(LibraryTokens.ink)
+            if day.isEmpty {
+                Text("No captures")
+                    .font(LibraryTokens.small)
+                    .foregroundStyle(LibraryTokens.ink3)
+            } else {
+                if day.meetings > 0 {
+                    let length = day.meetingMinutes > 0 ? " (\(TodayCopy.duration(minutes: day.meetingMinutes)))" : ""
+                    readoutMetric(
+                        TodayCopy.count(day.meetings, singular: "meeting", plural: "meetings") + length,
+                        color: LibraryTokens.meetingsStream
+                    )
+                }
+                if day.dictations > 0 {
+                    let detail = day.dictationWords > 0
+                        ? "\(TodayCopy.count(day.dictations, singular: "dictation", plural: "dictations")) \u{00B7} \(TodayCopy.words(day.dictationWords))"
+                        : TodayCopy.count(day.dictations, singular: "dictation", plural: "dictations")
+                    readoutMetric(detail, color: LibraryTokens.dictationStream)
+                }
+                if day.writingEntries > 0 {
+                    let detail = day.writingWords > 0
+                        ? "\(TodayCopy.words(day.writingWords)) written"
+                        : TodayCopy.count(day.writingEntries, singular: "entry", plural: "entries")
+                    readoutMetric(detail, color: LibraryTokens.writingStream)
+                }
+            }
+        }
+        .monospacedDigit()
+        .lineLimit(1)
+        .minimumScaleFactor(0.85)
+    }
+
+    private func readoutMetric(_ text: String, color: Color) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(text)
+                .font(LibraryTokens.small)
+                .foregroundStyle(LibraryTokens.ink2)
+        }
+    }
+
     private func dayColumn(_ day: TodayActivityDay) -> some View {
         let total = day.totalCaptures
+        let isHovered = hoveredDayID == day.id
+        let isDimmed = hoveredDayID != nil && !isHovered
         let scaledHeight = total > 0
             ? min(Self.maxBarHeight, max(8, Self.maxBarHeight * CGFloat(total) / CGFloat(peakCaptures)))
             : 4
@@ -420,9 +453,9 @@ private struct StatsSevenDayCard: View {
 
         return VStack(spacing: 6) {
             Text(total > 0 ? "\(total)" : " ")
-                .font(LibraryTokens.small)
+                .font(TextRole.small.font(weight: isHovered ? .medium : .regular))
                 .monospacedDigit()
-                .foregroundStyle(day.isToday ? LibraryTokens.ink : LibraryTokens.ink3)
+                .foregroundStyle((isHovered || day.isToday) ? LibraryTokens.ink : LibraryTokens.ink3)
 
             ZStack(alignment: .bottom) {
                 Color.clear
@@ -448,61 +481,138 @@ private struct StatsSevenDayCard: View {
 
             VStack(spacing: 1) {
                 Text(day.isToday ? "Today" : TodayCopy.weekdayShort(for: day.day))
-                    .font(TextRole.small.font(weight: day.isToday ? .semibold : .regular))
-                    .foregroundStyle(day.isToday ? LibraryTokens.ink : LibraryTokens.ink2)
+                    .font(TextRole.small.font(weight: (isHovered || day.isToday) ? .semibold : .regular))
+                    .foregroundStyle((isHovered || day.isToday) ? LibraryTokens.ink : LibraryTokens.ink2)
                 Text(TodayCopy.dayNumber(for: day.day))
                     .font(.system(size: 10))
                     .monospacedDigit()
-                    .foregroundStyle(LibraryTokens.ink3)
+                    .foregroundStyle(isHovered ? LibraryTokens.ink2 : LibraryTokens.ink3)
             }
         }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 4)
         .frame(maxWidth: .infinity)
-        .help(tooltip)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isHovered ? DesignTokens.fill : Color.clear)
+        )
+        .opacity(isDimmed ? 0.5 : 1)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            if hovering {
+                hoveredDayID = day.id
+            } else if hoveredDayID == day.id {
+                hoveredDayID = nil
+            }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(tooltip)
     }
 }
 
 private struct StatsStreakCard: View {
+    private enum HoverTarget: Equatable {
+        case hero
+        case best
+        case thirtyDays
+        case allTime
+    }
+
     let streak: TodayStreakSummary
+    let activeToday: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hoverTarget: HoverTarget?
+
+    private var hoverDetailText: String? {
+        switch hoverTarget {
+        case .hero: return TodayCopy.streakStatusDetail(streak, activeToday: activeToday)
+        case .best: return "Longest run"
+        case .thirtyDays: return TodayCopy.thirtyDayActivityPercent(streak)
+        case .allTime: return "Distinct active days"
+        case nil: return nil
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            LibrarySectionLabel(text: "Streak")
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("STREAK")
+                    .font(LibraryTokens.label)
+                    .tracking(LibraryTokens.labelTracking)
+                    .foregroundStyle(LibraryTokens.ink3)
+                    .fixedSize()
+                Spacer(minLength: 8)
+                if let detail = hoverDetailText {
+                    Text(detail)
+                        .font(LibraryTokens.small)
+                        .monospacedDigit()
+                        .foregroundStyle(LibraryTokens.ink2)
+                        .lineLimit(1)
+                        .transition(.opacity)
+                }
+            }
+            .frame(minHeight: 16)
 
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(TodayFormatterCache.decimalString(streak.currentDays))
                     .font(.system(size: 26, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(LibraryTokens.ink)
-                Text(streak.currentDays == 1 ? "active day in a row" : "active days in a row")
+                Text(streak.currentDays == 1 ? "day" : "days")
                     .font(LibraryTokens.meta)
                     .foregroundStyle(LibraryTokens.ink2)
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+            .onHover { hovering in
+                if hovering {
+                    hoverTarget = .hero
+                } else if hoverTarget == .hero {
+                    hoverTarget = nil
+                }
             }
 
-            VStack(spacing: 7) {
-                metricRow("Best streak", value: TodayCopy.count(streak.longestDays, singular: "day", plural: "days"))
-                metricRow("Last 30 days", value: "\(streak.activeDaysLast30) of \(TodayStatsBuilder.rollingMonthDayCount) days")
-                metricRow("All-time active", value: TodayCopy.count(streak.totalActiveDays, singular: "day", plural: "days"))
+            VStack(spacing: 2) {
+                metricRow("Best", value: TodayCopy.count(streak.longestDays, singular: "day", plural: "days"), target: .best)
+                metricRow("30 days", value: "\(streak.activeDaysLast30) / \(TodayStatsBuilder.rollingMonthDayCount)", target: .thirtyDays)
+                metricRow("All time", value: TodayCopy.count(streak.totalActiveDays, singular: "day", plural: "days"), target: .allTime)
             }
         }
         .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .statsCardSurface()
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hoverTarget)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("transcripted.today.streak")
     }
 
-    private func metricRow(_ label: String, value: String) -> some View {
-        HStack {
+    private func metricRow(_ label: String, value: String, target: HoverTarget) -> some View {
+        let isHovered = hoverTarget == target
+        return HStack {
             Text(label)
                 .font(LibraryTokens.meta)
-                .foregroundStyle(LibraryTokens.ink2)
+                .foregroundStyle(isHovered ? LibraryTokens.ink : LibraryTokens.ink2)
             Spacer(minLength: 12)
             Text(value)
                 .font(TextRole.meta.font(weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(LibraryTokens.ink)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .background(
+            RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
+                .fill(isHovered ? DesignTokens.fill : Color.clear)
+        )
+        .padding(.horizontal, -6)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            if hovering {
+                hoverTarget = target
+            } else if hoverTarget == target {
+                hoverTarget = nil
+            }
         }
     }
 }
@@ -510,6 +620,9 @@ private struct StatsStreakCard: View {
 private struct StatsCaptureMixCard: View {
     let segments: [TodayCaptureMixSegment]
     let rangeTitle: String
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hoveredKind: TodayRecentItem.Kind?
 
     private var hasCaptures: Bool {
         segments.contains { $0.count > 0 }
@@ -538,6 +651,15 @@ private struct StatsCaptureMixCard: View {
                             Rectangle()
                                 .fill(segment.kind.streamColor)
                                 .frame(width: CGFloat(widths[index]))
+                                .opacity(hoveredKind == nil || hoveredKind == segment.kind ? 1 : 0.35)
+                                .contentShape(Rectangle())
+                                .onHover { hovering in
+                                    if hovering {
+                                        hoveredKind = segment.kind
+                                    } else if hoveredKind == segment.kind {
+                                        hoveredKind = nil
+                                    }
+                                }
                         }
                     }
                 }
@@ -546,8 +668,11 @@ private struct StatsCaptureMixCard: View {
             }
             .frame(height: 8)
 
-            VStack(spacing: 7) {
+            VStack(spacing: 2) {
                 ForEach(segments) { segment in
+                    let isHovered = hoveredKind == segment.kind
+                    let isDimmed = hoveredKind != nil && !isHovered
+                    let percentText = hasCaptures ? "\(segment.percentage)%" : "0%"
                     HStack(spacing: 8) {
                         Circle()
                             .fill(segment.kind.streamColor)
@@ -556,73 +681,46 @@ private struct StatsCaptureMixCard: View {
                             .font(LibraryTokens.meta)
                             .foregroundStyle(LibraryTokens.ink)
                         Spacer(minLength: 8)
-                        Text(segment.detail)
-                            .font(LibraryTokens.small)
-                            .foregroundStyle(LibraryTokens.ink3)
-                            .monospacedDigit()
-                        Text(hasCaptures ? "\(segment.percentage)%" : "0%")
+                        if isHovered {
+                            Text(segment.detail)
+                                .font(LibraryTokens.small)
+                                .foregroundStyle(LibraryTokens.ink2)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .transition(.opacity)
+                        }
+                        Text(percentText)
                             .font(TextRole.meta.font(weight: .medium))
                             .monospacedDigit()
-                            .foregroundStyle(LibraryTokens.ink2)
+                            .foregroundStyle(isHovered ? LibraryTokens.ink : LibraryTokens.ink2)
                             .frame(width: 34, alignment: .trailing)
                     }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(
+                        RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
+                            .fill(isHovered ? DesignTokens.fill : Color.clear)
+                    )
+                    .padding(.horizontal, -6)
+                    .opacity(isDimmed ? 0.55 : 1)
+                    .contentShape(Rectangle())
+                    .onHover { hovering in
+                        if hovering {
+                            hoveredKind = segment.kind
+                        } else if hoveredKind == segment.kind {
+                            hoveredKind = nil
+                        }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(segment.title), \(percentText), \(segment.detail)")
                 }
             }
         }
         .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .statsCardSurface()
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hoveredKind)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("transcripted.today.capture-mix")
-    }
-}
-
-private struct StatsRecentMeetingRow: View {
-    let item: TodayRecentItem
-    let referenceDate: Date
-    let action: () -> Void
-
-    @State private var isHovering = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Circle()
-                    .fill(LibraryTokens.meetingsStream)
-                    .frame(width: 7, height: 7)
-                Text(item.title)
-                    .font(LibraryTokens.rowTitle)
-                    .foregroundStyle(LibraryTokens.ink)
-                    .lineLimit(1)
-                Spacer(minLength: 12)
-                if let duration = TodayCopy.rowDuration(seconds: item.durationSeconds) {
-                    Text(duration)
-                        .font(LibraryTokens.meta)
-                        .foregroundStyle(LibraryTokens.ink3)
-                        .monospacedDigit()
-                }
-                Text(TodayCopy.rowWhen(for: item.date, now: referenceDate))
-                    .font(LibraryTokens.meta)
-                    .foregroundStyle(LibraryTokens.ink2)
-                    .monospacedDigit()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(isHovering ? LibraryTokens.ink2 : LibraryTokens.ink3)
-            }
-            .padding(.horizontal, 12)
-            .frame(minHeight: LibraryTokens.minimumHitTarget)
-            .contentShape(Rectangle())
-            .background(
-                // Inset 4 pt inside the 12 pt card, so 8 pt keeps it concentric.
-                RoundedRectangle(cornerRadius: LibraryTokens.radiusRaised - 4, style: .continuous)
-                    .fill(isHovering ? LibraryTokens.rowHover : Color.clear)
-                    .padding(.horizontal, 4)
-            )
-        }
-        // A full-width row presses with the plain style's dim, not a scale.
-        .buttonStyle(.plain)
-        .onHover { isHovering = $0 }
-        .help("Open in Meetings")
-        .accessibilityIdentifier("transcripted.today.recent-meeting")
     }
 }

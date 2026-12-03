@@ -79,7 +79,6 @@ SHARED_TEST_STORAGE_SOURCES=(
     "Sources/UI/Shared/HomeMeetingDeletion.swift"
     "Sources/UI/Shared/CaptureUndo.swift"
     "Sources/UI/Shared/DesignTokens.swift"
-    "Sources/UI/Shared/BundledFonts.swift"
     "Sources/UI/Shared/DesignButtonStyles.swift"
     "Sources/UI/Shared/LibraryTokens.swift"
     "Sources/UI/Shared/HomeMeetingPreviewFormatter.swift"

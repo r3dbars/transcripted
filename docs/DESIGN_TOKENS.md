@@ -11,9 +11,9 @@ The surface names read from it:
 - `LibraryTokens` (main window, onboarding, Writing tab) keeps its names:
   `accent` is `DesignTokens.live`, `ink`/`ink2`/`ink3`, `hairline`,
   `rowHover`/`raisedFill` (`fill`), `title` (display, SF 28 semibold), `heading`,
-  `rowTitle` (13 medium), `body`, `meta`, `small`, `label` (mono 10.5 with
+  `rowTitle` (13 medium), `body`, `meta`, `small`, `label` (SF 11 semibold with
   `labelTracking`), `radiusControl` (6), `radiusRaised` (12),
-  `minimumHitTarget` (40). `LibrarySectionLabel` draws the mono label.
+  `minimumHitTarget` (40). `LibrarySectionLabel` draws the section label.
 - `MenuTokens` (AppKit popover) maps its text, row and button colors to the
   shared ink and fills; filled buttons are the ink primary. `MenuTokens.Font`
   uses the shared roles (row titles body 13, details and trailing small 11,

@@ -4,7 +4,7 @@ import Foundation
 func testDesignTokens() {
     runSuite("DesignTokens — six text roles at the agreed sizes") {
         let sizes = TextRole.allCases.map(\.size)
-        assertEqual(sizes, [28, 15, 13, 12, 11, 10.5], "display, heading, body, meta, small, label")
+        assertEqual(sizes, [28, 15, 13, 12, 11, 11], "display, heading, body, meta, small, label")
         assertTrue(TextRole.label.isUppercased && TextRole.label.tracking > 0, "the label role is uppercase and tracked")
         assertTrue(
             TextRole.allCases.filter { $0 != .label }.allSatisfy { !$0.isUppercased && $0.tracking == 0 },
@@ -19,35 +19,17 @@ func testDesignTokens() {
         assertEqual(display.fontName, system.fontName, "display is the system sans, not a serif")
     }
 
-    // Runs before anything registers the bundled fonts: tests and smokes have
-    // no app bundle, so the label role must fall back to a system face.
-    runSuite("DesignTokens — label is a 10.5 pt fixed-pitch face, bundled or fallback") {
-        // When JetBrains Mono is already available (installed on this Mac,
-        // or registered earlier in the process) the fallback can't be seen,
-        // so check what holds either way: the size, fixed pitch, and which
-        // face it is.
-        let registered = BundledFonts.registerForProcess()
+    runSuite("DesignTokens — section labels are the system sans font, 11 pt semibold") {
         let label = TextRole.label.nsFont()
-        assertEqual(label.pointSize, 10.5, "label keeps its size")
-        assertTrue(label.isFixedPitch, "label is always a monospaced face")
-        if registered.isEmpty {
-            assertTrue(label.fontName != BundledFonts.Face.jetBrainsMonoMedium.postScriptName,
-                       "without the bundled font, label falls back to the system monospaced face")
-        } else {
-            assertEqual(label.fontName, BundledFonts.Face.jetBrainsMonoMedium.postScriptName,
-                        "with the font available, label uses it")
-        }
-    }
-
-    runSuite("DesignTokens — bundled fonts register for the process and drive the roles") {
-        let fonts = repoRoot().appendingPathComponent("Resources/Fonts", isDirectory: true)
-        let available = BundledFonts.register(directory: fonts)
-        assertEqual(Set(available), Set(BundledFonts.Face.allCases), "the bundled face registers")
-        assertEqual(TextRole.label.nsFont().fontName, "JetBrainsMono-Medium", "label uses JetBrains Mono Medium")
+        let system = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        assertEqual(label.pointSize, 11, "label uses 11 pt")
+        assertEqual(label.fontName, system.fontName, "label uses the native system sans face")
+        assertFalse(label.isFixedPitch, "label is proportional sans, not monospaced")
+        assertEqual(TextRole.label.defaultWeight, .semibold, "label defaults to semibold")
         assertEqual(
-            Set(BundledFonts.register(directory: fonts)),
-            Set(BundledFonts.Face.allCases),
-            "registering again is harmless"
+            TextRole.label.nsFont(weight: .medium).fontName,
+            NSFont.systemFont(ofSize: 11, weight: .medium).fontName,
+            "weight override applies to label like the other system roles"
         )
     }
 
@@ -71,10 +53,4 @@ func testDesignTokens() {
         assertEqual(warning.primaryRole, .primary, "a warning's Stop and transcribe defaults to the primary, not red")
         assertEqual(warning.secondaryRole, .standard, "Dismiss stays the quiet pill")
     }
-}
-
-private func repoRoot() -> URL {
-    URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
 }

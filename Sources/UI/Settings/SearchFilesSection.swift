@@ -44,15 +44,12 @@ struct SearchFilesSection: View {
                     }
                 }
 
-                HStack(spacing: 6) {
-                    Text("Need Terminal automation?")
+                Link(destination: AgentConnectionGuide.cliDocumentationURL) {
+                    Label("Transcribe files from Terminal", systemImage: "terminal")
                         .font(LibraryTokens.meta)
-                        .foregroundStyle(LibraryTokens.ink3)
-                    Link("Transcribe files from Terminal", destination: AgentConnectionGuide.cliDocumentationURL)
-                        .font(LibraryTokens.meta)
-                        .help("Import files from Terminal or automate a folder")
-                        .accessibilityIdentifier("transcripted.settings.agent.cli-docs")
                 }
+                .help("Import files from Terminal or automate a folder")
+                .accessibilityIdentifier("transcripted.settings.agent.cli-docs")
                 .padding(.top, 2)
             }
         }
@@ -71,27 +68,28 @@ struct SearchFilesSection: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(LibraryTokens.ink3)
                     .frame(width: 10)
-                Text(disclosureSummary)
+                Text("Folders & CLI")
                     .font(LibraryTokens.meta)
-                    .monospacedDigit()
                     .foregroundStyle(LibraryTokens.ink2)
             }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(disclosureTooltip)
         .accessibilityIdentifier("transcripted.settings.search.folders-toggle")
     }
 
-    private var disclosureSummary: String {
+    private var disclosureTooltip: String {
+        guard viewModel.snapshot != nil else {
+            return "Browse searchable files, capture folders, and Terminal CLI"
+        }
         let searchable = viewModel.totalSearchableFileCount
         let skipped = viewModel.filteredSkippedFiles.count
         let searchableWord = searchable == 1 ? "searchable file" : "searchable files"
-        if viewModel.snapshot == nil {
-            return "Files, folders & CLI"
-        }
         if skipped > 0 {
-            return "\(searchable) \(searchableWord) · \(skipped) skipped · Folders & CLI"
+            return "\(searchable) \(searchableWord) · \(skipped) skipped"
         }
-        return "\(searchable) \(searchableWord) · Folders & CLI"
+        return "\(searchable) \(searchableWord)"
     }
 
     // MARK: - Tab header

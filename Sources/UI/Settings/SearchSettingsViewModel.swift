@@ -118,6 +118,15 @@ final class SearchSettingsViewModel: ObservableObject {
         SearchSettingsCopy.sourcesSummary(for: sources, writingAvailable: writingAvailableForSearch)
     }
 
+    /// Only shown when the user has turned off one or more available sources,
+    /// avoiding a redundant "All 3 sources" badge at rest.
+    var filteredSourcesBadge: String? {
+        let allAvailableEnabled = sources.meetings
+            && sources.dictations
+            && (!writingAvailableForSearch || sources.writing)
+        return allAvailableEnabled ? nil : sourcesSummary
+    }
+
     var visibleSearchableFiles: [SearchIndexFile] {
         Array(filteredSearchableFiles.prefix(visibleFileLimit))
     }

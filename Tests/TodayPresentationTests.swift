@@ -166,6 +166,8 @@ func testTodayPresentation() {
         let twoSegments = noWriting.captureMix(for: .today)
         assertEqual(twoSegments.map(\.kind), [.meeting, .dictation], "writing is omitted when library has no writing")
         assertEqual(twoSegments.map(\.percentage), [25, 75], "1 meeting vs 3 dictations is 25% / 75%")
+        assertEqual(twoSegments[0].detail, "1 \u{00B7} 30m", "meeting mix detail pairs count with duration")
+        assertEqual(twoSegments[1].detail, "3 \u{00B7} 100 words", "dictation mix detail pairs count with words")
 
         let withWriting = TodayStatsBuilder.buildOverview(
             meetings: [TodayMeetingFact(date: sep(24, 9), durationSeconds: 30 * 60)],
@@ -177,6 +179,10 @@ func testTodayPresentation() {
         let threeSegments = withWriting.captureMix(for: .today)
         assertEqual(threeSegments.map(\.kind), [.meeting, .dictation, .writing], "writing appears when present")
         assertEqual(threeSegments.map(\.percentage), [25, 50, 25], "1 / 2 / 1 is 25% / 50% / 25%")
+        assertEqual(threeSegments[2].detail, "1 \u{00B7} 50 words", "writing mix detail pairs count with words")
+
+        let emptySegments = TodayStatsBuilder.captureMix(for: .empty, includeWriting: true)
+        assertEqual(emptySegments.map(\.detail), ["None", "None", "None"], "empty streams show None on hover")
     }
 
     runSuite("TodayRecentActivity - merge newest first and cap") {
@@ -204,25 +210,49 @@ func testTodayPresentation() {
         assertEqual(long, "\u{201C}aaaaaaaaaa\u{2026}\u{201D}", "long text is trimmed with an ellipsis")
     }
 
-    runSuite("TodayCopy - durations, counts, and dates") {
+    runSuite("TodayCopy - durations, counts, dates, and hover details") {
         assertEqual(TodayCopy.duration(minutes: 0), "0m", "zero")
         assertEqual(TodayCopy.duration(minutes: 42), "42m", "minutes only")
         assertEqual(TodayCopy.duration(minutes: 60), "1h", "whole hour")
         assertEqual(TodayCopy.duration(minutes: 108), "1h 48m", "hours and minutes")
         assertEqual(TodayCopy.duration(minutes: -5), "0m", "negative clamps")
-        assertNil(TodayCopy.rowDuration(seconds: nil), "unknown duration")
-        assertNil(TodayCopy.rowDuration(seconds: 30), "under a minute is hidden")
-        assertEqual(TodayCopy.rowDuration(seconds: 42 * 60 + 20), "42 min", "rounded minutes")
         assertEqual(TodayCopy.count(1, singular: "meeting", plural: "meetings"), "1 meeting", "singular")
         assertEqual(TodayCopy.count(3, singular: "meeting", plural: "meetings"), "3 meetings", "plural")
         assertEqual(TodayCopy.words(1), "1 word", "one word")
         assertEqual(TodayCopy.dayNumber(for: now, calendar: calendar), "24", "day number")
         assertEqual(TodayCopy.weekdayShort(for: now, locale: locale, calendar: calendar), "Thu", "short weekday")
         assertEqual(TodayCopy.dateLine(for: now, locale: locale, calendar: calendar), "Thursday, September 24", "header date")
-        assertEqual(TodayCopy.rowWhen(for: sep(23, 9), now: now, locale: locale, calendar: calendar), "Yesterday", "yesterday")
-        assertEqual(TodayCopy.rowWhen(for: sep(21), now: now, locale: locale, calendar: calendar), "Monday", "this past week uses the weekday")
-        assertEqual(TodayCopy.rowWhen(for: sep(10), now: now, locale: locale, calendar: calendar), "Sep 10", "older uses a short date")
-        assertTrue(TodayCopy.rowWhen(for: sep(24, 14, 5), now: now, locale: locale, calendar: calendar).contains("2:05"), "today uses the time")
+        assertEqual(TodayCopy.shortDate(for: now, locale: locale, calendar: calendar), "Sep 24", "short date")
+
+        let todayDay = TodayActivityDay(day: calendar.startOfDay(for: now), isToday: true, meetings: 1, meetingMinutes: 30, dictations: 2, dictationWords: 40, writingEntries: 0, writingWords: 0)
+        let priorDay = TodayActivityDay(day: calendar.startOfDay(for: sep(21)), isToday: false, meetings: 0, meetingMinutes: 0, dictations: 0, dictationWords: 0, writingEntries: 0, writingWords: 0)
+        assertEqual(TodayCopy.dayHoverTitle(todayDay, locale: locale, calendar: calendar), "Today, Sep 24", "today hover title")
+        assertEqual(TodayCopy.dayHoverTitle(priorDay, locale: locale, calendar: calendar), "Mon, Sep 21", "past day hover title")
+
+        assertEqual(TodayCopy.meetingsDetail(for: .empty), "No meetings in range", "empty meetings hover detail")
+        let meetingsWithDuration = TodayRangeSummary(meetings: 2, meetingsWithDurationCount: 2, meetingDurationSeconds: 70 * 60, meetingMinutes: 70, dictations: 0, dictationWords: 0, writingEntries: 0, writingWords: 0)
+        assertEqual(TodayCopy.meetingsDetail(for: meetingsWithDuration), "1h 10m recorded \u{00B7} 35m avg", "meetings hover detail combines total and average")
+        let meetingsNoDuration = TodayRangeSummary(meetings: 2, meetingsWithDurationCount: 0, meetingDurationSeconds: 0, meetingMinutes: 0, dictations: 0, dictationWords: 0, writingEntries: 0, writingWords: 0)
+        assertEqual(TodayCopy.meetingsDetail(for: meetingsNoDuration), "No durations saved", "meetings without durations")
+
+        assertEqual(TodayCopy.dictationsDetail(for: .empty), "No dictations in range", "empty dictations hover detail")
+        let dictationsSummary = TodayRangeSummary(meetings: 0, meetingsWithDurationCount: 0, meetingDurationSeconds: 0, meetingMinutes: 0, dictations: 4, dictationWords: 120, writingEntries: 0, writingWords: 0)
+        assertEqual(TodayCopy.dictationsDetail(for: dictationsSummary), "120 words \u{00B7} 30 avg", "dictations hover detail includes average words")
+        let zeroWordDictation = TodayRangeSummary(meetings: 0, meetingsWithDurationCount: 0, meetingDurationSeconds: 0, meetingMinutes: 0, dictations: 1, dictationWords: 0, writingEntries: 0, writingWords: 0)
+        assertEqual(TodayCopy.dictationsDetail(for: zeroWordDictation), "0 words", "zero-word dictation detail")
+
+        assertEqual(TodayCopy.wordsDetail(for: .empty), "Dictations & writing", "empty words hover detail")
+        let mixedWords = TodayRangeSummary(meetings: 0, meetingsWithDurationCount: 0, meetingDurationSeconds: 0, meetingMinutes: 0, dictations: 2, dictationWords: 150, writingEntries: 1, writingWords: 45)
+        assertEqual(TodayCopy.wordsDetail(for: mixedWords), "150 dictated \u{00B7} 45 written", "mixed words hover detail shows full breakdown")
+        let writingOnly = TodayRangeSummary(meetings: 0, meetingsWithDurationCount: 0, meetingDurationSeconds: 0, meetingMinutes: 0, dictations: 0, dictationWords: 0, writingEntries: 1, writingWords: 45)
+        assertEqual(TodayCopy.wordsDetail(for: writingOnly), "45 written", "writing-only hover detail")
+        assertEqual(TodayCopy.wordsDetail(for: dictationsSummary), "120 dictated", "dictation-only hover detail")
+
+        assertEqual(TodayCopy.streakStatusDetail(.empty, activeToday: false), "Capture today to start", "empty streak hover detail")
+        let activeStreak = TodayStreakSummary(currentDays: 5, longestDays: 9, activeDaysLast7: 6, activeDaysLast30: 21, totalActiveDays: 40)
+        assertEqual(TodayCopy.streakStatusDetail(activeStreak, activeToday: true), "Active today \u{00B7} 6/7 this week", "active-today streak hover detail")
+        assertEqual(TodayCopy.streakStatusDetail(activeStreak, activeToday: false), "Capture today to extend", "yesterday-grace streak hover detail")
+        assertEqual(TodayCopy.thirtyDayActivityPercent(activeStreak), "70% of last 30 days", "30-day percentage hover detail")
     }
 
     runSuite("TodayWritingParser - day files and millisecond timestamps") {
@@ -500,7 +530,11 @@ func testTodayPresentation() {
         assertEqual(onDstDay.dailyActivity.suffix(4).map(\.meetings), [1, 1, 1, 1], "none of the prior days drop out when subtracting from 01:00")
         assertEqual(onDstDay.streak.currentDays, 4, "current streak crosses midnight-skip DST day intact")
         assertEqual(onDstDay.streak.longestDays, 4, "longest streak crosses midnight-skip DST day intact")
-        assertEqual(TodayCopy.rowWhen(for: scl(5, 14), now: dstDayNow, locale: locale, calendar: santiago), "Yesterday", "Sep 5 is Yesterday on Sep 6")
+        assertEqual(
+            TodayClockPolicy.startOfDay(addingDays: -1, to: dstStart, calendar: santiago),
+            santiago.startOfDay(for: scl(5, 14)),
+            "stepping back one day from Sep 6 01:00 lands on Sep 5 startOfDay"
+        )
 
         // Next midnight after Sep 6 (01:00) must be Sep 7 00:00, not 01:00.
         let sep7Midnight = TodayClockPolicy.nextMidnight(after: dstDayNow, calendar: santiago)
@@ -525,7 +559,11 @@ func testTodayPresentation() {
         assertEqual(acrossDst.dailyActivity.suffix(5).map(\.meetings), [1, 1, 1, 1, 1], "Sep 6 bar is present and matched by startOfDay")
         assertEqual(acrossDst.streak.currentDays, 5, "current streak spanning Sep 6 stays unbroken")
         assertEqual(acrossDst.streak.longestDays, 5, "longest streak spanning Sep 6 stays unbroken")
-        assertEqual(TodayCopy.rowWhen(for: scl(6, 14), now: scl(7, 15), locale: locale, calendar: santiago), "Yesterday", "Sep 6 is Yesterday on Sep 7")
+        assertEqual(
+            TodayClockPolicy.startOfDay(addingDays: -1, to: santiago.startOfDay(for: scl(7, 15)), calendar: santiago),
+            dstStart,
+            "stepping back one day from Sep 7 lands on Sep 6 startOfDay (01:00)"
+        )
     }
 
     runSuite("TodayStatsBarLayout - stacked bar and capture mix clamping never overflow container") {

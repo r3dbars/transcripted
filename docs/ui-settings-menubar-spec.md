@@ -225,7 +225,7 @@ This page should reuse the simple "prompt first, manual setup second" mental mod
 
 ### Card layout (2026-08 restyle)
 
-The combined settings page shows four groups under mono section labels:
+The combined settings page shows four groups under section labels:
 Dictation (Dictation key, Behavior, Microphone, Clean up pasted text,
 Auto-send), Meetings (Meetings key, Auto-detect calls, Live transcript),
 Library (Folder, Keep meeting audio, Keep dictation audio, Free up space) and

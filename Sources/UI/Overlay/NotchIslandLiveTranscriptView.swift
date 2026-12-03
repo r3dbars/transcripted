@@ -29,7 +29,7 @@ final class NotchIslandLiveTranscriptView: NSView {
     private var tentativeLength = 0
 
     private static let font = TextRole.body.nsFont()
-    /// The shared section-label role (mono, tracked, uppercase).
+    /// The shared section-label role (SF 11 semibold, tracked, uppercase).
     private static let headerFont = TextRole.label.nsFont()
     /// Your header is the live green, softened; the others' the island's
     /// secondary text, so it still reads at this size.

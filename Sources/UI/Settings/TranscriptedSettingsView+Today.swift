@@ -8,32 +8,6 @@ extension TranscriptedSettingsView {
     var todayPage: some View {
         TodaySettingsPage(
             todayViewModel: todayViewModel,
-            onOpenRecentItem: { item in
-                switch item.kind {
-                case .meeting:
-                    trackSettingsAction("today_open_recent_meeting", page: .today)
-                    if let transcriptURL = item.transcriptURL {
-                        navigation.select(.home, source: .settingsAction)
-                        navigation.requestHomeRevealMeeting(transcriptURL: transcriptURL)
-                    }
-                case .dictation:
-                    trackSettingsAction("today_open_recent_dictation", page: .today)
-                    navigation.select(.dictations, source: .settingsAction)
-                    // Land on that entry, not the top of the list.
-                    if let entryID = item.dictationEntryID {
-                        navigation.requestDictationReveal(entryID: entryID)
-                    }
-                case .writing:
-                    // A writing entry opens its day's Markdown file.
-                    if let dayFile = item.transcriptURL {
-                        NSWorkspace.shared.open(dayFile)
-                    }
-                }
-            },
-            onOpenMeetings: {
-                trackSettingsAction("today_open_meetings", page: .today)
-                navigation.select(.home, source: .settingsAction)
-            },
             onStartMeeting: {
                 trackSettingsAction("empty_start_meeting", page: .today)
                 actions.startMeeting()

@@ -106,12 +106,11 @@ struct SpeakerPeopleSettingsSection: View {
                         SpeakersEmptyStateView(onStartMeeting: onStartMeeting)
                     }
                 }
-            } else if directoryCount > 0 {
+            } else if directoryCount > 0 || !model.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 // Everyone else, by voice print: "Named automatically",
                 // "Still learning", then unnamed voices outside the open card.
                 VStack(alignment: .leading, spacing: 16) {
                     LibrarySectionLabel(text: SpeakerMeetingReviewPolicy.directoryTitle)
-                    SpeakerSearchRow(model: model)
 
                     if directoryProfiles.isEmpty {
                         Text(SpeakerPeopleEmptyState.noSearchMatches)
@@ -210,62 +209,25 @@ struct SpeakerQuietLinkButton: View {
 
 // MARK: - Everyone directory
 
-/// Quiet find field over the directory — same treatment as the Meetings
-/// page's `HomeMeetingSearchField`. The old manual refresh button is gone:
+/// Inline folding search for the Speakers page header, matching Meetings and
+/// Dictations. Keeps `transcripted.speakers.search.field` in `SpeakerPeople*`
+/// for the UI automation contract and honors ⌘F / ⇧⌘F focus requests via
+/// `model.takeSearchFocusRequest()`. The old manual refresh button is gone:
 /// navigation and every mutation already refresh the model, so the library
 /// never needs hand-cranking.
-private struct SpeakerSearchRow: View {
+struct SpeakerPeopleHeaderSearchControl: View {
     @ObservedObject var model: SpeakerPeopleSettingsViewModel
-    @FocusState private var isSearchFocused: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 12, weight: .regular))
-                .foregroundStyle(.secondary)
-
-            TextField("Search", text: $model.searchText)
-                .textFieldStyle(.plain)
-                .font(LibraryTokens.body)
-                .focused($isSearchFocused)
-                // Fires on first appearance and whenever ⌘F bumps the token,
-                // so "Find Speaker" focuses the field whether or not the
-                // Speakers page was already open. Each request focuses once:
-                // showing the page or reopening the window again doesn't.
-                .task(id: model.searchFocusRequestToken) {
-                    guard model.takeSearchFocusRequest() else { return }
-                    isSearchFocused = true
-                }
-                .accessibilityIdentifier("transcripted.speakers.search.field")
-
-            if !model.searchText.isEmpty {
-                Button {
-                    model.searchText = ""
-                } label: {
-                    // 24 pt target around the 12 pt glyph; the negative
-                    // padding keeps the field's height and the glyph's spot.
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.vertical, -4)
-                .padding(.trailing, -6)
-                .help("Clear search")
-                .accessibilityLabel("Clear search")
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(
-            RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
-                .fill(LibraryTokens.raisedFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
-                .stroke(LibraryTokens.raisedStroke, lineWidth: 1)
+        HeaderSearchControl(
+            query: $model.searchText,
+            placeholder: "Search speakers",
+            helpText: "Search speakers (\u{2318}F)",
+            clearAccessibilityLabel: "Clear speaker filter",
+            toggleAutomationIdentifier: "transcripted.speakers.find.toggle",
+            fieldAutomationIdentifier: "transcripted.speakers.search.field",
+            focusRequestToken: model.searchFocusRequestToken,
+            consumeFocusRequest: { model.takeSearchFocusRequest() }
         )
     }
 }

@@ -85,7 +85,7 @@ private enum HomeDayGroupedListFormatting {
 }
 
 /// How a day header reads. Dictations keep the ruled header; Meetings use
-/// the quiet mono label with no rule ("TODAY", "MONDAY, NOV 16").
+/// the quiet section label with no rule ("TODAY", "MONDAY, NOV 16").
 enum HomeDayHeaderStyle {
     case ruled
     case label
@@ -139,9 +139,7 @@ struct HomeDayGroupedList<Item, Row: View>: View {
                         switch headerStyle {
                         case .ruled:
                             Text(Self.headerTitle(for: section))
-                                .font(.system(size: 11, weight: .semibold))
-                                .tracking(0.88)
-                                .textCase(.uppercase)
+                                .textRole(.label)
                                 .foregroundStyle(LibraryTokens.ink2)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.bottom, 6)
@@ -184,75 +182,6 @@ struct HomeDayGroupedList<Item, Row: View>: View {
 
 // MARK: - Capture list
 
-/// Search box over the Home meetings list. `HomeViewModel` matches the query
-/// against every saved meeting's title, date, and named speakers through
-/// `HomeMeetingSearchIndex`; it never reads transcript bodies, so it stays
-/// cheap even for large libraries.
-struct HomeMeetingSearchField: View {
-    @Binding var query: String
-    /// Bump to move keyboard focus into the field (⌘F, or the header
-    /// magnifier revealing the bar). Also focuses on first appearance when
-    /// the token is already non-zero, so a request made while the bar was
-    /// hidden lands once it mounts.
-    var focusRequestToken: Int = 0
-    /// Dictations reuses the field with its own words and ids.
-    var placeholder: String = "Find meetings"
-    var clearAccessibilityLabel: String = "Clear meeting filter"
-    var automationIdentifier: String = "transcripted.home.meeting-search.field"
-
-    @FocusState private var isFocused: Bool
-    @State private var focusLatch = SettingsFocusRequestLatch()
-
-    var body: some View {
-        // The Meetings header field's look (`QuietHeaderSearchField`), so the
-        // two searches are one control.
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(LibraryTokens.ink3)
-                .accessibilityHidden(true)
-
-            TextField(placeholder, text: $query, prompt: Text(placeholder).foregroundStyle(LibraryTokens.ink3))
-                .textFieldStyle(.plain)
-                .font(LibraryTokens.meta)
-                .focused($isFocused)
-                // Once per request: a reopened window restarts this task.
-                .task(id: focusRequestToken) {
-                    guard focusLatch.take(focusRequestToken) else { return }
-                    isFocused = true
-                }
-                .accessibilityIdentifier(automationIdentifier)
-
-            if !query.isEmpty {
-                Button {
-                    query = ""
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(LibraryTokens.ink3)
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                // A 24 pt target that doesn't widen the field.
-                .padding(-4)
-                .help("Clear filter")
-                .accessibilityLabel(Text(clearAccessibilityLabel))
-            }
-        }
-        .padding(.horizontal, 8)
-        .frame(height: HomeHitTarget.compactVisibleSize + 4)
-        .background(
-            RoundedRectangle(cornerRadius: LibraryTokens.radiusControl + 1, style: .continuous)
-                .fill(DesignTokens.fill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: LibraryTokens.radiusControl + 1, style: .continuous)
-                .strokeBorder(DesignTokens.hairlineStrong, lineWidth: 1)
-        )
-    }
-}
-
 struct HomeCaptureListSection<Item, Row: View>: View {
     let sections: [HomeDaySection<Item>]
     let emptyMessage: String
@@ -285,7 +214,7 @@ struct HomeCaptureListSection<Item, Row: View>: View {
                     emptyState: emptyState,
                     getID: getID,
                     sectionSpacing: headerStyle == .label ? 22 : 14,
-                    headerSpacing: 2,
+                    headerSpacing: headerStyle == .label ? 6 : 2,
                     showsRowDividers: showsRowDividers,
                     headerStyle: headerStyle,
                     row: row

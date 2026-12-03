@@ -31,11 +31,11 @@ Green is never a button, "starred", "copied", "saved", "ready", "You" or today's
 | `.body` | SF 13 (`.medium` for row titles) | Reading text, rows |
 | `.meta` | SF 12 | Durations, counts, subtitles |
 | `.small` | SF 11 | Footnotes, chips |
-| `.label` | JetBrains Mono 10.5 medium, uppercase, tracked | Section labels (`LibrarySectionLabel`, `SettingsCardLabel`) |
+| `.label` | SF 11 semibold, uppercase, tracked | Section labels (`LibrarySectionLabel`, `SettingsCardLabel`, day headers) |
 
 SwiftUI: `Text("Today").textRole(.label)` applies font, tracking and case; `TextRole.heading.font()` gives just the font. AppKit: `TextRole.meta.nsFont(weight: .semibold)`. Timers use monospaced digits at a role's size, formatted `5:07` (`MeetingDurationFormatter.formatDuration`, `NotchIslandPresentation.timerText`).
 
-The fonts ship in `Resources/Fonts` (SIL OFL, see `THIRD_PARTY_LICENSES.md`) and `BundledFonts` registers them for the process the first time a label role is drawn. Without the bundle (tests, smokes) the label falls back to system monospaced, same size. Page titles are the system font (the owner tried a serif and turned it down, 2026-11-19).
+All six roles use the system font (SF Pro); the app bundles no third-party fonts (serif page titles were turned down 2026-11-19 and JetBrains Mono labels were removed 2026-12-03).
 
 ## Buttons (`Sources/UI/Shared/DesignButtonStyles.swift`)
 

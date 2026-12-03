@@ -70,7 +70,7 @@ enum LibraryTokens {
     static let metaNumeric = TextRole.meta.font().monospacedDigit()
     /// Footnotes and captions.
     static let small = Font.system(size: 11)
-    /// Whisper labels (TRANSCRIPT, NEEDS A NAME): the mono label. Apply
+    /// Whisper labels (TRANSCRIPT, NEEDS A NAME): SF 11 semibold. Apply
     /// `labelTracking` and uppercase, or use `.textRole(.label)`.
     static var label: Font { TextRole.label.font() }
     static let labelTracking: CGFloat = TextRole.label.tracking

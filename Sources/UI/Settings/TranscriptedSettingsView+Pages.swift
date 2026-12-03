@@ -386,11 +386,9 @@ extension TranscriptedSettingsView {
             onSetupStep: { step in performTodaySetupStep(step, page: .home) },
             onDismissSetup: { dismissTodaySetup(page: .home) }
         )
-        .homeBackgroundTapCatcher {
-            if homeExpandedMeetingID != nil {
-                collapseHomeMeetingExpansion(stopsPlayback: false)
-            }
-        }
+        // Outside-card clicks collapse through `HomeMeetingOutsideClickMonitor`
+        // across the whole window; a page-level background tap catcher would
+        // also fire on non-interactive whitespace inside an open card's body.
         .task {
             await refreshTodayAgentConnectedIfNeeded()
         }

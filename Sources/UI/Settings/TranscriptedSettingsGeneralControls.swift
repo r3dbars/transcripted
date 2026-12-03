@@ -119,7 +119,7 @@ struct SettingsCardLabel: View {
     let text: String
 
     var body: some View {
-        // The shared section label: mono, uppercase, tracked (`TextRole.label`).
+        // The shared section label: SF 11 semibold, uppercase, tracked (`TextRole.label`).
         Text(text)
             .textRole(.label)
             .foregroundStyle(LibraryTokens.ink3)

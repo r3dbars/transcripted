@@ -133,8 +133,8 @@ enum TextRole: CaseIterable, Sendable {
     case meta
     /// Footnotes, captions, chips. 11.
     case small
-    /// Section labels ("TODAY", "TRANSCRIPT"). JetBrains Mono 10.5 medium,
-    /// uppercase, tracked; system monospaced when the font isn't bundled.
+    /// Section labels ("TODAY", "TRANSCRIPT"). SF 11 semibold, uppercase,
+    /// tracked.
     case label
 
     var size: CGFloat {
@@ -143,46 +143,31 @@ enum TextRole: CaseIterable, Sendable {
         case .heading: return 15
         case .body: return 13
         case .meta: return 12
-        case .small: return 11
-        case .label: return 10.5
+        case .small, .label: return 11
         }
     }
 
     var defaultWeight: NSFont.Weight {
         switch self {
-        case .display, .heading: return .semibold
-        case .label: return .medium
+        case .display, .heading, .label: return .semibold
         case .body, .meta, .small: return .regular
         }
     }
 
     /// Letter spacing in points.
-    var tracking: CGFloat { self == .label ? 0.6 : 0 }
+    var tracking: CGFloat { self == .label ? 0.5 : 0 }
 
     var isUppercased: Bool { self == .label }
 
-    /// The AppKit font. `weight` applies to the system roles; label keeps
-    /// its face's own weight.
+    /// The AppKit font for this role, defaulting to the role's size and weight.
     func nsFont(weight: NSFont.Weight? = nil, size overrideSize: CGFloat? = nil) -> NSFont {
         let size = overrideSize ?? self.size
-        switch self {
-        case .label:
-            _ = BundledFonts.registerOnce
-            return BundledFonts.font(.jetBrainsMonoMedium, size: size)
-                ?? NSFont.monospacedSystemFont(ofSize: size, weight: .medium)
-        case .display, .heading, .body, .meta, .small:
-            return NSFont.systemFont(ofSize: size, weight: weight ?? defaultWeight)
-        }
+        return NSFont.systemFont(ofSize: size, weight: weight ?? defaultWeight)
     }
 
     /// The SwiftUI font (no tracking or case; use `.textRole(_:)` for those).
     func font(weight: Font.Weight? = nil) -> Font {
-        switch self {
-        case .label:
-            return Font(nsFont() as CTFont)
-        case .display, .heading, .body, .meta, .small:
-            return .system(size: size, weight: weight ?? Self.swiftUIWeight(defaultWeight))
-        }
+        .system(size: size, weight: weight ?? Self.swiftUIWeight(defaultWeight))
     }
 
     private static func swiftUIWeight(_ weight: NSFont.Weight) -> Font.Weight {

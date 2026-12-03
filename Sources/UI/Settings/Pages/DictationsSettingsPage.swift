@@ -35,7 +35,6 @@ struct DictationsSettingsPage: View {
     @ObservedObject private var transcribeAgain = DictationTranscribeAgainRunner.shared
     @ObservedObject private var captureUndo = CaptureUndoManager.shared
     @StateObject private var search = DictationSearchModel()
-    @State private var findIsVisible = false
     @State private var searchQuery = ""
     @State private var findFieldFocusToken = 0
 
@@ -43,18 +42,6 @@ struct DictationsSettingsPage: View {
         VStack(alignment: .leading, spacing: 24) {
             // No day count here: Today owns that number.
             header
-
-            if findIsVisible || !searchQuery.isEmpty {
-                HomeMeetingSearchField(
-                    query: $searchQuery,
-                    focusRequestToken: findFieldFocusToken,
-                    placeholder: "Find dictations",
-                    clearAccessibilityLabel: "Clear dictation filter",
-                    automationIdentifier: "transcripted.dictations.search.field"
-                )
-                .padding(.top, 6)
-                .transition(.opacity)
-            }
 
             orphanedUndoOffers
 
@@ -100,46 +87,33 @@ struct DictationsSettingsPage: View {
         }
     }
 
-    /// Same title and Find button as the Meetings header, so the two pages
-    /// read as one family. ⌘F reveals and focuses the field while this page
-    /// is showing (the window handles it before the menu's Find Meetings).
+    /// Same title and inline folding search as the Meetings header, so the
+    /// two pages read as one family. ⌘F expands and focuses the field while
+    /// this page is showing (the window handles it before the menu's Find Meetings).
     private var header: some View {
-        HStack(alignment: .center, spacing: 6) {
+        HStack(alignment: .center, spacing: 8) {
             Text("Dictations")
                 .font(LibraryTokens.title)
             Spacer()
-            QuietHeaderIconButton(
-                systemName: "magnifyingglass",
-                help: "Find dictations",
-                automationIdentifier: "transcripted.dictations.find.toggle",
-                action: toggleFind
+            HeaderSearchControl(
+                query: $searchQuery,
+                placeholder: "Search dictations",
+                helpText: "Search dictations (\u{2318}F)",
+                clearAccessibilityLabel: "Clear dictation filter",
+                toggleAutomationIdentifier: "transcripted.dictations.find.toggle",
+                fieldAutomationIdentifier: "transcripted.dictations.search.field",
+                focusRequestToken: findFieldFocusToken
             )
         }
         .background {
-            Button("Find dictations", action: revealFind)
-                .keyboardShortcut("f", modifiers: .command)
-                .opacity(0)
-                .frame(width: 0, height: 0)
-                .accessibilityHidden(true)
-        }
-    }
-
-    private func toggleFind() {
-        withAnimation(.snappy(duration: 0.18)) {
-            findIsVisible.toggle()
-            if findIsVisible {
+            Button("Search dictations") {
                 findFieldFocusToken += 1
-            } else {
-                searchQuery = ""
             }
+            .keyboardShortcut("f", modifiers: .command)
+            .opacity(0)
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
         }
-    }
-
-    private func revealFind() {
-        withAnimation(.snappy(duration: 0.18)) {
-            findIsVisible = true
-        }
-        findFieldFocusToken += 1
     }
 
     private var isSearching: Bool {
