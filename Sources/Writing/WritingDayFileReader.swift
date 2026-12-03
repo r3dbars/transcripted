@@ -30,17 +30,28 @@ enum WritingDayFileReader {
         static let empty = Day(entries: [])
     }
 
-    private static let fallbackFormatterLock = NSLock()
-    private static let fallbackWithFraction: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
-    private static let fallbackPlain: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter
-    }()
+    private final class FallbackISO8601Parser: @unchecked Sendable {
+        private let lock = NSLock()
+        private let withFraction: ISO8601DateFormatter = {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            return formatter
+        }()
+        private let plain: ISO8601DateFormatter = {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime]
+            return formatter
+        }()
+
+        func date(from value: String) -> Date? {
+            lock.lock()
+            defer { lock.unlock() }
+            if let date = withFraction.date(from: value) { return date }
+            return plain.date(from: value)
+        }
+    }
+
+    private static let fallbackISO8601 = FallbackISO8601Parser()
 
     /// `Writing_<YYYY-MM-dd>.md` for the day `date` falls in, in `timeZone`.
     static func fileName(for date: Date, timeZone: TimeZone = .current) -> String {
@@ -284,10 +295,7 @@ enum WritingDayFileReader {
         if let fast = parseFastISO8601(value) {
             return fast
         }
-        fallbackFormatterLock.lock()
-        defer { fallbackFormatterLock.unlock() }
-        if let date = fallbackWithFraction.date(from: value) { return date }
-        return fallbackPlain.date(from: value)
+        return fallbackISO8601.date(from: value)
     }
 
     private static func parseFastISO8601(_ value: String) -> Date? {

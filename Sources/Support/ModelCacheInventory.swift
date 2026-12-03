@@ -163,13 +163,23 @@ enum ModelCacheInventory {
 
     private static let sizeResourceKeys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
     private static let sizeResourceKeySet: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
-    private static let byteCountFormatterLock = NSLock()
-    private static let byteCountFormatter: ByteCountFormatter = {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        formatter.allowedUnits = [.useKB, .useMB, .useGB]
-        return formatter
-    }()
+    private final class LockedByteCountFormatter: @unchecked Sendable {
+        private let lock = NSLock()
+        private let formatter: ByteCountFormatter = {
+            let formatter = ByteCountFormatter()
+            formatter.countStyle = .file
+            formatter.allowedUnits = [.useKB, .useMB, .useGB]
+            return formatter
+        }()
+
+        func string(fromByteCount bytes: Int64) -> String {
+            lock.lock()
+            defer { lock.unlock() }
+            return formatter.string(fromByteCount: bytes)
+        }
+    }
+
+    private static let byteCountFormatter = LockedByteCountFormatter()
 
     static func snapshot(
         fileManager: FileManager = .default,
@@ -215,9 +225,7 @@ enum ModelCacheInventory {
     }
 
     static func formattedByteCount(_ bytes: Int64) -> String {
-        byteCountFormatterLock.lock()
-        defer { byteCountFormatterLock.unlock() }
-        return byteCountFormatter.string(fromByteCount: bytes)
+        byteCountFormatter.string(fromByteCount: bytes)
     }
 
     private static func canonicalPath(of url: URL) -> String {

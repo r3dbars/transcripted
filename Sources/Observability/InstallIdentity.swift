@@ -4,8 +4,19 @@ import Foundation
 enum InstallIdentity {
     static let storageKey = "observability-anonymous-analytics-id"
     static let firstLaunchKey = "observability-first-launch-day"
-    private static let lock = NSLock()
-    private static var cachedStandardFirstLaunchDay: String?
+    private final class State: @unchecked Sendable {
+        let lock = NSLock()
+        var cachedStandardFirstLaunchDay: String?
+        let utcDayFormatter: DateFormatter = {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            formatter.dateFormat = "yyyy-MM-dd"
+            return formatter
+        }()
+    }
+
+    private static let state = State()
     private static let cachedAppVersion: String =
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
     private static let cachedBuildRevision: String = AnalyticsRuntimeConfiguration.buildRevision(
@@ -16,17 +27,10 @@ enum InstallIdentity {
     private static let cachedInstallChannel: String = AnalyticsRuntimeConfiguration.buildChannel(
         environment: AnalyticsRuntimeConfiguration.processBuildMetadataEnvironment
     )
-    private static let utcDayFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter
-    }()
 
     static func id(userDefaults: UserDefaults = .standard) -> String {
-        lock.lock()
-        defer { lock.unlock() }
+        state.lock.lock()
+        defer { state.lock.unlock() }
         // Preserve the existing PostHog UUID byte-for-byte so upgrades do not split people.
         if let existing = userDefaults.string(forKey: storageKey), UUID(uuidString: existing) != nil {
             return existing
@@ -37,20 +41,20 @@ enum InstallIdentity {
     }
 
     static func firstLaunchDay(userDefaults: UserDefaults = .standard, now: Date = Date()) -> String {
-        lock.lock()
-        defer { lock.unlock() }
+        state.lock.lock()
+        defer { state.lock.unlock() }
         let isStandard = userDefaults === UserDefaults.standard
-        if isStandard, let cached = cachedStandardFirstLaunchDay {
+        if isStandard, let cached = state.cachedStandardFirstLaunchDay {
             return cached
         }
         if let existing = userDefaults.string(forKey: firstLaunchKey),
            isValidDayString(existing) {
-            if isStandard { cachedStandardFirstLaunchDay = existing }
+            if isStandard { state.cachedStandardFirstLaunchDay = existing }
             return existing
         }
-        let day = utcDayFormatter.string(from: now)
+        let day = state.utcDayFormatter.string(from: now)
         userDefaults.set(day, forKey: firstLaunchKey)
-        if isStandard { cachedStandardFirstLaunchDay = day }
+        if isStandard { state.cachedStandardFirstLaunchDay = day }
         return day
     }
 
