@@ -2,6 +2,44 @@ import XCTest
 @testable import transcripted_mcp
 
 final class DeferredMeetingSnippetTests: MeaningFixtureCase {
+    func testBoundedSelectionPreservesPassageSummaryAndTies() {
+        let query = SearchQuery("beacon harbor")
+        let profile = TermProfile(libraryWeights: [1, 1], present: [0, 1], common: [], fellBackToFiller: false)
+        func turn(_ position: Int64, _ start: Double, _ text: String, terms: Set<Int> = [0], strength: Double = 1) -> MeetingTurnCandidates.Turn {
+            .init(position: position, terms: terms, strength: strength, speaker: "You", start: start, text: text)
+        }
+        let turns = [
+            turn(1, 10.1, "Passage"),
+            turn(10, 10.9, "Passage", terms: [0, 1]),
+            turn(20, 20, "Repeated", strength: 2),
+            turn(21, 20, "Repeated", strength: 2),
+            turn(22, 22, "Later tie", strength: 2),
+            turn(30, 30, "Both", terms: [0, 1]),
+            turn(40, 40, "Weaker")
+        ]
+        let summary = SummaryCandidate(terms: [0], strength: 1, title: "Beacon", attendees: "", decisions: "Harbor",
+                                       actionItems: "", openQuestions: "", date: "", datetime: "")
+        func texts(_ limit: Int, summaryLeads: Bool, includeSummary: Bool = true) -> [String] {
+            let context = WordScoringContext(query: query, profile: profile, snippetsPerItem: limit)
+            let plan = MeetingSnippetPlan(turns: turns, passagePositions: [1], summary: includeSummary ? summary : nil,
+                                          summaryLeads: summaryLeads, labelSpeakers: [])
+            var summariesFormatted = 0
+            let render = context.meetingSnippetRenderer(plan, speakerTurns: []) { words, summary, limit in
+                summariesFormatted += 1
+                return TranscriptIndex.summarySearchSnippets(words: words, summary: summary, limit: limit)
+            }
+            XCTAssertEqual(summariesFormatted, 0)
+            let snippets = render()
+            XCTAssertEqual(summariesFormatted, includeSummary ? 1 : 0)
+            return snippets.map(\.text)
+        }
+        XCTAssertEqual(texts(1, summaryLeads: false), ["Passage"])
+        XCTAssertEqual(texts(1, summaryLeads: true), ["Title: Beacon"])
+        XCTAssertEqual(texts(5, summaryLeads: false), ["Passage", "Title: Beacon", "Both", "Repeated", "Repeated"])
+        XCTAssertEqual(texts(5, summaryLeads: true), ["Title: Beacon", "Decisions: Harbor", "Passage", "Passage", "Both"])
+        XCTAssertEqual(texts(5, summaryLeads: false, includeSummary: false), ["Passage", "Both", "Repeated", "Repeated", "Later tie"])
+    }
+
     func testDeepSpeakerMatchAndMissingPassageMatchEagerReply() async throws {
         // The comparison command eagerly formats at least 24 matches.
         // Keep this corpus inside that window so it is a complete oracle.

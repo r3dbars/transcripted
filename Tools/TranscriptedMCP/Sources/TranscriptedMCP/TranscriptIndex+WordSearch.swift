@@ -189,9 +189,9 @@ extension TranscriptIndex {
                         : try firstTurns(of: plan.labelSpeakers, in: filename, limit: max(1, snippetsPerItem))
                     // Speaker rows come from this transaction even when the
                     // caller formats them after reading the live file stamps.
-                    let snippets = {
-                        context.meetingSnippets(plan, speakerTurns: speakerTurns, summarySnippets: Self.summarySearchSnippets)
-                    }
+                    let snippets = context.meetingSnippetRenderer(
+                        plan, speakerTurns: speakerTurns, summarySnippets: Self.summarySearchSnippets
+                    )
                     if snippetItems == nil {
                         sorted[position].deferredMeetingSnippets = snippets
                     } else {

@@ -92,7 +92,7 @@ struct WordScoringContext {
     /// Scores every meeting by its best matching passage: the summary, a
     /// window of turns, or (when nothing else matched) a named speaker's
     /// label. Items come back without snippets; build them with
-    /// `meetingSnippets` for the items that are returned.
+    /// `meetingSnippetRenderer` for the items that are returned.
     func meetingItems(
         turns: [String: MeetingTurnCandidates],
         summaries: [String: SummaryCandidate],
@@ -165,43 +165,65 @@ struct WordScoringContext {
     /// The best passage first (summary or transcript window, in time order),
     /// then the other matching turns, at most `snippetsPerItem`. A meeting
     /// matched only by a speaker's label shows that speaker's first turns.
-    func meetingSnippets(
+    func meetingSnippetRenderer(
         _ plan: MeetingSnippetPlan,
-        speakerTurns: [MeetingTurnCandidates.Turn] = [],
-        summarySnippets: SummarySnippetBuilder
-    ) -> [ContextSearchSnippet] {
+        speakerTurns: [MeetingTurnCandidates.Turn],
+        summarySnippets: @escaping SummarySnippetBuilder
+    ) -> () -> [ContextSearchSnippet] {
         let limit = max(1, snippetsPerItem)
-        let inPassage = plan.turns.filter { plan.passagePositions.contains($0.position) }
-        let others = plan.turns
-            .filter { !plan.passagePositions.contains($0.position) }
-            .sorted { a, b in
-                if a.terms.count != b.terms.count { return a.terms.count > b.terms.count }
-                if a.strength != b.strength { return a.strength > b.strength }
-                return a.position < b.position
+        let passage = Array(plan.turns.lazy.filter { plan.passagePositions.contains($0.position) }.prefix(limit))
+        let slots = limit - passage.count
+        var others: [MeetingTurnCandidates.Turn] = []
+        if slots > 0 {
+            // If the transcript leads and there is room after the summary,
+            // all passage turns have already been used. Preserve duplicates
+            // among the fillers, but skip duplicates of those passage turns.
+            let used = Dictionary(grouping: plan.summaryLeads ? [] : passage, by: \.text)
+            for turn in plan.turns where !plan.passagePositions.contains(turn.position) {
+                if let sameText = used[turn.text],
+                   sameText.contains(where: { Self.timestamp($0) == Self.timestamp(turn) }) { continue }
+                if others.count == slots, let last = others.last, !Self.precedes(turn, last) { continue }
+                let index = others.firstIndex { Self.precedes(turn, $0) } ?? others.endIndex
+                others.insert(turn, at: index)
+                if others.count > slots { others.removeLast() }
             }
-        let turnSnippets = (inPassage + others).map(Self.snippet)
-        let summaryList = plan.summary.map { summarySnippets(words(Set(query.terms.indices)), $0, limit) } ?? []
-
-        var snippets: [SearchSnippet]
-        if plan.turns.isEmpty, plan.summary == nil {
-            snippets = Array(speakerTurns.map(Self.snippet).prefix(limit))
-        } else if plan.summaryLeads {
-            snippets = Array(summaryList.prefix(turnSnippets.isEmpty ? limit : max(1, limit - 1)))
-            snippets += turnSnippets.prefix(limit - snippets.count)
-        } else {
-            snippets = Array(inPassage.map(Self.snippet).prefix(summaryList.isEmpty ? limit : max(1, limit - 1)))
-            snippets += summaryList.prefix(min(1, limit - snippets.count))
-            let used = Set(snippets.map { "\($0.timestamp)\u{1}\($0.text)" })
-            snippets += turnSnippets.filter { !used.contains("\($0.timestamp)\u{1}\($0.text)") }.prefix(limit - snippets.count)
         }
-        return snippets.map {
-            ContextSearchSnippet(text: $0.text, speaker: $0.speaker, speakerId: $0.speakerId, timestamp: $0.timestamp, sourceAppName: nil, delivery: nil)
+
+        // Keep only the bounded turn selection across vector ranking. Summary
+        // field ordering and formatting can wait until this meeting is shown.
+        return { [summary = plan.summary, summaryLeads = plan.summaryLeads, others] in
+            let summaryList = summary.map { summarySnippets(words(Set(query.terms.indices)), $0, limit) } ?? []
+            let turns = passage + others
+            var snippets: [SearchSnippet]
+            if summaryLeads {
+                snippets = Array(summaryList.prefix(turns.isEmpty ? limit : max(1, limit - 1)))
+                snippets += turns.prefix(limit - snippets.count).map(Self.snippet)
+            } else if turns.isEmpty && summary == nil {
+                snippets = speakerTurns.prefix(limit).map(Self.snippet)
+            } else {
+                snippets = passage.prefix(summaryList.isEmpty ? limit : max(1, limit - 1)).map(Self.snippet)
+                snippets += summaryList.prefix(min(1, limit - snippets.count))
+                snippets += others.prefix(limit - snippets.count).map(Self.snippet)
+            }
+            return snippets.map {
+                ContextSearchSnippet(text: $0.text, speaker: $0.speaker, speakerId: $0.speakerId, timestamp: $0.timestamp, sourceAppName: nil, delivery: nil)
+            }
         }
     }
 
-    private static func snippet(_ turn: MeetingTurnCandidates.Turn) -> SearchSnippet {
+    private static func precedes(_ a: MeetingTurnCandidates.Turn, _ b: MeetingTurnCandidates.Turn) -> Bool {
+        if a.terms.count != b.terms.count { return a.terms.count > b.terms.count }
+        if a.strength != b.strength { return a.strength > b.strength }
+        return a.position < b.position
+    }
+
+    private static func timestamp(_ turn: MeetingTurnCandidates.Turn) -> String {
         let seconds = Int(turn.start)
-        return SearchSnippet(speaker: turn.speaker, speakerId: nil, timestamp: String(format: "%d:%02d", seconds / 60, seconds % 60), text: turn.text)
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+
+    private static func snippet(_ turn: MeetingTurnCandidates.Turn) -> SearchSnippet {
+        SearchSnippet(speaker: turn.speaker, speakerId: nil, timestamp: timestamp(turn), text: turn.text)
     }
 
     /// The indexed summary `title` column holds the title, then the prose
