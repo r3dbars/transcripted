@@ -84,6 +84,8 @@ final class DefaultInputDeviceMonitor: DefaultInputDeviceSubscribing, @unchecked
     private var selfWriteTracker = DefaultInputDeviceSelfWriteTracker()
     private var notificationLookupDispatcher: DefaultInputDeviceNotificationLookupDispatcher?
 
+    private(set) var propertyChangeGeneration: UInt64 = 0
+
     private init() {}
 
     /// Registers the single CoreAudio listener. Idempotent and safe for every
@@ -217,6 +219,7 @@ final class DefaultInputDeviceMonitor: DefaultInputDeviceSubscribing, @unchecked
     private func handlePropertyChanged() {
         let notificationAt = CFAbsoluteTimeGetCurrent()
         guard let dispatcher = notificationLookupDispatcher else { return }
+        propertyChangeGeneration &+= 1
         // Own the one-use marker at callback admission. A newer sanctioned
         // write may happen before this callback's HAL result is delivered.
         let pendingSelfWrite = selfWriteTracker.takePendingWriteForNotification(

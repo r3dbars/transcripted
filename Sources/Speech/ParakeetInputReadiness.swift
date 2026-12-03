@@ -17,13 +17,22 @@ import TranscriptedCore
 extension ParakeetEngine {
     // MARK: - Input readiness
 
+    // Default input callbacks can await self-write classification before
+    // reaching our mailbox. Engine config callbacks enter the mailbox directly.
+    private var pinnedRouteReadGeneration: (UInt64, UInt64, UInt64) {
+        (recoveryState.generation, inputDeviceRefreshMailbox.routeGeneration,
+         DefaultInputDeviceMonitor.shared.propertyChangeGeneration)
+    }
+
     func prewarm() async {
         guard !Task.isCancelled else { return }
         guard !isShuttingDown else { return }
         guard !isRecording else { return }
         guard !audioStartInProgress else { return }
         if usesPinnedDictationMicrophone() {
+            let generation = pinnedRouteReadGeneration
             let decision = await pinnedDictationWarmupDecision()
+            guard generation == pinnedRouteReadGeneration else { return }
             guard !Task.isCancelled, !isShuttingDown, !isRecording, !audioStartInProgress else { return }
             switch decision {
             case .skipEngineWarmup:
@@ -189,7 +198,9 @@ extension ParakeetEngine {
             // can't slip in on the stale engine before it is replaced.
             // `markPinnedDictationInputReady` clears this on the skip path.
             markFormatUnreadyAndPublish()
+            let generation = pinnedRouteReadGeneration
             let decision = await pinnedDictationWarmupDecision()
+            guard generation == pinnedRouteReadGeneration else { return }
             guard !Task.isCancelled, !isShuttingDown, !isRecording, !audioStartInProgress else { return }
             switch decision {
             case .skipEngineWarmup(let engineRecordsBluetoothInput):

@@ -185,6 +185,45 @@ func testParakeetRecoveryState() async {
         assertTrue(state.isStale(generation: staleGeneration), "idle deferral must supersede stale recovery work")
     }
 
+    runSuite("Wake input wait applies only to the current deferred input") {
+        var state = ParakeetRecoveryState()
+        assertFalse(state.isAwaitingInputReadinessAfterWake, "a cold launch has no pending wake")
+        state.deferUntilNextUse(afterWake: true)
+        assertTrue(state.isAwaitingInputReadinessAfterWake, "idle wake defers validation until first use")
+
+        state.markFormatReady()
+        state.markFormatUnready()
+        assertFalse(state.isAwaitingInputReadinessAfterWake, "a later format failure is unrelated to the completed wake")
+
+        state.deferUntilNextUse(afterWake: true)
+        _ = state.beginConfigChange()
+        assertFalse(state.isAwaitingInputReadinessAfterWake, "a new recovery supersedes the wake")
+
+        state.deferUntilNextUse(afterWake: true)
+        let wakeGeneration = state.generation
+        state.deferUntilNextUse()
+        assertTrue(state.isStale(generation: wakeGeneration), "the old route read is stale")
+        assertTrue(state.isAwaitingInputReadinessAfterWake, "the wake waiter follows the replacement route")
+        state.markStartFailed()
+        assertFalse(state.isAwaitingInputReadinessAfterWake, "failed starts return to regular polling")
+    }
+
+    runSuite("Pending route notifications invalidate suspended reads before recovery runs") {
+        let mailbox = ParakeetInputDeviceRefreshMailbox()
+        let initial = mailbox.routeGeneration
+        _ = mailbox.submit()
+        assertEqual(mailbox.routeGeneration, initial, "a display name refresh keeps a route read valid")
+        for source in [ParakeetConfigChangeSource.defaultInputDevice, .audioEngine] {
+            let reading = mailbox.routeGeneration
+            _ = mailbox.submit(configChangeSource: source)
+            assertTrue(mailbox.routeGeneration != reading, "even coalesced route changes supersede a read")
+        }
+        let replacement = mailbox.routeGeneration
+        _ = mailbox.takeNext()
+        _ = mailbox.takeNext()
+        assertEqual(mailbox.routeGeneration, replacement, "draining admits a fresh stable read")
+    }
+
     runSuite("ParakeetInputDeviceRefreshMailbox — a notification storm admits one worker and one pending request") {
         let mailbox = ParakeetInputDeviceRefreshMailbox()
         let countLock = NSLock()
