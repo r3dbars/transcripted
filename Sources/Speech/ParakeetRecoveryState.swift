@@ -5,6 +5,7 @@ import TranscriptedCore
 
 struct ParakeetRecoveryState: Equatable {
     private var epoch = SupersessionEpoch()
+    private var deferredWakeGeneration: UInt64?
     private(set) var isRecovering: Bool = false
     private(set) var inputFormatReady: Bool = true
 
@@ -14,6 +15,10 @@ struct ParakeetRecoveryState: Equatable {
 
     var canStartRecording: Bool {
         !isRecovering && inputFormatReady
+    }
+
+    var isAwaitingInputReadinessAfterWake: Bool {
+        deferredWakeGeneration == generation && !canStartRecording
     }
 
     mutating func beginConfigChange() -> UInt64 {
@@ -28,14 +33,19 @@ struct ParakeetRecoveryState: Equatable {
     }
 
     mutating func markStartFailed() {
+        deferredWakeGeneration = nil
         inputFormatReady = false
     }
 
     /// Invalidates any in-flight recovery and leaves hardware validation for
     /// the next explicit dictation start. Idle route notifications should not
     /// rebuild native audio graphs in the background.
-    mutating func deferUntilNextUse() {
+    mutating func deferUntilNextUse(afterWake: Bool = false) {
+        // A route notification often accompanies wake. The old read is stale,
+        // but the first post-wake start can still subscribe for the new read.
+        let awaitingWakeInput = afterWake || isAwaitingInputReadinessAfterWake
         epoch.invalidate()
+        deferredWakeGeneration = awaitingWakeInput ? generation : nil
         isRecovering = false
         inputFormatReady = false
     }
@@ -44,6 +54,7 @@ struct ParakeetRecoveryState: Equatable {
     /// contexts where no stale-generation race is possible (e.g. after a successful
     /// synchronous prewarm or after recording starts on the current generation).
     mutating func markFormatReady() {
+        deferredWakeGeneration = nil
         isRecovering = false
         inputFormatReady = true
     }

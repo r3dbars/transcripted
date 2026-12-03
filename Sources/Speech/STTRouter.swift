@@ -350,6 +350,20 @@ class STTRouter: ObservableObject {
         await parakeetEngine.resumeRegularRecordingAfterSharedMeetingMicEndedIfNeeded()
     }
 
+    var isAwaitingInputReadinessAfterWake: Bool {
+        parakeetEngine.recoveryState.isAwaitingInputReadinessAfterWake
+    }
+
+    func waitForWakeInputReadiness(until deadline: TimeInterval) async {
+        // Combine the current values too. Readiness may have changed before the
+        // waiter subscribed, and the start loop rechecks it after resuming.
+        let changes = DictationReadinessWaitPolicy.readyInputChanges(
+            isRecovering: $isRecovering.eraseToAnyPublisher(),
+            inputFormatReady: $inputFormatReady.eraseToAnyPublisher()
+        )
+        await ModelLoadProgressWaiter.wait(for: changes, until: deadline)
+    }
+
     func refreshInputReadiness() async {
         await parakeetEngine.prewarm()
     }

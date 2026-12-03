@@ -1,8 +1,34 @@
 // DictationReadinessWaitPolicyTests.swift
 
+import Combine
 import Foundation
 
 func testDictationReadinessWaitPolicy() {
+    runSuite("Wake input wait signals usable input without waiting for the next poll") {
+        let recovering = CurrentValueSubject<Bool, Never>(true)
+        let formatReady = CurrentValueSubject<Bool, Never>(false)
+        let changes = DictationReadinessWaitPolicy.readyInputChanges(
+            isRecovering: recovering.eraseToAnyPublisher(),
+            inputFormatReady: formatReady.eraseToAnyPublisher()
+        )
+        var signals = 0
+        let observation = changes.sink { _ in signals += 1 }
+
+        formatReady.send(true)
+        assertEqual(signals, 0, "a ready format alone cannot bypass active recovery")
+        recovering.send(false)
+        assertEqual(signals, 1, "the usable transition signals synchronously")
+        formatReady.send(false)
+        formatReady.send(true)
+        assertEqual(signals, 1, "a completed wake waiter signals only once")
+        observation.cancel()
+
+        var initialSignals = 0
+        let lateObservation = changes.sink { _ in initialSignals += 1 }
+        assertEqual(initialSignals, 1, "readiness established just before subscription cannot be lost")
+        lateObservation.cancel()
+    }
+
     runSuite("DictationReadinessWaitPolicy — waits while recovery is active") {
         let action = DictationReadinessWaitPolicy.action(
             isRecovering: true,
