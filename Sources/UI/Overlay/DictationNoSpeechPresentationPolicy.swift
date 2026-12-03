@@ -4,8 +4,8 @@ enum DictationNoSpeechPresentationPolicy {
     /// `silentMicName` is set when the mic sent audio that was all exact
     /// zeros (a muted mic, not a quiet room), so the message can say so.
     /// `savedRecordingOffered` is true when the message carries Transcribe It
-    /// (a long take, see `DictationFailedTakePolicy`); otherwise the audio is
-    /// already gone and the message must not promise it.
+    /// for a saved WAV offered for recovery. Without that action the message
+    /// must not promise a recording.
     static func message(
         trigger: String,
         reason: DictationEmptyTranscriptionReason = .noSpeech,
@@ -31,8 +31,8 @@ enum DictationNoSpeechPresentationPolicy {
         }
         if reason == .audioNeedsRecovery {
             guard savedRecordingOffered else {
-                // Not "No speech heard": the mic did pick up sound.
-                return "Didn't catch that. Try again."
+                // Audio reached the app, but the model yielded no usable text.
+                return "Captured audio didn't turn into text. Try dictating again."
             }
             return "Captured audio did not become text. Choose Transcribe to add it to Meetings."
         }
@@ -58,7 +58,7 @@ extension DictationNoSpeechPresentationPolicy {
     static func passingLabel(for message: String) -> String? {
         if message.hasPrefix("No speech heard.") { return "No speech" }
         if message.hasPrefix("Only a moment of audio") { return "Too short" }
-        if message == "Didn't catch that. Try again." { return "Didn't catch that" }
+        if message == "Captured audio didn't turn into text. Try dictating again." { return "Didn't catch that" }
         return nil
     }
 

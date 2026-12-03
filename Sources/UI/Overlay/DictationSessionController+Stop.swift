@@ -345,12 +345,26 @@ extension DictationSessionController {
             stopTiming.cleanedAt = CFAbsoluteTimeGetCurrent()
             guard let text = cleanupResult?.text, !text.isEmpty else {
                 let emptyReason = appState.sttRouter.lastEmptyTranscriptionReason ?? .noSpeech
+                var canOfferShortRecording = false
+                if emptyReason == .audioNeedsRecovery,
+                   let recovery = stoppedAudioRecovery,
+                   recovery.sessionID == taskSessionID,
+                   !DictationFailedTakePolicy.keepsSavedRecording(takeLength: stopRequestedAt - sessionStartTime) {
+                    canOfferShortRecording = await Task.detached(priority: .utility) {
+                        DictationStoppedAudioRecoveryStore.prepareShortTakeForTranscription(recovery)
+                    }.value
+                    guard DictationSessionCompletionPolicy.canPublish(
+                        sessionID: taskSessionID, currentSessionID: self.currentDictationSessionID,
+                        isDictating: self.isDictating, cancelled: Task.isCancelled
+                    ) else { return }
+                }
                 // finishEmptyTake (DictationSessionPipeline.swift) runs
                 // DictationEmptyTranscriptPolicy and the matching message.
                 self.finishEmptyTake(
                     taskSessionID: taskSessionID,
                     DictationEmptyTakeSteps(
                         reason: emptyReason,
+                        canOfferShortRecording: canOfferShortRecording,
                         stopRequestedAt: stopTiming.requestedAt,
                         sessionStartedAt: sessionStartTime,
                         heldBackText: { appState.sttRouter.heldBackDictationText },

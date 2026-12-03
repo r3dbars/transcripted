@@ -14,14 +14,16 @@ func testDictationEmptyTranscriptPolicy() {
         press: TimeInterval = 4,
         heldText: Bool = false,
         saved: Bool = false,
-        inMemory: Bool = false
+        inMemory: Bool = false,
+        canOfferShort: Bool = false
     ) -> DictationEmptyTranscriptPolicy.Decision {
         DictationEmptyTranscriptPolicy.decide(
             reason: reason,
             pressDuration: press,
             hasHeldBackText: heldText,
             hasSavedRecording: saved,
-            audioStillInMemory: inMemory
+            audioStillInMemory: inMemory,
+            canOfferShortRecording: canOfferShort
         )
     }
 
@@ -64,7 +66,15 @@ func testDictationEmptyTranscriptPolicy() {
         assertEqual(atThreshold.action, .offerSavedRecording, "exactly the minimum length counts as long")
     }
 
-    runSuite("A short take's saved recording is dropped with the error") {
+    runSuite("A short take marked for audio recovery still offers its saved recording") {
+        for inMemory in [false, true] {
+            let decision = decide(.audioNeedsRecovery, press: 5, saved: true, inMemory: inMemory, canOfferShort: true)
+            assertEqual(decision.action, .offerSavedRecording)
+            assertFalse(decision.discardsSavedRecording)
+        }
+    }
+
+    runSuite("Other short failed takes drop the saved recording with the error") {
         let justUnder = DictationFailedTakePolicy.minimumLengthToKeep - 0.1
         for reason in [DictationEmptyTranscriptionReason.modelFailure, .audioNeedsRecovery, .otherLanguage] {
             for press in [longPress, justUnder] {
@@ -77,17 +87,18 @@ func testDictationEmptyTranscriptPolicy() {
     }
 
     runSuite("Audio that needs recovery with no saved WAV offers the checkpoint retry") {
-        let decision = decide(.audioNeedsRecovery, saved: false)
+        let decision = decide(.audioNeedsRecovery, saved: false, inMemory: true)
         assertEqual(decision.action, .offerCheckpointRetry, "don't call it empty speech when the audio just isn't saved")
     }
 
     runSuite("Anything else just says why") {
+        assertEqual(decide(.audioNeedsRecovery).action, .showMessage, "there is no recording left to save")
         assertEqual(decide(.modelFailure, saved: false).action, .showMessage, "a model failure with nothing saved")
         assertEqual(decide(.otherLanguage).action, .showMessage, "a language guess with nothing held and nothing saved")
     }
 
     runSuite("A short take the model never consumed keeps its WAV, so memory audio can't block the next take") {
-        for reason in [DictationEmptyTranscriptionReason.modelFailure, .audioNeedsRecovery] {
+        for reason in [DictationEmptyTranscriptionReason.modelFailure, .otherLanguage] {
             let decision = decide(reason, saved: true, inMemory: true)
             assertEqual(decision.action, .showMessage, "\(reason.rawValue): still no Transcribe It for a short take")
             assertFalse(decision.discardsSavedRecording,
@@ -111,7 +122,7 @@ func testDictationEmptyTranscriptPolicy() {
         }
         assertTrue(decide(.noSpeech).discardsSavedRecording, "silence isn't kept")
         assertTrue(decide(.recordingTooShort).discardsSavedRecording, "a too-short take isn't kept")
-        assertTrue(decide(.audioNeedsRecovery, saved: true).discardsSavedRecording, "a short failed take isn't kept")
+        assertTrue(decide(.modelFailure, saved: true).discardsSavedRecording, "a short model failure isn't kept")
         assertFalse(decide(.otherLanguage, heldText: true, saved: true).discardsSavedRecording,
                     "Paste Anyway keeps the audio even for a short take, in case the guess was wrong")
     }
