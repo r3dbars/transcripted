@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 #if canImport(TranscriptedCore)
 import TranscriptedCore
@@ -32,26 +33,33 @@ enum RecentMeetingsScanner {
         }
         guard limit > 0, !Task.isCancelled else { return result() }
         let dir = directory ?? MeetingStoragePaths.transcriptsFolder
-        cache?.pruneMissingPathsIfNeeded(fileManager: fm)
-        guard !Task.isCancelled else { return result() }
         var diagnosis = RecentMeetingsScanDiagnosis.ok
         guard let scanned = scanCandidates(in: dir, fileManager: fm, diagnosis: &diagnosis) else {
             return result([], diagnosis)
         }
+        if let cache {
+            cache.pruneMissingPathsIfNeeded(
+                fileManager: fm,
+                inDirectory: dir,
+                existingPaths: Set(scanned.map(\.path))
+            )
+        }
+        guard !Task.isCancelled else { return result() }
         let candidates = scanned.sorted { $0.date > $1.date }
         func key(_ url: URL) -> String {
             url.resolvingSymlinksInPath().standardizedFileURL.path
         }
+        var pendingCacheRows: [(path: String, stamp: RecentMeetingCacheStamp, metadata: CachedRecentMeetingMetadata)] = []
         func row(_ entry: ScanCandidate) -> RecentMeetingItem? {
             guard !Task.isCancelled else { return nil }
             let stamp = RecentMeetingCacheStamp(transcriptModified: entry.modified, transcriptSize: entry.size)
-            if let cached = cache?.lookup(path: entry.url.path, stamp: stamp) {
+            if let cached = cache?.lookup(path: entry.path, stamp: stamp) {
                 return cached.makeItem(transcriptURL: entry.url, audio: nil)
             }
             guard let item = parseItem(at: entry.url, fallbackDate: entry.date, resolveAudio: false) else {
                 return nil
             }
-            cache?.store(path: entry.url.path, stamp: stamp, metadata: CachedRecentMeetingMetadata(item: item))
+            pendingCacheRows.append((entry.path, stamp, CachedRecentMeetingMetadata(item: item)))
             return item
         }
 
@@ -65,7 +73,10 @@ enum RecentMeetingsScanner {
         var items: [RecentMeetingItem] = []
         var minimum: Int?
         for (index, entry) in candidates.enumerated() {
-            guard !Task.isCancelled else { return result() }
+            guard !Task.isCancelled else {
+                if !pendingCacheRows.isEmpty { cache?.store(pendingCacheRows) }
+                return result()
+            }
             let item = index == targetIndex ? targetRow : row(entry)
             if let item {
                 items.append(item)
@@ -73,6 +84,9 @@ enum RecentMeetingsScanner {
             }
             let desiredCount = max(limit, minimum.map { $0 + 1 } ?? limit)
             if items.count >= desiredCount, targetRow == nil || minimum != nil { break }
+        }
+        if !pendingCacheRows.isEmpty {
+            cache?.store(pendingCacheRows)
         }
         guard !Task.isCancelled else { return result() }
         // Resolve attachments only for returned rows, never target prevalidation.
@@ -117,86 +131,161 @@ enum RecentMeetingsScanner {
         let dir = directory ?? MeetingStoragePaths.transcriptsFolder
         let fm = FileManager.default
 
-        cache?.pruneMissingPathsIfNeeded(fileManager: fm)
-
-        guard fm.fileExists(atPath: dir.path) else { return [] }
+        guard fm.fileExists(atPath: dir.path) else {
+            cache?.pruneMissingPathsIfNeeded(fileManager: fm)
+            return []
+        }
         var diagnosis = RecentMeetingsScanDiagnosis.ok
         guard let candidates = scanCandidates(in: dir, fileManager: fm, diagnosis: &diagnosis) else { return nil }
 
-        func cacheStamp(for candidate: ScanCandidate) -> RecentMeetingCacheStamp {
-            RecentMeetingCacheStamp(
-                transcriptModified: candidate.modified,
-                transcriptSize: candidate.size
+        if let cache {
+            cache.pruneMissingPathsIfNeeded(
+                fileManager: fm,
+                inDirectory: dir,
+                existingPaths: Set(candidates.map(\.path))
             )
         }
+        if Task.isCancelled { return nil }
 
-        // A warm rebuild usually misses only a file or two (a new save); look
-        // those up one by one instead of decoding the whole cache table.
-        func reusablePrevious(for candidate: ScanCandidate) -> RecentMeetingIndexEntry? {
-            guard let entry = previous[candidate.url.path], entry.stamp == cacheStamp(for: candidate),
-                  !includeSpeakerDetails || entry.includesSpeakerDetails else { return nil }
-            return entry
-        }
-        let missCount = candidates.lazy.filter { reusablePrevious(for: $0) == nil }.count
-        let cachedRows: [String: [RecentMeetingMetadataCache.Row]]? = missCount > singleLookupMissLimit
-            ? (includeSpeakerDetails ? cache?.allRows().mapValues { [$0] } : cache?.allRowsForToday()) : nil
-
-        // The first search after an upgrade reparses the whole library; write
-        // those rows in batched transactions rather than one fsync per row.
-        // Rows parsed before a cancel are still flushed, so the work is kept.
-        var pendingCacheRows: [(path: String, stamp: RecentMeetingCacheStamp, metadata: CachedRecentMeetingMetadata)] = []
-        func flushPendingRows() {
-            if includeSpeakerDetails { cache?.store(pendingCacheRows) }
-            else { cache?.storeToday(pendingCacheRows) }
-            pendingCacheRows.removeAll(keepingCapacity: true)
-        }
-        defer { flushPendingRows() }
-
+        // Single pass over candidates to reuse previous index entries and
+        // collect only true misses (avoiding double dictionary lookups).
         var entries: [RecentMeetingIndexEntry] = []
         entries.reserveCapacity(candidates.count)
-        for candidate in candidates {
-            if Task.isCancelled { return nil }
-            let path = candidate.url.path
-            let stamp = cacheStamp(for: candidate)
-
-            if let reused = reusablePrevious(for: candidate) {
-                entries.append(reused)
-                continue
-            }
-
-            let cachedRow: RecentMeetingMetadataCache.Row?
-            if let cachedRows {
-                cachedRow = cachedRows[path]?.first { $0.stamp == stamp }
-            } else if includeSpeakerDetails {
-                cachedRow = cache?.lookup(path: path, stamp: stamp).map {
-                    RecentMeetingMetadataCache.Row(stamp: stamp, metadata: $0)
-                }
-            } else {
-                cachedRow = cache?.lookupForToday(path: path, stamp: stamp)
-            }
-            if let cachedRow {
-                entries.append(
-                    RecentMeetingIndexEntry(
-                        path: path,
-                        stamp: stamp,
-                        item: cachedRow.metadata.makeItem(transcriptURL: candidate.url, audio: nil),
-                        includesSpeakerDetails: cachedRow.includesSpeakerDetails
-                    )
+        var misses: [ScanCandidate] = []
+        if previous.isEmpty {
+            misses = candidates
+        } else {
+            for candidate in candidates {
+                let stamp = RecentMeetingCacheStamp(
+                    transcriptModified: candidate.modified,
+                    transcriptSize: candidate.size
                 )
-                continue
+                if let entry = previous[candidate.path],
+                   entry.stamp == stamp,
+                   !includeSpeakerDetails || entry.includesSpeakerDetails {
+                    entries.append(entry)
+                } else {
+                    misses.append(candidate)
+                }
+            }
+        }
+
+        if !misses.isEmpty {
+            // A warm rebuild usually misses only a file or two (a new save); look
+            // those up one by one instead of decoding the whole cache table.
+            let cachedRows: [String: [RecentMeetingMetadataCache.Row]]? = misses.count > singleLookupMissLimit
+                ? (includeSpeakerDetails ? cache?.allRows().mapValues { [$0] } : cache?.allRowsForToday()) : nil
+
+            var toParse: [(candidate: ScanCandidate, stamp: RecentMeetingCacheStamp)] = []
+            for candidate in misses {
+                if Task.isCancelled { return nil }
+                let path = candidate.path
+                let stamp = RecentMeetingCacheStamp(
+                    transcriptModified: candidate.modified,
+                    transcriptSize: candidate.size
+                )
+                let cachedRow: RecentMeetingMetadataCache.Row?
+                if let cachedRows {
+                    cachedRow = cachedRows[path]?.first { $0.stamp == stamp }
+                } else if includeSpeakerDetails {
+                    cachedRow = cache?.lookup(path: path, stamp: stamp).map {
+                        RecentMeetingMetadataCache.Row(stamp: stamp, metadata: $0)
+                    }
+                } else {
+                    cachedRow = cache?.lookupForToday(path: path, stamp: stamp)
+                }
+                if let cachedRow {
+                    entries.append(
+                        RecentMeetingIndexEntry(
+                            path: path,
+                            stamp: stamp,
+                            item: cachedRow.metadata.makeItem(transcriptURL: candidate.url, audio: nil),
+                            includesSpeakerDetails: cachedRow.includesSpeakerDetails
+                        )
+                    )
+                } else {
+                    toParse.append((candidate, stamp))
+                }
             }
 
-            guard let item = parseItem(
-                at: candidate.url, fallbackDate: candidate.date,
-                resolveAudio: false, includeSpeakerDetails: includeSpeakerDetails
-            ) else {
-                continue
+            if !toParse.isEmpty {
+                var pendingCacheRows: [(path: String, stamp: RecentMeetingCacheStamp, metadata: CachedRecentMeetingMetadata)] = []
+                pendingCacheRows.reserveCapacity(min(toParse.count, cacheWriteBatchSize))
+                func flushPendingRows() {
+                    guard !pendingCacheRows.isEmpty else { return }
+                    if includeSpeakerDetails { cache?.store(pendingCacheRows) }
+                    else { cache?.storeToday(pendingCacheRows) }
+                    pendingCacheRows.removeAll(keepingCapacity: true)
+                }
+                defer { flushPendingRows() }
+
+                if toParse.count >= parallelParseThreshold {
+                    let parsedItems = UnsafeMutableBufferPointer<RecentMeetingItem?>.allocate(capacity: toParse.count)
+                    parsedItems.initialize(repeating: nil)
+                    defer {
+                        parsedItems.deinitialize()
+                        parsedItems.deallocate()
+                    }
+                    struct DisjointBuffer: @unchecked Sendable {
+                        let buffer: UnsafeMutableBufferPointer<RecentMeetingItem?>
+                    }
+                    struct CancelCheck: @unchecked Sendable {
+                        let task: UnsafeCurrentTask?
+                        var isCancelled: Bool { task?.isCancelled == true }
+                    }
+                    let pendingParse = toParse
+                    let output = DisjointBuffer(buffer: parsedItems)
+                    withUnsafeCurrentTask { parentTask in
+                        let cancelCheck = CancelCheck(task: parentTask)
+                        guard !cancelCheck.isCancelled else { return }
+                        DispatchQueue.concurrentPerform(iterations: pendingParse.count) { idx in
+                            if cancelCheck.isCancelled { return }
+                            let (candidate, _) = pendingParse[idx]
+                            output.buffer[idx] = parseItem(
+                                at: candidate.url,
+                                fallbackDate: candidate.date,
+                                resolveAudio: false,
+                                includeSpeakerDetails: includeSpeakerDetails
+                            )
+                        }
+                    }
+                    // Always flush rows already parsed before any cancel so the
+                    // work is kept in the SQLite metadata cache.
+                    for idx in 0..<toParse.count {
+                        guard let item = parsedItems[idx] else { continue }
+                        let (candidate, stamp) = toParse[idx]
+                        pendingCacheRows.append((candidate.path, stamp, CachedRecentMeetingMetadata(item: item)))
+                        if pendingCacheRows.count >= cacheWriteBatchSize { flushPendingRows() }
+                        entries.append(RecentMeetingIndexEntry(
+                            path: candidate.path,
+                            stamp: stamp,
+                            item: item,
+                            includesSpeakerDetails: includeSpeakerDetails
+                        ))
+                    }
+                    if Task.isCancelled { return nil }
+                } else {
+                    for (candidate, stamp) in toParse {
+                        if Task.isCancelled { return nil }
+                        guard let item = parseItem(
+                            at: candidate.url,
+                            fallbackDate: candidate.date,
+                            resolveAudio: false,
+                            includeSpeakerDetails: includeSpeakerDetails
+                        ) else {
+                            continue
+                        }
+                        pendingCacheRows.append((candidate.path, stamp, CachedRecentMeetingMetadata(item: item)))
+                        if pendingCacheRows.count >= cacheWriteBatchSize { flushPendingRows() }
+                        entries.append(RecentMeetingIndexEntry(
+                            path: candidate.path,
+                            stamp: stamp,
+                            item: item,
+                            includesSpeakerDetails: includeSpeakerDetails
+                        ))
+                    }
+                }
             }
-            pendingCacheRows.append((path, stamp, CachedRecentMeetingMetadata(item: item)))
-            if pendingCacheRows.count >= cacheWriteBatchSize { flushPendingRows() }
-            entries.append(RecentMeetingIndexEntry(
-                path: path, stamp: stamp, item: item, includesSpeakerDetails: includeSpeakerDetails
-            ))
         }
 
         // Rows are listed by file date, but the Home list shows the recorded
@@ -209,13 +298,17 @@ enum RecentMeetingsScanner {
     /// index build uses per-row cache lookups instead of `allRows()`.
     private static let singleLookupMissLimit = 32
     /// Parsed rows per cache transaction during a search index build.
-    private static let cacheWriteBatchSize = 200
+    private static let cacheWriteBatchSize = 1_000
+    /// Minimum uncached transcript count before parsing concurrently across cores.
+    private static let parallelParseThreshold = 16
 
     private struct ScanCandidate {
-        let url: URL
+        let path: String
         let date: Date
         let modified: Double
         let size: Int64
+
+        var url: URL { URL(fileURLWithPath: path, isDirectory: false) }
     }
 
     private static func scanCandidates(
@@ -230,6 +323,12 @@ enum RecentMeetingsScanner {
             diagnosis = .damagedPath(reason: .notADirectory)
             return []
         }
+
+        if fm === FileManager.default,
+           let fast = scanCandidatesBulk(in: dir) {
+            return fast.cancelled ? nil : fast.candidates
+        }
+
         let keys: [URLResourceKey] = [
             .creationDateKey, .contentModificationDateKey, .isRegularFileKey, .fileSizeKey
         ]
@@ -247,16 +346,17 @@ enum RecentMeetingsScanner {
         if Task.isCancelled { return nil }
 
         var candidates: [ScanCandidate] = []
+        candidates.reserveCapacity(urls.count)
         for url in urls {
             if Task.isCancelled { return nil }
-            guard isMarkdownCandidate(url) else { continue }
+            guard isMarkdownCandidateName(url.lastPathComponent) else { continue }
             let values = try? url.resourceValues(forKeys: requestedKeys)
             if values?.isRegularFile == false {
                 continue
             }
             candidates.append(
                 ScanCandidate(
-                    url: url,
+                    path: url.path,
                     date: values?.creationDate ?? values?.contentModificationDate ?? .distantPast,
                     modified: values?.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0,
                     size: Int64(values?.fileSize ?? 0)
@@ -266,14 +366,185 @@ enum RecentMeetingsScanner {
         return candidates
     }
 
+    /// Reads directory entries and their stat metadata in bulk via Darwin's
+    /// `getattrlistbulk(2)`, avoiding per-entry ObjC `NSURL`/`URLResourceValues`
+    /// allocations. Returns `nil` to fall back to `FileManager.contentsOfDirectory`
+    /// when `open` or `getattrlistbulk` is unsupported on the volume.
+    private static func scanCandidatesBulk(in dir: URL) -> (candidates: [ScanCandidate], cancelled: Bool)? {
+        let dirPath = dir.path
+        let fd = open(dirPath, O_RDONLY | O_DIRECTORY)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+
+        let prefix = dirPath.hasSuffix("/") ? dirPath : dirPath + "/"
+
+        var attrList = attrlist()
+        attrList.bitmapcount = UInt16(ATTR_BIT_MAP_COUNT)
+        attrList.commonattr = UInt32(ATTR_CMN_RETURNED_ATTRS)
+            | UInt32(ATTR_CMN_NAME)
+            | UInt32(ATTR_CMN_OBJTYPE)
+            | UInt32(ATTR_CMN_CRTIME)
+            | UInt32(ATTR_CMN_MODTIME)
+            | UInt32(ATTR_CMN_FLAGS)
+        attrList.fileattr = UInt32(ATTR_FILE_DATALENGTH)
+
+        let bufferSize = 64 * 1024
+        let buffer = UnsafeMutableRawPointer.allocate(byteCount: bufferSize, alignment: 8)
+        defer { buffer.deallocate() }
+        let minHeader = MemoryLayout<UInt32>.size + MemoryLayout<attribute_set_t>.size
+
+        var candidates: [ScanCandidate] = []
+        let epochDelta = Date.timeIntervalBetween1970AndReferenceDate
+
+        while true {
+            if Task.isCancelled { return ([], true) }
+            let count = getattrlistbulk(fd, &attrList, buffer, bufferSize, 0)
+            if count == 0 { break }
+            if count < 0 {
+                return nil
+            }
+
+            var consumed = 0
+            for _ in 0..<count {
+                guard consumed + minHeader <= bufferSize else { return nil }
+                let entryPtr = buffer.advanced(by: consumed)
+                let entryLength = Int(entryPtr.loadUnaligned(as: UInt32.self))
+                guard entryLength >= minHeader, consumed + entryLength <= bufferSize else { return nil }
+                defer { consumed += entryLength }
+
+                var offset = MemoryLayout<UInt32>.size
+                let returned = entryPtr.loadUnaligned(fromByteOffset: offset, as: attribute_set_t.self)
+                offset += MemoryLayout<attribute_set_t>.size
+
+                var name = ""
+                if (returned.commonattr & UInt32(ATTR_CMN_NAME)) != 0 {
+                    guard offset + MemoryLayout<attrreference_t>.size <= entryLength else { return nil }
+                    let nameRef = entryPtr.loadUnaligned(fromByteOffset: offset, as: attrreference_t.self)
+                    let nameStart = offset + Int(nameRef.attr_dataoffset)
+                    let nameLen = Int(nameRef.attr_length)
+                    guard nameRef.attr_dataoffset >= 0, nameLen > 0, nameStart >= offset, nameStart + nameLen <= entryLength else {
+                        return nil
+                    }
+                    let slice = UnsafeBufferPointer(
+                        start: entryPtr.advanced(by: nameStart).assumingMemoryBound(to: UInt8.self),
+                        count: nameLen
+                    )
+                    let nulCount = slice.firstIndex(of: 0) ?? nameLen
+                    name = String(decoding: slice[..<nulCount], as: UTF8.self)
+                    offset += MemoryLayout<attrreference_t>.size
+                }
+
+                var objType: UInt32 = 0
+                if (returned.commonattr & UInt32(ATTR_CMN_OBJTYPE)) != 0 {
+                    guard offset + MemoryLayout<UInt32>.size <= entryLength else { return nil }
+                    objType = entryPtr.loadUnaligned(fromByteOffset: offset, as: UInt32.self)
+                    offset += MemoryLayout<UInt32>.size
+                }
+
+                var crTime: timespec?
+                if (returned.commonattr & UInt32(ATTR_CMN_CRTIME)) != 0 {
+                    guard offset + MemoryLayout<timespec>.size <= entryLength else { return nil }
+                    crTime = entryPtr.loadUnaligned(fromByteOffset: offset, as: timespec.self)
+                    offset += MemoryLayout<timespec>.size
+                }
+
+                var modTime: timespec?
+                if (returned.commonattr & UInt32(ATTR_CMN_MODTIME)) != 0 {
+                    guard offset + MemoryLayout<timespec>.size <= entryLength else { return nil }
+                    modTime = entryPtr.loadUnaligned(fromByteOffset: offset, as: timespec.self)
+                    offset += MemoryLayout<timespec>.size
+                }
+
+                var flags: UInt32 = 0
+                if (returned.commonattr & UInt32(ATTR_CMN_FLAGS)) != 0 {
+                    guard offset + MemoryLayout<UInt32>.size <= entryLength else { return nil }
+                    flags = entryPtr.loadUnaligned(fromByteOffset: offset, as: UInt32.self)
+                    offset += MemoryLayout<UInt32>.size
+                }
+
+                var dataLength: Int64 = 0
+                if (returned.fileattr & UInt32(ATTR_FILE_DATALENGTH)) != 0 {
+                    guard offset + MemoryLayout<Int64>.size <= entryLength else { return nil }
+                    dataLength = entryPtr.loadUnaligned(fromByteOffset: offset, as: Int64.self)
+                }
+
+                guard (flags & UInt32(UF_HIDDEN)) == 0,
+                      !name.isEmpty,
+                      name.utf8.first != UInt8(ascii: "."),
+                      isMarkdownCandidateName(name) else {
+                    continue
+                }
+
+                let fullPath = prefix + name
+                if objType == UInt32(VREG.rawValue) {
+                    let modRef: Double? = modTime.map {
+                        (Double($0.tv_sec) - epochDelta) + Double($0.tv_nsec) * 1e-9
+                    }
+                    let crRef: Double? = crTime.map {
+                        (Double($0.tv_sec) - epochDelta) + Double($0.tv_nsec) * 1e-9
+                    }
+                    let date: Date
+                    if let crRef {
+                        date = Date(timeIntervalSinceReferenceDate: crRef)
+                    } else if let modRef {
+                        date = Date(timeIntervalSinceReferenceDate: modRef)
+                    } else {
+                        date = .distantPast
+                    }
+                    candidates.append(
+                        ScanCandidate(
+                            path: fullPath,
+                            date: date,
+                            modified: modRef ?? 0,
+                            size: dataLength
+                        )
+                    )
+                } else if objType == UInt32(VLNK.rawValue) {
+                    // Preserve `isRegularFileKey` behavior for symlinks pointing to regular files.
+                    var targetStat = stat()
+                    guard stat(fullPath, &targetStat) == 0,
+                          (targetStat.st_mode & S_IFMT) == S_IFREG else {
+                        continue
+                    }
+                    let modRef = (Double(targetStat.st_mtimespec.tv_sec) - epochDelta)
+                        + Double(targetStat.st_mtimespec.tv_nsec) * 1e-9
+                    let hasBirth = targetStat.st_birthtimespec.tv_sec > 0 || targetStat.st_birthtimespec.tv_nsec > 0
+                    let dateRef = hasBirth
+                        ? (Double(targetStat.st_birthtimespec.tv_sec) - epochDelta) + Double(targetStat.st_birthtimespec.tv_nsec) * 1e-9
+                        : modRef
+                    candidates.append(
+                        ScanCandidate(
+                            path: fullPath,
+                            date: Date(timeIntervalSinceReferenceDate: dateRef),
+                            modified: modRef,
+                            size: Int64(targetStat.st_size)
+                        )
+                    )
+                }
+            }
+        }
+
+        return (candidates, false)
+    }
+
     /// Full parse of one transcript into a Home row (the cache-miss path).
     private static func parseItem(
         at url: URL, fallbackDate: Date, resolveAudio: Bool, includeSpeakerDetails: Bool = true
     ) -> RecentMeetingItem? {
-        guard let preview = MeetingTranscriptStyler.readDisplayPreview(at: url) else { return nil }
-        let styled = preview.styled
-        let markdown = includeSpeakerDetails ? ((try? String(contentsOf: styled.url, encoding: .utf8)) ?? "") : ""
-        let frontmatter = includeSpeakerDetails ? TranscriptFrontmatter.document(in: markdown) : preview.frontmatter
+        let styled: StyledMeetingTranscript
+        let frontmatter: TranscriptFrontmatterDocument?
+        let markdown: String
+        if includeSpeakerDetails {
+            guard let full = MeetingTranscriptStyler.readFullDisplayPreview(at: url) else { return nil }
+            styled = full.styled
+            frontmatter = full.frontmatter
+            markdown = full.markdown
+        } else {
+            guard let preview = MeetingTranscriptStyler.readDisplayPreview(at: url) else { return nil }
+            styled = preview.styled
+            frontmatter = preview.frontmatter
+            markdown = ""
+        }
         let timing = meetingTiming(
             frontmatter: frontmatter,
             fallbackDate: fallbackDate
@@ -302,10 +573,10 @@ enum RecentMeetingsScanner {
         )
     }
 
-    private static func isMarkdownCandidate(_ url: URL) -> Bool {
-        url.pathExtension == "md"
-            && !url.deletingPathExtension().lastPathComponent.hasSuffix(".summary")
-            && !excludedMarkdownFilenames.contains(url.lastPathComponent)
+    private static func isMarkdownCandidateName(_ name: String) -> Bool {
+        name.hasSuffix(".md")
+            && !name.hasSuffix(".summary.md")
+            && !excludedMarkdownFilenames.contains(name)
     }
 
     private static func meetingTiming(

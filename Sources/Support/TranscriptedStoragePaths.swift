@@ -306,16 +306,21 @@ extension FileManager {
     }
 
     private func setPOSIXPermissionsIfNeeded(_ permissions: NSNumber, ofItemAtPath path: String) {
-        guard fileExists(atPath: path) else { return }
-
-        // lstat matches attributesOfItem (which does not follow links) at a fraction of the cost.
+        // lstat checks existence and matches attributesOfItem (no symlink follow) in one syscall.
         var status = stat()
-        if lstat(path, &status) == 0, Int(status.st_mode & 0o7777) == permissions.intValue { return }
+        guard lstat(path, &status) == 0 else { return }
+        if Int(status.st_mode & 0o7777) == permissions.intValue { return }
 
         try? setAttributes([.posixPermissions: permissions], ofItemAtPath: path)
     }
 
     func ensurePrivateDirectory(at url: URL, context: String) {
+        var status = stat()
+        if lstat(url.path, &status) == 0,
+           (status.st_mode & S_IFMT) == S_IFDIR,
+           Int(status.st_mode & 0o7777) == 0o700 {
+            return
+        }
         do {
             try createPrivateDirectory(at: url)
         } catch {
@@ -446,6 +451,22 @@ extension FileManager {
     ) throws {
         let manifestURL = manifestURL ?? transcriptedMCPDirectoriesManifestURL
         let captureLibrary = captureLibraryURL.standardizedFileURL
+        let manifestPath = manifestURL.standardizedFileURL.path
+
+        // Fast path: if this process already verified or wrote the manifest for
+        // this exact (manifestPath, captureLibrary.path), a single lstat confirms
+        // the file still exists with 0600 permissions and unchanged mtime/size.
+        var existingStat = stat()
+        let manifestExists = lstat(manifestPath, &existingStat) == 0
+        if manifestExists,
+           TranscriptedMCPManifestCache.matches(
+               manifestPath: manifestPath,
+               captureLibraryPath: captureLibrary.path,
+               stat: existingStat
+           ) {
+            return
+        }
+
         // Reuses the same folder-name constants as `meetingSupportDir`/`dictationSupportDir`/
         // `writingSupportDir` (rather than calling those computed properties directly) so this
         // manifest write, which itself runs from inside `transcriptedCaptureLibraryDir`'s getter,
@@ -456,13 +477,22 @@ extension FileManager {
 
         // A manifest written before Writing has no `writingDirectory`, so it
         // fails the last check and gets rewritten once with the key.
-        if let existingData = try? Data(contentsOf: manifestURL),
+        if manifestExists,
+           let existingData = try? Data(contentsOf: manifestURL),
            let existing = try? JSONDecoder().decode(TranscriptedMCPDirectoriesManifest.self, from: existingData),
            existing.captureLibraryDirectory == captureLibrary.path,
            existing.meetingsDirectory == meetings.path,
            existing.dictationsDirectory == dictations.path,
            existing.writingDirectory == writing.path {
             restrictFileToOwnerOnly(at: manifestURL)
+            var verifiedStat = stat()
+            if lstat(manifestPath, &verifiedStat) == 0 {
+                TranscriptedMCPManifestCache.record(
+                    manifestPath: manifestPath,
+                    captureLibraryPath: captureLibrary.path,
+                    stat: verifiedStat
+                )
+            }
             return
         }
 
@@ -480,6 +510,61 @@ extension FileManager {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try encoder.encode(manifest).write(to: manifestURL, options: [.atomic])
         restrictFileToOwnerOnly(at: manifestURL)
+        var writtenStat = stat()
+        if lstat(manifestPath, &writtenStat) == 0 {
+            TranscriptedMCPManifestCache.record(
+                manifestPath: manifestPath,
+                captureLibraryPath: captureLibrary.path,
+                stat: writtenStat
+            )
+        }
+    }
+}
+
+private final class TranscriptedMCPManifestCache: @unchecked Sendable {
+    private struct Stamp: Equatable {
+        let captureLibraryPath: String
+        let mtimeSec: Int
+        let mtimeNsec: Int
+        let size: off_t
+        let inode: UInt64
+    }
+
+    private static let shared = TranscriptedMCPManifestCache()
+    private let lock = NSLock()
+    private var entries: [String: Stamp] = [:]
+
+    static func matches(manifestPath: String, captureLibraryPath: String, stat st: stat) -> Bool {
+        guard (st.st_mode & S_IFMT) == S_IFREG,
+              Int(st.st_mode & 0o7777) == 0o600 else { return false }
+        let candidate = Stamp(
+            captureLibraryPath: captureLibraryPath,
+            mtimeSec: st.st_mtimespec.tv_sec,
+            mtimeNsec: st.st_mtimespec.tv_nsec,
+            size: st.st_size,
+            inode: st.st_ino
+        )
+        shared.lock.lock()
+        defer { shared.lock.unlock() }
+        return shared.entries[manifestPath] == candidate
+    }
+
+    static func record(manifestPath: String, captureLibraryPath: String, stat st: stat) {
+        guard (st.st_mode & S_IFMT) == S_IFREG,
+              Int(st.st_mode & 0o7777) == 0o600 else { return }
+        let stamp = Stamp(
+            captureLibraryPath: captureLibraryPath,
+            mtimeSec: st.st_mtimespec.tv_sec,
+            mtimeNsec: st.st_mtimespec.tv_nsec,
+            size: st.st_size,
+            inode: st.st_ino
+        )
+        shared.lock.lock()
+        if shared.entries.count >= 64 {
+            shared.entries.removeAll(keepingCapacity: true)
+        }
+        shared.entries[manifestPath] = stamp
+        shared.lock.unlock()
     }
 }
 

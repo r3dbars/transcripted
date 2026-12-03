@@ -90,36 +90,41 @@ enum MeetingTranscriptStyler {
     }
 
     static func readDisplayPreview(at url: URL) -> (styled: StyledMeetingTranscript, frontmatter: TranscriptFrontmatterDocument)? {
-        let frontmatter: TranscriptFrontmatterDocument?
         do {
-            frontmatter = try TranscriptFrontmatter.readDocument(
-                from: url,
-                byteLimit: frontmatterPreviewByteLimit
-            )
+            guard let frontmatter = try TranscriptFrontmatter.readDocument(from: url, byteLimit: frontmatterPreviewByteLimit),
+                  isMeetingTranscript(frontmatter) else { return nil }
+            return (styledPreview(for: url, frontmatter: frontmatter), frontmatter)
         } catch {
-            logFailure(
-                event: "meeting_transcript_preview_read_failed",
-                message: "Failed to read meeting transcript preview",
-                context: [
-                    "file": url.lastPathComponent,
-                    "error": error.localizedDescription
-                ]
-            )
+            logFailure(event: "meeting_transcript_preview_read_failed", message: "Failed to read meeting transcript preview",
+                       context: ["file": url.lastPathComponent, "error": error.localizedDescription])
             return nil
         }
+    }
 
-        guard let frontmatter,
-              isMeetingTranscript(frontmatter) else { return nil }
-        // An explicit saved title is also buildTitle's first choice. Avoid
-        // parsing preview transcript turns that cannot change that result.
+    /// Reads and parses a meeting transcript once for callers that need both
+    /// the styled preview and the full Markdown body (e.g. speaker scanning).
+    static func readFullDisplayPreview(at url: URL) -> (styled: StyledMeetingTranscript, frontmatter: TranscriptFrontmatterDocument, markdown: String)? {
+        do {
+            let data = try Data(contentsOf: url)
+            let markdown = String(decoding: data, as: UTF8.self)
+            guard let frontmatter = TranscriptFrontmatter.document(in: markdown),
+                  isMeetingTranscript(frontmatter) else { return nil }
+            return (styledPreview(for: url, frontmatter: frontmatter), frontmatter, markdown)
+        } catch {
+            logFailure(event: "meeting_transcript_preview_read_failed", message: "Failed to read meeting transcript preview",
+                       context: ["file": url.lastPathComponent, "error": error.localizedDescription])
+            return nil
+        }
+    }
+
+    private static func styledPreview(for url: URL, frontmatter: TranscriptFrontmatterDocument) -> StyledMeetingTranscript {
         if let title = explicitTitle(in: frontmatter.lines), !title.isEmpty {
-            return (StyledMeetingTranscript(url: url, title: title), frontmatter)
+            return StyledMeetingTranscript(url: url, title: title)
         }
         guard let document = parseDocument(frontmatter, fallbackURL: url) else {
-            return (StyledMeetingTranscript(url: url, title: fallbackTitle(for: url)), frontmatter)
+            return StyledMeetingTranscript(url: url, title: fallbackTitle(for: url))
         }
-
-        return (StyledMeetingTranscript(url: url, title: buildTitle(for: document)), frontmatter)
+        return StyledMeetingTranscript(url: url, title: buildTitle(for: document))
     }
 
     private static func styledTranscript(

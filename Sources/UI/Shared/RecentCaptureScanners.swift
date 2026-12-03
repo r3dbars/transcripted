@@ -180,9 +180,46 @@ enum RecentMeetingSpeakerStatus: Equatable, Sendable {
     /// Placeholder labels that name nobody. "Remote" matches the placeholder
     /// `MeetingTranscriptStyler.buildTitle` skips when naming a meeting.
     private static let placeholderSpeakerNames: Set<String> = ["you", "remote", "remote participant"]
+    private static let asteriskCharacterSet = CharacterSet(charactersIn: "*")
+
+    /// Fast case-insensitive ASCII pre-check for the two keywords that appear
+    /// in every generic speaker pattern ("speaker" and "review"). Avoids
+    /// NSRegularExpression overhead on ordinary named speakers while keeping
+    /// regex matching exact whenever either keyword is present.
+    private static func mayContainGenericSpeakerKeyword(_ text: String) -> Bool {
+        let bytes = Array(text.utf8)
+        let count = bytes.count
+        guard count >= 6 else { return false }
+        // Check for "review" (6) or "speaker" (7), case-insensitive ASCII.
+        var i = 0
+        while i + 6 <= count {
+            let b0 = bytes[i] | 0x20
+            if b0 == UInt8(ascii: "r") {
+                if (bytes[i + 1] | 0x20) == UInt8(ascii: "e"),
+                   (bytes[i + 2] | 0x20) == UInt8(ascii: "v"),
+                   (bytes[i + 3] | 0x20) == UInt8(ascii: "i"),
+                   (bytes[i + 4] | 0x20) == UInt8(ascii: "e"),
+                   (bytes[i + 5] | 0x20) == UInt8(ascii: "w") {
+                    return true
+                }
+            } else if b0 == UInt8(ascii: "s"), i + 7 <= count {
+                if (bytes[i + 1] | 0x20) == UInt8(ascii: "p"),
+                   (bytes[i + 2] | 0x20) == UInt8(ascii: "e"),
+                   (bytes[i + 3] | 0x20) == UInt8(ascii: "a"),
+                   (bytes[i + 4] | 0x20) == UInt8(ascii: "k"),
+                   (bytes[i + 5] | 0x20) == UInt8(ascii: "e"),
+                   (bytes[i + 6] | 0x20) == UInt8(ascii: "r") {
+                    return true
+                }
+            }
+            i += 1
+        }
+        return false
+    }
 
     private static func isGenericSpeakerName(_ name: String) -> Bool {
         if placeholderSpeakerNames.contains(name.lowercased()) { return true }
+        guard mayContainGenericSpeakerKeyword(name) else { return false }
         return !genericSpeakerLabels(in: [name]).isEmpty
     }
 
@@ -193,9 +230,14 @@ enum RecentMeetingSpeakerStatus: Equatable, Sendable {
     ].compactMap { try? NSRegularExpression(pattern: $0) }
 
     private static func genericSpeakerLabels(in speakerLabels: [String]) -> Set<String> {
-        var labels = Set<String>()
+        var candidateLabels: [String] = []
+        for label in speakerLabels where mayContainGenericSpeakerKeyword(label) {
+            candidateLabels.append(label)
+        }
+        guard !candidateLabels.isEmpty else { return [] }
 
-        let text = speakerLabels.joined(separator: "\n")
+        var labels = Set<String>()
+        let text = candidateLabels.joined(separator: "\n")
         for regex in genericSpeakerRegexes {
             let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
             regex.enumerateMatches(in: text, range: nsRange) { match, _, _ in
@@ -211,8 +253,8 @@ enum RecentMeetingSpeakerStatus: Equatable, Sendable {
     static func transcriptSpeakerLabels(in markdown: String) -> [String] {
         // v2 rows get their `Mic/` / `System/` channel from the frontmatter.
         TranscriptFrontmatterDialogue.bracketedLines(in: markdown)
-            .components(separatedBy: .newlines)
-            .compactMap { speakerLabel(fromTranscriptLine: $0) }
+            .split(whereSeparator: \.isNewline)
+            .compactMap { speakerLabel(fromTranscriptLine: String($0)) }
     }
 
     static func transcriptSpeakerLabels(
@@ -228,11 +270,14 @@ enum RecentMeetingSpeakerStatus: Equatable, Sendable {
         guard !line.isEmpty else { return nil }
 
         if line.hasPrefix("**") {
+            if let bold = speakerLabel(fromBoldTimestampLine: line) {
+                return bold
+            }
             let unbolded = line
                 .dropFirst(2)
-                .trimmingCharacters(in: CharacterSet(charactersIn: "*"))
+                .trimmingCharacters(in: asteriskCharacterSet)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            return speakerLabel(fromBoldTimestampLine: line) ?? speakerLabel(fromBracketTimestampLine: unbolded)
+            return speakerLabel(fromBracketTimestampLine: unbolded)
         }
 
         if line.hasPrefix("[") {

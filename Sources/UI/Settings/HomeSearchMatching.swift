@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 // MARK: - Meeting list filtering
@@ -29,6 +30,53 @@ enum HomeMeetingListFilter {
     /// once per row.
     static func haystack(for fields: [String]) -> String {
         fields.joined(separator: "\n")
+    }
+
+    /// Returns lowercased ASCII if every UTF-8 byte in `text` is `< 0x80`, or
+    /// `nil` when non-ASCII characters are present so callers fall back to
+    /// Foundation's canonical Unicode case/diacritic-insensitive matching.
+    static func foldASCII(_ text: String) -> String? {
+        let bytes = text.utf8
+        var hasUppercase = false
+        for byte in bytes {
+            if byte >= 0x80 { return nil }
+            if byte >= 65 && byte <= 90 { hasUppercase = true }
+        }
+        guard hasUppercase else { return text }
+        var out = [UInt8]()
+        out.reserveCapacity(bytes.count)
+        for byte in bytes {
+            out.append((byte >= 65 && byte <= 90) ? (byte + 32) : byte)
+        }
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    /// Fast ASCII-only substring match when both tokens and haystack are known
+    /// lowercased ASCII from `foldASCII(_:)`.
+    static func matchesFoldedASCII(tokens: [String], foldedHaystack: String) -> Bool {
+        for token in tokens {
+            if !asciiContains(haystack: foldedHaystack, needle: token) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func asciiContains(haystack: String, needle: String) -> Bool {
+        if needle.isEmpty { return true }
+        if let matched = haystack.utf8.withContiguousStorageIfAvailable({ hBuf in
+            needle.utf8.withContiguousStorageIfAvailable { nBuf in
+                guard nBuf.count <= hBuf.count,
+                      let hBase = hBuf.baseAddress,
+                      let nBase = nBuf.baseAddress else {
+                    return false
+                }
+                return memmem(hBase, hBuf.count, nBase, nBuf.count) != nil
+            }
+        }), let result = matched {
+            return result
+        }
+        return haystack.contains(needle)
     }
 
     /// `matches(query:in:)` with the tokens and haystack prepared up front.
