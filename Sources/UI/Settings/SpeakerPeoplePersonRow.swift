@@ -237,48 +237,66 @@ struct SpeakerPersonRow: View {
     }
 
     private var rowMenu: some View {
-        Menu {
-            Button(profile.displayName == nil ? "Name…" : "Rename…") {
-                expandedPersonID = profile.id
-            }
+        SpeakerCompactIconLabel(
+            systemName: "ellipsis",
+            foregroundColor: .secondary,
+            fontSize: 13,
+            fontWeight: .semibold
+        )
+        .accessibilityHidden(true)
+        .overlay {
+            SpeakerRowMoreMenuButton(
+                accessibilityLabel: profile.displayName == nil ? "Voice actions" : "Person actions",
+                accessibilityIdentifier: "transcripted.speakers.person.menu",
+                toolTip: "Rename, merge or delete",
+                buildMenu: {
+                    let menu = NSMenu()
+                    menu.autoenablesItems = false
 
-            let mergeTargets = model.mergeTargets(for: profile)
-            if !mergeTargets.isEmpty {
-                Menu("Merge into") {
-                    ForEach(mergeTargets, id: \.id) { target in
-                        Button(mergeLabel(for: target)) {
-                            pendingMergeTarget = target
-                            showMergeConfirmation = true
+                    menu.addItem(SpeakerRowClosureMenuItem(
+                        title: profile.displayName == nil ? "Name…" : "Rename…",
+                        action: { expandedPersonID = profile.id }
+                    ))
+
+                    let mergeTargets = model.mergeTargets(for: profile)
+                    if !mergeTargets.isEmpty {
+                        let mergeItem = NSMenuItem(title: "Merge into", action: nil, keyEquivalent: "")
+                        let submenu = NSMenu(title: "Merge into")
+                        submenu.autoenablesItems = false
+                        for target in mergeTargets {
+                            submenu.addItem(SpeakerRowClosureMenuItem(
+                                title: mergeLabel(for: target),
+                                action: {
+                                    pendingMergeTarget = target
+                                    showMergeConfirmation = true
+                                }
+                            ))
                         }
+                        mergeItem.submenu = submenu
+                        menu.addItem(mergeItem)
                     }
+
+                    if model.undoableMerge(for: profile) != nil {
+                        menu.addItem(SpeakerRowClosureMenuItem(
+                            title: "Undo merge…",
+                            action: { showUnmergeConfirmation = true }
+                        ))
+                    }
+
+                    menu.addItem(.separator())
+
+                    menu.addItem(SpeakerRowClosureMenuItem(
+                        title: "Delete…",
+                        action: { showDeleteConfirmation = true }
+                    ))
+                    return menu
                 }
-            }
-
-            if model.undoableMerge(for: profile) != nil {
-                Button("Undo merge…") {
-                    showUnmergeConfirmation = true
-                }
-            }
-
-            Divider()
-
-            Button("Delete…", role: .destructive) {
-                showDeleteConfirmation = true
-            }
-        } label: {
-            SpeakerCompactIconLabel(
-                systemName: "ellipsis",
-                foregroundColor: .secondary,
-                fontSize: 13,
-                fontWeight: .semibold
             )
         }
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .fixedSize()
-        .help("Rename, merge or delete")
-        .accessibilityLabel(profile.displayName == nil ? "Voice actions" : "Person actions")
-        .accessibilityIdentifier("transcripted.speakers.person.menu")
+        // Consume taps on the AppKit button so clicks never fall through to
+        // the row's `.onTapGesture { toggleExpansion() }` behind the menu.
+        .gesture(TapGesture().onEnded {})
     }
 
     private var displayName: String {
@@ -508,5 +526,96 @@ private struct SpeakerStatusBadge: View {
             .font(LibraryTokens.meta.weight(.medium))
             .foregroundStyle(color)
             .lineLimit(1)
+    }
+}
+
+/// Lazy AppKit menu button for Speakers rows so `Merge into` targets are built
+/// on click rather than eagerly allocating O(N²) SwiftUI `Menu` items during
+/// list render.
+private struct SpeakerRowMoreMenuButton: NSViewRepresentable {
+    let accessibilityLabel: String
+    let accessibilityIdentifier: String
+    let toolTip: String
+    let buildMenu: @MainActor () -> NSMenu
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(buildMenu: buildMenu)
+    }
+
+    func makeNSView(context: Context) -> SpeakerRowRetainingButton {
+        let button = SpeakerRowRetainingButton()
+        button.isBordered = false
+        button.isTransparent = false
+        button.title = ""
+        button.image = nil
+        button.target = context.coordinator
+        button.retainedActionTarget = context.coordinator
+        button.action = #selector(Coordinator.showMenu(_:))
+        button.setButtonType(.momentaryChange)
+        button.toolTip = toolTip
+        button.setAccessibilityLabel(accessibilityLabel)
+        button.identifier = NSUserInterfaceItemIdentifier(accessibilityIdentifier)
+        button.setAccessibilityIdentifier(accessibilityIdentifier)
+        return button
+    }
+
+    func updateNSView(_ button: SpeakerRowRetainingButton, context: Context) {
+        context.coordinator.buildMenu = buildMenu
+        button.target = context.coordinator
+        button.retainedActionTarget = context.coordinator
+        button.toolTip = toolTip
+        button.setAccessibilityLabel(accessibilityLabel)
+        button.identifier = NSUserInterfaceItemIdentifier(accessibilityIdentifier)
+        button.setAccessibilityIdentifier(accessibilityIdentifier)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: SpeakerRowRetainingButton, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    final class Coordinator: NSObject {
+        var buildMenu: @MainActor () -> NSMenu
+
+        init(buildMenu: @escaping @MainActor () -> NSMenu) {
+            self.buildMenu = buildMenu
+        }
+
+        @MainActor @objc func showMenu(_ sender: NSButton) {
+            let menu = buildMenu()
+            menu.popUp(
+                positioning: nil,
+                at: NSPoint(x: 0, y: sender.bounds.height + 2),
+                in: sender
+            )
+        }
+    }
+}
+
+private final class SpeakerRowRetainingButton: NSButton {
+    /// NSControl.target is weak; keep the coordinator alive with the button
+    /// so SwiftUI view recycling cannot leave clicks as silent no-ops.
+    var retainedActionTarget: AnyObject?
+}
+
+private final class SpeakerRowClosureMenuItem: NSMenuItem {
+    private let handler: @MainActor () -> Void
+
+    init(title: String, action: @escaping @MainActor () -> Void) {
+        self.handler = action
+        super.init(title: title, action: #selector(invoke), keyEquivalent: "")
+        self.target = self
+        self.keyEquivalentModifierMask = []
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @MainActor @objc private func invoke() {
+        // Defer past NSMenu.popUp's modal tracking loop so SwiftUI `.alert`
+        // state mutations reliably present confirmation dialogs.
+        let action = handler
+        Task { @MainActor in
+            action()
+        }
     }
 }

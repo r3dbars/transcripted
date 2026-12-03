@@ -68,7 +68,7 @@ enum AgentSearchProgramSync {
         guard fileManager.isExecutableFile(atPath: source.path) else { return .bundledProgramMissing }
         guard source.standardizedFileURL.path != destination.standardizedFileURL.path else { return .unchanged }
         if helperCanRun(destination),
-           fileManager.contentsEqual(atPath: source.path, andPath: destination.path) {
+           Self.fileMatchesExactly(source: source, destination: destination, fileManager: fileManager) {
             return .unchanged
         }
 
@@ -91,6 +91,24 @@ enum AgentSearchProgramSync {
         // old copy keeps its file until it exits.
         guard rename(staged.path, destination.path) == 0, helperCanRun(destination) else { return .failed }
         return .installed
+    }
+
+    /// Avoids reading tens of megabytes of `llama-server` on every launch when
+    /// exact size + nanosecond mtime already match the bundled copy (`copyItem`
+    /// preserves `st_mtimespec`). Falls back to `contentsEqual` on mismatch.
+    static func fileMatchesExactly(source: URL, destination: URL, fileManager: FileManager) -> Bool {
+        var src = stat()
+        var dst = stat()
+        if lstat(source.path, &src) == 0,
+           lstat(destination.path, &dst) == 0,
+           (src.st_mode & S_IFMT) == S_IFREG,
+           (dst.st_mode & S_IFMT) == S_IFREG,
+           src.st_size == dst.st_size,
+           src.st_mtimespec.tv_sec == dst.st_mtimespec.tv_sec,
+           src.st_mtimespec.tv_nsec == dst.st_mtimespec.tv_nsec {
+            return true
+        }
+        return fileManager.contentsEqual(atPath: source.path, andPath: destination.path)
     }
 
     /// The helper's own rule for the program file (`programFileIsPrivate`

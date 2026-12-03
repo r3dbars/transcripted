@@ -287,7 +287,11 @@ enum ClaudeDesktopIntegrationInstaller {
             )
         }
         let installedBinaryIsCurrent = fileManager.isExecutableFile(atPath: installedBinaryURL.path)
-            && fileManager.contentsEqual(atPath: installedBinaryURL.path, andPath: bundledBinaryURL.path)
+            && AgentSearchProgramSync.fileMatchesExactly(
+                source: bundledBinaryURL,
+                destination: installedBinaryURL,
+                fileManager: fileManager
+            )
         guard !installedBinaryIsCurrent else {
             syncProgram()
             try writeMCPObservabilityConfigIfAvailable(
@@ -456,7 +460,9 @@ enum ClaudeDesktopIntegrationInstaller {
             format: .xml,
             options: 0
         )
-        try data.write(to: configURL, options: [.atomic])
+        if (try? Data(contentsOf: configURL)) != data {
+            try data.write(to: configURL, options: [.atomic])
+        }
         fileManager.restrictFileToOwnerOnly(at: configURL)
     }
 

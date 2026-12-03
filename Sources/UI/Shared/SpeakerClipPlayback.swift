@@ -55,6 +55,7 @@ final class SpeakerClipPlayback: ObservableObject {
 
     private let playbackDelegate = PlaybackDelegate()
     private var activeSound: NSSound?
+    private var pendingLoadURL: URL?
     private let retainedAudioPlayer: SpeakerRetainedAudioPlayer
     /// Bumped on every retained-range start and stop. Player callbacks carry
     /// the value they were made under and are dropped once it moves on, so a
@@ -75,17 +76,17 @@ final class SpeakerClipPlayback: ObservableObject {
     // MARK: - Instance API
 
     func play(_ url: URL) {
-        if activeURL == url {
+        if activeURL == url || pendingLoadURL == url {
             stop()
             return
         }
 
         stop()
-        guard let wavData = try? Data(contentsOf: url), !wavData.isEmpty else { return }
-        let digest = SpeakerClipSidecarQuote.sha256Hex(wavData)
-        let quote = SpeakerClipSidecarQuote.validatedText(nextTo: url, byteCount: wavData.count, digest: digest)
-        lastLoadedPlay = LoadedPlay(wavData: wavData, quote: quote, sha256: digest)
         if let playLoadedWavData {
+            guard let wavData = try? Data(contentsOf: url), !wavData.isEmpty else { return }
+            let digest = SpeakerClipSidecarQuote.sha256Hex(wavData)
+            let quote = SpeakerClipSidecarQuote.validatedText(nextTo: url, byteCount: wavData.count, digest: digest)
+            lastLoadedPlay = LoadedPlay(wavData: wavData, quote: quote, sha256: digest)
             guard playLoadedWavData(wavData) else { return }
             activeURL = url
             activeValidatedQuote = quote
@@ -93,16 +94,40 @@ final class SpeakerClipPlayback: ObservableObject {
             notifyStateDidChange()
             return
         }
-        guard let sound = NSSound(data: wavData) else { return }
-        sound.delegate = playbackDelegate
-        activeURL = url
-        activeValidatedQuote = quote
-        activeWavSHA256 = digest
-        activeSound = sound
-        if sound.play() {
-            notifyStateDidChange()
-        } else {
-            stop()
+
+        // Load WAV bytes, SHA-256 sidecar verification, and NSSound off the
+        // main thread so VoicePrint playback clicks never hitch UI animation.
+        // Keep activeURL nil until sound.play() succeeds so the displayed quote
+        // never flickers to nil while the clip is still loading.
+        retainedPlaybackGeneration += 1
+        let generation = retainedPlaybackGeneration
+        pendingLoadURL = url
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let wavData = try? Data(contentsOf: url)
+            guard let wavData, !wavData.isEmpty else {
+                await MainActor.run { [weak self] in
+                    guard let self, self.retainedPlaybackGeneration == generation else { return }
+                    self.pendingLoadURL = nil
+                }
+                return
+            }
+            let digest = SpeakerClipSidecarQuote.sha256Hex(wavData)
+            let quote = SpeakerClipSidecarQuote.validatedText(nextTo: url, byteCount: wavData.count, digest: digest)
+            let sound = NSSound(data: wavData)
+            await MainActor.run { [weak self] in
+                guard let self, self.retainedPlaybackGeneration == generation, self.pendingLoadURL == url else { return }
+                self.pendingLoadURL = nil
+                self.lastLoadedPlay = LoadedPlay(wavData: wavData, quote: quote, sha256: digest)
+                guard let sound else { return }
+                sound.delegate = self.playbackDelegate
+                if sound.play() {
+                    self.activeURL = url
+                    self.activeValidatedQuote = quote
+                    self.activeWavSHA256 = digest
+                    self.activeSound = sound
+                    self.notifyStateDidChange()
+                }
+            }
         }
     }
 
@@ -152,6 +177,7 @@ final class SpeakerClipPlayback: ObservableObject {
     }
 
     func stop() {
+        pendingLoadURL = nil
         activeSound?.delegate = nil
         activeSound?.stop()
         activeSound = nil
@@ -288,7 +314,16 @@ enum SpeakerClipSidecarQuote {
         return text.isEmpty ? nil : text
     }
 
+    private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+
     static func sha256Hex(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let digest = SHA256.hash(data: data)
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(64)
+        for byte in digest {
+            bytes.append(hexDigits[Int(byte >> 4)])
+            bytes.append(hexDigits[Int(byte & 0x0f)])
+        }
+        return String(decoding: bytes, as: UTF8.self)
     }
 }

@@ -50,7 +50,9 @@ extension ContextCaptureEngine {
         }
 
         secureKeyboardEntryFlagsMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            // Global event monitors already fire on the main thread; coalesce
+            // directly without a double Task hop on every OS-wide modifier key.
+            MainActor.assumeIsolated {
                 self?.noteSecureKeyboardEntryFlagsChanged()
             }
         }
@@ -100,7 +102,8 @@ extension ContextCaptureEngine {
         updateSecureKeyboardEntryPoll(
             dictationUsesModifierKey: usesModifier,
             dictationShortcutsEnabled: shortcutsEnabled,
-            meetingShortcutBlocked: meetingDisplay != nil
+            meetingShortcutBlocked: meetingDisplay != nil,
+            resetBackoff: !refreshOwner
         )
     }
 
@@ -119,7 +122,8 @@ extension ContextCaptureEngine {
     private func updateSecureKeyboardEntryPoll(
         dictationUsesModifierKey: Bool,
         dictationShortcutsEnabled: Bool,
-        meetingShortcutBlocked: Bool
+        meetingShortcutBlocked: Bool,
+        resetBackoff: Bool = false
     ) {
         let shouldPoll = SecureKeyboardEntryWarningPolicy.shouldStartPoll(
             isWatching: secureKeyboardEntryMonitor != nil,
@@ -132,12 +136,28 @@ extension ContextCaptureEngine {
             secureKeyboardEntryPollTask = nil
             return
         }
+        if resetBackoff, let existing = secureKeyboardEntryPollTask {
+            // Wake out of any 30s idle sleep immediately when the user switches
+            // apps, presses a modifier, or SKE state changes.
+            existing.cancel()
+            secureKeyboardEntryPollTask = nil
+        }
         guard secureKeyboardEntryPollTask == nil else { return }
         secureKeyboardEntryPollTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(
-                    nanoseconds: SecureKeyboardEntryWarningPolicy.pollIntervalNanoseconds
-                )
+                // Keep 2.5s responsiveness while actively typing or while SKE is
+                // engaged; back off to 30s when idle and SKE is off so an idle
+                // menubar app doesn't wake @MainActor 1,440 times/hour.
+                let intervalNs: UInt64
+                if let self,
+                   self.secureKeyboardEntryNotice == nil,
+                   let anyInput = CGEventType(rawValue: ~0),
+                   CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput) >= 30 {
+                    intervalNs = 30_000_000_000
+                } else {
+                    intervalNs = SecureKeyboardEntryWarningPolicy.pollIntervalNanoseconds
+                }
+                try? await Task.sleep(nanoseconds: intervalNs)
                 guard !Task.isCancelled else { return }
                 self?.evaluateSecureKeyboardEntry(refreshOwner: true)
             }
