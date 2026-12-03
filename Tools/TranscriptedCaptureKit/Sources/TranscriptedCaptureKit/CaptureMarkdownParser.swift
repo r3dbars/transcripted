@@ -162,8 +162,16 @@ public enum CaptureMarkdownParser {
         metadataSidecar: [String: String] = [:]
     ) -> ParsedMeetingCapture? {
         guard let document = parseFrontmatter(from: content) else { return nil }
+        return parseMeeting(document: document, metadataSidecar: metadataSidecar)
+    }
 
-        let speakerMetadata = parseFrontmatterSpeakers(from: content)
+    /// Parses a meeting transcript from an already-split frontmatter document
+    /// without re-parsing frontmatter.
+    public static func parseMeeting(
+        document: ParsedCaptureDocument,
+        metadataSidecar: [String: String] = [:]
+    ) -> ParsedMeetingCapture {
+        let speakerMetadata = parseFrontmatterSpeakers(fromFrontmatter: document.frontmatter)
         let entries = parseTranscriptEntries(
             from: document.body,
             dialogueChannels: dialogueChannelsByName(speakerMetadata)
@@ -244,7 +252,7 @@ public enum CaptureMarkdownParser {
             } else {
                 metadata = nil
             }
-            let wordCount = groupedUtterances.reduce(0) { $0 + $1.0.text.split(whereSeparator: \.isWhitespace).count }
+            let wordCount = groupedUtterances.reduce(0) { $0 + Self.fastWordCount($1.0.text) }
             let speakingSeconds = groupedUtterances.reduce(0.0) { $0 + max(0, $1.1.end - $1.1.start) }
             return ParsedMeetingCapture.Speaker(
                 id: speakerId,
@@ -318,16 +326,7 @@ public enum CaptureMarkdownParser {
 
     // MARK: - Frontmatter speakers
 
-    private static func parseFrontmatterSpeakers(from content: String) -> [ParsedFrontmatterSpeaker] {
-        guard content.hasPrefix("---\n"),
-              let endRange = content.range(
-                of: "\n---\n",
-                range: content.index(content.startIndex, offsetBy: 4)..<content.endIndex
-              ) else {
-            return []
-        }
-
-        let frontmatter = String(content[content.index(content.startIndex, offsetBy: 4)..<endRange.lowerBound])
+    private static func parseFrontmatterSpeakers(fromFrontmatter frontmatter: String) -> [ParsedFrontmatterSpeaker] {
         let speakerLines: [String]
         if frontmatter.hasPrefix("speakers:\n") {
             speakerLines = String(frontmatter.dropFirst("speakers:\n".count)).components(separatedBy: "\n")
@@ -439,23 +438,35 @@ public enum CaptureMarkdownParser {
         dialogueChannels: [String: Set<String>]
     ) -> [ParsedTranscriptEntry] {
         if let range = body.range(of: "## Transcript\n\n") {
-            let transcriptBody = String(body[range.upperBound...])
-            let chunks = transcriptBody
-                .components(separatedBy: "\n\n")
-                .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            let entries = chunks.compactMap { chunk in
-                parseDialogueTranscriptEntry(chunk, channels: dialogueChannels)
-                    ?? parseStyledTranscriptEntry(chunk)
+            let transcriptBody = body[range.upperBound...]
+            var entries: [ParsedTranscriptEntry] = []
+            var cursor = transcriptBody.startIndex
+            let end = transcriptBody.endIndex
+            while cursor < end {
+                let nextBreak = transcriptBody.range(of: "\n\n", range: cursor..<end)
+                let chunkEnd = nextBreak?.lowerBound ?? end
+                let chunk = transcriptBody[cursor..<chunkEnd]
+                cursor = nextBreak?.upperBound ?? end
+                if chunk.contains(where: { !$0.isWhitespace }) {
+                    if let parsed = parseDialogueTranscriptEntry(chunk, channels: dialogueChannels)
+                        ?? parseStyledTranscriptEntry(String(chunk)) {
+                        entries.append(parsed)
+                    }
+                }
             }
             if !entries.isEmpty { return entries }
         }
 
         if let range = body.range(of: "## Full Transcript\n\n") {
-            let transcriptBody = String(body[range.upperBound...])
-            return transcriptBody.components(separatedBy: "\n").compactMap(parseLegacyTranscriptLine)
+            let transcriptBody = body[range.upperBound...]
+            return transcriptBody.split(separator: "\n", omittingEmptySubsequences: false).compactMap {
+                parseLegacyTranscriptLine(String($0))
+            }
         }
 
-        return body.components(separatedBy: "\n").compactMap(parseLegacyTranscriptLine)
+        return body.split(separator: "\n", omittingEmptySubsequences: false).compactMap {
+            parseLegacyTranscriptLine(String($0))
+        }
     }
 
     private static func parseLegacyTranscriptLine(_ line: String) -> ParsedTranscriptEntry? {
@@ -725,7 +736,7 @@ public enum CaptureMarkdownParser {
         if let next, next.startSeconds > entry.startSeconds {
             return next.startSeconds
         }
-        let estimatedDuration = max(1.0, min(20.0, Double(entry.text.split(whereSeparator: \.isWhitespace).count) / 2.5))
+        let estimatedDuration = max(1.0, min(20.0, Double(fastWordCount(entry.text)) / 2.5))
         return entry.startSeconds + estimatedDuration
     }
 
@@ -750,18 +761,6 @@ public enum CaptureMarkdownParser {
         switch components.count {
         case 1:
             return components[0]
-        case 2:
-            return components[0] * 60 + components[1]
-        case 3:
-            return components[0] * 3600 + components[1] * 60 + components[2]
-        default:
-            return 0
-        }
-    }
-
-    static func parseTimestampSeconds(_ timestamp: String) -> Double {
-        let components = timestamp.split(separator: ":").compactMap { Double($0) }
-        switch components.count {
         case 2:
             return components[0] * 60 + components[1]
         case 3:

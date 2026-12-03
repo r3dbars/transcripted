@@ -15,18 +15,22 @@ import SQLite3
 // helpers in SQLiteHelpers.swift.
 
 extension TranscriptIndex {
-    /// Index one writing day file. Called from `indexOne` inside `reconcile`'s
-    /// `queue.sync`, so it must not re-enter `queue`. Returns false when the
-    /// file couldn't be parsed, so nothing was written.
-    func indexWritingDay(file url: URL, filename: String, modDate: TimeInterval) throws -> Bool {
+    /// Index one writing day file inside an active reconcile transaction/savepoint.
+    /// Called from `indexOneLocked` inside `reconcile`'s `queue.sync`, so it must
+    /// not re-enter `queue`. Returns false when the file couldn't be parsed.
+    func indexWritingDayLocked(
+        file url: URL,
+        filename: String,
+        modDate: TimeInterval,
+        clearExisting: Bool
+    ) throws -> Bool {
         guard let day = TranscriptLoader.loadWritingDay(url) else { return false }
 
         let latestEntryDate = day.entries.last?.createdAt ?? "\(day.date)T00:00:00+0000"
 
-        try sqlExecOrThrow(db: db, sql: "BEGIN EXCLUSIVE")
-        var committed = false
-        defer { if !committed { exec("ROLLBACK") } }
-        try deleteIndexedRows(filename: filename)
+        if clearExisting {
+            try deleteIndexedRows(filename: filename)
+        }
 
         try sqlBindExec(
             db: db,
@@ -62,8 +66,6 @@ extension TranscriptIndex {
             }
         )
 
-        try sqlExecOrThrow(db: db, sql: "COMMIT")
-        committed = true
         log("Indexed writing day (entry_count_bucket=\(MCPLogPrivacy.countBucket(day.entries.count)))")
         return true
     }

@@ -99,7 +99,7 @@ extension TranscriptIndex {
 
         var state: MeaningState?
         var paused = false
-        var vectorRun: (snapshot: MeaningSnapshot, vector: [Float], coverage: [Int64: Set<Int>])?
+        var vectorRun: (snapshot: MeaningSnapshot, vector: [Float], coverage: [UInt16])?
         var embeddingFailed = false
         if mode != .lexical {
             if noteBackgroundActivity {
@@ -116,7 +116,7 @@ extension TranscriptIndex {
                 }
                 if !parsed.isEmpty, plan.state.allowsMeaning, let snapshot = plan.snapshot {
                     if let vector = meaning.queryVector(query) {
-                        vectorRun = (snapshot, vector, meaning.coverage(for: parsed))
+                        vectorRun = (snapshot, vector, meaning.coverage(for: parsed, snapshot: snapshot))
                     } else {
                         embeddingFailed = true
                     }
@@ -182,7 +182,7 @@ extension TranscriptIndex {
 
         var state: MeaningState?
         var paused = false
-        var vectorRun: (snapshot: MeaningSnapshot, vector: [Float], coverage: [Int64: Set<Int>])?
+        var vectorRun: (snapshot: MeaningSnapshot, vector: [Float], coverage: [UInt16])?
         var embeddingFailed = false
         if let meaning {
             let plan = meaning.plan()
@@ -190,7 +190,7 @@ extension TranscriptIndex {
             paused = plan.paused
             if !parsed.isEmpty, plan.state.allowsMeaning, let snapshot = plan.snapshot {
                 if let vector = meaning.queryVector(query) {
-                    vectorRun = (snapshot, vector, meaning.coverage(for: parsed))
+                    vectorRun = (snapshot, vector, meaning.coverage(for: parsed, snapshot: snapshot))
                 } else {
                     embeddingFailed = true
                 }
@@ -359,31 +359,144 @@ extension TranscriptIndex {
 
 /// Parses the recent feed's mixed datetime strings into instants: ISO 8601
 /// with a zone (dictation, writing), or a zoneless local wall-clock time
-/// (meetings), read in `timeZone`.
-struct RecentContextInstantParser {
-    private let zoned: [ISO8601DateFormatter]
-    private let local: [DateFormatter]
+/// (meetings), read in `timeZone`. Lazily constructs formatters and routes
+/// directly by string shape to avoid failing ICU parses on the common paths.
+final class RecentContextInstantParser {
+    private let timeZone: TimeZone
+    private lazy var zonedFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private lazy var zonedWhole: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+    private lazy var localZoned: DateFormatter = makeLocalFormatter("yyyy-MM-dd'T'HH:mm:ssZ")
+    private lazy var localSeconds: DateFormatter = makeLocalFormatter("yyyy-MM-dd'T'HH:mm:ss")
+    private lazy var localMinutes: DateFormatter = makeLocalFormatter("yyyy-MM-dd'T'HH:mm")
 
     init(timeZone: TimeZone) {
-        let options: [ISO8601DateFormatter.Options] = [[.withInternetDateTime, .withFractionalSeconds], [.withInternetDateTime]]
-        zoned = options.map {
-            let f = ISO8601DateFormatter()
-            f.formatOptions = $0
-            return f
-        }
-        local = ["yyyy-MM-dd'T'HH:mm:ssZ", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm"].map {
-            let f = DateFormatter()
-            f.locale = Locale(identifier: "en_US_POSIX")
-            f.calendar = Calendar(identifier: .gregorian)
-            f.timeZone = timeZone
-            f.dateFormat = $0
-            return f
-        }
+        self.timeZone = timeZone
+    }
+
+    private func makeLocalFormatter(_ format: String) -> DateFormatter {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.timeZone = timeZone
+        f.dateFormat = format
+        return f
     }
 
     func date(from value: String) -> Date? {
-        for f in zoned { if let d = f.date(from: value) { return d } }
-        for f in local { if let d = f.date(from: value) { return d } }
+        if let fast = parseFastISO(value) { return fast }
+        // Fallback through full precedence order for non-standard shapes.
+        if let d = zonedFractional.date(from: value) { return d }
+        if let d = zonedWhole.date(from: value) { return d }
+        if let d = localZoned.date(from: value) { return d }
+        if let d = localSeconds.date(from: value) { return d }
+        return localMinutes.date(from: value)
+    }
+
+    /// Zero-allocation ASCII parser for standard ISO-8601 timestamps
+    /// (`YYYY-MM-DDTHH:MM`, `YYYY-MM-DDTHH:MM:SS`, optional `.fff`, optional `Z`
+    /// or `±HH:MM` / `±HHMM`). Matches `CaptureTime.offsetForWallClock` on
+    /// zoneless local times and falls back to `DateFormatter` for anything else.
+    private func parseFastISO(_ value: String) -> Date? {
+        let bytes = Array(value.utf8)
+        let n = bytes.count
+        guard n >= 16, bytes[4] == 0x2D, bytes[7] == 0x2D, bytes[10] == 0x54, bytes[13] == 0x3A else {
+            return nil
+        }
+        @inline(__always) func d2(_ i: Int) -> Int? {
+            let a = bytes[i], b = bytes[i + 1]
+            guard a >= 0x30, a <= 0x39, b >= 0x30, b <= 0x39 else { return nil }
+            return Int(a - 0x30) * 10 + Int(b - 0x30)
+        }
+        guard let yHi = d2(0), let yLo = d2(2),
+              let month = d2(5), let day = d2(8),
+              let hour = d2(11), let minute = d2(14) else { return nil }
+        let year = yHi * 100 + yLo
+        guard (1...12).contains(month), (1...31).contains(day),
+              (0...23).contains(hour), (0...59).contains(minute) else { return nil }
+
+        var idx = 16
+        var second = 0
+        var frac = 0.0
+        if idx < n, bytes[idx] == 0x3A {
+            guard idx + 2 < n, let s = d2(idx + 1), (0...59).contains(s) else { return nil }
+            second = s
+            idx += 3
+            if idx < n, bytes[idx] == 0x2E { // '.'
+                idx += 1
+                var scale = 0.1
+                var hasFracDigit = false
+                while idx < n, bytes[idx] >= 0x30, bytes[idx] <= 0x39 {
+                    frac += Double(bytes[idx] - 0x30) * scale
+                    scale *= 0.1
+                    hasFracDigit = true
+                    idx += 1
+                }
+                guard hasFracDigit else { return nil }
+            }
+        }
+
+        // Validate calendar day (reject Feb 30, etc.) via daysFromCivil round-trip.
+        let days = Self.daysFromCivil(year: year, month: month, day: day)
+        guard Self.isValidCivil(year: year, month: month, day: day) else { return nil }
+        let wallUTCSeconds = Double(days * 86_400 + hour * 3_600 + minute * 60 + second) + frac
+
+        if idx == n {
+            let wallDate = Date(timeIntervalSince1970: wallUTCSeconds)
+            let offset = CaptureTime.offsetForWallClock(wallDate, in: timeZone)
+            return Date(timeIntervalSince1970: wallUTCSeconds - Double(offset))
+        }
+        let tzByte = bytes[idx]
+        if tzByte == 0x5A || tzByte == 0x7A { // 'Z' / 'z'
+            guard idx + 1 == n else { return nil }
+            return Date(timeIntervalSince1970: wallUTCSeconds)
+        }
+        if tzByte == 0x2B || tzByte == 0x2D { // '+' / '-'
+            let sign = tzByte == 0x2D ? -1 : 1
+            idx += 1
+            guard idx + 1 < n, let tzH = d2(idx), tzH <= 23 else { return nil }
+            idx += 2
+            var tzM = 0
+            if idx < n {
+                if bytes[idx] == 0x3A { idx += 1 }
+                guard idx + 1 < n, let m = d2(idx), m <= 59 else { return nil }
+                tzM = m
+                idx += 2
+            }
+            guard idx == n else { return nil }
+            let offset = sign * (tzH * 3_600 + tzM * 60)
+            return Date(timeIntervalSince1970: wallUTCSeconds - Double(offset))
+        }
         return nil
+    }
+
+    private static func isValidCivil(year: Int, month: Int, day: Int) -> Bool {
+        let maxDay: Int
+        switch month {
+        case 1, 3, 5, 7, 8, 10, 12: maxDay = 31
+        case 4, 6, 9, 11: maxDay = 30
+        case 2:
+            let leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+            maxDay = leap ? 29 : 28
+        default: return false
+        }
+        return day >= 1 && day <= maxDay
+    }
+
+    /// Howard Hinnant's exact civil-date to Unix days since 1970-01-01.
+    private static func daysFromCivil(year: Int, month: Int, day: Int) -> Int {
+        let y = month <= 2 ? year - 1 : year
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yoe = y - era * 400
+        let doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        return era * 146_097 + doe - 719_468
     }
 }

@@ -245,23 +245,52 @@ final class MeaningStore: @unchecked Sendable {
         }
     }
 
-    /// Rebuilds one file's passages from the word index in one transaction,
-    /// so the rows read and the stamp recorded always match. A file that left
-    /// the word index loses its passages. `meetingTitle` is the file's own
-    /// title (read by the caller before the transaction), if any.
+    /// Rebuilds one file's passages from the word index in one transaction.
     func rebuildPassages(filename: String, kind: ContextKind, meetingTitle: String?) throws {
+        try rebuildPassagesBatch([(filename: filename, kind: kind, meetingTitle: meetingTitle, needsDelete: true)])
+    }
+
+    /// Rebuilds a batch of files' passages in a single write transaction,
+    /// preparing the passage, text, and file-stamp INSERT statements once for
+    /// the entire batch and skipping deletes for brand-new files.
+    func rebuildPassagesBatch(
+        _ files: [(filename: String, kind: ContextKind, meetingTitle: String?, needsDelete: Bool)]
+    ) throws {
+        guard !files.isEmpty else { return }
         try queue.sync {
             guard let db = connection() else { throw MCPIndexError.databaseOpenFailed("meaning index") }
             try inWriteTransaction(db) {
-                let built = try readPassagesLocked(filename: filename, kind: kind, meetingTitle: meetingTitle)
-                try deletePassagesLocked(db, filename: filename)
-                if let built {
-                    try insertLocked(db, passages: built.passages)
-                    try sqlBindExec(
-                        db: db,
-                        sql: "INSERT OR REPLACE INTO meaning_files (filename, source_modified) VALUES (?, ?)",
-                        bindings: [.text(filename), .double(built.modified)]
-                    )
+                var pStmt: OpaquePointer?
+                var tStmt: OpaquePointer?
+                var fStmt: OpaquePointer?
+                let pSQL = """
+                    INSERT INTO meaning_passages (filename, kind, entry_id, ordinal, date, datetime, is_summary, chars, speakers, hash)
+                    VALUES (?,?,?,?,?,?,?,?,?,?)
+                    """
+                let tSQL = "INSERT INTO meaning_texts (id, title, text, turns, label, app, delivery) VALUES (?,?,?,?,?,?,?)"
+                let fSQL = "INSERT OR REPLACE INTO meaning_files (filename, source_modified) VALUES (?, ?)"
+                guard sqlite3_prepare_v2(db, pSQL, -1, &pStmt, nil) == SQLITE_OK,
+                      sqlite3_prepare_v2(db, tSQL, -1, &tStmt, nil) == SQLITE_OK,
+                      sqlite3_prepare_v2(db, fSQL, -1, &fStmt, nil) == SQLITE_OK else {
+                    let message = sqlDBError(db)
+                    sqlite3_finalize(pStmt); sqlite3_finalize(tStmt); sqlite3_finalize(fStmt)
+                    throw MCPIndexError.queryFailed(message)
+                }
+                defer { sqlite3_finalize(pStmt); sqlite3_finalize(tStmt); sqlite3_finalize(fStmt) }
+
+                for item in files {
+                    let built = try readPassagesLocked(filename: item.filename, kind: item.kind, meetingTitle: item.meetingTitle)
+                    if item.needsDelete || built == nil {
+                        try deletePassagesLocked(db, filename: item.filename)
+                    }
+                    if let built {
+                        try insertLocked(db, passages: built.passages, pStmt: pStmt, tStmt: tStmt)
+                        sqlBind(stmt: fStmt, index: 1, value: .text(item.filename))
+                        sqlBind(stmt: fStmt, index: 2, value: .double(built.modified))
+                        guard sqlite3_step(fStmt) == SQLITE_DONE else { throw MCPIndexError.queryFailed(sqlDBError(db)) }
+                        sqlite3_reset(fStmt)
+                        sqlite3_clear_bindings(fStmt)
+                    }
                 }
                 try bumpLocked(passages: true)
             }
@@ -278,30 +307,38 @@ final class MeaningStore: @unchecked Sendable {
         try sqlBindExec(db: db, sql: "DELETE FROM meaning_files WHERE filename = ?", bindings: [.text(filename)])
     }
 
-    private func insertLocked(_ db: OpaquePointer, passages: [MeaningPassage]) throws {
+    private func insertLocked(
+        _ db: OpaquePointer,
+        passages: [MeaningPassage],
+        pStmt: OpaquePointer?,
+        tStmt: OpaquePointer?
+    ) throws {
         for p in passages {
-            try sqlBindExec(
-                db: db,
-                sql: """
-                    INSERT INTO meaning_passages (filename, kind, entry_id, ordinal, date, datetime, is_summary, chars, speakers, hash)
-                    VALUES (?,?,?,?,?,?,?,?,?,?)
-                    """,
-                bindings: [
-                    .text(p.filename), .text(p.kind.rawValue), p.entryId.map { .text($0) } ?? .null, .int(p.ordinal),
-                    .text(p.date), .text(p.datetime), .int(p.isSummary ? 1 : 0), .int(p.characterCount),
-                    p.turns.isEmpty ? .null : .text(Self.encode(speakers: p.speakerWords)), .blob(p.contentHash),
-                ]
-            )
+            sqlBind(stmt: pStmt, index: 1, value: .text(p.filename))
+            sqlBind(stmt: pStmt, index: 2, value: .text(p.kind.rawValue))
+            sqlBind(stmt: pStmt, index: 3, value: p.entryId.map { .text($0) } ?? .null)
+            sqlBind(stmt: pStmt, index: 4, value: .int(p.ordinal))
+            sqlBind(stmt: pStmt, index: 5, value: .text(p.date))
+            sqlBind(stmt: pStmt, index: 6, value: .text(p.datetime))
+            sqlBind(stmt: pStmt, index: 7, value: .int(p.isSummary ? 1 : 0))
+            sqlBind(stmt: pStmt, index: 8, value: .int(p.characterCount))
+            sqlBind(stmt: pStmt, index: 9, value: p.turns.isEmpty ? .null : .text(Self.encode(speakers: p.speakerWords)))
+            sqlBind(stmt: pStmt, index: 10, value: .blob(p.contentHash))
+            guard sqlite3_step(pStmt) == SQLITE_DONE else { throw MCPIndexError.queryFailed(sqlDBError(db)) }
             let id = sqlite3_last_insert_rowid(db)
-            try sqlBindExec(
-                db: db,
-                sql: "INSERT INTO meaning_texts (id, title, text, turns, label, app, delivery) VALUES (?,?,?,?,?,?,?)",
-                bindings: [
-                    .int(Int(id)), p.title.map { .text($0) } ?? .null, .text(p.text),
-                    p.turns.isEmpty ? .null : .text(Self.encode(p.turns)), p.label.map { .text($0) } ?? .null,
-                    p.sourceAppName.map { .text($0) } ?? .null, p.delivery.map { .text($0) } ?? .null,
-                ]
-            )
+            sqlite3_reset(pStmt)
+            sqlite3_clear_bindings(pStmt)
+
+            sqlBind(stmt: tStmt, index: 1, value: .int(Int(id)))
+            sqlBind(stmt: tStmt, index: 2, value: p.title.map { .text($0) } ?? .null)
+            sqlBind(stmt: tStmt, index: 3, value: .text(p.text))
+            sqlBind(stmt: tStmt, index: 4, value: p.turns.isEmpty ? .null : .text(Self.encode(p.turns)))
+            sqlBind(stmt: tStmt, index: 5, value: p.label.map { .text($0) } ?? .null)
+            sqlBind(stmt: tStmt, index: 6, value: p.sourceAppName.map { .text($0) } ?? .null)
+            sqlBind(stmt: tStmt, index: 7, value: p.delivery.map { .text($0) } ?? .null)
+            guard sqlite3_step(tStmt) == SQLITE_DONE else { throw MCPIndexError.queryFailed(sqlDBError(db)) }
+            sqlite3_reset(tStmt)
+            sqlite3_clear_bindings(tStmt)
         }
     }
 
@@ -442,9 +479,9 @@ final class MeaningStore: @unchecked Sendable {
         return try queue.sync {
             let sql = """
                 SELECT COUNT(*),
-                       SUM(CASE WHEN EXISTS (SELECT 1 FROM meaning_vectors v WHERE v.hash = p.hash AND v.identity = ?)
-                                 OR EXISTS (SELECT 1 FROM meaning_refused r WHERE r.hash = p.hash AND r.identity = ? AND r.attempts >= ?)
-                           THEN 1 ELSE 0 END)
+                       IFNULL(SUM(CASE WHEN p.hash IN (SELECT hash FROM meaning_vectors WHERE identity = ?)
+                                         OR p.hash IN (SELECT hash FROM meaning_refused WHERE identity = ? AND attempts >= ?)
+                                       THEN 1 ELSE 0 END), 0)
                 FROM meaning_passages p WHERE p.kind IN (\(filter.placeholders))
                 """
             var total = 0, done = 0
@@ -453,6 +490,41 @@ final class MeaningStore: @unchecked Sendable {
                 done = Int(sqlite3_column_int64(stmt, 1))
             }
             return (done, total)
+        }
+    }
+
+    /// Lightweight meaning-state read (never reads vector blobs): returns nil
+    /// before the first pass created the meaning tables.
+    func stateCounts(
+        identity: String, maxAttempts: Int, enabledKinds: Set<ContextKind>
+    ) -> (synced: Bool, passages: Int, done: Int, vectors: Int)? {
+        queue.sync {
+            guard let db = connection(), sqlite3_exec(db, "BEGIN DEFERRED", nil, nil, nil) == SQLITE_OK else { return nil }
+            defer { sqlite3_exec(db, "COMMIT", nil, nil, nil) }
+            guard metaValueLocked("generation").flatMap(Int64.init) != nil, metaValueLocked("epoch") != nil else { return nil }
+            let synced = metaValueLocked("synced_at") != nil
+            guard let filter = Self.kindFilter(enabledKinds) else { return (synced, 0, 0, 0) }
+            let sql = """
+                SELECT COUNT(*),
+                       IFNULL(SUM(has_vec), 0),
+                       IFNULL(SUM(CASE WHEN has_vec = 1 OR is_refused = 1 THEN 1 ELSE 0 END), 0)
+                FROM (
+                    SELECT (p.hash IN (SELECT hash FROM meaning_vectors WHERE identity = ?)) AS has_vec,
+                           (p.hash IN (SELECT hash FROM meaning_refused WHERE identity = ? AND attempts >= ?)) AS is_refused
+                    FROM meaning_passages p WHERE p.kind IN (\(filter.placeholders))
+                )
+                """
+            var passages = 0, vectors = 0, done = 0
+            do {
+                try rowsLocked(sql, [.text(identity), .text(identity), .int(maxAttempts)] + filter.bindings) { stmt in
+                    passages = Int(sqlite3_column_int64(stmt, 0))
+                    vectors = Int(sqlite3_column_int64(stmt, 1))
+                    done = Int(sqlite3_column_int64(stmt, 2))
+                }
+            } catch {
+                return nil
+            }
+            return (synced, passages, done, vectors)
         }
     }
 
@@ -480,19 +552,27 @@ final class MeaningStore: @unchecked Sendable {
 
     /// The text to embed for each hash still held by a passage, in order.
     func documents(for hashes: [Data]) throws -> [PendingDocument] {
-        try queue.sync {
-            var found: [PendingDocument] = []
-            for hash in hashes {
+        guard !hashes.isEmpty else { return [] }
+        return try queue.sync {
+            var byHash: [Data: EmbeddingDocument] = [:]
+            byHash.reserveCapacity(hashes.count)
+            let chunkSize = 500
+            var offset = 0
+            while offset < hashes.count {
+                let slice = hashes[offset..<min(offset + chunkSize, hashes.count)]
+                let placeholders = slice.map { _ in "?" }.joined(separator: ",")
                 try rowsLocked(
-                    "SELECT t.title, t.text FROM meaning_passages p JOIN meaning_texts t ON t.id = p.id WHERE p.hash = ? LIMIT 1",
-                    [.blob(hash)]
+                    "SELECT p.hash, t.title, t.text FROM meaning_passages p JOIN meaning_texts t ON t.id = p.id WHERE p.hash IN (\(placeholders))",
+                    slice.map { .blob($0) }
                 ) { stmt in
-                    found.append(PendingDocument(
-                        hash: hash, document: EmbeddingDocument(title: sqlColTextOptional(stmt, 0), text: sqlColText(stmt, 1))
-                    ))
+                    let hash = Self.blob(stmt, 0)
+                    if byHash[hash] == nil {
+                        byHash[hash] = EmbeddingDocument(title: sqlColTextOptional(stmt, 1), text: sqlColText(stmt, 2))
+                    }
                 }
+                offset += chunkSize
             }
-            return found
+            return hashes.compactMap { hash in byHash[hash].map { PendingDocument(hash: hash, document: $0) } }
         }
     }
 
@@ -608,7 +688,8 @@ final class MeaningStore: @unchecked Sendable {
     static let recordSeparator: Character = "\u{1E}"
 
     private static func clean(_ text: String) -> String {
-        String(text.map { $0 == fieldSeparator || $0 == recordSeparator ? " " : $0 })
+        guard text.utf8.contains(0x1F) || text.utf8.contains(0x1E) else { return text }
+        return String(text.map { $0 == fieldSeparator || $0 == recordSeparator ? " " : $0 })
     }
 
     static func encode(_ turns: [MeaningPassage.Turn]) -> String {
@@ -633,152 +714,6 @@ final class MeaningStore: @unchecked Sendable {
             let fields = record.split(separator: fieldSeparator, maxSplits: 1, omittingEmptySubsequences: false)
             guard fields.count == 2 else { return nil }
             return (String(fields[0]), Int(fields[1]) ?? 0)
-        }
-    }
-}
-
-// MARK: - Reads (any process)
-
-// Reads of the meaning tables, by any helper process. Missing tables read as
-// empty (or nil), never as an error.
-
-extension MeaningStore {
-    /// Changes whenever any process writes the meaning tables; nil before
-    /// the first pass created them.
-    func generation() -> Int64? {
-        queue.sync { metaValueLocked("generation").flatMap(Int64.init) }
-    }
-
-    /// Brings `snapshot` up to date with the tables in place, or loads it
-    /// fresh when it is nil or from another copy of the tables. Only what
-    /// changed is read: new vectors by write number, and the passage list
-    /// (without text) only when passages were added or removed. Sets it to
-    /// nil when the tables do not exist yet. `maxAttempts` refusals make a
-    /// passage done for good. The caller must hold the only copy, so the
-    /// vectors are never copied.
-    func refresh(_ snapshot: inout MeaningSnapshot?, identity: String, dimensions: Int, maxAttempts: Int) {
-        var working = snapshot
-        snapshot = nil
-        queue.sync {
-            guard let db = connection() else { working = nil; return }
-            // One read transaction, so the generation matches the rows.
-            guard sqlite3_exec(db, "BEGIN DEFERRED", nil, nil, nil) == SQLITE_OK else { working = nil; return }
-            defer { sqlite3_exec(db, "COMMIT", nil, nil, nil) }
-            guard let generation = metaValueLocked("generation").flatMap(Int64.init),
-                  let epoch = metaValueLocked("epoch") else { working = nil; return }
-            if let current = working, current.epoch == epoch, current.identityKey == identity, current.generation == generation {
-                return
-            }
-            let passagesGeneration = metaValueLocked("passages_generation").flatMap(Int64.init) ?? 0
-            if let current = working,
-               current.epoch != epoch || current.identityKey != identity || current.dimensions != dimensions || current.needsCompaction {
-                working = nil
-            }
-            var next = working ?? MeaningSnapshot(epoch: epoch, identityKey: identity, dimensions: dimensions)
-            working = nil
-            do {
-                if next.passagesGeneration != passagesGeneration {
-                    next.setPassages(try passageRowsLocked(), stamps: try fileStampsLocked())
-                    next.passagesGeneration = passagesGeneration
-                }
-                try rowsLocked(
-                    "SELECT hash, vec, seq FROM meaning_vectors WHERE identity = ? AND seq > ? ORDER BY seq",
-                    [.text(identity), .int(Int(next.vectorSeq))]
-                ) { stmt in
-                    next.addVector(
-                        hash: Self.blob(stmt, 0), bytes: sqlite3_column_blob(stmt, 1),
-                        count: Int(sqlite3_column_bytes(stmt, 1)), seq: sqlite3_column_int64(stmt, 2)
-                    )
-                }
-                var refused: Set<Data> = []
-                try rowsLocked(
-                    "SELECT hash FROM meaning_refused WHERE identity = ? AND attempts >= ?",
-                    [.text(identity), .int(maxAttempts)]
-                ) { stmt in
-                    refused.insert(Self.blob(stmt, 0))
-                }
-                next.setRefused(refused)
-            } catch {
-                return
-            }
-            next.resolve()
-            next.synced = metaValueLocked("synced_at") != nil
-            next.generation = generation
-            working = next
-        }
-        snapshot = working
-    }
-
-    private func passageRowsLocked() throws -> [MeaningSnapshot.PassageRow] {
-        var rows: [MeaningSnapshot.PassageRow] = []
-        try rowsLocked(
-            "SELECT id, kind, filename, entry_id, date, datetime, is_summary, chars, speakers, hash FROM meaning_passages ORDER BY id",
-            []
-        ) { stmt in
-            rows.append(MeaningSnapshot.PassageRow(
-                id: sqlite3_column_int64(stmt, 0),
-                kind: ContextKind(rawValue: sqlColText(stmt, 1)) ?? .meeting,
-                filename: sqlColText(stmt, 2),
-                entryId: sqlColTextOptional(stmt, 3),
-                date: sqlColText(stmt, 4),
-                datetime: sqlColText(stmt, 5),
-                isSummary: sqlite3_column_int64(stmt, 6) != 0,
-                characters: Int(sqlite3_column_int64(stmt, 7)),
-                speakers: sqlColTextOptional(stmt, 8).map(Self.decodeSpeakers) ?? [],
-                hash: Self.blob(stmt, 9)
-            ))
-        }
-        return rows
-    }
-
-    private func fileStampsLocked() throws -> [String: Double] {
-        var stamps: [String: Double] = [:]
-        try rowsLocked("SELECT filename, source_modified FROM meaning_files", []) { stmt in
-            stamps[sqlColText(stmt, 0)] = sqlite3_column_double(stmt, 1)
-        }
-        return stamps
-    }
-
-    /// Ids of the passages whose text holds an FTS5 match expression.
-    func passageIDs(matching expression: String) -> Set<Int64> {
-        queue.sync {
-            var ids: Set<Int64> = []
-            try? rowsLocked("SELECT rowid FROM meaning_texts_fts WHERE meaning_texts_fts MATCH ?", [.text(expression)]) { stmt in
-                ids.insert(sqlite3_column_int64(stmt, 0))
-            }
-            return ids
-        }
-    }
-
-    /// What a result shows of a passage.
-    struct PassageDetail: Equatable {
-        let text: String
-        let turns: [MeaningPassage.Turn]
-        let label: String?
-        let sourceAppName: String?
-        let delivery: String?
-    }
-
-    /// The shown text of a few passages, by id. Ids no longer in the table
-    /// are left out.
-    func passageDetails(ids: [Int64]) -> [Int64: PassageDetail] {
-        guard !ids.isEmpty else { return [:] }
-        return queue.sync {
-            var details: [Int64: PassageDetail] = [:]
-            let placeholders = ids.map { _ in "?" }.joined(separator: ",")
-            try? rowsLocked(
-                "SELECT id, text, turns, label, app, delivery FROM meaning_texts WHERE id IN (\(placeholders))",
-                ids.map { .int(Int($0)) }
-            ) { stmt in
-                details[sqlite3_column_int64(stmt, 0)] = PassageDetail(
-                    text: sqlColText(stmt, 1),
-                    turns: sqlColTextOptional(stmt, 2).map(Self.decodeTurns) ?? [],
-                    label: sqlColTextOptional(stmt, 3),
-                    sourceAppName: sqlColTextOptional(stmt, 4),
-                    delivery: sqlColTextOptional(stmt, 5)
-                )
-            }
-            return details
         }
     }
 }

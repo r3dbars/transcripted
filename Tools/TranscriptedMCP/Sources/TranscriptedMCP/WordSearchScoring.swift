@@ -7,11 +7,25 @@ import Foundation
 struct MeetingTurnCandidates {
     struct Turn {
         let position: Int64
-        let terms: Set<Int>
+        var terms: TermMask
         let strength: Double
         let speaker: String
         let start: Double
         let text: String
+
+        init(position: Int64, terms: TermMask, strength: Double, speaker: String, start: Double, text: String) {
+            self.position = position
+            self.terms = terms
+            self.strength = strength
+            self.speaker = speaker
+            self.start = start
+            self.text = text
+        }
+
+        @_disfavoredOverload
+        init(position: Int64, terms: Set<Int>, strength: Double, speaker: String, start: Double, text: String) {
+            self.init(position: position, terms: TermMask(terms), strength: strength, speaker: speaker, start: start, text: text)
+        }
     }
 
     let date: String
@@ -20,7 +34,7 @@ struct MeetingTurnCandidates {
 }
 
 struct SummaryCandidate {
-    let terms: Set<Int>
+    var terms: TermMask
     let strength: Double
     let title: String
     let attendees: String
@@ -29,6 +43,47 @@ struct SummaryCandidate {
     let openQuestions: String
     let date: String
     let datetime: String
+
+    init(
+        terms: TermMask,
+        strength: Double,
+        title: String,
+        attendees: String,
+        decisions: String,
+        actionItems: String,
+        openQuestions: String,
+        date: String,
+        datetime: String
+    ) {
+        self.terms = terms
+        self.strength = strength
+        self.title = title
+        self.attendees = attendees
+        self.decisions = decisions
+        self.actionItems = actionItems
+        self.openQuestions = openQuestions
+        self.date = date
+        self.datetime = datetime
+    }
+
+    @_disfavoredOverload
+    init(
+        terms: Set<Int>,
+        strength: Double,
+        title: String,
+        attendees: String,
+        decisions: String,
+        actionItems: String,
+        openQuestions: String,
+        date: String,
+        datetime: String
+    ) {
+        self.init(
+            terms: TermMask(terms), strength: strength, title: title, attendees: attendees,
+            decisions: decisions, actionItems: actionItems, openQuestions: openQuestions,
+            date: date, datetime: datetime
+        )
+    }
 }
 
 /// A meeting whose named speakers' labels hold query terms ("Priya" finds
@@ -36,7 +91,7 @@ struct SummaryCandidate {
 struct SpeakerLabelMatch {
     let date: String
     let datetime: String
-    var terms: Set<Int>
+    var terms: TermMask
     var speakers: Set<String>
 }
 
@@ -48,7 +103,7 @@ struct EntryCandidate {
     let date: String
     let datetime: String
     let snippet: ContextSearchSnippet
-    let terms: Set<Int>
+    var terms: TermMask
     let strength: Double
 }
 
@@ -74,7 +129,7 @@ struct WordScoringContext {
     let profile: TermProfile
     let snippetsPerItem: Int
 
-    private func words(_ terms: Set<Int>) -> [String] {
+    private func words(_ terms: TermMask) -> [String] {
         terms.sorted().map { query.terms[$0].word }
     }
 
@@ -104,8 +159,16 @@ struct WordScoringContext {
             let meeting = turns[filename]
             let summary = summaries[filename]
             let label = labels[filename]
-            let speakerTerms = label?.terms ?? []
-            let sortedTurns = (meeting?.turns ?? []).sorted { $0.position < $1.position }
+            let speakerTerms = label?.terms ?? .empty
+            let rawTurns = meeting?.turns ?? []
+            var isSorted = true
+            if rawTurns.count > 1 {
+                for i in 1..<rawTurns.count where rawTurns[i].position < rawTurns[i - 1].position {
+                    isSorted = false
+                    break
+                }
+            }
+            let sortedTurns = isSorted ? rawTurns : rawTurns.sorted { $0.position < $1.position }
             let transcript = SearchScoring.bestPassage(
                 turns: sortedTurns.map { SearchScoring.Turn(position: $0.position, terms: $0.terms, strength: $0.strength) },
                 profile: profile,
@@ -120,7 +183,7 @@ struct WordScoringContext {
             let summaryLeads = summaryShare.map { $0 >= (transcript?.share ?? 0) } ?? false
 
             let share: Double
-            let matched: Set<Int>
+            let matched: TermMask
             var strength: Double
             if summaryLeads, let summary, let summaryShare, let summaryTerms {
                 share = summaryShare
@@ -192,7 +255,7 @@ struct WordScoringContext {
         // Keep only the bounded turn selection across vector ranking. Summary
         // field ordering and formatting can wait until this meeting is shown.
         return { [summary = plan.summary, summaryLeads = plan.summaryLeads, others] in
-            let summaryList = summary.map { summarySnippets(words(Set(query.terms.indices)), $0, limit) } ?? []
+            let summaryList = summary.map { summarySnippets(query.terms.map(\.word), $0, limit) } ?? []
             let turns = passage + others
             var snippets: [SearchSnippet]
             if summaryLeads {

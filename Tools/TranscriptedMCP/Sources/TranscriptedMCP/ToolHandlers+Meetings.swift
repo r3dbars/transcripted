@@ -11,14 +11,11 @@ func handleListMeetings(params: CallTool.Parameters, index: TranscriptIndex, mee
     var results = try index.listMeetings(count: args.count, dateFrom: args.dates.from, dateTo: args.dates.to)
     time.localizeTimestamps(in: &results, at: \.datetime)
 
-    // Populate titles from markdown YAML frontmatter
+    // Populate titles from markdown YAML frontmatter (resolving meetingDirs once)
+    let resolvedRoots = resolvedMeetingRoots(meetingDirs)
     for i in results.indices {
-        guard case .valid(let mdURL) = PathSecurity.resolveReadableFile(
-            named: results[i].filename,
-            appendingExtension: "md",
-            in: meetingDirs
-        ) else { continue }
-        if let content = CaptureMarkdown.readBoundedContents(of: mdURL) {
+        guard let mdURL = resolveRegularMeetingFile(named: results[i].filename, inResolvedRoots: resolvedRoots) else { continue }
+        if let content = CaptureMarkdown.readFrontmatterPrefix(of: mdURL) {
             results[i].title = extractTitle(from: content) ?? results[i].filename
         }
     }
@@ -280,6 +277,40 @@ func frontmatterBlock(of content: String) -> String? {
 
 // MARK: - Meeting title hydration (shared with Search)
 
+/// Canonical symlink-resolved roots for batch meeting-title lookups.
+private func resolvedMeetingRoots(_ meetingDirs: [URL]) -> [String] {
+    meetingDirs.map { dir in
+        let p = dir.resolvingSymlinksInPath().standardizedFileURL.path
+        return p == "/" ? "/" : p + "/"
+    }
+}
+
+/// Fast single-`lstat` lookup of `<filename>.md` inside pre-resolved meeting
+/// roots: rejects traversal, non-regular files, and symlinks identically to
+/// `PathSecurity.resolveReadableFile`, without repeating `realpath` per file.
+private func resolveRegularMeetingFile(named filename: String, inResolvedRoots roots: [String]) -> URL? {
+    let candidateName = filename.hasSuffix(".md") ? filename : filename + ".md"
+    guard !candidateName.isEmpty,
+          candidateName != ".", candidateName != "..",
+          !candidateName.contains("/"),
+          !candidateName.contains("\0") else {
+        return nil
+    }
+    for rootPrefix in roots {
+        let path = rootPrefix + candidateName
+        guard path.hasPrefix(rootPrefix) else { continue }
+        var info = stat()
+        if lstat(path, &info) == 0 {
+            // Fail closed on symlinks or non-regular entries in an earlier root,
+            // matching PathSecurity.resolveReadableFile.
+            return (info.st_mode & S_IFMT) == S_IFREG
+                ? URL(fileURLWithPath: path, isDirectory: false)
+                : nil
+        }
+    }
+    return nil
+}
+
 /// Frontmatter title for a meeting markdown file, or nil when the file is
 /// unreadable or its frontmatter has no title.
 func frontmatterMeetingTitle(for filename: String, meetingDirs: [URL]) -> String? {
@@ -288,7 +319,7 @@ func frontmatterMeetingTitle(for filename: String, meetingDirs: [URL]) -> String
         appendingExtension: "md",
         in: meetingDirs
     ),
-    let content = CaptureMarkdown.readBoundedContents(of: mdURL) else {
+    let content = CaptureMarkdown.readFrontmatterPrefix(of: mdURL) else {
         return nil
     }
     return extractTitle(from: content)
@@ -297,9 +328,12 @@ func frontmatterMeetingTitle(for filename: String, meetingDirs: [URL]) -> String
 /// Read each meeting at most once per response. Missing titles stay absent so
 /// callers retain their existing fallback; no cache survives into a later call.
 func frontmatterMeetingTitles(for filenames: [String], meetingDirs: [URL]) -> [String: String] {
+    let roots = resolvedMeetingRoots(meetingDirs)
     var titles: [String: String] = [:]
     for filename in Set(filenames) {
-        if let title = frontmatterMeetingTitle(for: filename, meetingDirs: meetingDirs) {
+        if let mdURL = resolveRegularMeetingFile(named: filename, inResolvedRoots: roots),
+           let content = CaptureMarkdown.readFrontmatterPrefix(of: mdURL),
+           let title = extractTitle(from: content) {
             titles[filename] = title
         }
     }

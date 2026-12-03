@@ -8,9 +8,9 @@ import TranscriptedCaptureKit
 struct WordSearchOutcome {
     let items: [RankedSearchItem]
     /// Indexes of query terms found in at least one in-scope row.
-    let presentTerms: Set<Int>
+    let presentTerms: TermMask
     /// Indexes of query terms found in a large share of the rows in scope.
-    var commonTerms: Set<Int> = []
+    var commonTerms: TermMask = .empty
     /// Filler or common words only, so an item had to hold every term.
     var requiresEveryTerm = false
     /// False when the filters left nothing to search: a speaker filter only
@@ -83,6 +83,68 @@ extension TranscriptIndex {
         let labelsInScope = includeMeetings && speaker == nil
         return try queue.sync {
             try inReadTransaction {
+                // Read table row counts up front: needed for library/scope IDF
+                // totals AND lets candidate queries skip FTS5's expensive
+                // `ORDER BY rank` pre-sort whenever the table cannot exceed
+                // `maxWordCandidateRows` (50,000).
+                let utteranceRows = meetingsEnabled ? try wordSearchCount("SELECT COUNT(*) FROM \(Self.utteranceTable.content)", bindings: []) : 0
+                let summaryRows = meetingsEnabled ? try wordSearchCount("SELECT COUNT(*) FROM \(Self.summaryTable.content)", bindings: []) : 0
+                let dictationRows = dictationsEnabled ? try wordSearchCount("SELECT COUNT(*) FROM \(Self.dictationTable.content)", bindings: []) : 0
+                let writingRows = writingEnabled ? try wordSearchCount("SELECT COUNT(*) FROM \(Self.writingTable.content)", bindings: []) : 0
+
+                // Run filtered candidate queries first so per-term FTS scans only
+                // record UInt16 term bitmasks for actual candidate rowIDs (and
+                // degrade to SELECT COUNT(*) when a table has no candidates).
+                var turns: [String: MeetingTurnCandidates] = [:]
+                var utteranceMasks = RowTermMasks()
+                var summaries: [String: SummaryCandidate] = [:]
+                var summaryRowIDByFile: [String: Int64] = [:]
+                var summaryMasks = RowTermMasks()
+                var dictationEntries: [EntryCandidate] = []
+                var dictationRowIDs: [Int64] = []
+                var dictationMasks = RowTermMasks()
+                var writingEntries: [EntryCandidate] = []
+                var writingRowIDs: [Int64] = []
+                var writingMasks = RowTermMasks()
+
+                if includeMeetings {
+                    let result = try meetingTurnCandidates(
+                        query: query, speaker: speaker, dateFrom: dateFrom, dateTo: dateTo,
+                        needsRankLimit: utteranceRows > Self.maxWordCandidateRows
+                    )
+                    turns = result.meetings
+                    utteranceMasks = result.masks
+                    if speaker == nil {
+                        let summaryResult = try summaryCandidates(
+                            query: query, dateFrom: dateFrom, dateTo: dateTo,
+                            needsRankLimit: summaryRows > Self.maxWordCandidateRows
+                        )
+                        summaries = summaryResult.summaries
+                        summaryRowIDByFile = summaryResult.rowIDByFile
+                        summaryMasks = summaryResult.masks
+                    }
+                }
+                if includeDictations, speaker == nil {
+                    let result = try entryCandidates(
+                        kind: .dictation, table: Self.dictationTable, query: query,
+                        dateFrom: dateFrom, dateTo: dateTo,
+                        needsRankLimit: dictationRows > Self.maxWordCandidateRows
+                    )
+                    dictationEntries = result.entries
+                    dictationRowIDs = result.rowIDs
+                    dictationMasks = result.masks
+                }
+                if includeWriting, speaker == nil {
+                    let result = try entryCandidates(
+                        kind: .writing, table: Self.writingTable, query: query,
+                        dateFrom: dateFrom, dateTo: dateTo,
+                        needsRankLimit: writingRows > Self.maxWordCandidateRows
+                    )
+                    writingEntries = result.entries
+                    writingRowIDs = result.rowIDs
+                    writingMasks = result.masks
+                }
+
                 // Enabled-library weights, whatever the query filters, so scores
                 // mean the same thing in every scope without leaking disabled
                 // sources into IDF frequencies.
@@ -90,26 +152,43 @@ extension TranscriptIndex {
                 var rowsInScope = 0
                 var libraryFrequency = [Int](repeating: 0, count: query.terms.count)
                 var scopeFrequency = [Int](repeating: 0, count: query.terms.count)
-                var termRows: [String: [Set<Int64>]] = [:]
-                for (table, enabled, inScope) in scope where enabled {
-                    let rows = try wordSearchCount("SELECT COUNT(*) FROM \(table.content)", bindings: [])
+                let singleTerm = query.terms.count == 1
+
+                func scanTable(
+                    _ table: WordTable,
+                    rows: Int,
+                    inScope: Bool,
+                    masks: inout RowTermMasks
+                ) throws {
                     totalRows += rows
                     if inScope { rowsInScope += rows }
-                    var sets: [Set<Int64>] = []
                     for index in query.terms.indices {
                         let match = query.matchExpression(forTermAt: index, columns: table.columns)
-                        if inScope {
-                            let found = try wordSearchRowIDs(table: table, match: match)
-                            libraryFrequency[index] += found.count
-                            scopeFrequency[index] += found.count
-                            sets.append(found)
-                        } else {
-                            libraryFrequency[index] += try wordSearchCount(
-                                "SELECT COUNT(*) FROM \(table.fts) WHERE \(table.fts) MATCH ?", bindings: [.text(match)]
+                        if !inScope || masks.isEmpty || singleTerm {
+                            let count = try wordSearchCount(
+                                "SELECT COUNT(*) FROM \(table.fts) WHERE \(table.fts) MATCH ?",
+                                bindings: [.text(match)]
                             )
+                            libraryFrequency[index] += count
+                            if inScope { scopeFrequency[index] += count }
+                        } else {
+                            let bit: UInt16 = 1 << UInt16(index)
+                            let count = try wordSearchMarkRowIDs(table: table, match: match, bit: bit, masks: &masks)
+                            libraryFrequency[index] += count
+                            scopeFrequency[index] += count
                         }
                     }
-                    if inScope { termRows[table.fts] = sets }
+                }
+
+                if meetingsEnabled {
+                    try scanTable(Self.utteranceTable, rows: utteranceRows, inScope: includeMeetings, masks: &utteranceMasks)
+                    try scanTable(Self.summaryTable, rows: summaryRows, inScope: includeMeetings && speaker == nil, masks: &summaryMasks)
+                }
+                if dictationsEnabled {
+                    try scanTable(Self.dictationTable, rows: dictationRows, inScope: includeDictations && speaker == nil, masks: &dictationMasks)
+                }
+                if writingEnabled {
+                    try scanTable(Self.writingTable, rows: writingRows, inScope: includeWriting && speaker == nil, masks: &writingMasks)
                 }
 
                 // A meeting's named speakers count as one more row of it (only when Meetings is enabled).
@@ -124,51 +203,53 @@ extension TranscriptIndex {
                         guard labelsInScope else { continue }
                         scopeFrequency[index] += found.count
                         for (filename, hit) in found where Self.date(hit.date, isWithin: dateFrom, dateTo) {
-                            labels[filename, default: SpeakerLabelMatch(date: hit.date, datetime: hit.datetime, terms: [], speakers: [])]
+                            labels[filename, default: SpeakerLabelMatch(date: hit.date, datetime: hit.datetime, terms: .empty, speakers: [])]
                                 .terms.insert(index)
                             labels[filename]?.speakers.formUnion(hit.speakers)
                         }
                     }
                 }
 
-                func terms(for rowID: Int64, in table: WordTable) -> Set<Int> {
-                    guard let sets = termRows[table.fts] else { return [] }
-                    var found: Set<Int> = []
-                    for (index, rows) in sets.enumerated() where rows.contains(rowID) { found.insert(index) }
-                    return found
-                }
+                let singleTermMask = TermMask(bits: 1)
+                var present = TermMask.empty
 
-                var turns: [String: MeetingTurnCandidates] = [:]
-                var summaries: [String: SummaryCandidate] = [:]
-                var entries: [EntryCandidate] = []
-                if includeMeetings {
-                    turns = try meetingTurnCandidates(query: query, speaker: speaker, dateFrom: dateFrom, dateTo: dateTo) {
-                        terms(for: $0, in: Self.utteranceTable)
-                    }
-                    if speaker == nil {
-                        summaries = try summaryCandidates(query: query, dateFrom: dateFrom, dateTo: dateTo) { terms(for: $0, in: Self.summaryTable) }
-                    }
-                }
-                if includeDictations, speaker == nil {
-                    entries += try entryCandidates(kind: .dictation, table: Self.dictationTable, query: query, dateFrom: dateFrom, dateTo: dateTo) {
-                        terms(for: $0, in: Self.dictationTable)
+                if !turns.isEmpty {
+                    for filename in turns.keys {
+                        guard var meeting = turns[filename] else { continue }
+                        for idx in meeting.turns.indices {
+                            let mask = singleTerm ? singleTermMask : TermMask(bits: utteranceMasks.mask(for: meeting.turns[idx].position))
+                            meeting.turns[idx].terms = mask
+                            present.formUnion(mask)
+                        }
+                        turns[filename] = meeting
                     }
                 }
-                if includeWriting, speaker == nil {
-                    entries += try entryCandidates(kind: .writing, table: Self.writingTable, query: query, dateFrom: dateFrom, dateTo: dateTo) {
-                        terms(for: $0, in: Self.writingTable)
+                if !summaries.isEmpty {
+                    for (filename, rowID) in summaryRowIDByFile {
+                        guard var summary = summaries[filename] else { continue }
+                        let mask = singleTerm ? singleTermMask : TermMask(bits: summaryMasks.mask(for: rowID))
+                        summary.terms = mask
+                        present.formUnion(mask)
+                        summaries[filename] = summary
                     }
                 }
-
-                var present: Set<Int> = []
-                for meeting in turns.values { for turn in meeting.turns { present.formUnion(turn.terms) } }
-                for summary in summaries.values { present.formUnion(summary.terms) }
-                for entry in entries { present.formUnion(entry.terms) }
+                for idx in dictationEntries.indices {
+                    let mask = singleTerm ? singleTermMask : TermMask(bits: dictationMasks.mask(for: dictationRowIDs[idx]))
+                    dictationEntries[idx].terms = mask
+                    present.formUnion(mask)
+                }
+                for idx in writingEntries.indices {
+                    let mask = singleTerm ? singleTermMask : TermMask(bits: writingMasks.mask(for: writingRowIDs[idx]))
+                    writingEntries[idx].terms = mask
+                    present.formUnion(mask)
+                }
+                let entries = dictationEntries + writingEntries
                 for label in labels.values { present.formUnion(label.terms) }
 
-                let common = Set(query.terms.indices.filter {
-                    SearchScoring.isCommon(documentFrequency: scopeFrequency[$0], rowsInScope: rowsInScope)
-                })
+                var common = TermMask.empty
+                for index in query.terms.indices where SearchScoring.isCommon(documentFrequency: scopeFrequency[index], rowsInScope: rowsInScope) {
+                    common.insert(index)
+                }
                 let profile = TermProfile(
                     libraryWeights: libraryFrequency.map { SearchScoring.weight(documentFrequency: $0, totalRows: totalRows) },
                     present: present,
@@ -213,14 +294,70 @@ extension TranscriptIndex {
 
     // MARK: - Candidates (run inside queue.sync)
 
+    /// Compact rowID -> UInt16 term-bitmask map restricted to candidate rowIDs.
+    /// Uses a dense flat array when the candidate rowID span is compact (zero
+    /// hashing in the per-term FTS scan), falling back to a pre-seeded dictionary.
+    private struct RowTermMasks {
+        private static let maxDenseSpan: Int64 = 200_000
+        private var minRowID: Int64 = .max
+        private var maxRowID: Int64 = .min
+        private var dense: [UInt16] = []
+        private var sparse: [Int64: UInt16] = [:]
+        private var useDense = false
+        private(set) var isEmpty = true
+
+        init() {}
+
+        init(rowIDs: [Int64]) {
+            guard !rowIDs.isEmpty else { return }
+            isEmpty = false
+            var lo = Int64.max
+            var hi = Int64.min
+            for id in rowIDs {
+                if id < lo { lo = id }
+                if id > hi { hi = id }
+            }
+            minRowID = lo
+            maxRowID = hi
+            let span = hi &- lo
+            if lo >= 0, span >= 0, span < Self.maxDenseSpan {
+                useDense = true
+                dense = [UInt16](repeating: 0, count: Int(span) + 1)
+            } else {
+                useDense = false
+                sparse.reserveCapacity(rowIDs.count)
+                for id in rowIDs { sparse[id] = 0 }
+            }
+        }
+
+        @inline(__always)
+        mutating func mark(_ rowID: Int64, bit: UInt16) {
+            guard rowID >= minRowID, rowID <= maxRowID else { return }
+            if useDense {
+                dense[Int(rowID &- minRowID)] |= bit
+            } else if let idx = sparse.index(forKey: rowID) {
+                sparse.values[idx] |= bit
+            }
+        }
+
+        @inline(__always)
+        func mask(for rowID: Int64) -> UInt16 {
+            guard !isEmpty, rowID >= minRowID, rowID <= maxRowID else { return 0 }
+            if useDense {
+                return dense[Int(rowID &- minRowID)]
+            }
+            return sparse[rowID] ?? 0
+        }
+    }
+
     private func meetingTurnCandidates(
         query: SearchQuery,
         speaker: String?,
         dateFrom: String?,
         dateTo: String?,
-        terms: (Int64) -> Set<Int>
-    ) throws -> [String: MeetingTurnCandidates] {
-        guard let match = query.matchExpression(columns: Self.utteranceTable.columns) else { return [:] }
+        needsRankLimit: Bool
+    ) throws -> (meetings: [String: MeetingTurnCandidates], masks: RowTermMasks) {
+        guard let match = query.matchExpression(columns: Self.utteranceTable.columns) else { return ([:], RowTermMasks()) }
         var sql = """
             SELECT u.rowid, u.filename, u.speaker_name, u.utterance_start, u.text,
                    m.date, m.datetime, bm25(utterances_fts)
@@ -239,15 +376,19 @@ extension TranscriptIndex {
             bindings += names.map { .text($0) } + names.map { .text("%\($0)%") }
         }
         appendDateFilter(column: "m.date", dateFrom: dateFrom, dateTo: dateTo, to: &sql, bindings: &bindings)
-        sql += " ORDER BY rank LIMIT \(Self.maxWordCandidateRows)"
+        if needsRankLimit {
+            sql += " ORDER BY rank LIMIT \(Self.maxWordCandidateRows)"
+        }
 
         var meetings: [String: MeetingTurnCandidates] = [:]
+        var rowIDs: [Int64] = []
         try wordSearchRows(sql, bindings: bindings) { stmt in
             let rowID = sqlite3_column_int64(stmt, 0)
+            rowIDs.append(rowID)
             let filename = colText(stmt, 1)
             let turn = MeetingTurnCandidates.Turn(
                 position: rowID,
-                terms: terms(rowID),
+                terms: .empty,
                 strength: -sqlite3_column_double(stmt, 7),
                 speaker: colText(stmt, 2),
                 start: sqlite3_column_double(stmt, 3),
@@ -258,16 +399,16 @@ extension TranscriptIndex {
             }
             meetings[filename]?.turns.append(turn)
         }
-        return meetings
+        return (meetings, RowTermMasks(rowIDs: rowIDs))
     }
 
     private func summaryCandidates(
         query: SearchQuery,
         dateFrom: String?,
         dateTo: String?,
-        terms: (Int64) -> Set<Int>
-    ) throws -> [String: SummaryCandidate] {
-        guard let match = query.matchExpression(columns: Self.summaryTable.columns) else { return [:] }
+        needsRankLimit: Bool
+    ) throws -> (summaries: [String: SummaryCandidate], rowIDByFile: [String: Int64], masks: RowTermMasks) {
+        guard let match = query.matchExpression(columns: Self.summaryTable.columns) else { return ([:], [:], RowTermMasks()) }
         var sql = """
             SELECT d.rowid, d.filename, d.title, d.attendees, d.decisions, d.action_items, d.open_questions,
                    m.date, m.datetime, bm25(meeting_summary_documents_fts, 8.0, 4.0, 6.0, 6.0, 6.0)
@@ -278,13 +419,20 @@ extension TranscriptIndex {
         """
         var bindings: [SQLBinding] = [.text(match)]
         appendDateFilter(column: "m.date", dateFrom: dateFrom, dateTo: dateTo, to: &sql, bindings: &bindings)
-        sql += " ORDER BY rank LIMIT \(Self.maxWordCandidateRows)"
+        if needsRankLimit {
+            sql += " ORDER BY rank LIMIT \(Self.maxWordCandidateRows)"
+        }
 
         var summaries: [String: SummaryCandidate] = [:]
+        var rowIDByFile: [String: Int64] = [:]
+        var rowIDs: [Int64] = []
         try wordSearchRows(sql, bindings: bindings) { stmt in
+            let rowID = sqlite3_column_int64(stmt, 0)
             let filename = colText(stmt, 1)
+            rowIDs.append(rowID)
+            rowIDByFile[filename] = rowID
             summaries[filename] = SummaryCandidate(
-                terms: terms(sqlite3_column_int64(stmt, 0)),
+                terms: .empty,
                 strength: -sqlite3_column_double(stmt, 9),
                 title: colText(stmt, 2),
                 attendees: colText(stmt, 3),
@@ -295,7 +443,7 @@ extension TranscriptIndex {
                 datetime: colText(stmt, 8)
             )
         }
-        return summaries
+        return (summaries, rowIDByFile, RowTermMasks(rowIDs: rowIDs))
     }
 
     private func entryCandidates(
@@ -304,9 +452,9 @@ extension TranscriptIndex {
         query: SearchQuery,
         dateFrom: String?,
         dateTo: String?,
-        terms: (Int64) -> Set<Int>
-    ) throws -> [EntryCandidate] {
-        guard let match = query.matchExpression(columns: table.columns) else { return [] }
+        needsRankLimit: Bool
+    ) throws -> (entries: [EntryCandidate], rowIDs: [Int64], masks: RowTermMasks) {
+        guard let match = query.matchExpression(columns: table.columns) else { return ([], [], RowTermMasks()) }
         let days = kind == .writing ? "writing_days" : "dictation_days"
         let delivery = kind == .writing ? "NULL" : "e.delivery"
         var sql = """
@@ -319,10 +467,15 @@ extension TranscriptIndex {
         """
         var bindings: [SQLBinding] = [.text(match)]
         appendDateFilter(column: "d.date", dateFrom: dateFrom, dateTo: dateTo, to: &sql, bindings: &bindings)
-        sql += " ORDER BY rank LIMIT \(Self.maxWordCandidateRows)"
+        if needsRankLimit {
+            sql += " ORDER BY rank LIMIT \(Self.maxWordCandidateRows)"
+        }
 
         var entries: [EntryCandidate] = []
+        var rowIDs: [Int64] = []
         try wordSearchRows(sql, bindings: bindings) { stmt in
+            let rowID = sqlite3_column_int64(stmt, 0)
+            rowIDs.append(rowID)
             entries.append(EntryCandidate(
                 kind: kind,
                 filename: colText(stmt, 1),
@@ -338,11 +491,11 @@ extension TranscriptIndex {
                     sourceAppName: colText(stmt, 6),
                     delivery: colTextOptional(stmt, 7)
                 ),
-                terms: terms(sqlite3_column_int64(stmt, 0)),
+                terms: .empty,
                 strength: -sqlite3_column_double(stmt, 9)
             ))
         }
-        return entries
+        return (entries, rowIDs, RowTermMasks(rowIDs: rowIDs))
     }
 
     /// Meetings with a named speaker whose label matches, library-wide.
@@ -375,7 +528,7 @@ extension TranscriptIndex {
         var turns: [MeetingTurnCandidates.Turn] = []
         try wordSearchRows(sql, bindings: [.text(filename)] + speakers.map { .text($0) }) { stmt in
             turns.append(MeetingTurnCandidates.Turn(
-                position: sqlite3_column_int64(stmt, 0), terms: [], strength: 0,
+                position: sqlite3_column_int64(stmt, 0), terms: .empty, strength: 0,
                 speaker: colText(stmt, 1), start: sqlite3_column_double(stmt, 2), text: colText(stmt, 3)
             ))
         }
@@ -408,12 +561,18 @@ extension TranscriptIndex {
         }
     }
 
-    private func wordSearchRowIDs(table: WordTable, match: String) throws -> Set<Int64> {
-        var rows: Set<Int64> = []
+    private func wordSearchMarkRowIDs(
+        table: WordTable,
+        match: String,
+        bit: UInt16,
+        masks: inout RowTermMasks
+    ) throws -> Int {
+        var count = 0
         try wordSearchRows("SELECT rowid FROM \(table.fts) WHERE \(table.fts) MATCH ?", bindings: [.text(match)]) { stmt in
-            rows.insert(sqlite3_column_int64(stmt, 0))
+            count += 1
+            masks.mark(sqlite3_column_int64(stmt, 0), bit: bit)
         }
-        return rows
+        return count
     }
 
     private func wordSearchCount(_ sql: String, bindings: [SQLBinding]) throws -> Int {

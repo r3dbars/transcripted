@@ -74,7 +74,7 @@ enum MeaningRanking {
         /// Best passage's position in the snapshot; nil for a word-only item.
         let position: Int?
         let similarity: Double?
-        let terms: Set<Int>
+        let terms: TermMask
         let word: RankedSearchItem?
     }
 
@@ -86,7 +86,7 @@ enum MeaningRanking {
         /// How far the top item's score leads the next one's (nil alone).
         let topLead: Double?
         /// Query terms in the top item's best passage or its word match.
-        let topTerms: Set<Int>
+        let topTerms: TermMask
         /// Usable passages in scope that have a vector. Zero means the
         /// meaning index could not rank anything here.
         let vectorsInScope: Int
@@ -94,15 +94,39 @@ enum MeaningRanking {
         var poolCount: Int { ordered.count }
     }
 
-    /// Captures in scope, best first. `coverage` maps passage ids to the
-    /// indexes of the query terms each holds; `words` are the word matches
-    /// for the same scope (merged in hybrid; in semantic they only tell
-    /// whether any query word was found). `liveStamps` is the word index's
-    /// stamp per file; nil skips the staleness check.
+    /// Compatibility overload accepting dictionary coverage (`[Int64: Set<Int>]`).
     static func rank(
         snapshot: MeaningSnapshot,
         query: [Float],
         coverage: [Int64: Set<Int>],
+        termCount: Int,
+        scope: Scope,
+        words: WordSearchOutcome,
+        mode: Mode,
+        liveStamps: [String: Double]?,
+        timeZone: TimeZone = .current
+    ) -> Outcome {
+        var flat = [UInt16](repeating: 0, count: snapshot.passageCount)
+        for (id, termSet) in coverage {
+            if let pos = snapshot.positionByID[id] {
+                flat[Int(pos)] = TermMask(termSet).bits
+            }
+        }
+        return rank(
+            snapshot: snapshot, query: query, coverage: flat, termCount: termCount,
+            scope: scope, words: words, mode: mode, liveStamps: liveStamps, timeZone: timeZone
+        )
+    }
+
+    /// Captures in scope, best first. `coverage` is a flat `UInt16` term-bitmask
+    /// array indexed by snapshot position (`0..<snapshot.passageCount`); `words`
+    /// are the word matches for the same scope (merged in hybrid; in semantic
+    /// they only tell whether any query word was found). `liveStamps` is the
+    /// word index's stamp per file; nil skips the staleness check.
+    static func rank(
+        snapshot: MeaningSnapshot,
+        query: [Float],
+        coverage: [UInt16],
         termCount: Int,
         scope: Scope,
         words: WordSearchOutcome,
@@ -125,13 +149,22 @@ enum MeaningRanking {
             return speakerNames == nil || item.kind == .meeting
         }
 
-        var best: [Int32: (position: Int, similarity: Double, score: Double, terms: Set<Int>)] = [:]
+        struct BestHit {
+            var position: Int
+            var similarity: Double
+            var score: Double
+            var terms: TermMask
+        }
+        var best = [BestHit?](repeating: nil, count: snapshot.items.count)
         var vectorsInScope = 0
+        let invTermCount = termCount > 0 ? 1.0 / Double(termCount) : 0.0
+        let coverageCount = coverage.count
+        let dotsCount = dots.count
         for position in 0..<snapshot.passageCount {
             let row = Int(snapshot.vectorRow[position])
-            guard row >= 0, row < dots.count else { continue }
-            let item = snapshot.itemOf[position]
-            guard itemInScope[Int(item)] else { continue }
+            guard row >= 0, row < dotsCount else { continue }
+            let itemIndex = Int(snapshot.itemOf[position])
+            guard itemInScope[itemIndex] else { continue }
             if let labelMatches {
                 // Their own words: a window that is (nearly) all theirs.
                 let words = snapshot.speakers[position]
@@ -141,35 +174,38 @@ enum MeaningRanking {
             }
             vectorsInScope += 1
             let similarity = Double(dots[row]) - snapshot.penalties[position]
-            let terms = coverage[snapshot.ids[position]] ?? []
-            let share = termCount > 0 ? Double(terms.count) / Double(termCount) : 0
+            let terms = TermMask(bits: position < coverageCount ? coverage[position] : 0)
+            let share = Double(terms.count) * invTermCount
             let score = mode == .semantic ? similarity : similarity + coverageWeight * share
-            if let current = best[item], current.score >= score { continue }
-            best[item] = (position, similarity, score, terms)
+            if let current = best[itemIndex], current.score >= score { continue }
+            best[itemIndex] = BestHit(position: position, similarity: similarity, score: score, terms: terms)
         }
 
         let wordItems = mode == .hybrid ? words.items : []
         var wordByKey: [String: RankedSearchItem] = [:]
+        wordByKey.reserveCapacity(wordItems.count)
         for item in wordItems { wordByKey[item.key] = item }
         let meaningFloor = words.items.isEmpty ? noWordFloor : floor
 
         var candidates: [Candidate] = []
         var ranked: Set<String> = []
-        for (item, hit) in best {
-            let key = snapshot.items[Int(item)].key
+        for itemIndex in best.indices {
+            guard let hit = best[itemIndex] else { continue }
+            let snapItem = snapshot.items[itemIndex]
+            let key = snapItem.key
             let word = wordByKey[key]
             guard word != nil || hit.similarity >= meaningFloor else { continue }
             ranked.insert(key)
             candidates.append(Candidate(
                 key: key, score: hit.score, strength: word?.strength ?? 0,
-                datetime: snapshot.items[Int(item)].datetime, position: hit.position,
-                similarity: hit.similarity, terms: hit.terms.union(word?.terms ?? []), word: word
+                datetime: snapItem.datetime, position: hit.position,
+                similarity: hit.similarity, terms: hit.terms.union(word?.terms ?? .empty), word: word
             ))
         }
         // Word matches with no usable vector in scope keep their place on the
         // word score.
         for word in wordItems where !ranked.contains(word.key) {
-            let coverageShare = termCount > 0 ? Double(word.terms.count) / Double(termCount) : 0
+            let coverageShare = Double(word.terms.count) * invTermCount
             let length = word.group.kind == .meeting ? MeaningPassageRules.shortCharacters : (word.group.snippets.first?.text.count ?? 0)
             let score = wordOnlyBase + wordOnlyShareWeight * word.score + coverageWeight * coverageShare
                 - MeaningPassageRules.shortPenalty(characters: length)
@@ -185,7 +221,7 @@ enum MeaningRanking {
             ordered: ordered,
             topSimilarity: top?.similarity,
             topLead: ordered.count > 1 ? ordered[0].score - ordered[1].score : nil,
-            topTerms: top?.terms ?? [],
+            topTerms: top?.terms ?? .empty,
             vectorsInScope: vectorsInScope
         )
     }

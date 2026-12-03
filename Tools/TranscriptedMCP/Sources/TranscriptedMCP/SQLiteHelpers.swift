@@ -22,7 +22,9 @@ private let sqliteHelperTransient = unsafeBitCast(-1, to: sqlite3_destructor_typ
 func sqlBind(stmt: OpaquePointer?, index: Int32, value: SQLBinding) {
     switch value {
     case .text(let s):
-        sqlite3_bind_text(stmt, index, (s as NSString).utf8String, -1, sqliteHelperTransient)
+        _ = s.withCString { cStr in
+            sqlite3_bind_text(stmt, index, cStr, -1, sqliteHelperTransient)
+        }
     case .int(let i):
         sqlite3_bind_int64(stmt, index, Int64(i))
     case .double(let d):

@@ -18,8 +18,15 @@ public enum CaptureMeetingMetadataSidecar {
 
     /// The sidecar values for the meeting whose Markdown is `content`.
     public static func values(forMeetingAt markdownURL: URL, content: String) -> [String: String] {
-        guard let values = CaptureMarkdownParser.parseFrontmatter(from: content)?.values,
-              let captureID = (values["capture_id"] ?? values["transcript_id"]).flatMap(UUID.init(uuidString:)) else {
+        guard let values = CaptureMarkdownParser.parseFrontmatter(from: content)?.values else {
+            return [:]
+        }
+        return self.values(forMeetingAt: markdownURL, frontmatterValues: values)
+    }
+
+    /// The sidecar values for a meeting whose frontmatter has already been parsed.
+    public static func values(forMeetingAt markdownURL: URL, frontmatterValues values: [String: String]) -> [String: String] {
+        guard let captureID = (values["capture_id"] ?? values["transcript_id"]).flatMap(UUID.init(uuidString:)) else {
             return [:]
         }
         return self.values(at: url(forMeetingAt: markdownURL, captureID: captureID))
