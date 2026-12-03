@@ -166,7 +166,10 @@ final class MeetingSessionController: ObservableObject {
     var cancellables: Set<AnyCancellable> = []
     var modelPreparationTask: Task<Result<Void, Error>, Never>?
     var savedTranscriptRestyleTask: Task<StyledMeetingTranscript, Never>?
-    var importPreparationTask: Task<PreparedImportedMeetingAudio, Error>?
+    var importPreparationTask: Task<
+        (audio: PreparedImportedMeetingAudio, recovery: DictationStoppedAudioRecovery?),
+        Error
+    >?
     var importPreparationToken: UUID?
     var lastTerminalTranscriptionOutcome: TerminalTranscriptionOutcome?
     var activeTranscriptionCaptureDiagnostics: [String: String]?

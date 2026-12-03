@@ -181,6 +181,51 @@ enum MeetingAudioArchiveResolver {
             return attachment
         }
 
+        return recoveryAttachment(
+            for: transcriptURL,
+            recoveryStoreDirectory: recoveryStoreDirectory,
+            fileManager: fileManager
+        )
+    }
+
+    /// Resolve the displayed rows in order, checking the normally empty recovery
+    /// journal once for the result set. The next search checks disk again.
+    static func attachments(
+        forTranscripts transcriptURLs: [URL],
+        recoveryStoreDirectory: URL? = nil,
+        fileManager: FileManager = .default
+    ) -> [MeetingAudioAttachment?] {
+        var attachments = transcriptURLs.map { transcriptURL in
+            attachment(in: archiveDirectory(forTranscript: transcriptURL), fileManager: fileManager)
+        }
+        guard let firstMissing = attachments.firstIndex(where: { $0 == nil }) else { return attachments }
+
+        let journal = recoveryStoreDirectory ?? MeetingArtifactRecoveryStore.defaultDirectory
+        guard fileManager.fileExists(atPath: journal.path) else { return attachments }
+        let entries = try? fileManager.contentsOfDirectory(
+            at: journal,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        )
+        guard entries?.isEmpty != true else { return attachments }
+
+        // Let the store handle records and read failures, including capture-ID
+        // matching, relocated libraries, and unreadable journal notifications.
+        for index in firstMissing..<attachments.endIndex where attachments[index] == nil {
+            attachments[index] = recoveryAttachment(
+                for: transcriptURLs[index],
+                recoveryStoreDirectory: journal,
+                fileManager: fileManager
+            )
+        }
+        return attachments
+    }
+
+    private static func recoveryAttachment(
+        for transcriptURL: URL,
+        recoveryStoreDirectory: URL?,
+        fileManager: FileManager
+    ) -> MeetingAudioAttachment? {
         let notice: MeetingArtifactRecoveryNotice?
         do {
             notice = try MeetingArtifactRecoveryStore.pendingNotice(

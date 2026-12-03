@@ -246,9 +246,11 @@ final class HomeViewModel: ObservableObject {
                 }
                 guard !Task.isCancelled else { return nil }
                 let found = index.search(query: query, limit: limit, starredOnly: starredOnly)
-                // Audio is resolved only for the rows that will show.
-                let withAudio = found.items.map { item in
-                    item.withAudio(MeetingAudioArchiveResolver.attachment(forTranscript: item.transcriptURL))
+                let attachments = MeetingAudioArchiveResolver.attachments(
+                    forTranscripts: found.items.map(\.transcriptURL)
+                )
+                let withAudio = zip(found.items, attachments).map { item, attachment in
+                    item.withAudio(attachment)
                 }
                 guard !Task.isCancelled else { return nil }
                 return (index, HomeMeetingSearchIndex.SearchResult(items: withAudio, hasMore: found.hasMore))

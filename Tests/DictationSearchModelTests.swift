@@ -28,6 +28,40 @@ private final class DictationLibraryReadCounter: @unchecked Sendable {
     }
 }
 
+private actor GatedDictationLibraryReader {
+    private(set) var readCount = 0
+    private(set) var firstReadWasCancelled = false
+    private var firstRead: CheckedContinuation<[SavedDictationEntry], Never>?
+    private var startWaiter: CheckedContinuation<Void, Never>?
+    private let subsequentEntries: [SavedDictationEntry]
+
+    init(subsequentEntries: [SavedDictationEntry]) {
+        self.subsequentEntries = subsequentEntries
+    }
+
+    func read() async -> [SavedDictationEntry] {
+        readCount += 1
+        guard readCount == 1 else { return subsequentEntries }
+        let entries = await withCheckedContinuation { continuation in
+            firstRead = continuation
+            startWaiter?.resume()
+            startWaiter = nil
+        }
+        firstReadWasCancelled = Task.isCancelled
+        return entries
+    }
+
+    func waitForFirstRead() async {
+        guard firstRead == nil else { return }
+        await withCheckedContinuation { startWaiter = $0 }
+    }
+
+    func finishFirstRead(with entries: [SavedDictationEntry]) {
+        firstRead?.resume(returning: entries)
+        firstRead = nil
+    }
+}
+
 private func searchFixtureEntry(_ title: String, _ text: String, minutesAgo: Double) -> SavedDictationEntry {
     SavedDictationEntry(
         url: URL(fileURLWithPath: "/fixture/dictations/\(title).md"),
@@ -112,5 +146,56 @@ func testDictationSearchModel() async {
         model.resumeIfStale()
         await settleDictationSearch(model)
         assertEqual(counter.readCount, 1, "clearing Find drops the read a closed-window change put off")
+    }
+
+    await runSuite("A newer Find query reuses the pending library read and paginates its own matches") {
+        let budgetEntries = (0..<12).map {
+            searchFixtureEntry("budget-\($0)", "budget review", minutesAgo: Double($0))
+        }
+        let reader = GatedDictationLibraryReader(subsequentEntries: [])
+        let model = DictationSearchModel(readLibrary: { _ in await reader.read() })
+
+        model.update(query: "standup")
+        await reader.waitForFirstRead()
+        model.update(query: "budget")
+        await reader.finishFirstRead(with: [
+            searchFixtureEntry("standup", "standup notes", minutesAgo: 0),
+        ] + budgetEntries)
+        await settleDictationSearch(model)
+
+        let readCount = await reader.readCount
+        assertEqual(readCount, 1, "changing the query shares the same library read")
+        assertEqual(searchTitles(model), Array(budgetEntries.prefix(10)).map(\.title), "latest query owns the first page")
+        assertTrue(model.canLoadMore, "more matches are available")
+        model.loadMore()
+        assertEqual(searchTitles(model), budgetEntries.map(\.title), "Load more reveals the rest in order")
+        assertFalse(model.canLoadMore, "the last page clears Load more")
+    }
+
+    await runSuite("Find cancels an invalidated read and catches up once after the window reopens") {
+        let reader = GatedDictationLibraryReader(subsequentEntries: [
+            searchFixtureEntry("new", "budget notes", minutesAgo: 1),
+        ])
+        let model = DictationSearchModel(readLibrary: { _ in await reader.read() })
+
+        model.update(query: "budget")
+        await reader.waitForFirstRead()
+        model.libraryChangedWhileClosed()
+        model.libraryChangedWhileClosed()
+        let closedReadCount = await reader.readCount
+        assertEqual(closedReadCount, 1, "changes while closed start no replacement read")
+        assertFalse(model.isSearching, "the closed search stops")
+
+        model.resumeIfStale()
+        await reader.finishFirstRead(with: [
+            searchFixtureEntry("stale", "budget notes", minutesAgo: 10),
+        ])
+        await settleDictationSearch(model)
+
+        let firstReadWasCancelled = await reader.firstReadWasCancelled
+        let readCount = await reader.readCount
+        assertTrue(firstReadWasCancelled, "cancellation reaches the invalidated reader")
+        assertEqual(readCount, 2, "reopening coalesces the changes into one replacement read")
+        assertEqual(searchTitles(model), ["new"], "only the refreshed data is published")
     }
 }

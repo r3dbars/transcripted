@@ -66,6 +66,10 @@ public enum TranscriptFrontmatterDialogue {
     /// Parses `[<MM:SS or HH:MM:SS>] **<label>:** <text>`. Nil for anything
     /// else, including the v1 shapes.
     public static func parseLine(_ rawLine: String) -> Line? {
+        parseLine(rawLine, includeText: true)
+    }
+
+    private static func parseLine(_ rawLine: String, includeText: Bool) -> Line? {
         let line = rawLine.trimmingCharacters(in: .whitespaces)
         guard line.hasPrefix("["), let close = line.firstIndex(of: "]") else { return nil }
         let timestamp = String(line[line.index(after: line.startIndex)..<close])
@@ -76,7 +80,7 @@ public enum TranscriptFrontmatterDialogue {
         guard let labelEnd = rest.range(of: ":**") else { return nil }
         let label = String(rest[..<labelEnd.lowerBound])
         guard !label.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-        let text = rest[labelEnd.upperBound...].trimmingCharacters(in: .whitespaces)
+        let text = includeText ? rest[labelEnd.upperBound...].trimmingCharacters(in: .whitespaces) : ""
 
         if let slash = label.firstIndex(of: "/"),
            let channel = Channel(labelPrefix: String(label[..<slash])) {
@@ -230,8 +234,59 @@ public enum TranscriptFrontmatterDialogue {
         }
     }
 
+    /// Reads speaker labels without rebuilding the Markdown for v2 rows.
+    /// `parseLegacy` reads the timestamp and bracketed label at the start of
+    /// each line. It receives those fields alone for converted v2 rows.
+    /// `frontmatter` must come from the same complete Markdown string.
+    public static func speakerLabels(
+        in markdown: String,
+        frontmatter: TranscriptFrontmatterDocument?,
+        parseLegacy: (String) -> String?
+    ) -> [String] {
+        guard hasDialogueDelimiter(in: markdown) else {
+            return markdown.components(separatedBy: .newlines).compactMap(parseLegacy)
+        }
+        // The rewriting bridge splits on LF before the legacy reader splits
+        // on all newline scalars. Use both original passes on mixed endings.
+        guard markdown.rangeOfCharacter(from: nonLinefeedNewlines) == nil else {
+            return bracketedLines(in: markdown).components(separatedBy: .newlines).compactMap(parseLegacy)
+        }
+        let lines = markdown.components(separatedBy: "\n")
+        guard lines.contains(where: { $0.hasPrefix("[") && parseLine($0, includeText: false) != nil })
+        else {
+            return lines.compactMap(parseLegacy)
+        }
+
+        let bodyStart = frontmatterEndIndex(in: lines).map { $0 + 1 } ?? 0
+        let hasTranscriptHeading = lines[bodyStart...].contains {
+            $0.trimmingCharacters(in: .whitespaces) == "## Transcript"
+        }
+        let channels = frontmatter.map { speakerChannels(fromFrontmatterLines: $0.lines) } ?? [:]
+        var inTranscript = !hasTranscriptHeading
+        return lines.enumerated().compactMap { index, rawLine in
+            guard index >= bodyStart else { return parseLegacy(rawLine) }
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if hasTranscriptHeading, trimmed.hasPrefix("## ") {
+                inTranscript = trimmed == "## Transcript"
+                return parseLegacy(rawLine)
+            }
+            guard inTranscript, trimmed.hasPrefix("["),
+                  let line = parseLine(trimmed, includeText: false) else {
+                return parseLegacy(rawLine)
+            }
+            let channel = channel(of: line, in: channels)
+            return parseLegacy("[\(line.timestamp)] [\(channel.labelPrefix)/\(line.name)]")
+        }
+    }
+
+    private static let nonLinefeedNewlines = CharacterSet.newlines.subtracting(CharacterSet(charactersIn: "\n"))
+
+    private static func hasDialogueDelimiter(in markdown: String) -> Bool {
+        markdown.contains(":** ") || markdown.contains(":**\n")
+    }
+
     public static func containsDialogueLine(_ markdown: String) -> Bool {
-        guard markdown.contains(":** ") || markdown.contains(":**\n") else { return false }
+        guard hasDialogueDelimiter(in: markdown) else { return false }
         return markdown.split(separator: "\n", omittingEmptySubsequences: true).contains {
             $0.hasPrefix("[") && parseLine(String($0)) != nil
         }

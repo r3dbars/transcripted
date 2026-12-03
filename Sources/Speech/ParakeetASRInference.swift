@@ -27,9 +27,9 @@ extension ParakeetEngine {
         finishDeferredModelTeardownIfIdle()
     }
 
-    private func beginASRInference() async throws {
+    private func beginASRInference(priority: ASRInferenceWaiterQueue.Priority) async throws {
         let gate = asrInferenceGate
-        try await gate.begin {
+        try await gate.begin(priority: priority) {
             EventReporter.shared.capture(
                 level: .warning,
                 engine: "parakeet",
@@ -64,12 +64,15 @@ extension ParakeetEngine {
         return count
     }
 
+    /// Recorded dictation and its empty-result retry use the default priority.
+    /// Pure-sample callers supply standard priority explicitly.
     func runASRInference(
         manager: AsrManager,
-        samples: [Float]
+        samples: [Float],
+        priority: ASRInferenceWaiterQueue.Priority = .foregroundDictation
     ) async throws -> String {
         let queueStartedAt = ProcessInfo.processInfo.systemUptime
-        try await beginASRInference()
+        try await beginASRInference(priority: priority)
         let inferenceStartedAt = ProcessInfo.processInfo.systemUptime
         defer {
             let finishedAt = ProcessInfo.processInfo.systemUptime
@@ -151,7 +154,8 @@ extension ParakeetEngine {
         do {
             resultText = try await runASRInference(
                 manager: manager,
-                samples: samples
+                samples: samples,
+                priority: .standard
             )
         } catch {
             if Task.isCancelled || error is CancellationError { throw CancellationError() }
@@ -204,7 +208,7 @@ extension ParakeetEngine {
               samples.count <= ASRConstants.maxModelSamples else { return nil }
 
         let startTime = CFAbsoluteTimeGetCurrent()
-        try await beginASRInference()
+        try await beginASRInference(priority: .standard)
         let tokens: [SpeechTimedToken]?
         do {
             try Task.checkCancellation()

@@ -4,7 +4,7 @@ import Foundation
 ///
 /// Dictation, meeting and imported-audio transcription all run through it, and
 /// decoder calls must never overlap. When an inference finishes while callers
-/// are queued, the slot is handed to the first waiter and that handoff is
+/// are queued, the queue selects the next waiter and that handoff is
 /// reserved before the waiter resumes. A third caller arriving in between sees
 /// the reservation and queues, so it can't start a decoder call alongside the
 /// resumed waiter.
@@ -26,14 +26,17 @@ final class ParakeetASRInferenceGate {
     /// Admits the caller, waiting behind active decoder work if needed.
     /// `onDeferred` runs once, just before the caller queues. Throws
     /// `CancellationError` if the task is cancelled before admission.
-    func begin(onDeferred: () -> Void = {}) async throws {
+    func begin(
+        priority: ASRInferenceWaiterQueue.Priority = .standard,
+        onDeferred: () -> Void = {}
+    ) async throws {
         try Task.checkCancellation()
         if activity.canStartImmediately(reservedHandoffCount: reservedHandoffCount) {
             activity.begin()
             return
         }
         onDeferred()
-        try await waiters.wait()
+        try await waiters.wait(priority: priority)
         reservedHandoffCount = max(0, reservedHandoffCount - 1)
         activity.begin()
     }

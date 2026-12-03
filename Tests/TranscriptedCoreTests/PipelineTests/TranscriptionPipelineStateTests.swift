@@ -128,6 +128,34 @@ final class TranscriptionPipelineStateTests: XCTestCase {
         XCTAssertEqual(merged[0].transcript, "Hello again")
     }
 
+    func testMergePreservesInputOrderAndFindsNestedInterruptionsInUnorderedSegments() {
+        let laterSegments = (20..<60).map { start in
+            SpeakerSegment(speakerId: 4, startTime: Double(start), endTime: Double(start) + 0.5,
+                           embedding: nil, qualityScore: 0.8)
+        }
+        let merged = Transcription.mergeConsecutiveUtterances(
+            [
+                utterance(start: 60, end: 62, speakerId: 4, transcript: "Final"),
+                utterance(start: 62.5, end: 64, speakerId: 4, transcript: "turn"),
+                utterance(start: 12, end: 14, speakerId: 1, transcript: "Later"),
+                utterance(start: 14.5, end: 16, speakerId: 1, transcript: "turn"),
+                utterance(start: 0, end: 4, speakerId: 2, transcript: "Earlier"),
+                utterance(start: 4.5, end: 8, speakerId: 2, transcript: "turn"),
+            ],
+            maxGap: 1.5,
+            interruptingSegments: [
+                SpeakerSegment(speakerId: 3, startTime: 14.5, endTime: 15, embedding: nil, qualityScore: 0.8),
+                SpeakerSegment(speakerId: 3, startTime: 3.9, endTime: 4.2, embedding: nil, qualityScore: 0.8),
+                SpeakerSegment(speakerId: 2, startTime: 2, endTime: 8, embedding: nil, qualityScore: 0.8),
+                SpeakerSegment(speakerId: 3, startTime: 13, endTime: 14, embedding: nil, qualityScore: 0.8),
+            ] + laterSegments
+        )
+
+        XCTAssertEqual(merged.map(\.transcript), ["Final turn", "Later turn", "Earlier", "turn"])
+        XCTAssertEqual(merged.map(\.start), [60, 12, 0, 4.5])
+        XCTAssertEqual(merged.map(\.end), [64, 16, 4, 8])
+    }
+
     // MARK: - AudioCaptureStartState policy
 
     func testMeetingCaptureOutcomeWaitsWhenNotYetRecordingButFilePresent() {

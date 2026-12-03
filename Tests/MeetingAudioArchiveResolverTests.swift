@@ -57,6 +57,15 @@ private func testResolverSurfacesUnreadableRecoveryJournal() {
         recoveryStoreDirectory.standardizedFileURL,
         "an unreadable recovery journal should surface a recovery alert instead of looking like ordinary missing audio"
     )
+
+    reportedDirectory = nil
+    let attachments = MeetingAudioArchiveResolver.attachments(
+        forTranscripts: [transcriptURL],
+        recoveryStoreDirectory: recoveryStoreDirectory
+    )
+    assertEqual(attachments, [nil], "batch resolution should also fail closed")
+    assertEqual(reportedDirectory?.standardizedFileURL, recoveryStoreDirectory.standardizedFileURL,
+                "batch resolution should also surface the unreadable journal")
 }
 
 private func testResolverKeepsRetranscriptionAvailableDuringArtifactRecovery() {
@@ -66,6 +75,7 @@ private func testResolverKeepsRetranscriptionAvailableDuringArtifactRecovery() {
     let captureID = UUID()
     let sourceTranscriptURL = directory.appendingPathComponent("Imported Meeting.md")
     let targetTranscriptURL = directory.appendingPathComponent("2026-08-11 Imported Meeting.md")
+    let unrelatedTranscriptURL = directory.appendingPathComponent("Other Meeting.md")
     let recoveryStoreDirectory = directory.appendingPathComponent("recovery", isDirectory: true)
     let transcript = """
     ---
@@ -80,6 +90,17 @@ private func testResolverKeepsRetranscriptionAvailableDuringArtifactRecovery() {
 
     do {
         try transcript.write(to: sourceTranscriptURL, atomically: true, encoding: .utf8)
+        try FileManager.default.createDirectory(at: recoveryStoreDirectory, withIntermediateDirectories: true)
+        let countingFileManager = RecoveryJournalCountingFileManager(journal: recoveryStoreDirectory)
+        let results = [unrelatedTranscriptURL, sourceTranscriptURL, targetTranscriptURL]
+        let emptyAttachments = MeetingAudioArchiveResolver.attachments(
+            forTranscripts: results,
+            recoveryStoreDirectory: recoveryStoreDirectory,
+            fileManager: countingFileManager
+        )
+        assertEqual(emptyAttachments, [nil, nil, nil], "an empty journal leaves missing audio unresolved")
+        assertEqual(countingFileManager.journalReads, 1, "a result set should list an empty journal only once")
+
         let sourceAudioDirectory = MeetingAudioArchiveResolver.archiveDirectory(
             forTranscript: sourceTranscriptURL
         )
@@ -112,8 +133,39 @@ private func testResolverKeepsRetranscriptionAvailableDuringArtifactRecovery() {
             "recording.m4a",
             "re-transcription should stay available while transcript and audio stems recover"
         )
+        let refreshedAttachments = MeetingAudioArchiveResolver.attachments(
+            forTranscripts: results,
+            recoveryStoreDirectory: recoveryStoreDirectory,
+            fileManager: countingFileManager
+        )
+        assertEqual(refreshedAttachments, [nil, attachment, attachment],
+                    "the next result set should discover new journal and audio files in row order")
     } catch {
         assertTrue(false,"recovery audio fixture should succeed: \(error)")
+    }
+}
+
+private final class RecoveryJournalCountingFileManager: FileManager, @unchecked Sendable {
+    private let journal: URL
+    private let lock = NSLock()
+    private var reads = 0
+
+    var journalReads: Int { lock.withLock { reads } }
+
+    init(journal: URL) {
+        self.journal = journal
+        super.init()
+    }
+
+    override func contentsOfDirectory(
+        at url: URL,
+        includingPropertiesForKeys keys: [URLResourceKey]?,
+        options mask: DirectoryEnumerationOptions = []
+    ) throws -> [URL] {
+        if url == journal {
+            lock.withLock { reads += 1 }
+        }
+        return try super.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: mask)
     }
 }
 

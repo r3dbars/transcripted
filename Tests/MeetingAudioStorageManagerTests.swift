@@ -2,6 +2,79 @@ import AVFoundation
 import Foundation
 
 func testMeetingAudioStorageManager() async {
+    await runSuite("A cancelled launch sweep leaves expired retained audio on disk") {
+        let directory = makeMeetingAudioStorageTestDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let transcript = try! makeTranscript(named: "Expired Call", in: directory, ageDays: 40)
+        let source = makeAudioDirectory(for: transcript).appendingPathComponent("recording.wav")
+        try! Data("wav".utf8).write(to: source)
+
+        let result = await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await MeetingAudioStorageManager.processExistingRetainedAudio(
+                in: directory, retentionWindow: .thirtyDays
+            )
+        }.value
+
+        assertEqual(result, .init(scannedDirectories: 0, convertedFiles: 0, prunedDirectories: 0))
+        assertTrue(FileManager.default.fileExists(atPath: source.path), "cancelled sweep must leave expired audio for another pass")
+    }
+
+    await runSuite("Launch sweep cancellation finishes the current replacement and leaves later WAVs") {
+        let directory = makeMeetingAudioStorageTestDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var archives: [URL] = []
+        for meeting in ["First Call", "Second Call"] {
+            let transcript = try! makeTranscript(named: meeting, in: directory, ageDays: 1)
+            let archive = makeAudioDirectory(for: transcript)
+            archives.append(archive)
+            for stem in ["recording", "recording-2"] {
+                try! Data("wav".utf8).write(to: archive.appendingPathComponent("\(stem).wav"))
+            }
+        }
+
+        let result = await Task {
+            await MeetingAudioStorageManager.processExistingRetainedAudio(
+                in: directory,
+                retentionWindow: .never,
+                converter: FakeMeetingAudioConverter(cancelAfterWriting: true),
+                validator: FakeMeetingAudioValidator()
+            )
+        }.value
+
+        let files = archives.flatMap { try! FileManager.default.contentsOfDirectory(atPath: $0.path) }
+        assertEqual(result.convertedFiles, 1, "count the replacement made before stopping")
+        assertTrue(result.changedArtifacts, "the caller must refresh cached playback paths")
+        assertEqual(files.filter { $0.hasSuffix(".wav") }.count, 3, "leave the other originals for the next sweep")
+        assertEqual(files.filter { $0.hasSuffix(".m4a") && !$0.hasPrefix(".") }.count, 1, "publish the current replacement")
+        assertFalse(files.contains(where: { $0.hasPrefix(".") }), "leave no temporary output")
+    }
+
+    await runSuite("Launch sweep cancellation publishes a completed playback mix before stopping") {
+        let directory = makeMeetingAudioStorageTestDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let transcript = try! makeTranscript(named: "Mixed Call", in: directory, ageDays: 1)
+        let archive = makeAudioDirectory(for: transcript)
+        for name in ["microphone.wav", "system_audio.wav"] {
+            try! Data("m4a".utf8).write(to: archive.appendingPathComponent(name))
+        }
+
+        let result = await Task {
+            await MeetingAudioStorageManager.processExistingRetainedAudio(
+                in: directory,
+                retentionWindow: .never,
+                converter: FakeMeetingAudioConverter(),
+                validator: FakeMeetingAudioValidator(),
+                playbackMixer: FakeMeetingAudioPlaybackMixer(cancelAfterWriting: true)
+            )
+        }.value
+
+        assertEqual(result.createdPlaybackMixes, 1, "count the validated playback mix")
+        assertEqual(result.convertedFiles, 0, "defer compression after cancellation")
+        let files = try! FileManager.default.contentsOfDirectory(atPath: archive.path)
+        assertEqual(Set(files), Set(["microphone.wav", "system_audio.wav", "playback.wav"]))
+    }
+
     await runSuite("MeetingAudioStorageManager retains WAV when a decodable M4A is shortened") {
         let directory = makeMeetingAudioStorageTestDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -1382,12 +1455,16 @@ private func makeStarRetentionPair(
 private struct FakeMeetingAudioConverter: MeetingAudioFileConverting {
     var shouldFail = false
     var output = Data("m4a".utf8)
+    var cancelAfterWriting = false
 
     func convertWAVToM4A(sourceURL: URL, destinationURL: URL) async throws {
         if shouldFail {
             throw MeetingAudioStorageError.conversionFailed
         }
         try output.write(to: destinationURL)
+        if cancelAfterWriting {
+            withUnsafeCurrentTask { $0?.cancel() }
+        }
     }
 }
 
@@ -1395,6 +1472,7 @@ private struct FakeMeetingAudioPlaybackMixer: MeetingAudioPlaybackMixing {
     var shouldFail = false
     var expectedMicrophoneLastPathComponent: String?
     var expectedSystemLastPathComponent: String?
+    var cancelAfterWriting = false
 
     func createPlaybackWAV(
         microphoneURL: URL,
@@ -1420,6 +1498,9 @@ private struct FakeMeetingAudioPlaybackMixer: MeetingAudioPlaybackMixing {
             )
         }
         try Data("m4a".utf8).write(to: destinationURL)
+        if cancelAfterWriting {
+            withUnsafeCurrentTask { $0?.cancel() }
+        }
     }
 }
 

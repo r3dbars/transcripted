@@ -278,7 +278,9 @@ enum RecentMeetingsScanner {
             fallbackDate: fallbackDate
         )
         let displayDate = timing.start ?? fallbackDate
-        let speakerLabels = RecentMeetingSpeakerStatus.transcriptSpeakerLabels(in: markdown)
+        let speakerLabels = includeSpeakerDetails
+            ? RecentMeetingSpeakerStatus.transcriptSpeakerLabels(in: markdown, frontmatter: frontmatter)
+            : []
         return RecentMeetingItem(
             title: styled.title,
             date: displayDate,

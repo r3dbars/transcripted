@@ -196,14 +196,20 @@ enum DictationSearch {
 
     /// Every entry whose fields hold each query word, in the given order.
     static func matches(_ entries: [SavedDictationEntry], query: String) -> [SavedDictationEntry] {
+        guard !Task.isCancelled else { return [] }
         let tokens = HomeMeetingListFilter.tokens(in: query)
         guard !tokens.isEmpty else { return entries }
-        return entries.filter { entry in
-            HomeMeetingListFilter.matches(
+        var matches: [SavedDictationEntry] = []
+        for entry in entries {
+            guard !Task.isCancelled else { return [] }
+            if HomeMeetingListFilter.matches(
                 tokens: tokens,
                 haystack: HomeMeetingListFilter.haystack(for: searchFields(for: entry))
-            )
+            ) {
+                matches.append(entry)
+            }
         }
+        return matches
     }
 
     /// What an empty list says while searching. Doesn't claim "none" before

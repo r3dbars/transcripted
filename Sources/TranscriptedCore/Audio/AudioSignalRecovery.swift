@@ -164,11 +164,26 @@ enum AudioSignalRecovery {
             return AudioNormalizationResult(samples: samples, analysis: resolvedAnalysis, gain: 1.0)
         }
 
-        let normalized = samples.map { sample in
-            max(-1.0, min(1.0, sample * gain))
-        }
+        let normalized = samples.map { normalizedSample($0, gain: gain) }
 
         return AudioNormalizationResult(samples: normalized, analysis: resolvedAnalysis, gain: gain)
+    }
+
+    static func normalizeForSpeechInPlace(
+        samples: inout [Float], sampleRate: Double, analysis: AudioSignalAnalysis? = nil
+    ) {
+        let resolvedAnalysis = analysis ?? analyze(samples: samples, sampleRate: sampleRate)
+        let gain = normalizationGain(for: resolvedAnalysis)
+        guard gain > 1.0 else { return }
+        samples.withUnsafeMutableBufferPointer { buffer in
+            for index in buffer.indices {
+                buffer[index] = normalizedSample(buffer[index], gain: gain)
+            }
+        }
+    }
+
+    private static func normalizedSample(_ sample: Float, gain: Float) -> Float {
+        max(-1.0, min(1.0, sample * gain))
     }
 
     /// Frames per spike: a click or knock is a few milliseconds long, so it
