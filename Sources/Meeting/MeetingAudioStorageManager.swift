@@ -151,10 +151,21 @@ enum MeetingAudioStorageManager {
             fileManager: fileManager,
             stopOnCancellation: stopOnCancellation
         )
+        guard !directories.isEmpty else { return 0 }
+
+        // Pre-filter against the current retention cutoff before taking the
+        // per-transcript serializer lock and re-reading frontmatter. Expired
+        // candidates still perform the authoritative re-read inside the lock.
+        let prefilterWindow = retentionWindow ?? retentionWindowProvider()
+        guard let prefilterDays = prefilterWindow.days,
+              let prefilterCutoff = Calendar.current.date(byAdding: .day, value: -prefilterDays, to: now) else {
+            return 0
+        }
 
         var removedCount = 0
         for (directory, scanned) in directories {
             if stopOnCancellation, Task.isCancelled { break }
+            guard !scanned.isStarred, scanned.referenceDate < prefilterCutoff else { continue }
             let stem = String(directory.lastPathComponent.dropLast("_audio".count))
             let transcriptURL = meetingsFolder.appendingPathComponent(stem).appendingPathExtension("md")
             // Star changes, identity checks and deletion share the same queue.
@@ -530,7 +541,9 @@ enum MeetingAudioStorageManager {
     }
 
     private static func isManagedRetainedAudioFile(_ url: URL, fileManager: FileManager) -> Bool {
-        guard ["wav", "m4a"].contains(where: { url.pathExtension.localizedCaseInsensitiveCompare($0) == .orderedSame }) else {
+        let ext = url.pathExtension
+        guard ext.caseInsensitiveCompare("wav") == .orderedSame
+            || ext.caseInsensitiveCompare("m4a") == .orderedSame else {
             return false
         }
         guard !isSymbolicLink(url, fileManager: fileManager) else { return false }
@@ -538,7 +551,11 @@ enum MeetingAudioStorageManager {
         guard values?.isRegularFile == true else { return false }
         let stem = url.deletingPathExtension().lastPathComponent
         return managedAudioStems.contains { managedStem in
-            stem == managedStem || stem.range(of: #"^\#(managedStem)-[0-9]+$"#, options: .regularExpression) != nil
+            if stem == managedStem { return true }
+            guard stem.hasPrefix(managedStem) else { return false }
+            let rest = stem.dropFirst(managedStem.count)
+            guard rest.first == "-", rest.count >= 2 else { return false }
+            return rest.dropFirst().utf8.allSatisfy { $0 >= UInt8(ascii: "0") && $0 <= UInt8(ascii: "9") }
         }
     }
 
@@ -731,14 +748,23 @@ enum MeetingAudioStorageManager {
     }
 
     static func isSafeNonSymlinkDirectory(_ url: URL, fileManager: FileManager) -> Bool {
-        guard !isSymbolicLink(url, fileManager: fileManager) else { return false }
+        var status = stat()
+        if lstat(url.path, &status) == 0 {
+            let mode = status.st_mode & S_IFMT
+            if mode == S_IFLNK { return false }
+            if fileManager === FileManager.default { return mode == S_IFDIR }
+        } else if isSymbolicLink(url, fileManager: fileManager) {
+            return false
+        }
         var isDirectory: ObjCBool = false
         return fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
 
     private static func isSymbolicLink(_ url: URL, fileManager: FileManager) -> Bool {
         var status = stat()
-        if lstat(url.path, &status) == 0, (status.st_mode & S_IFMT) == S_IFLNK { return true }
+        if lstat(url.path, &status) == 0 {
+            return (status.st_mode & S_IFMT) == S_IFLNK
+        }
 
         let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey])
         return values?.isSymbolicLink == true

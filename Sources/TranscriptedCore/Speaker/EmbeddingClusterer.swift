@@ -386,6 +386,19 @@ public enum EmbeddingClusterer {
         var mergeMap: [Int: Int] = [:]
         for id in clusterEmbeddings.keys { mergeMap[id] = id }
 
+        let eligibleProfiles = existingProfiles.filter { $0.disputeCount == 0 }
+        var knownMatchesByCluster: [Int: Set<UUID>] = [:]
+        func cachedKnownMatches(for clusterId: Int, embedding: [Float]) -> Set<UUID> {
+            if let cached = knownMatchesByCluster[clusterId] { return cached }
+            let matches = knownProfileMatches(
+                for: embedding,
+                profiles: eligibleProfiles,
+                conflictThreshold: conflictThreshold
+            )
+            knownMatchesByCluster[clusterId] = matches
+            return matches
+        }
+
         // Repeatedly merge the single most-similar pair above threshold,
         // recomputing the merged centroid each round until nothing qualifies.
         while centroids.count >= 2 {
@@ -393,22 +406,24 @@ public enum EmbeddingClusterer {
             var bestSim = threshold
             var bestPair: (keep: Int, drop: Int)?
             for i in 0..<liveIds.count {
+                let a = liveIds[i]
+                guard let ea = centroids[a] else { continue }
                 for j in (i + 1)..<liveIds.count {
-                    let a = liveIds[i], b = liveIds[j]
-                    guard let ea = centroids[a], let eb = centroids[b] else { continue }
+                    let b = liveIds[j]
+                    guard let eb = centroids[b] else { continue }
                     let sim = Float(Transcription.cosineSimilarityStatic(ea, eb))
-                    if hasKnownProfileConflict(
-                        ea,
-                        eb,
-                        profiles: existingProfiles,
-                        conflictThreshold: conflictThreshold
-                    ) {
-                        continue
+                    guard sim > bestSim else { continue }
+                    if !eligibleProfiles.isEmpty {
+                        let lhsMatches = cachedKnownMatches(for: a, embedding: ea)
+                        if !lhsMatches.isEmpty {
+                            let rhsMatches = cachedKnownMatches(for: b, embedding: eb)
+                            if !rhsMatches.isEmpty, lhsMatches.union(rhsMatches).count > 1 {
+                                continue
+                            }
+                        }
                     }
-                    if sim > bestSim {
-                        bestSim = sim
-                        bestPair = (keep: a, drop: b)  // liveIds sorted, so a < b
-                    }
+                    bestSim = sim
+                    bestPair = (keep: a, drop: b)  // liveIds sorted, so a < b
                 }
             }
 
@@ -417,6 +432,8 @@ public enum EmbeddingClusterer {
             clusterEmbeddings[pair.drop] = nil
             centroids[pair.keep] = Transcription.computeMeanEmbedding(clusterEmbeddings[pair.keep] ?? [])
             centroids[pair.drop] = nil
+            knownMatchesByCluster[pair.keep] = nil
+            knownMatchesByCluster[pair.drop] = nil
             for (old, canonical) in mergeMap where canonical == pair.drop {
                 mergeMap[old] = pair.keep
             }
@@ -442,33 +459,24 @@ public enum EmbeddingClusterer {
         }
     }
 
-    private static func hasKnownProfileConflict(
-        _ lhs: [Float],
-        _ rhs: [Float],
-        profiles: [SpeakerProfile],
-        conflictThreshold: Float
-    ) -> Bool {
-        guard !profiles.isEmpty else { return false }
-        let lhsMatches = knownProfileMatches(for: lhs, profiles: profiles, conflictThreshold: conflictThreshold)
-        let rhsMatches = knownProfileMatches(for: rhs, profiles: profiles, conflictThreshold: conflictThreshold)
-        guard !lhsMatches.isEmpty, !rhsMatches.isEmpty else { return false }
-
-        return lhsMatches.union(rhsMatches).count > 1
-    }
-
     private static func knownProfileMatches(
         for embedding: [Float],
         profiles: [SpeakerProfile],
         conflictThreshold: Float
     ) -> Set<UUID> {
-        Set(profiles.compactMap { profile in
+        var matches: Set<UUID> = []
+        let dim = embedding.count
+        for profile in profiles {
             guard profile.disputeCount == 0,
-                  profile.embedding.count == embedding.count else {
-                return nil
+                  profile.embedding.count == dim else {
+                continue
             }
             let similarity = Float(Transcription.cosineSimilarityStatic(embedding, profile.embedding))
-            return similarity >= conflictThreshold ? profile.id : nil
-        })
+            if similarity >= conflictThreshold {
+                matches.insert(profile.id)
+            }
+        }
+        return matches
     }
 
     // MARK: - DB-Informed Split

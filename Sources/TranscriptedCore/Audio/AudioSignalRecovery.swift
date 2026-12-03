@@ -66,27 +66,69 @@ enum AudioSignalRecovery {
             )
         }
 
+        let count = samples.count
         var peak: Float = 0
         var sumOfSquares: Double = 0
-        for sample in samples {
-            let magnitude = abs(sample)
-            peak = max(peak, magnitude)
-            sumOfSquares += Double(sample * sample)
-        }
-
-        let rms = Float(sqrt(sumOfSquares / Double(samples.count)))
-        let threshold = activeThreshold(forPeak: peak)
         var activeCount = 0
-        for sample in samples {
-            if abs(sample) >= threshold { activeCount += 1 }
+
+        samples.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return }
+            vDSP_maxmgv(base, 1, &peak, vDSP_Length(count))
+
+            let chunkSize = 65_536
+            var offset = 0
+            while offset < count {
+                let n = min(chunkSize, count - offset)
+                var chunkSumSq: Float = 0
+                vDSP_svesq(base + offset, 1, &chunkSumSq, vDSP_Length(n))
+                sumOfSquares += Double(chunkSumSq)
+                offset += n
+            }
+
+            let threshold = activeThreshold(forPeak: peak)
+            if peak >= threshold {
+                let posVec = SIMD4<Float>(repeating: threshold)
+                let negVec = SIMD4<Float>(repeating: -threshold)
+                let rawBase = UnsafeRawPointer(base)
+                offset = 0
+                while offset < count {
+                    let chunkEnd = min(count, offset + chunkSize)
+                    let vecEnd = offset + ((chunkEnd - offset) & ~3)
+                    var acc = SIMD4<Int32>.zero
+                    var idx = offset
+                    while idx < vecEnd {
+                        let v = rawBase.loadUnaligned(
+                            fromByteOffset: idx &* MemoryLayout<Float>.stride,
+                            as: SIMD4<Float>.self
+                        )
+                        let above = v .>= posVec
+                        let below = v .<= negVec
+                        let mask = above .| below
+                        acc &-= SIMD4<Int32>(
+                            mask[0] ? -1 : 0,
+                            mask[1] ? -1 : 0,
+                            mask[2] ? -1 : 0,
+                            mask[3] ? -1 : 0
+                        )
+                        idx &+= 4
+                    }
+                    activeCount += Int(acc[0]) + Int(acc[1]) + Int(acc[2]) + Int(acc[3])
+                    while idx < chunkEnd {
+                        if abs(base[idx]) >= threshold { activeCount += 1 }
+                        idx &+= 1
+                    }
+                    offset = chunkEnd
+                }
+            }
         }
 
+        let rms = Float(sqrt(sumOfSquares / Double(count)))
         return AudioSignalAnalysis(
-            sampleCount: samples.count,
+            sampleCount: count,
             sampleRate: sampleRate,
             peak: peak,
             rms: rms,
-            activeRatio: Double(activeCount) / Double(samples.count)
+            activeRatio: Double(activeCount) / Double(count)
         )
     }
 
@@ -106,26 +148,41 @@ enum AudioSignalRecovery {
         // so a click straddling a frame boundary adds at most two of them
         // (20 ms), however the frames happen to line up.
         let frameSize = max(1, Int(sampleRate * captureFrameDuration))
+        let blockSize = frameSize * 256
+        let totalCount = samples.count
         var activeDuration = 0.0
-        for start in stride(from: 0, to: samples.count, by: frameSize) {
-            let end = min(samples.count, start + frameSize)
-            let frame = samples[start..<end]
-            guard !frame.isEmpty else { continue }
-            var framePeak: Float = 0
-            var sumOfSquares = 0.0
-            for sample in frame {
-                framePeak = max(framePeak, abs(sample))
-                sumOfSquares += Double(sample * sample)
+        return samples.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return false }
+            var blockStart = 0
+            while blockStart < totalCount {
+                let blockEnd = min(totalCount, blockStart + blockSize)
+                var blockPeak: Float = 0
+                vDSP_maxmgv(base + blockStart, 1, &blockPeak, vDSP_Length(blockEnd - blockStart))
+                if blockPeak >= minimumCapturePeak || !blockPeak.isFinite {
+                    var start = blockStart
+                    while start < blockEnd {
+                        let end = min(blockEnd, start + frameSize)
+                        let length = end - start
+                        let framePtr = base + start
+                        var framePeak: Float = 0
+                        vDSP_maxmgv(framePtr, 1, &framePeak, vDSP_Length(length))
+                        if framePeak >= minimumCapturePeak {
+                            var meanSq: Float = 0
+                            vDSP_measqv(framePtr, 1, &meanSq, vDSP_Length(length))
+                            if sqrt(meanSq) >= minimumCaptureFrameRMS {
+                                activeDuration += Double(length) / sampleRate
+                                // Exit early only on a yes: a quiet start can't rule out
+                                // louder audio later in the track.
+                                if activeDuration >= minimumCaptureActiveDuration { return true }
+                            }
+                        }
+                        start = end
+                    }
+                }
+                blockStart = blockEnd
             }
-            let frameRMS = Float(sqrt(sumOfSquares / Double(frame.count)))
-            if frameRMS >= minimumCaptureFrameRMS, framePeak >= minimumCapturePeak {
-                activeDuration += Double(frame.count) / sampleRate
-                // Exit early only on a yes: a quiet start can't rule out
-                // louder audio later in the track.
-                if activeDuration >= minimumCaptureActiveDuration { return true }
-            }
+            return false
         }
-        return false
     }
 
     static func normalizeForSpeech(
@@ -164,7 +221,29 @@ enum AudioSignalRecovery {
             return AudioNormalizationResult(samples: samples, analysis: resolvedAnalysis, gain: 1.0)
         }
 
-        let normalized = samples.map { normalizedSample($0, gain: gain) }
+        let count = samples.count
+        let normalized = [Float](unsafeUninitializedCapacity: count) { dst, initializedCount in
+            guard let dstBase = dst.baseAddress, count > 0 else {
+                initializedCount = 0
+                return
+            }
+            var scale = gain
+            var low: Float = -1.0
+            var high: Float = 1.0
+            let chunkSize = 16_384
+            samples.withUnsafeBufferPointer { src in
+                guard let srcBase = src.baseAddress else { return }
+                var offset = 0
+                while offset < count {
+                    let n = vDSP_Length(min(chunkSize, count - offset))
+                    let d = dstBase + offset
+                    vDSP_vsmul(srcBase + offset, 1, &scale, d, 1, n)
+                    vDSP_vclip(d, 1, &low, &high, d, 1, n)
+                    offset += chunkSize
+                }
+            }
+            initializedCount = count
+        }
 
         return AudioNormalizationResult(samples: normalized, analysis: resolvedAnalysis, gain: gain)
     }
@@ -175,15 +254,22 @@ enum AudioSignalRecovery {
         let resolvedAnalysis = analysis ?? analyze(samples: samples, sampleRate: sampleRate)
         let gain = normalizationGain(for: resolvedAnalysis)
         guard gain > 1.0 else { return }
+        var scale = gain
+        var low: Float = -1.0
+        var high: Float = 1.0
+        let chunkSize = 16_384
         samples.withUnsafeMutableBufferPointer { buffer in
-            for index in buffer.indices {
-                buffer[index] = normalizedSample(buffer[index], gain: gain)
+            guard let base = buffer.baseAddress, !buffer.isEmpty else { return }
+            let count = buffer.count
+            var offset = 0
+            while offset < count {
+                let n = vDSP_Length(min(chunkSize, count - offset))
+                let ptr = base + offset
+                vDSP_vsmul(ptr, 1, &scale, ptr, 1, n)
+                vDSP_vclip(ptr, 1, &low, &high, ptr, 1, n)
+                offset += chunkSize
             }
         }
-    }
-
-    private static func normalizedSample(_ sample: Float, gain: Float) -> Float {
-        max(-1.0, min(1.0, sample * gain))
     }
 
     /// Frames per spike: a click or knock is a few milliseconds long, so it
@@ -210,19 +296,20 @@ enum AudioSignalRecovery {
         let keep = spikeFramesIgnored + 1
         var frameCount = 0
         var start = 0
-        while start < samples.count {
-            let end = min(samples.count, start + frameSize)
-            var framePeak: Float = 0
-            for index in start..<end {
-                framePeak = max(framePeak, abs(samples[index]))
+        samples.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return }
+            while start < samples.count {
+                let end = min(samples.count, start + frameSize)
+                var framePeak: Float = 0
+                vDSP_maxmgv(base + start, 1, &framePeak, vDSP_Length(end - start))
+                frameCount += 1
+                if loudest.count < keep || framePeak > loudest[loudest.count - 1] {
+                    let insertAt = loudest.firstIndex(where: { framePeak > $0 }) ?? loudest.count
+                    loudest.insert(framePeak, at: insertAt)
+                    if loudest.count > keep { loudest.removeLast() }
+                }
+                start = end
             }
-            frameCount += 1
-            if loudest.count < keep || framePeak > loudest[loudest.count - 1] {
-                let insertAt = loudest.firstIndex(where: { framePeak > $0 }) ?? loudest.count
-                loudest.insert(framePeak, at: insertAt)
-                if loudest.count > keep { loudest.removeLast() }
-            }
-            start = end
         }
         // With only a few frames there is no way to tell a spike from the
         // signal itself, so keep the old behavior.
@@ -258,25 +345,32 @@ enum AudioSignalRecovery {
         guard frameCount >= requiredLoudFrames else { return false }
 
         var frameRMS = [Float](repeating: 0, count: frameCount)
+        var centered = [Float](repeating: 0, count: frameSize)
+        let vLength = vDSP_Length(frameSize)
         samples.withUnsafeBufferPointer { pointer in
             guard let base = pointer.baseAddress else { return }
-            for frame in 0..<frameCount {
-                let frameStart = base + frame * frameSize
-                var mean: Float = 0
-                vDSP_meanv(frameStart, 1, &mean, vDSP_Length(frameSize))
-                var sumOfSquares: Float = 0
-                for index in 0..<frameSize {
-                    let centered = frameStart[index] - mean
-                    sumOfSquares += centered * centered
+            centered.withUnsafeMutableBufferPointer { centeredBuf in
+                guard let centeredBase = centeredBuf.baseAddress else { return }
+                for frame in 0..<frameCount {
+                    let frameStart = base + frame * frameSize
+                    var mean: Float = 0
+                    vDSP_meanv(frameStart, 1, &mean, vLength)
+                    var negMean = -mean
+                    vDSP_vsadd(frameStart, 1, &negMean, centeredBase, 1, vLength)
+                    var meanSq: Float = 0
+                    vDSP_measqv(centeredBase, 1, &meanSq, vLength)
+                    frameRMS[frame] = sqrt(meanSq)
                 }
-                frameRMS[frame] = sqrt(sumOfSquares / Float(frameSize))
             }
         }
 
         // The quiet floor is the 20th-percentile frame: pauses between words
         // and sentences, or the room tone under them.
-        let sorted = frameRMS.sorted()
-        let floor = sorted[min(sorted.count - 1, sorted.count / 5)]
+        frameRMS.withUnsafeMutableBufferPointer { buf in
+            guard let base = buf.baseAddress else { return }
+            vDSP_vsort(base, vDSP_Length(frameCount), 1)
+        }
+        let floor = frameRMS[min(frameCount - 1, frameCount / 5)]
         let loudThreshold = max(minimumModulatedFrameRMS, floor * modulationLoudness)
         var loudFrames = 0
         for rms in frameRMS where rms >= loudThreshold {

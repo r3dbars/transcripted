@@ -63,6 +63,7 @@ extension SpeakerDatabase {
         """
         executeSQL(mergeEvents)
         executeSQL("CREATE INDEX IF NOT EXISTS idx_merge_target ON speaker_merge_events(target_id);")
+        executeSQL("CREATE INDEX IF NOT EXISTS idx_merge_source ON speaker_merge_events(source_id);")
         createReassignmentLogTableImpl()
     }
 
@@ -79,7 +80,7 @@ extension SpeakerDatabase {
         var statement: OpaquePointer?
         if sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK {
             let embeddingData = embedding.withUnsafeBufferPointer { Data(buffer: $0) }
-            let now = ISO8601DateFormatter().string(from: Date())
+            let now = Self.isoFormatter.string(from: Date())
             sqlite3_bind_text(statement, 1, (UUID().uuidString as NSString).utf8String, -1, SQLITE_TRANSIENT)
             sqlite3_bind_text(statement, 2, (profileId.uuidString as NSString).utf8String, -1, SQLITE_TRANSIENT)
             sqlite3_bind_text(statement, 3, (kind as NSString).utf8String, -1, SQLITE_TRANSIENT)
@@ -112,7 +113,7 @@ extension SpeakerDatabase {
         let movedIds = try provenanceIdsForMergeImpl(forProfileId: source.id)
         let movedIdsJSON = (try? JSONEncoder().encode(movedIds.map { $0.uuidString }))
             .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-        let now = ISO8601DateFormatter().string(from: Date())
+        let now = Self.isoFormatter.string(from: Date())
 
         let insertEvent = """
         INSERT INTO speaker_merge_events
@@ -244,17 +245,21 @@ extension SpeakerDatabase {
         ORDER BY rowid DESC
         LIMIT 1;
         """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            AppLogger.speakers.error("Failed to prepare merge survivor lookup", ["sqlite_error": dbErrorMessage()])
+            sqlite3_finalize(statement)
+            return nil
+        }
+        defer { sqlite3_finalize(statement) }
+
         var current = profileId
         var visited: Set<UUID> = [profileId]
         // Merge chains are short in practice; the hop cap and visited set only guard
         // against a corrupt event log that loops.
         for _ in 0..<16 {
-            var statement: OpaquePointer?
-            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-                AppLogger.speakers.error("Failed to prepare merge survivor lookup", ["sqlite_error": dbErrorMessage()])
-                sqlite3_finalize(statement)
-                return nil
-            }
+            sqlite3_reset(statement)
+            sqlite3_clear_bindings(statement)
             sqlite3_bind_text(statement, 1, (current.uuidString as NSString).utf8String, -1, SQLITE_TRANSIENT)
             var next: UUID?
             if sqlite3_step(statement) == SQLITE_ROW {
@@ -262,10 +267,9 @@ extension SpeakerDatabase {
                     .map(String.init(cString:))
                     .flatMap(UUID.init(uuidString:))
             }
-            sqlite3_finalize(statement)
 
             guard let next, visited.insert(next).inserted else { return nil }
-            if getSpeakerImpl(id: next) != nil { return next }
+            if speakerExistsImpl(id: next) { return next }
             current = next
         }
         return nil
@@ -286,7 +290,6 @@ extension SpeakerDatabase {
         var statement: OpaquePointer?
         if sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK {
             sqlite3_bind_int(statement, 1, Int32(max(0, limit)))
-            let isoFormatter = ISO8601DateFormatter()
             while sqlite3_step(statement) == SQLITE_ROW {
                 guard let idStr = sqlite3_column_text(statement, 0).map(String.init(cString:)),
                       let id = UUID(uuidString: idStr),
@@ -305,7 +308,7 @@ extension SpeakerDatabase {
                     sourceName: sourceSnapshot.flatMap { Self.decodeProfileSnapshot($0)?.displayName },
                     targetName: targetSnapshot.flatMap { Self.decodeProfileSnapshot($0)?.displayName },
                     kind: kind,
-                    mergedAt: isoFormatter.date(from: mergedAtStr) ?? Date.distantPast,
+                    mergedAt: Self.parseISO8601Date(mergedAtStr) ?? Date.distantPast,
                     isUndone: false
                 ))
             }
@@ -345,7 +348,7 @@ extension SpeakerDatabase {
                     sourceName: sourceSnapshot.flatMap { Self.decodeProfileSnapshot($0)?.displayName },
                     targetName: targetSnapshot.flatMap { Self.decodeProfileSnapshot($0)?.displayName },
                     kind: kind,
-                    mergedAt: ISO8601DateFormatter().date(from: mergedAtStr) ?? Date.distantPast,
+                    mergedAt: Self.parseISO8601Date(mergedAtStr) ?? Date.distantPast,
                     isUndone: false
                 )
             }
@@ -364,7 +367,6 @@ extension SpeakerDatabase {
         var statement: OpaquePointer?
         if sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK {
             sqlite3_bind_text(statement, 1, (profileId.uuidString as NSString).utf8String, -1, SQLITE_TRANSIENT)
-            let isoFormatter = ISO8601DateFormatter()
             while sqlite3_step(statement) == SQLITE_ROW {
                 guard let idStr = sqlite3_column_text(statement, 0).map(String.init(cString:)),
                       let id = UUID(uuidString: idStr) else { continue }
@@ -377,7 +379,7 @@ extension SpeakerDatabase {
                     profileId: profileId,
                     kind: kind,
                     sourceProfileId: sourceId,
-                    recordedAt: isoFormatter.date(from: recordedAtStr) ?? Date.distantPast,
+                    recordedAt: Self.parseISO8601Date(recordedAtStr) ?? Date.distantPast,
                     hasEmbedding: hasEmbedding
                 ))
             }
@@ -393,7 +395,7 @@ extension SpeakerDatabase {
             return false
         }
         // Never resurrect a target profile that was explicitly deleted after the merge.
-        guard getSpeakerImpl(id: event.targetId) != nil else {
+        guard speakerExistsImpl(id: event.targetId) else {
             AppLogger.speakers.warning("Un-merge skipped — target profile no longer exists", [
                 "mergeId": mergeId.uuidString, "targetId": event.targetId.uuidString
             ])
@@ -469,7 +471,7 @@ extension SpeakerDatabase {
                     adding: ownership.added[event.targetId] ?? [], removing: ownership.removed[event.targetId] ?? []
                 )
 
-                let now = ISO8601DateFormatter().string(from: Date())
+                let now = Self.isoFormatter.string(from: Date())
                 try execBindOrThrow(
                     "UPDATE speaker_merge_events SET undone_at = ? WHERE id = ? AND undone_at IS NULL;",
                     [now, mergeId.uuidString],
@@ -500,7 +502,7 @@ extension SpeakerDatabase {
             return false
         }
         guard fromProfileId != toProfileId else { return true }
-        guard getSpeakerImpl(id: toProfileId) != nil else {
+        guard speakerExistsImpl(id: toProfileId) else {
             AppLogger.speakers.warning("Reassign skipped — destination profile missing", ["toProfileId": toProfileId.uuidString])
             return false
         }
@@ -537,7 +539,7 @@ extension SpeakerDatabase {
     private func rederiveProfileFromContributionsOrThrowImpl(_ profileId: UUID) throws {
         let embeddings = contributionEmbeddingsImpl(forProfileId: profileId)
         guard !embeddings.isEmpty else { return }
-        guard getSpeakerImpl(id: profileId) != nil else { return }
+        guard speakerExistsImpl(id: profileId) else { return }
 
         let dim = embeddings[0].count
         guard dim > 0, embeddings.allSatisfy({ $0.count == dim }) else {
@@ -563,7 +565,7 @@ extension SpeakerDatabase {
         norm = norm.squareRoot()
         let normalized: [Float] = norm > 0 ? mean.map { $0 / norm } : mean
 
-        let now = ISO8601DateFormatter().string(from: Date())
+        let now = Self.isoFormatter.string(from: Date())
         let sql = "UPDATE speakers SET embedding = ?, call_count = ?, last_seen = ? WHERE id = ?;"
         let statement = try prepareStatement(sql, operation: "prepare profile contribution re-derivation")
         defer { sqlite3_finalize(statement) }

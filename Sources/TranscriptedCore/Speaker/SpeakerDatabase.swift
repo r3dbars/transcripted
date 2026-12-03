@@ -407,6 +407,7 @@ public final class SpeakerDatabase: @unchecked Sendable {
 
     /// SQLITE_TRANSIENT tells SQLite to copy the blob data immediately, preventing dangling pointer issues
     let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    static let isoFormatter = ISO8601DateFormatter()
 
     /// Add a new speaker or update an existing one's embedding.
     /// When updating, uses exponential moving average to refine the voice fingerprint.
@@ -443,8 +444,7 @@ public final class SpeakerDatabase: @unchecked Sendable {
             return SpeakerProfile(id: existingId ?? UUID(), displayName: nil, nameSource: nil, embedding: embedding, firstSeen: Date(), lastSeen: Date(), callCount: 1, confidence: 0.5, disputeCount: 0)
         }
 
-        let isoFormatter = ISO8601DateFormatter()
-        let now = isoFormatter.string(from: Date())
+        let now = Self.isoFormatter.string(from: Date())
 
         if let existingId = existingId, let existing = getSpeakerImpl(id: existingId) {
             guard existing.embedding.count == embedding.count else {
@@ -615,11 +615,11 @@ public final class SpeakerDatabase: @unchecked Sendable {
         if parsedId == nil {
             AppLogger.speakers.warning("Corrupt speaker UUID in database, using random UUID", ["raw_id": idStr])
         }
-        let firstSeen = isoFormatter.date(from: firstSeenStr)
+        let firstSeen = Self.parseISO8601Date(firstSeenStr)
         if firstSeen == nil {
             AppLogger.speakers.warning("Corrupt first_seen date in database, using current date", ["raw_date": firstSeenStr, "id": idStr])
         }
-        let lastSeen = isoFormatter.date(from: lastSeenStr)
+        let lastSeen = Self.parseISO8601Date(lastSeenStr)
         if lastSeen == nil {
             AppLogger.speakers.warning("Corrupt last_seen date in database, using current date", ["raw_date": lastSeenStr, "id": idStr])
         }
@@ -663,9 +663,8 @@ public final class SpeakerDatabase: @unchecked Sendable {
         var statement: OpaquePointer?
 
         if sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK {
-            let isoFormatter = ISO8601DateFormatter()
             while sqlite3_step(statement) == SQLITE_ROW, let stmt = statement {
-                speakers.append(parseSpeakerRow(stmt, isoFormatter: isoFormatter))
+                speakers.append(parseSpeakerRow(stmt, isoFormatter: Self.isoFormatter))
             }
         } else {
             AppLogger.speakers.error("Failed to prepare allSpeakers query", ["sqlite_error": dbErrorMessage()])
@@ -708,7 +707,7 @@ public final class SpeakerDatabase: @unchecked Sendable {
         if sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK {
             sqlite3_bind_text(statement, 1, (id.uuidString as NSString).utf8String, -1, SQLITE_TRANSIENT)
             if sqlite3_step(statement) == SQLITE_ROW, let stmt = statement {
-                profile = parseSpeakerRow(stmt, isoFormatter: ISO8601DateFormatter())
+                profile = parseSpeakerRow(stmt, isoFormatter: Self.isoFormatter)
             }
         } else {
             AppLogger.speakers.error("Failed to prepare getSpeaker query", ["sqlite_error": dbErrorMessage(), "id": id.uuidString])
@@ -718,6 +717,15 @@ public final class SpeakerDatabase: @unchecked Sendable {
             profile?.exemplars = exemplarEmbeddingsImpl(forProfileId: id)
         }
         return profile
+    }
+
+    func speakerExistsImpl(id: UUID) -> Bool {
+        guard isDatabaseOpen else { return false }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT 1 FROM speakers WHERE id = ? LIMIT 1;", -1, &statement, nil) == SQLITE_OK else { return false }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, (id.uuidString as NSString).utf8String, -1, SQLITE_TRANSIENT)
+        return sqlite3_step(statement) == SQLITE_ROW
     }
 
     /// Delete a speaker profile
@@ -755,7 +763,7 @@ public final class SpeakerDatabase: @unchecked Sendable {
         // Never touch merge history if this ID is already gone (for example an absorbed
         // alias of a surviving keeper): scrubbing by source_id would wipe the keeper's
         // live undo-merge history.
-        guard getSpeakerImpl(id: id) != nil else { return }
+        guard speakerExistsImpl(id: id) else { return }
         // Collect every profile absorbed into `id` (direct or chained) before scrubbing
         // `speaker_merge_events`, so deleting a merged profile leaves no orphaned
         // snapshots, provenance embeddings, or confirmation-move rows behind.

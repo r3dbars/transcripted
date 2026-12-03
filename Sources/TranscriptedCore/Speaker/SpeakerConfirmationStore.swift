@@ -294,6 +294,43 @@ extension SpeakerDatabase {
         return try queue.sync { try read() }
     }
 
+    /// All profile IDs that already have a confirmation recorded for this
+    /// recording (`meetingId` when provided, else the aliased meeting id for
+    /// `transcriptId`). Single indexed lookup replacing per-profile queries.
+    public func confirmedProfileIds(forTranscriptId transcriptId: UUID, meetingId: UUID? = nil) throws -> Set<UUID> {
+        let read: () throws -> Set<UUID> = {
+            let key = try meetingId?.uuidString ?? self.confirmationMeetingIdImpl(for: transcriptId)
+            return try self.confirmedProfileIdsImpl(transcriptId: key)
+        }
+        if isExecutingOnQueue { return try read() }
+        return try queue.sync { try read() }
+    }
+
+    private func confirmedProfileIdsImpl(transcriptId: String) throws -> Set<UUID> {
+        let statement = try prepareStatement("""
+        SELECT profile_id FROM speaker_profile_confirmations
+        WHERE transcript_id = ?;
+        """, operation: "prepare confirmed profile ids lookup")
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, (transcriptId as NSString).utf8String, -1, SQLITE_TRANSIENT)
+        var ids: Set<UUID> = []
+        while true {
+            let result = sqlite3_step(statement)
+            if result == SQLITE_DONE { return ids }
+            guard result == SQLITE_ROW else {
+                throw SQLiteOperationError(
+                    operation: "step confirmed profile ids lookup",
+                    code: result,
+                    detail: dbErrorMessage()
+                )
+            }
+            if let text = sqlite3_column_text(statement, 0).map(String.init(cString:)),
+               let id = UUID(uuidString: text) {
+                ids.insert(id)
+            }
+        }
+    }
+
     private func confirmationMeetingIdImpl(for transcriptId: UUID) throws -> String {
         let statement = try prepareStatement(
             "SELECT meeting_id FROM speaker_confirmation_meeting_aliases WHERE transcript_id = ?;",
@@ -333,7 +370,7 @@ extension SpeakerDatabase {
         defer { sqlite3_finalize(statement) }
 
         for confirmation in confirmations {
-            guard getSpeakerImpl(id: confirmation.profileId) != nil else {
+            guard speakerExistsImpl(id: confirmation.profileId) else {
                 throw SQLiteOperationError(
                     operation: "record speaker confirmation",
                     code: SQLITE_NOTFOUND,

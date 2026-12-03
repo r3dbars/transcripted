@@ -135,8 +135,29 @@ extension Transcription {
         // Finish every throwing/cancellable mic operation before planning identities.
         // All `speakerDB` writes happen later in `commitMicChannelPlan`, after the
         // pipeline's final cancellation check.
+        struct PendingDiarizedMicSegment {
+            let index: Int
+            let segment: SpeakerSegment
+            let prepared: PreparedMicSegment
+        }
+
         var transcribedSegments: [(segment: SpeakerSegment, text: String)] = []
         let totalSegments = speakerSegments.count
+        func appendTranscribedMicSegment(_ pending: PendingDiarizedMicSegment, text: String) {
+            guard !text.isEmpty else {
+                var context = pending.prepared.analysis.context
+                context["segment_index"] = "\(pending.index)"
+                context["gain"] = String(format: "%.2f", pending.prepared.gain)
+                context["padded_samples"] = "\(pending.prepared.paddedSampleCount)"
+                AppLogger.transcription.warning("Mic diarization segment returned empty transcription", context)
+                return
+            }
+            transcribedSegments.append((segment: pending.segment, text: text))
+        }
+
+        var micBatcher = SpeechSegmentBatcher<PendingDiarizedMicSegment>(
+            windowSamples: await parakeet.packedSegmentWindowSamples ?? 0
+        )
         for (index, segment) in speakerSegments.enumerated() {
             try Task.checkCancellation()
 
@@ -154,23 +175,38 @@ extension Transcription {
                 continue
             }
 
-            let text = try await parakeet.transcribeSegment(
-                samples: preparedSegment.samples,
+            let pending = PendingDiarizedMicSegment(
+                index: index,
+                segment: segment,
+                prepared: preparedSegment
+            )
+            for batch in micBatcher.add(pending, samples: preparedSegment.samples) {
+                try Task.checkCancellation()
+                let texts = try await Self.transcribeSegmentBatch(
+                    batch.map(\.samples),
+                    engine: parakeet,
+                    source: .microphone,
+                    language: language
+                )
+                for (entry, text) in zip(batch, texts) {
+                    appendTranscribedMicSegment(entry.item, text: text)
+                }
+            }
+
+            let progress = 0.65 + (Double(index + 1) / Double(max(1, totalSegments))) * 0.25
+            onProgress?(progress)
+        }
+        for batch in micBatcher.finish() {
+            try Task.checkCancellation()
+            let texts = try await Self.transcribeSegmentBatch(
+                batch.map(\.samples),
+                engine: parakeet,
                 source: .microphone,
                 language: language
             )
-            guard !text.isEmpty else {
-                var context = preparedSegment.analysis.context
-                context["segment_index"] = "\(index)"
-                context["gain"] = String(format: "%.2f", preparedSegment.gain)
-                context["padded_samples"] = "\(preparedSegment.paddedSampleCount)"
-                AppLogger.transcription.warning("Mic diarization segment returned empty transcription", context)
-                continue
+            for (entry, text) in zip(batch, texts) {
+                appendTranscribedMicSegment(entry.item, text: text)
             }
-
-            transcribedSegments.append((segment: segment, text: text))
-            let progress = 0.65 + (Double(index + 1) / Double(max(1, totalSegments))) * 0.25
-            onProgress?(progress)
         }
         try Task.checkCancellation()
         guard !transcribedSegments.isEmpty else {
