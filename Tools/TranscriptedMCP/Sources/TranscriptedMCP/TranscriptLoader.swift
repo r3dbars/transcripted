@@ -18,16 +18,26 @@ struct ContextArtifactFile {
 
 enum TranscriptLoader {
     static func loadMeeting(_ url: URL) -> AgentTranscript? {
+        loadMeetingWithSummary(url, includeSummary: false)?.transcript
+    }
+
+    /// Reads a meeting transcript once and parses its frontmatter once,
+    /// returning both the transcript and its structured summary (inline first,
+    /// falling back to the legacy `<stem>.summary.md` sidecar).
+    static func loadMeetingWithSummary(
+        _ url: URL,
+        includeSummary: Bool = true
+    ) -> (transcript: AgentTranscript, summary: ParsedMeetingSummary?)? {
         guard let content = CaptureMarkdown.readBoundedContents(of: url),
-              let parsed = CaptureMarkdownParser.parseMeeting(
-                from: content,
-                metadataSidecar: CaptureMeetingMetadataSidecar.values(forMeetingAt: url, content: content)
-              ) else {
+              let document = CaptureMarkdownParser.parseFrontmatter(from: content) else {
             log("Cannot read meeting markdown")
             return nil
         }
 
-        return AgentTranscript(
+        let sidecar = CaptureMeetingMetadataSidecar.values(forMeetingAt: url, frontmatterValues: document.values)
+        let parsed = CaptureMarkdownParser.parseMeeting(document: document, metadataSidecar: sidecar)
+
+        let transcript = AgentTranscript(
             version: "2.0",
             recording: AgentRecording(
                 date: parsed.datetime,
@@ -58,6 +68,23 @@ enum TranscriptLoader {
                 )
             }
         )
+
+        let summary: ParsedMeetingSummary?
+        if includeSummary {
+            if let inline = CaptureSummaryParser.parse(document: document) {
+                summary = inline
+            } else {
+                let sidecarURL = summarySidecarURL(forTranscript: url)
+                if let sidecarContent = CaptureMarkdown.readBoundedContents(of: sidecarURL) {
+                    summary = CaptureSummaryParser.parse(from: sidecarContent)
+                } else {
+                    summary = nil
+                }
+            }
+        } else {
+            summary = nil
+        }
+        return (transcript, summary)
     }
 
     /// Structured summary for a saved meeting. It prefers summary fields inside
@@ -195,42 +222,63 @@ enum TranscriptLoader {
     }
 
     static func enumerateArtifacts(in directory: URL) -> [ContextArtifactFile] {
-        let fm = FileManager.default
+        // Resolve the root directory once so every direct non-symlink regular
+        // child under `rootPrefix` is guaranteed canonical and in-root via a
+        // single `lstat` (supplying both `FileIdentity` and `modDate`).
         let enumerationRoot = directory.resolvingSymlinksInPath().standardizedFileURL
-        guard let files = try? fm.contentsOfDirectory(
-            at: enumerationRoot,
-            includingPropertiesForKeys: [.contentModificationDateKey]
-        ) else {
-            return []
-        }
+        let rootPath = enumerationRoot.path
+        let rootPrefix = rootPath == "/" ? "/" : rootPath + "/"
+        guard let dir = opendir(rootPath) else { return [] }
+        defer { closedir(dir) }
 
+        let previousKinds = ArtifactKindCache.shared.entries(for: rootPath)
         var seenKinds: [String: ArtifactKindCache.Entry] = [:]
-        let previousKinds = ArtifactKindCache.shared.entries(for: enumerationRoot.path)
-        let artifacts: [ContextArtifactFile] = files.compactMap { url in
-            guard case .valid(let safeURL) = PathSecurity.validateExistingFile(url, under: directory) else {
-                return nil
+        seenKinds.reserveCapacity(previousKinds.count)
+        var artifacts: [ContextArtifactFile] = []
+        artifacts.reserveCapacity(previousKinds.count)
+
+        while let entry = readdir(dir) {
+            let dType = entry.pointee.d_type
+            // Skip known non-regular entries (directories, symlinks, sockets, etc.)
+            // immediately; DT_UNKNOWN falls through to `lstat` below.
+            if dType != UInt8(DT_REG) && dType != UInt8(DT_UNKNOWN) {
+                continue
             }
-            let kind: ContextArtifactKind
-            let path = safeURL.standardizedFileURL.path
-            let identity = ArtifactKindCache.FileIdentity(path: path)
-            if let identity, let cached = previousKinds[path], cached.identity == identity {
-                kind = cached.kind
-                seenKinds[path] = cached
-            } else {
-                guard let classified = artifactKind(for: safeURL) else { return nil }
-                kind = classified
-                // Only a positive classification is cached. A nil can mean a
-                // failed read as well as "not a capture file", so it is
-                // re-checked next pass, exactly as before the cache existed.
-                if let identity {
-                    seenKinds[path] = ArtifactKindCache.Entry(identity: identity, kind: classified)
+            let name = withUnsafePointer(to: &entry.pointee.d_name) { ptr in
+                ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN) + 1) { cStr in
+                    String(cString: cStr)
                 }
             }
-            let modDate = (try? safeURL.resourceValues(forKeys: [.contentModificationDateKey])
-                .contentModificationDate?.timeIntervalSince1970) ?? 0
-            return ContextArtifactFile(url: safeURL, modDate: modDate, kind: kind)
+            guard name != ".", name != "..", !name.contains("/"),
+                  name.hasSuffix(".md"), name != ".md" else {
+                continue
+            }
+
+            let childPath = rootPrefix + name
+            guard childPath.hasPrefix(rootPrefix) else { continue }
+
+            var info = stat()
+            guard lstat(childPath, &info) == 0,
+                  (info.st_mode & S_IFMT) == S_IFREG else {
+                continue
+            }
+
+            let identity = ArtifactKindCache.FileIdentity(statInfo: info)
+            let safeURL = URL(fileURLWithPath: childPath, isDirectory: false)
+            let kind: ContextArtifactKind
+            if let cached = previousKinds[childPath], cached.identity == identity {
+                kind = cached.kind
+                seenKinds[childPath] = cached
+            } else {
+                guard let classified = artifactKind(for: safeURL) else { continue }
+                kind = classified
+                seenKinds[childPath] = ArtifactKindCache.Entry(identity: identity, kind: classified)
+            }
+            let modDate = Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1_000_000_000.0
+            artifacts.append(ContextArtifactFile(url: safeURL, modDate: modDate, kind: kind))
         }
-        ArtifactKindCache.shared.replaceEntries(for: enumerationRoot.path, with: seenKinds)
+
+        ArtifactKindCache.shared.replaceEntries(for: rootPath, with: seenKinds)
         return artifacts
     }
 
@@ -270,10 +318,7 @@ final class ArtifactKindCache: @unchecked Sendable {
         let ctimeSeconds: Int
         let ctimeNanoseconds: Int
 
-        /// nil when the file can't be stat'ed; such files are never cached.
-        init?(path: String) {
-            var info = stat()
-            guard lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
+        init(statInfo info: stat) {
             device = Int64(info.st_dev)
             inode = UInt64(info.st_ino)
             size = Int64(info.st_size)
@@ -281,6 +326,13 @@ final class ArtifactKindCache: @unchecked Sendable {
             mtimeNanoseconds = Int(info.st_mtimespec.tv_nsec)
             ctimeSeconds = Int(info.st_ctimespec.tv_sec)
             ctimeNanoseconds = Int(info.st_ctimespec.tv_nsec)
+        }
+
+        /// nil when the file can't be stat'ed; such files are never cached.
+        init?(path: String) {
+            var info = stat()
+            guard lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
+            self.init(statInfo: info)
         }
     }
 

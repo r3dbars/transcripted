@@ -1,5 +1,75 @@
 import Foundation
 
+/// Compact bitmask for matched query term indexes (`0..<SearchQuery.maxTerms`,
+/// at most 16 terms). Value type with zero heap allocations.
+struct TermMask: Equatable, Hashable, ExpressibleByArrayLiteral {
+    var bits: UInt16
+
+    static let empty = TermMask(bits: 0)
+
+    @inline(__always)
+    init(bits: UInt16 = 0) {
+        self.bits = bits
+    }
+
+    init(arrayLiteral elements: Int...) {
+        var mask: UInt16 = 0
+        for index in elements where index >= 0 && index < 16 {
+            mask |= 1 << UInt16(index)
+        }
+        self.bits = mask
+    }
+
+    init<S: Sequence>(_ indices: S) where S.Element == Int {
+        var mask: UInt16 = 0
+        for index in indices where index >= 0 && index < 16 {
+            mask |= 1 << UInt16(index)
+        }
+        self.bits = mask
+    }
+
+    @inline(__always) var isEmpty: Bool { bits == 0 }
+    @inline(__always) var count: Int { bits.nonzeroBitCount }
+
+    @inline(__always)
+    func contains(_ index: Int) -> Bool {
+        index >= 0 && index < 16 && (bits & (1 << UInt16(index))) != 0
+    }
+
+    @inline(__always)
+    mutating func insert(_ index: Int) {
+        guard index >= 0 && index < 16 else { return }
+        bits |= 1 << UInt16(index)
+    }
+
+    @inline(__always)
+    func union(_ other: TermMask) -> TermMask {
+        TermMask(bits: bits | other.bits)
+    }
+
+    @inline(__always)
+    mutating func formUnion(_ other: TermMask) {
+        bits |= other.bits
+    }
+
+    @inline(__always)
+    func subtracting(_ other: TermMask) -> TermMask {
+        TermMask(bits: bits & ~other.bits)
+    }
+
+    /// Set bit indexes in ascending order (`0, 1, ...`).
+    func sorted() -> [Int] {
+        var result: [Int] = []
+        result.reserveCapacity(count)
+        var rem = bits
+        while rem != 0 {
+            result.append(rem.trailingZeroBitCount)
+            rem &= rem &- 1
+        }
+        return result
+    }
+}
+
 /// Pure rules for scoring and ordering word matches, shared by meetings,
 /// dictation and writing so their scores sit on one scale.
 ///
@@ -43,11 +113,28 @@ enum SearchScoring {
     /// Summed in term order, never set order, so two items holding the same
     /// terms get the same score bit for bit in every process and ties break
     /// the same way whatever `count` is.
-    static func share(of matched: Set<Int>, weights: [Double]) -> Double {
+    static func share(of matched: TermMask, weights: [Double]) -> Double {
         let total = weights.reduce(0, +)
         guard total > 0 else { return 0 }
-        let found = weights.indices.reduce(0.0) { matched.contains($1) ? $0 + weights[$1] : $0 }
-        return min(1, found / total)
+        return share(of: matched, weights: weights, totalWeight: total)
+    }
+
+    @inline(__always)
+    static func share(of matched: TermMask, weights: [Double], totalWeight: Double) -> Double {
+        guard totalWeight > 0, matched.bits != 0 else { return 0 }
+        var found = 0.0
+        var rem = matched.bits
+        let limit = weights.count
+        while rem != 0 {
+            let index = rem.trailingZeroBitCount
+            if index < limit { found += weights[index] }
+            rem &= rem &- 1
+        }
+        return min(1, found / totalWeight)
+    }
+
+    static func share(of matched: Set<Int>, weights: [Double]) -> Double {
+        share(of: TermMask(matched), weights: weights)
     }
 
     /// `strong` needs every term found somewhere in scope, a best passage at
@@ -64,14 +151,14 @@ enum SearchScoring {
     /// within the meeting (consecutive rows are neighboring turns).
     struct Turn {
         let position: Int64
-        let terms: Set<Int>
+        let terms: TermMask
         let strength: Double
     }
 
     struct Passage {
         let share: Double
         let strength: Double
-        let terms: Set<Int>
+        let terms: TermMask
         /// Positions of the matching turns inside the passage.
         let positions: [Int64]
     }
@@ -83,30 +170,52 @@ enum SearchScoring {
     static func bestPassage(
         turns: [Turn],
         profile: TermProfile,
-        extra: Set<Int> = [],
+        extra: TermMask = .empty,
         turnsPerPassage: Int = passageTurns
     ) -> Passage? {
-        var best: Passage?
-        for start in turns.indices {
+        let windowSpan = Int64(max(1, turnsPerPassage))
+        let count = turns.count
+        var hasBest = false
+        var bestStart = 0
+        var bestEnd = 0
+        var bestShare = 0.0
+        var bestStrength = 0.0
+        var bestTerms = TermMask.empty
+
+        for start in 0..<count {
+            let startPos = turns[start].position
             var terms = extra
             var strength = 0.0
-            var positions: [Int64] = []
-            for turn in turns[start...] {
-                guard turn.position - turns[start].position < Int64(max(1, turnsPerPassage)) else { break }
+            var end = start
+            while end < count {
+                let turn = turns[end]
+                guard turn.position - startPos < windowSpan else { break }
                 terms.formUnion(turn.terms)
                 strength += turn.strength
-                positions.append(turn.position)
+                end += 1
             }
             guard profile.qualifies(terms) else { continue }
-            let candidate = Passage(share: profile.share(terms), strength: strength, terms: terms, positions: positions)
-            if let current = best, !isBetter(candidate, than: current) { continue }
-            best = candidate
+            let share = profile.share(terms)
+            if hasBest {
+                if share < bestShare || (share == bestShare && strength <= bestStrength) {
+                    continue
+                }
+            }
+            hasBest = true
+            bestStart = start
+            bestEnd = end
+            bestShare = share
+            bestStrength = strength
+            bestTerms = terms
         }
-        return best
-    }
 
-    private static func isBetter(_ a: Passage, than b: Passage) -> Bool {
-        a.share != b.share ? a.share > b.share : a.strength > b.strength
+        guard hasBest else { return nil }
+        var positions: [Int64] = []
+        positions.reserveCapacity(bestEnd - bestStart)
+        for index in bestStart..<bestEnd {
+            positions.append(turns[index].position)
+        }
+        return Passage(share: bestShare, strength: bestStrength, terms: bestTerms, positions: positions)
     }
 
     /// Scores shown to agents carry two decimals.
@@ -120,13 +229,17 @@ enum SearchScoring {
 struct TermProfile {
     /// Library-wide weights, zero for a term absent from the scope.
     let weights: [Double]
+    /// Precomputed sum of `weights`.
+    let totalWeight: Double
     /// Terms found in a large share of the rows in scope.
-    let common: Set<Int>
+    let common: TermMask
     /// Filler or common words only: an item must hold every term.
     let requiresEveryTerm: Bool
 
-    init(libraryWeights: [Double], present: Set<Int>, common: Set<Int>, fellBackToFiller: Bool) {
-        weights = libraryWeights.indices.map { present.contains($0) ? libraryWeights[$0] : 0 }
+    init(libraryWeights: [Double], present: TermMask, common: TermMask, fellBackToFiller: Bool) {
+        let mapped = libraryWeights.indices.map { present.contains($0) ? libraryWeights[$0] : 0 }
+        self.weights = mapped
+        self.totalWeight = mapped.reduce(0, +)
         self.common = common
         let everyTermCommon = !libraryWeights.isEmpty && libraryWeights.indices.allSatisfy(common.contains)
         requiresEveryTerm = fellBackToFiller || everyTermCommon
@@ -134,16 +247,18 @@ struct TermProfile {
 
     var termCount: Int { weights.count }
 
-    func share(_ matched: Set<Int>) -> Double {
-        SearchScoring.share(of: matched, weights: weights)
+    @inline(__always)
+    func share(_ matched: TermMask) -> Double {
+        SearchScoring.share(of: matched, weights: weights, totalWeight: totalWeight)
     }
 
     /// One term that is not common is enough; filler-only and common-only
     /// queries need every term.
-    func qualifies(_ matched: Set<Int>) -> Bool {
+    @inline(__always)
+    func qualifies(_ matched: TermMask) -> Bool {
         guard !matched.isEmpty else { return false }
         if requiresEveryTerm { return matched.count >= termCount }
-        return !matched.subtracting(common).isEmpty
+        return (matched.bits & ~common.bits) != 0
     }
 }
 
@@ -156,7 +271,7 @@ struct RankedSearchItem {
     /// matches, unused for meaning matches.
     let strength: Double
     /// Indexes of the query terms the best passage holds (word matches).
-    var terms: Set<Int> = []
+    var terms: TermMask = .empty
 
     /// Captures only word-snapshot values when meaning ranking may promote
     /// this meeting. Resolve once the final result prefix is known.

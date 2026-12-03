@@ -301,8 +301,45 @@ final class MeaningSearch: @unchecked Sendable {
 
     // MARK: - Reading
 
-    /// Where meaning search stands, for `status`.
-    func state() -> MeaningState { plan().state }
+    /// Where meaning search stands, for `status`. When no snapshot is cached
+    /// yet, reads counts directly from SQLite without loading vector blobs.
+    func state() -> MeaningState {
+        if hasLoadedSnapshot {
+            return plan().state
+        }
+        switch embedder.availability() {
+        case .modelMissing:
+            return .modelMissing
+        case .programMissing:
+            return .unavailable(reason: Self.notSetUpReason)
+        case .unusable(let reason):
+            return .unavailable(reason: reason)
+        case .ready:
+            break
+        }
+        let (failed, cooling, starting) = lock.withLock {
+            (failures > 0, queryCooldownUntil.map { now() < $0 } ?? false, queryCooldownIsStart)
+        }
+        if cooling {
+            return .unavailable(reason: starting ? Self.startingReason : Self.cooldownReason)
+        }
+        let notAnswering = MeaningState.unavailable(reason: "the embedding process did not answer; it will be retried")
+        guard let counts = store.stateCounts(
+            identity: identity.key, maxAttempts: settings.refusalAttempts, enabledKinds: enabledKinds()
+        ) else {
+            return failed ? notAnswering : .indexing(done: 0, total: nil)
+        }
+        if failed, counts.vectors == 0 {
+            return notAnswering
+        }
+        if !counts.synced {
+            return .indexing(done: counts.done, total: nil, stalled: failed)
+        } else if counts.done >= counts.passages {
+            return .ready
+        } else {
+            return .indexing(done: counts.done, total: counts.passages, stalled: failed)
+        }
+    }
 
     /// The state and, when it allows meaning, the passages to scan: one
     /// answer for `status` and `search`. With the model or program missing
@@ -432,6 +469,18 @@ final class MeaningSearch: @unchecked Sendable {
         log(stillStarting
             ? "Meaning search is starting; searches use words for a moment"
             : "Meaning search query was not answered; searches use words for a moment")
+    }
+
+    /// Which query terms each passage holds, as a flat `UInt16` bitmask array
+    /// indexed by snapshot position (`0..<snapshot.passageCount`).
+    func coverage(for query: SearchQuery, snapshot: MeaningSnapshot) -> [UInt16] {
+        guard !query.terms.isEmpty, snapshot.passageCount > 0 else { return [] }
+        let expressions = query.terms.indices.map { query.matchExpression(forTermAt: $0) }
+        return store.passageCoverageMasks(
+            expressions: expressions,
+            ids: snapshot.ids,
+            positionByID: snapshot.positionByID
+        )
     }
 
     /// Which query terms each passage holds, through the passages' own
@@ -646,19 +695,30 @@ extension MeaningSearch {
     /// off and back on does not discard its existing vectors (`pendingHashes`
     /// and query ranking gate by `enabledKinds`).
     /// Returns the word index signature it worked from.
+    private static let passageSyncBatchSize = 50
+
     private func syncPassages() throws -> String {
         let signature = try store.lexicalSignature()
         let lexical = try store.lexicalFiles()
         let built = try store.builtFiles()
-        let present = try store.passageFiles().union(built.keys)
+        let passageFiles = try store.passageFiles()
+        let present = passageFiles.union(built.keys)
         try store.removePassages(filenames: present.filter { lexical[$0] == nil }.sorted())
         // Newest first by name (captures are named by date), so recent
         // captures are searchable soonest.
+        var toRebuild: [(filename: String, kind: ContextKind, meetingTitle: String?, needsDelete: Bool)] = []
         for filename in lexical.keys.sorted(by: >) {
             guard let stamp = lexical[filename] else { continue }
             if let builtStamp = built[filename], abs(builtStamp - stamp.modified) < 0.0005 { continue }
             let title = stamp.kind == .meeting ? meetingTitle(filename) : nil
-            try store.rebuildPassages(filename: filename, kind: stamp.kind, meetingTitle: title)
+            let needsDelete = built[filename] != nil || passageFiles.contains(filename)
+            toRebuild.append((filename: filename, kind: stamp.kind, meetingTitle: title, needsDelete: needsDelete))
+        }
+        var offset = 0
+        while offset < toRebuild.count {
+            let end = min(offset + Self.passageSyncBatchSize, toRebuild.count)
+            try store.rebuildPassagesBatch(Array(toRebuild[offset..<end]))
+            offset = end
         }
         try store.markSynced(at: seconds(now()))
         return signature

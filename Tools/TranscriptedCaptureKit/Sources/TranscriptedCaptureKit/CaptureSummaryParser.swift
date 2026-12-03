@@ -82,6 +82,12 @@ public enum CaptureSummaryParser {
         guard let document = CaptureMarkdownParser.parseFrontmatter(from: content) else {
             return nil
         }
+        return parse(document: document)
+    }
+
+    /// Parses a structured summary from an already-split frontmatter document
+    /// without re-parsing frontmatter.
+    public static func parse(document: ParsedCaptureDocument) -> ParsedMeetingSummary? {
         let values = document.values
         let body = document.body
         let ai = aiLabel(values: values, body: body)
@@ -134,21 +140,32 @@ public enum CaptureSummaryParser {
     /// `title:` (the display rule in docs/capture-format.md); the summary
     /// prefers `ai_summary`, then the body's `## Summary`, then the line.
     private static func aiLabel(values: [String: String], body: String) -> (title: String?, summary: String?) {
-        guard values["ai_summary_version"] != nil || section("## Summary", in: body, headingLevel: "##") != nil else {
-            return (nil, nil)
+        let hasVersion = values["ai_summary_version"] != nil
+        var bodySummary: String?
+        if !hasVersion {
+            bodySummary = section("## Summary", in: body, headingLevel: "##")
+            guard bodySummary != nil else { return (nil, nil) }
         }
         let savedTitle = values["title"]?.trimmingCharacters(in: .whitespacesAndNewlines)
         let replaces = values["ai_title_replaces"]?.trimmingCharacters(in: .whitespacesAndNewlines)
         let titleStandsIn = values["title_set_by_user"] != "true" && (savedTitle == nil || savedTitle == replaces)
         let title = titleStandsIn ? cleanTitle(values["ai_title"]) : nil
-        let summary = [
-            values["ai_summary"],
-            section("## Summary", in: body, headingLevel: "##"),
-            values["ai_summary_line"],
-        ]
-            .map { cleanMarkdown($0).split(whereSeparator: \.isNewline).joined(separator: " ") }
-            .first { !$0.isEmpty && $0 != placeholder }
-        return (title, summary)
+
+        func normalizedSummary(_ raw: String?) -> String? {
+            let cleaned = cleanMarkdown(raw).split(whereSeparator: \.isNewline).joined(separator: " ")
+            return (!cleaned.isEmpty && cleaned != placeholder) ? cleaned : nil
+        }
+
+        if let summary = normalizedSummary(values["ai_summary"]) {
+            return (title, summary)
+        }
+        if hasVersion {
+            bodySummary = section("## Summary", in: body, headingLevel: "##")
+        }
+        if let summary = normalizedSummary(bodySummary) {
+            return (title, summary)
+        }
+        return (title, normalizedSummary(values["ai_summary_line"]))
     }
 
     // MARK: - Assembly
@@ -261,20 +278,27 @@ public enum CaptureSummaryParser {
     /// nil when the heading is absent. Local-summary HTML markers are stripped so
     /// the start/end comment lines never bound a section.
     private static func section(_ heading: String, in body: String, headingLevel: String) -> String? {
-        let stripped = body
-            .replacingOccurrences(of: startMarker, with: "")
-            .replacingOccurrences(of: endMarker, with: "")
-        let lines = stripped.components(separatedBy: .newlines)
+        guard body.contains(heading) else { return nil }
+        let source: String
+        if body.contains(startMarker) || body.contains(endMarker) {
+            source = body
+                .replacingOccurrences(of: startMarker, with: "")
+                .replacingOccurrences(of: endMarker, with: "")
+        } else {
+            source = body
+        }
+        let lines = source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         guard let startIndex = lines.firstIndex(where: {
             $0.trimmingCharacters(in: .whitespacesAndNewlines) == heading
         }) else {
             return nil
         }
 
+        let boundaryPrefix = "\(headingLevel) "
         var endIndex = lines.endIndex
         for index in lines.index(after: startIndex)..<lines.endIndex {
             let trimmed = lines[index].trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.hasPrefix("\(headingLevel) "), trimmed != heading {
+            if trimmed.hasPrefix(boundaryPrefix), trimmed != heading {
                 endIndex = index
                 break
             }

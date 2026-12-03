@@ -304,31 +304,124 @@ final class TranscriptIndex: @unchecked Sendable {
                 }
 
                 let indexed = try getIndexedModDates()
+                let orphans = try orphanedFilenames()
 
-                // Index new or updated files. A file that fails to index doesn't stop
-                // the rest; the first failure is rethrown once the pass finishes.
+                struct PendingReconcileItem {
+                    let filename: String
+                    let info: ContextArtifactFile
+                    let isUpdate: Bool
+                    let needsDelete: Bool
+                }
+
+                var pendingIndex: [PendingReconcileItem] = []
                 for (filename, info) in diskMap {
-                    do {
-                        if let indexedMod = indexed[filename] {
-                            if abs(info.modDate - indexedMod) > 0.001 {
-                                try reindex(file: info.url, filename: filename, kind: info.kind)
-                            }
-                        } else {
-                            try indexOne(file: info.url, filename: filename, modDate: info.modDate, kind: info.kind)
+                    if let indexedMod = indexed[filename] {
+                        if abs(info.modDate - indexedMod) > 0.001 {
+                            pendingIndex.append(PendingReconcileItem(
+                                filename: filename, info: info, isUpdate: true, needsDelete: true
+                            ))
                         }
-                    } catch {
-                        failedFileCount += 1
-                        if firstFailure == nil { firstFailure = error }
+                    } else {
+                        pendingIndex.append(PendingReconcileItem(
+                            filename: filename, info: info, isUpdate: false, needsDelete: orphans.contains(filename)
+                        ))
                     }
                 }
 
-                // Remove stale entries
-                for filename in indexed.keys where diskMap[filename] == nil {
+                // Index new or updated files in chunked transactions (avoiding
+                // per-file SAVEPOINT subjournal overhead on the happy path; on
+                // any error the chunk rolls back and replays per-file for exact
+                // fault isolation).
+                let chunkSize = Self.reconcileBatchSize
+                var offset = 0
+                while offset < pendingIndex.count {
+                    let end = min(offset + chunkSize, pendingIndex.count)
+                    let chunk = pendingIndex[offset..<end]
+                    offset = end
                     do {
-                        try removeFromIndex(filename: filename)
+                        try execOrThrow("BEGIN EXCLUSIVE")
+                        var committed = false
+                        defer { if !committed { exec("ROLLBACK") } }
+                        for item in chunk {
+                            let modDate = item.isUpdate
+                                ? ((try? item.info.url.resourceValues(forKeys: [.contentModificationDateKey])
+                                    .contentModificationDate?.timeIntervalSince1970) ?? item.info.modDate)
+                                : item.info.modDate
+                            let wrote = try indexOneLocked(
+                                file: item.info.url,
+                                filename: item.filename,
+                                modDate: modDate,
+                                kind: item.info.kind,
+                                clearExisting: item.needsDelete
+                            )
+                            if item.isUpdate && !wrote {
+                                try deleteIndexedRows(filename: item.filename)
+                            }
+                        }
+                        try execOrThrow("COMMIT")
+                        committed = true
                     } catch {
-                        failedFileCount += 1
-                        if firstFailure == nil { firstFailure = error }
+                        // Replay this chunk one file at a time so one failing
+                        // file never drops the other files in its batch.
+                        for item in chunk {
+                            do {
+                                try execOrThrow("BEGIN EXCLUSIVE")
+                                var committed = false
+                                defer { if !committed { exec("ROLLBACK") } }
+                                let modDate = item.isUpdate
+                                    ? ((try? item.info.url.resourceValues(forKeys: [.contentModificationDateKey])
+                                        .contentModificationDate?.timeIntervalSince1970) ?? item.info.modDate)
+                                    : item.info.modDate
+                                let wrote = try indexOneLocked(
+                                    file: item.info.url,
+                                    filename: item.filename,
+                                    modDate: modDate,
+                                    kind: item.info.kind,
+                                    clearExisting: item.needsDelete
+                                )
+                                if item.isUpdate && !wrote {
+                                    try deleteIndexedRows(filename: item.filename)
+                                }
+                                try execOrThrow("COMMIT")
+                                committed = true
+                            } catch {
+                                failedFileCount += 1
+                                if firstFailure == nil { firstFailure = error }
+                            }
+                        }
+                    }
+                }
+
+                // Remove stale entries in chunked transactions (with per-file fallback on error)
+                let staleFilenames = indexed.keys.filter { diskMap[$0] == nil }
+                var staleOffset = 0
+                while staleOffset < staleFilenames.count {
+                    let end = min(staleOffset + chunkSize, staleFilenames.count)
+                    let chunk = staleFilenames[staleOffset..<end]
+                    staleOffset = end
+                    do {
+                        try execOrThrow("BEGIN EXCLUSIVE")
+                        var committed = false
+                        defer { if !committed { exec("ROLLBACK") } }
+                        for filename in chunk {
+                            try deleteIndexedRows(filename: filename)
+                        }
+                        try execOrThrow("COMMIT")
+                        committed = true
+                    } catch {
+                        for filename in chunk {
+                            do {
+                                try execOrThrow("BEGIN EXCLUSIVE")
+                                var committed = false
+                                defer { if !committed { exec("ROLLBACK") } }
+                                try deleteIndexedRows(filename: filename)
+                                try execOrThrow("COMMIT")
+                                committed = true
+                            } catch {
+                                failedFileCount += 1
+                                if firstFailure == nil { firstFailure = error }
+                            }
+                        }
                     }
                 }
             }
@@ -370,32 +463,65 @@ final class TranscriptIndex: @unchecked Sendable {
         return result
     }
 
+    private static let reconcileBatchSize = 50
+
+    /// Filenames that still have leftover derived rows without a parent row
+    /// (for example from an earlier interrupted pass), so brand-new files can
+    /// normally skip `deleteIndexedRows` while leftover rows still heal.
+    private func orphanedFilenames() throws -> Set<String> {
+        var result: Set<String> = []
+        var stmt: OpaquePointer?
+        let sql = """
+            SELECT filename FROM meeting_summary_documents WHERE filename NOT IN (SELECT filename FROM meetings)
+            UNION
+            SELECT filename FROM meeting_summary_items WHERE filename NOT IN (SELECT filename FROM meetings)
+        """
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw MCPIndexError.queryFailed(dbError())
+        }
+        defer { sqlite3_finalize(stmt) }
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            result.insert(String(cString: sqlite3_column_text(stmt, 0)))
+        }
+        return result
+    }
+
     /// Returns false when the file couldn't be parsed, so nothing was written.
+    /// Must run inside an active write transaction / savepoint.
     @discardableResult
-    private func indexOne(file url: URL, filename: String, modDate: TimeInterval, kind: ContextArtifactKind) throws -> Bool {
+    private func indexOneLocked(
+        file url: URL,
+        filename: String,
+        modDate: TimeInterval,
+        kind: ContextArtifactKind,
+        clearExisting: Bool
+    ) throws -> Bool {
         switch kind {
         case .meeting:
-            return try indexMeeting(file: url, filename: filename, modDate: modDate)
+            return try indexMeetingLocked(file: url, filename: filename, modDate: modDate, clearExisting: clearExisting)
         case .dictationDay:
-            return try indexDictationDay(file: url, filename: filename, modDate: modDate)
+            return try indexDictationDayLocked(file: url, filename: filename, modDate: modDate, clearExisting: clearExisting)
         case .writingDay:
-            return try indexWritingDay(file: url, filename: filename, modDate: modDate)
+            return try indexWritingDayLocked(file: url, filename: filename, modDate: modDate, clearExisting: clearExisting)
         }
     }
 
-    private func indexMeeting(file url: URL, filename: String, modDate: TimeInterval) throws -> Bool {
-        guard let transcript = TranscriptLoader.loadMeeting(url) else { return false }
+    private func indexMeetingLocked(
+        file url: URL,
+        filename: String,
+        modDate: TimeInterval,
+        clearExisting: Bool
+    ) throws -> Bool {
+        guard let loaded = TranscriptLoader.loadMeetingWithSummary(url) else { return false }
+        let transcript = loaded.transcript
         let speakers = TranscriptLoader.speakerLookup(from: transcript)
 
         let dateOnly = String(transcript.recording.date.prefix(10))
         let wordCount = transcript.speakers.reduce(0) { $0 + $1.wordCount }
 
-        try execOrThrow("BEGIN EXCLUSIVE")
-        var committed = false
-        defer { if !committed { exec("ROLLBACK") } }
-        // Clear rows an earlier interrupted pass may have left for this file, so
-        // indexing it is idempotent and the plain INSERTs below can't collide.
-        try deleteIndexedRows(filename: filename)
+        if clearExisting {
+            try deleteIndexedRows(filename: filename)
+        }
 
         try bindExec(
             "INSERT OR REPLACE INTO meetings (filename, date, datetime, duration_seconds, speaker_count, word_count, json_modified_at) VALUES (?,?,?,?,?,?,?)",
@@ -428,13 +554,11 @@ final class TranscriptIndex: @unchecked Sendable {
             }
         )
 
-        if let summary = TranscriptLoader.loadMeetingSummary(forTranscript: url) {
+        if let summary = loaded.summary {
             try insertSummaryItems(summary, filename: filename)
             try insertSummarySearchDocument(summary, filename: filename)
         }
 
-        try execOrThrow("COMMIT")
-        committed = true
         log("Indexed meeting (utterance_count_bucket=\(MCPLogPrivacy.countBucket(transcript.utterances.count)))")
         return true
     }
@@ -498,15 +622,19 @@ final class TranscriptIndex: @unchecked Sendable {
         )
     }
 
-    private func indexDictationDay(file url: URL, filename: String, modDate: TimeInterval) throws -> Bool {
+    private func indexDictationDayLocked(
+        file url: URL,
+        filename: String,
+        modDate: TimeInterval,
+        clearExisting: Bool
+    ) throws -> Bool {
         guard let day = TranscriptLoader.loadDictationDay(url) else { return false }
 
         let latestEntryDate = day.entries.last?.createdAt ?? "\(day.date)T00:00:00+0000"
 
-        try execOrThrow("BEGIN EXCLUSIVE")
-        var committed = false
-        defer { if !committed { exec("ROLLBACK") } }
-        try deleteIndexedRows(filename: filename)
+        if clearExisting {
+            try deleteIndexedRows(filename: filename)
+        }
 
         try bindExec(
             "INSERT OR REPLACE INTO dictation_days (filename, date, datetime, markdown_filename, entry_count, word_count, json_modified_at) VALUES (?,?,?,?,?,?,?)",
@@ -539,31 +667,8 @@ final class TranscriptIndex: @unchecked Sendable {
             }
         )
 
-        try execOrThrow("COMMIT")
-        committed = true
         log("Indexed dictation day (entry_count_bucket=\(MCPLogPrivacy.countBucket(day.entries.count)))")
         return true
-    }
-
-    /// `indexOne` clears the file's old rows inside its own transaction, so a
-    /// failed reindex rolls back to the old rows instead of dropping the file
-    /// from the index. Only a file that no longer parses is removed.
-    private func reindex(file url: URL, filename: String, kind: ContextArtifactKind) throws {
-        let modDate = (try? url.resourceValues(forKeys: [.contentModificationDateKey])
-            .contentModificationDate?.timeIntervalSince1970) ?? Date().timeIntervalSince1970
-        let indexed = try indexOne(file: url, filename: filename, modDate: modDate, kind: kind)
-        if !indexed {
-            try removeFromIndex(filename: filename)
-        }
-    }
-
-    private func removeFromIndex(filename: String) throws {
-        try execOrThrow("BEGIN EXCLUSIVE")
-        var committed = false
-        defer { if !committed { exec("ROLLBACK") } }
-        try deleteIndexedRows(filename: filename)
-        try execOrThrow("COMMIT")
-        committed = true
     }
 
     /// Deletes every derived row for one file. Must run inside a transaction.

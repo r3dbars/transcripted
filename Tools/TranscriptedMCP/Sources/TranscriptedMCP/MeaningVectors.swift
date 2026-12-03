@@ -1,5 +1,6 @@
 import Accelerate
 import Foundation
+import SQLite3
 
 /// Small float-vector helpers for the meaning index. Vectors are stored and
 /// compared as unit length, so a dot product is the cosine similarity.
@@ -292,5 +293,187 @@ struct MeaningSnapshot {
             }
         }
         return (passages, done, vectors)
+    }
+}
+
+// MARK: - MeaningStore Reads (any process)
+
+// Reads of the meaning tables, by any helper process. Missing tables read as
+// empty (or nil), never as an error. Kept alongside `MeaningSnapshot` so
+// `MeaningStore.swift` stays within the file-size budget.
+
+extension MeaningStore {
+    /// Changes whenever any process writes the meaning tables; nil before
+    /// the first pass created them.
+    func generation() -> Int64? {
+        queue.sync { metaValueLocked("generation").flatMap(Int64.init) }
+    }
+
+    /// Brings `snapshot` up to date with the tables in place, or loads it
+    /// fresh when it is nil or from another copy of the tables. Only what
+    /// changed is read: new vectors by write number, and the passage list
+    /// (without text) only when passages were added or removed. Sets it to
+    /// nil when the tables do not exist yet. `maxAttempts` refusals make a
+    /// passage done for good. The caller must hold the only copy, so the
+    /// vectors are never copied.
+    func refresh(_ snapshot: inout MeaningSnapshot?, identity: String, dimensions: Int, maxAttempts: Int) {
+        var working = snapshot
+        snapshot = nil
+        queue.sync {
+            guard let db = connection() else { working = nil; return }
+            // One read transaction, so the generation matches the rows.
+            guard sqlite3_exec(db, "BEGIN DEFERRED", nil, nil, nil) == SQLITE_OK else { working = nil; return }
+            defer { sqlite3_exec(db, "COMMIT", nil, nil, nil) }
+            guard let generation = metaValueLocked("generation").flatMap(Int64.init),
+                  let epoch = metaValueLocked("epoch") else { working = nil; return }
+            if let current = working, current.epoch == epoch, current.identityKey == identity, current.generation == generation {
+                return
+            }
+            let passagesGeneration = metaValueLocked("passages_generation").flatMap(Int64.init) ?? 0
+            if let current = working,
+               current.epoch != epoch || current.identityKey != identity || current.dimensions != dimensions || current.needsCompaction {
+                working = nil
+            }
+            var next = working ?? MeaningSnapshot(epoch: epoch, identityKey: identity, dimensions: dimensions)
+            working = nil
+            do {
+                if next.passagesGeneration != passagesGeneration {
+                    next.setPassages(try passageRowsLocked(), stamps: try fileStampsLocked())
+                    next.passagesGeneration = passagesGeneration
+                }
+                try rowsLocked(
+                    "SELECT hash, vec, seq FROM meaning_vectors WHERE identity = ? AND seq > ? ORDER BY seq",
+                    [.text(identity), .int(Int(next.vectorSeq))]
+                ) { stmt in
+                    next.addVector(
+                        hash: Self.blob(stmt, 0), bytes: sqlite3_column_blob(stmt, 1),
+                        count: Int(sqlite3_column_bytes(stmt, 1)), seq: sqlite3_column_int64(stmt, 2)
+                    )
+                }
+                var refused: Set<Data> = []
+                try rowsLocked(
+                    "SELECT hash FROM meaning_refused WHERE identity = ? AND attempts >= ?",
+                    [.text(identity), .int(maxAttempts)]
+                ) { stmt in
+                    refused.insert(Self.blob(stmt, 0))
+                }
+                next.setRefused(refused)
+            } catch {
+                return
+            }
+            next.resolve()
+            next.synced = metaValueLocked("synced_at") != nil
+            next.generation = generation
+            working = next
+        }
+        snapshot = working
+    }
+
+    private func passageRowsLocked() throws -> [MeaningSnapshot.PassageRow] {
+        var rows: [MeaningSnapshot.PassageRow] = []
+        try rowsLocked(
+            "SELECT id, kind, filename, entry_id, date, datetime, is_summary, chars, speakers, hash FROM meaning_passages ORDER BY id",
+            []
+        ) { stmt in
+            rows.append(MeaningSnapshot.PassageRow(
+                id: sqlite3_column_int64(stmt, 0),
+                kind: ContextKind(rawValue: sqlColText(stmt, 1)) ?? .meeting,
+                filename: sqlColText(stmt, 2),
+                entryId: sqlColTextOptional(stmt, 3),
+                date: sqlColText(stmt, 4),
+                datetime: sqlColText(stmt, 5),
+                isSummary: sqlite3_column_int64(stmt, 6) != 0,
+                characters: Int(sqlite3_column_int64(stmt, 7)),
+                speakers: sqlColTextOptional(stmt, 8).map(Self.decodeSpeakers) ?? [],
+                hash: Self.blob(stmt, 9)
+            ))
+        }
+        return rows
+    }
+
+    private func fileStampsLocked() throws -> [String: Double] {
+        var stamps: [String: Double] = [:]
+        try rowsLocked("SELECT filename, source_modified FROM meaning_files", []) { stmt in
+            stamps[sqlColText(stmt, 0)] = sqlite3_column_double(stmt, 1)
+        }
+        return stamps
+    }
+
+    /// Ids of the passages whose text holds an FTS5 match expression.
+    func passageIDs(matching expression: String) -> Set<Int64> {
+        queue.sync {
+            var ids: Set<Int64> = []
+            try? rowsLocked("SELECT rowid FROM meaning_texts_fts WHERE meaning_texts_fts MATCH ?", [.text(expression)]) { stmt in
+                ids.insert(sqlite3_column_int64(stmt, 0))
+            }
+            return ids
+        }
+    }
+
+    /// Populates a flat `[UInt16]` term-bitmask array of length `ids.count` for
+    /// `expressions` directly inside the SQLite step loop under one queue sync.
+    func passageCoverageMasks(
+        expressions: [String],
+        ids: [Int64],
+        positionByID: [Int64: Int32]
+    ) -> [UInt16] {
+        let count = ids.count
+        guard count > 0, !expressions.isEmpty else { return [] }
+        let firstID = ids[0]
+        var contiguous = (ids[count - 1] &- firstID) == Int64(count - 1)
+        if contiguous {
+            for idx in 1..<count where ids[idx] != firstID &+ Int64(idx) {
+                contiguous = false
+                break
+            }
+        }
+        return queue.sync {
+            var masks = [UInt16](repeating: 0, count: count)
+            for (index, expression) in expressions.prefix(SearchQuery.maxTerms).enumerated() {
+                let bit: UInt16 = 1 << UInt16(index)
+                try? rowsLocked("SELECT rowid FROM meaning_texts_fts WHERE meaning_texts_fts MATCH ?", [.text(expression)]) { stmt in
+                    let rowID = sqlite3_column_int64(stmt, 0)
+                    if contiguous {
+                        let offset = rowID &- firstID
+                        if offset >= 0, offset < Int64(count) { masks[Int(offset)] |= bit }
+                    } else if let pos = positionByID[rowID] {
+                        masks[Int(pos)] |= bit
+                    }
+                }
+            }
+            return masks
+        }
+    }
+
+    /// What a result shows of a passage.
+    struct PassageDetail: Equatable {
+        let text: String
+        let turns: [MeaningPassage.Turn]
+        let label: String?
+        let sourceAppName: String?
+        let delivery: String?
+    }
+
+    /// The shown text of a few passages, by id. Ids no longer in the table
+    /// are left out.
+    func passageDetails(ids: [Int64]) -> [Int64: PassageDetail] {
+        guard !ids.isEmpty else { return [:] }
+        return queue.sync {
+            var details: [Int64: PassageDetail] = [:]
+            let placeholders = ids.map { _ in "?" }.joined(separator: ",")
+            try? rowsLocked(
+                "SELECT id, text, turns, label, app, delivery FROM meaning_texts WHERE id IN (\(placeholders))",
+                ids.map { .int(Int($0)) }
+            ) { stmt in
+                details[sqlite3_column_int64(stmt, 0)] = PassageDetail(
+                    text: sqlColText(stmt, 1),
+                    turns: sqlColTextOptional(stmt, 2).map(Self.decodeTurns) ?? [],
+                    label: sqlColTextOptional(stmt, 3),
+                    sourceAppName: sqlColTextOptional(stmt, 4),
+                    delivery: sqlColTextOptional(stmt, 5)
+                )
+            }
+            return details
+        }
     }
 }

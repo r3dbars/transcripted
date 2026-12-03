@@ -53,15 +53,22 @@ struct MeaningPassage: Equatable {
         return order.map { ($0, words[$0] ?? 0) }
     }
 
+    private static let hashVersionPrefixBytes: [UInt8] = Array("passage-v\(MeaningPassageRules.version)".utf8)
+
     /// Names a vector: the same title and text always give the same hash,
     /// so an unchanged passage keeps its vector when its file is reindexed.
     var contentHash: Data {
         var hasher = SHA256()
-        hasher.update(data: Data("passage-v\(MeaningPassageRules.version)".utf8))
-        hasher.update(data: Data([0]))
-        hasher.update(data: Data((title ?? "").utf8))
-        hasher.update(data: Data([0]))
-        hasher.update(data: Data(text.utf8))
+        Self.hashVersionPrefixBytes.withUnsafeBytes { hasher.update(bufferPointer: $0) }
+        var sep: UInt8 = 0
+        withUnsafeBytes(of: &sep) { hasher.update(bufferPointer: $0) }
+        if let title, !title.isEmpty {
+            var mutableTitle = title
+            mutableTitle.withUTF8 { hasher.update(bufferPointer: UnsafeRawBufferPointer($0)) }
+        }
+        withUnsafeBytes(of: &sep) { hasher.update(bufferPointer: $0) }
+        var mutableText = text
+        mutableText.withUTF8 { hasher.update(bufferPointer: UnsafeRawBufferPointer($0)) }
         return Data(hasher.finalize())
     }
 
@@ -101,7 +108,36 @@ enum MeaningPassageRules {
     }
 
     static func wordCount(_ text: String) -> Int {
-        text.split(whereSeparator: \.isWhitespace).count
+        var count = 0
+        var inWord = false
+        for byte in text.utf8 {
+            if byte >= 0x80 {
+                // Non-ASCII: fall back to Character.isWhitespace for Unicode whitespace accuracy.
+                return wordCountUnicode(text)
+            }
+            let isSpace = byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D || byte == 0x0B || byte == 0x0C
+            if isSpace {
+                inWord = false
+            } else if !inWord {
+                inWord = true
+                count += 1
+            }
+        }
+        return count
+    }
+
+    private static func wordCountUnicode(_ text: String) -> Int {
+        var count = 0
+        var inWord = false
+        for ch in text {
+            if ch.isWhitespace {
+                inWord = false
+            } else if !inWord {
+                inWord = true
+                count += 1
+            }
+        }
+        return count
     }
 
     /// Characters of scripts written without spaces between words (Han,
@@ -126,10 +162,39 @@ enum MeaningPassageRules {
         return word.reduce(0) { $0 + (long || isDense($1) ? 2 : 1) }
     }
 
+    /// Fast single-pass `(wordCount, cost)` for ASCII text, with exact Unicode
+    /// fallback when any non-ASCII byte is present.
+    static func wordCountAndCost(_ text: String) -> (words: Int, cost: Int) {
+        var words = 0
+        var totalCost = 0
+        var runLen = 0
+        for byte in text.utf8 {
+            if byte >= 0x80 {
+                let parts = text.split(whereSeparator: \.isWhitespace)
+                let c = parts.reduce(max(0, parts.count - 1)) { $0 + cost(word: $1) }
+                return (parts.count, c)
+            }
+            let isSpace = byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D || byte == 0x0B || byte == 0x0C
+            if isSpace {
+                if runLen > 0 {
+                    totalCost += (runLen > denseRunCharacters ? runLen * 2 : runLen)
+                    runLen = 0
+                }
+            } else {
+                if runLen == 0 { words += 1 }
+                runLen += 1
+            }
+        }
+        if runLen > 0 {
+            totalCost += (runLen > denseRunCharacters ? runLen * 2 : runLen)
+        }
+        if words > 1 { totalCost += words - 1 }
+        return (words, totalCost)
+    }
+
     /// The budget a whole text uses, spaces included.
     static func cost(_ text: String) -> Int {
-        let words = text.split(whereSeparator: \.isWhitespace)
-        return words.reduce(max(0, words.count - 1)) { $0 + cost(word: $1) }
+        wordCountAndCost(text).cost
     }
 
     /// `text` as is when it fits, otherwise consecutive pieces of at most
@@ -139,8 +204,9 @@ enum MeaningPassageRules {
     static func split(_ text: String, maxWords: Int = splitWords, maxCost: Int = splitCharacters) -> [String] {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
+        let stats = wordCountAndCost(trimmed)
+        if stats.words <= maxWords, stats.cost <= maxCost { return [trimmed] }
         let words = trimmed.split(whereSeparator: \.isWhitespace)
-        if words.count <= maxWords, cost(trimmed) <= maxCost { return [trimmed] }
 
         var pieces: [String] = []
         var current: [Substring] = []
