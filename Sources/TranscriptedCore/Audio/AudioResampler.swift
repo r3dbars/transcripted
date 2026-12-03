@@ -5,6 +5,7 @@
 
 import Foundation
 import AVFoundation
+import Accelerate
 
 public enum AudioResampler {
 
@@ -115,6 +116,8 @@ public enum AudioResampler {
         // of treating the first short read as the entire recording.
         var samples: [Float] = []
         samples.reserveCapacity(Int(file.length))
+        var monoScratch = channelCount > 1 ? [Float](repeating: 0, count: Int(frameCount)) : []
+        var channelDivisor = Float(channelCount)
         while file.framePosition < file.length {
             try file.read(into: buffer)
             let frameLength = Int(buffer.frameLength)
@@ -133,12 +136,19 @@ public enum AudioResampler {
                 samples.append(contentsOf: UnsafeBufferPointer(start: floatData[0], count: frameLength))
             } else {
                 // Average all channels to mono for each returned frame.
-                for frame in 0..<frameLength {
-                    var sum: Float = 0
-                    for ch in 0..<channelCount {
-                        sum += floatData[ch][frame]
+                let n = vDSP_Length(frameLength)
+                monoScratch.withUnsafeMutableBufferPointer { monoBuf in
+                    guard let dst = monoBuf.baseAddress else { return }
+                    if channelCount == 2 {
+                        vDSP_vadd(floatData[0], 1, floatData[1], 1, dst, 1, n)
+                    } else {
+                        dst.update(from: floatData[0], count: frameLength)
+                        for ch in 1..<channelCount {
+                            vDSP_vadd(dst, 1, floatData[ch], 1, dst, 1, n)
+                        }
                     }
-                    samples.append(sum / Float(channelCount))
+                    vDSP_vsdiv(dst, 1, &channelDivisor, dst, 1, n)
+                    samples.append(contentsOf: UnsafeBufferPointer(start: dst, count: frameLength))
                 }
             }
         }
@@ -225,17 +235,23 @@ public enum AudioResampler {
         // The converter calls this block repeatedly until we signal .endOfStream,
         // keeping the converter in a continuous state (no terminal state between chunks).
         let chunkDuration: Double = 30.0  // seconds per read
-        let chunkFrames = AVAudioFrameCount(srcFormat.sampleRate * chunkDuration)
+        let chunkFrames = min(srcFrames, AVAudioFrameCount(srcFormat.sampleRate * chunkDuration))
+        let outputChunkFrames = AVAudioFrameCount(targetRate * 30.0)
+        guard let dstBuffer = AVAudioPCMBuffer(pcmFormat: dstFormat, frameCapacity: outputChunkFrames) else {
+            throw NSError(domain: "AudioResampler", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Failed to create destination audio buffer"
+            ])
+        }
+        guard let srcBuffer = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: chunkFrames) else {
+            throw NSError(domain: "AudioResampler", code: 5, userInfo: [
+                NSLocalizedDescriptionKey: "Buffer allocation failed during resampling at frame 0/\(file.length)"
+            ])
+        }
 
         var inputBlockError: Error?
         var didSignalEndOfStream = false
-        let outputChunkFrames = AVAudioFrameCount(targetRate * 30.0)
         while true {
-            guard let dstBuffer = AVAudioPCMBuffer(pcmFormat: dstFormat, frameCapacity: outputChunkFrames) else {
-                throw NSError(domain: "AudioResampler", code: 1, userInfo: [
-                    NSLocalizedDescriptionKey: "Failed to create destination audio buffer"
-                ])
-            }
+            dstBuffer.frameLength = 0
 
             var conversionError: NSError?
             let status = converter.convert(to: dstBuffer, error: &conversionError) { _, outStatus in
@@ -250,14 +266,7 @@ public enum AudioResampler {
                 }
 
                 let framesToRead = min(chunkFrames, AVAudioFrameCount(file.length - file.framePosition))
-                guard let srcBuffer = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: framesToRead) else {
-                    inputBlockError = NSError(domain: "AudioResampler", code: 5, userInfo: [
-                        NSLocalizedDescriptionKey: "Buffer allocation failed during resampling at frame \(file.framePosition)/\(file.length)"
-                    ])
-                    didSignalEndOfStream = true
-                    outStatus.pointee = .endOfStream
-                    return nil
-                }
+                srcBuffer.frameLength = 0
 
                 do {
                     try file.read(into: srcBuffer, frameCount: framesToRead)

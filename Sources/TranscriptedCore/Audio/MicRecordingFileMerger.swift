@@ -294,20 +294,33 @@ enum MicRecordingFileMerger {
         }
 
         let outputCapacity = AVAudioFrameCount(outputFormat.sampleRate * chunkDurationSeconds)
-        let inputCapacity = AVAudioFrameCount(sourceFormat.sampleRate * chunkDurationSeconds)
+        let inputCapacity = min(
+            AVAudioFrameCount(sourceFormat.sampleRate * chunkDurationSeconds),
+            AVAudioFrameCount(sourceFile.length)
+        )
+        guard let outputBuffer = AVAudioPCMBuffer(
+            pcmFormat: outputFormat,
+            frameCapacity: outputCapacity
+        ) else {
+            throw NSError(domain: "MicRecordingFileMerger", code: 7, userInfo: [
+                NSLocalizedDescriptionKey: "Failed to allocate merged segment output buffer"
+            ])
+        }
+        guard inputCapacity > 0,
+              let inputBuffer = AVAudioPCMBuffer(
+                pcmFormat: sourceFormat,
+                frameCapacity: inputCapacity
+              ) else {
+            throw NSError(domain: "MicRecordingFileMerger", code: 8, userInfo: [
+                NSLocalizedDescriptionKey: "Failed to allocate merged segment input buffer"
+            ])
+        }
         var inputEnded = false
         var inputBlockError: Error?
         var noProgressIterations = 0
 
         while true {
-            guard let outputBuffer = AVAudioPCMBuffer(
-                pcmFormat: outputFormat,
-                frameCapacity: outputCapacity
-            ) else {
-                throw NSError(domain: "MicRecordingFileMerger", code: 7, userInfo: [
-                    NSLocalizedDescriptionKey: "Failed to allocate merged segment output buffer"
-                ])
-            }
+            outputBuffer.frameLength = 0
 
             var conversionError: NSError?
             let status = converter.convert(to: outputBuffer, error: &conversionError) { _, outStatus in
@@ -319,18 +332,12 @@ enum MicRecordingFileMerger {
 
                 let remainingFrames = sourceFile.length - sourceFile.framePosition
                 let framesToRead = min(inputCapacity, AVAudioFrameCount(remainingFrames))
-                guard framesToRead > 0,
-                      let inputBuffer = AVAudioPCMBuffer(
-                        pcmFormat: sourceFormat,
-                        frameCapacity: framesToRead
-                      ) else {
-                    inputBlockError = NSError(domain: "MicRecordingFileMerger", code: 8, userInfo: [
-                        NSLocalizedDescriptionKey: "Failed to allocate merged segment input buffer"
-                    ])
+                guard framesToRead > 0 else {
                     inputEnded = true
                     outStatus.pointee = .endOfStream
                     return nil
                 }
+                inputBuffer.frameLength = 0
 
                 do {
                     try sourceFile.read(into: inputBuffer, frameCount: framesToRead)
@@ -394,17 +401,22 @@ enum MicRecordingFileMerger {
         format: AVAudioFormat,
         outputFramesWritten: inout Int64
     ) throws {
+        let initialRemaining = sourceFile.length - sourceFile.framePosition
+        guard initialRemaining > 0 else { return }
+        let bufferCapacity = min(AVAudioFrameCount(chunkSize), AVAudioFrameCount(initialRemaining))
+        guard let buffer = AVAudioPCMBuffer(
+            pcmFormat: format,
+            frameCapacity: bufferCapacity
+        ) else {
+            throw NSError(domain: "MicRecordingFileMerger", code: 13, userInfo: [
+                NSLocalizedDescriptionKey: "Failed to allocate direct segment buffer"
+            ])
+        }
+
         while sourceFile.framePosition < sourceFile.length {
             let remainingFrames = sourceFile.length - sourceFile.framePosition
-            let framesToRead = min(AVAudioFrameCount(chunkSize), AVAudioFrameCount(remainingFrames))
-            guard let buffer = AVAudioPCMBuffer(
-                pcmFormat: format,
-                frameCapacity: framesToRead
-            ) else {
-                throw NSError(domain: "MicRecordingFileMerger", code: 13, userInfo: [
-                    NSLocalizedDescriptionKey: "Failed to allocate direct segment buffer"
-                ])
-            }
+            let framesToRead = min(bufferCapacity, AVAudioFrameCount(remainingFrames))
+            buffer.frameLength = 0
 
             try sourceFile.read(into: buffer, frameCount: framesToRead)
             if buffer.frameLength > 0 {
@@ -423,24 +435,24 @@ enum MicRecordingFileMerger {
         to file: AVAudioFile,
         format: AVAudioFormat
     ) throws {
+        guard frameCount > 0 else { return }
+        let bufferCapacity = min(chunkSize, frameCount)
+        guard let buffer = AVAudioPCMBuffer(
+            pcmFormat: format,
+            frameCapacity: AVAudioFrameCount(bufferCapacity)
+        ) else {
+            throw NSError(domain: "MicRecordingFileMerger", code: 3, userInfo: [
+                NSLocalizedDescriptionKey: "Failed to allocate silence buffer"
+            ])
+        }
+        if let channelData = buffer.floatChannelData?[0] {
+            channelData.initialize(repeating: 0, count: bufferCapacity)
+        }
+
         var remaining = frameCount
-
         while remaining > 0 {
-            let count = min(chunkSize, remaining)
-            guard let buffer = AVAudioPCMBuffer(
-                pcmFormat: format,
-                frameCapacity: AVAudioFrameCount(count)
-            ) else {
-                throw NSError(domain: "MicRecordingFileMerger", code: 3, userInfo: [
-                    NSLocalizedDescriptionKey: "Failed to allocate silence buffer"
-                ])
-            }
-
+            let count = min(bufferCapacity, remaining)
             buffer.frameLength = AVAudioFrameCount(count)
-            if let channelData = buffer.floatChannelData?[0] {
-                channelData.initialize(repeating: 0, count: count)
-            }
-
             do {
                 try file.write(from: buffer)
             } catch {

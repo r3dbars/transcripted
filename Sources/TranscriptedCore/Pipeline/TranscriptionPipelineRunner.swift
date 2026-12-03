@@ -563,8 +563,38 @@ extension TranscriptionTaskManager {
             reviewListsRecognizedVoices: reviewListsRecognizedVoices
         ) {
             let allProfiles = speakerDB.allSpeakers()
+            let profilesById = Dictionary(allProfiles.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let confirmationIdentity = await MainActor.run { self.confirmationMeetingId(for: taskId) }
-            let earnsConfirmationByProfile = try Self.confirmationEligibility(profiles: allProfiles, store: speakerDB, transcriptId: transcriptId, meetingId: confirmationIdentity)
+            let earnsConfirmationByProfile: [UUID: Bool]
+            if let database = speakerDB as? SpeakerDatabase {
+                let confirmedIds = try database.confirmedProfileIds(
+                    forTranscriptId: transcriptId,
+                    meetingId: confirmationIdentity
+                )
+                earnsConfirmationByProfile = Dictionary(
+                    allProfiles.map { ($0.id, !confirmedIds.contains($0.id)) },
+                    uniquingKeysWith: { first, _ in first }
+                )
+                let neededProfileIds = allProfiles.compactMap { profile -> UUID? in
+                    guard recentOutcomesByProfile[profile.id] == nil,
+                          let name = profile.displayName, !name.isEmpty else { return nil }
+                    return profile.id
+                }
+                let batchedOutcomes = database.recentMatchOutcomeKindsByProfile(
+                    limit: SpeakerProfileHealth.recentOutcomeWindow,
+                    profileIds: neededProfileIds
+                )
+                for id in neededProfileIds {
+                    recentOutcomesByProfile[id] = batchedOutcomes[id] ?? []
+                }
+            } else {
+                earnsConfirmationByProfile = try Self.confirmationEligibility(
+                    profiles: allProfiles,
+                    store: speakerDB,
+                    transcriptId: transcriptId,
+                    meetingId: confirmationIdentity
+                )
+            }
             let knownPeople: [SpeakerIdentityOption] = allProfiles
                 .compactMap { profile in
                     guard let name = profile.displayName, !name.isEmpty else { return nil }
@@ -579,8 +609,8 @@ extension TranscriptionTaskManager {
                     )
                 }
 
-            let capturedEntries = Self.withConfirmationProgress(namingEntries, profile: { speakerDB.getSpeaker(id: $0) }, trusted: { SpeakerNamingPolicy.isAutoRecognizable(profile: $0, recentOutcomes: cachedRecentOutcomes($0), requiredConfirmations: 0) }, earnsConfirmation: { earnsConfirmationByProfile[$0] ?? false }, invited: invitedNameKeys, fromInvite: lineupIsFromInvite, thresholds: speakerThresholds)
-            let capturedRecognizedEntries = Self.withConfirmationProgress(recognizedEntries, recognized: true, profile: { speakerDB.getSpeaker(id: $0) }, trusted: { SpeakerNamingPolicy.isAutoRecognizable(profile: $0, recentOutcomes: cachedRecentOutcomes($0), requiredConfirmations: 0) }, earnsConfirmation: { earnsConfirmationByProfile[$0] ?? false }, invited: invitedNameKeys, fromInvite: lineupIsFromInvite, thresholds: speakerThresholds)
+            let capturedEntries = Self.withConfirmationProgress(namingEntries, profile: { profilesById[$0] ?? speakerDB.getSpeaker(id: $0) }, trusted: { SpeakerNamingPolicy.isAutoRecognizable(profile: $0, recentOutcomes: cachedRecentOutcomes($0), requiredConfirmations: 0) }, earnsConfirmation: { earnsConfirmationByProfile[$0] ?? false }, invited: invitedNameKeys, fromInvite: lineupIsFromInvite, thresholds: speakerThresholds)
+            let capturedRecognizedEntries = Self.withConfirmationProgress(recognizedEntries, recognized: true, profile: { profilesById[$0] ?? speakerDB.getSpeaker(id: $0) }, trusted: { SpeakerNamingPolicy.isAutoRecognizable(profile: $0, recentOutcomes: cachedRecentOutcomes($0), requiredConfirmations: 0) }, earnsConfirmation: { earnsConfirmationByProfile[$0] ?? false }, invited: invitedNameKeys, fromInvite: lineupIsFromInvite, thresholds: speakerThresholds)
             // Voices auto-named in this meeting, once each, in the order heard.
             var seenRecognizedNames: Set<String> = []
             let recognizedSpeakerNames = pendingAutoAccepts.compactMap { pending -> String? in

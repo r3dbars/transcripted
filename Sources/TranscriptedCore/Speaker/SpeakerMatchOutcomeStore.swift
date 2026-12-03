@@ -15,6 +15,61 @@ extension SpeakerDatabase {
     /// construction cost on every insert/read.
     private static let matchOutcomeDateFormatter = ISO8601DateFormatter()
 
+    /// Fast parser for canonical 20-byte UTC ISO-8601 timestamps (`YYYY-MM-DDTHH:MM:SSZ`)
+    /// written by `ISO8601DateFormatter`, falling back to Foundation for any other format.
+    static func parseISO8601Date(_ string: String) -> Date? {
+        let utf8 = string.utf8
+        if utf8.count == 20 {
+            var b = (
+                UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0),
+                UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0),
+                UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0),
+                UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0)
+            )
+            let parsed: Date? = withUnsafeMutableBytes(of: &b) { raw in
+                let p = raw.bindMemory(to: UInt8.self)
+                var i = 0
+                for byte in utf8 { p[i] = byte; i += 1 }
+                guard p[4] == 45, p[7] == 45, p[10] == 84, p[13] == 58, p[16] == 58, p[19] == 90 else {
+                    return nil
+                }
+                func d2(_ a: UInt8, _ c: UInt8) -> Int? {
+                    guard a >= 48, a <= 57, c >= 48, c <= 57 else { return nil }
+                    return Int(a - 48) * 10 + Int(c - 48)
+                }
+                guard let yHi = d2(p[0], p[1]), let yLo = d2(p[2], p[3]),
+                      let month = d2(p[5], p[6]), let day = d2(p[8], p[9]),
+                      let hour = d2(p[11], p[12]), let minute = d2(p[14], p[15]),
+                      let second = d2(p[17], p[18]) else {
+                    return nil
+                }
+                let year = yHi * 100 + yLo
+                // Fall back to Foundation for pre-Gregorian dates (e.g. Date.distantPast),
+                // where ISO8601DateFormatter uses the Julian calendar.
+                guard year >= 1583, month >= 1, month <= 12, hour <= 23, minute <= 59, second <= 59 else { return nil }
+                let isLeap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+                let maxDay: Int
+                switch month {
+                case 2: maxDay = isLeap ? 29 : 28
+                case 4, 6, 9, 11: maxDay = 30
+                default: maxDay = 31
+                }
+                guard day >= 1, day <= maxDay else { return nil }
+                let y = month <= 2 ? year - 1 : year
+                let era = (y >= 0 ? y : y - 399) / 400
+                let yoe = y - era * 400
+                let m = month > 2 ? month - 3 : month + 9
+                let doy = (153 * m + 2) / 5 + day - 1
+                let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+                let days = era * 146_097 + doe - 719_468
+                let seconds = days * 86_400 + hour * 3600 + minute * 60 + second
+                return Date(timeIntervalSince1970: TimeInterval(seconds))
+            }
+            if let parsed { return parsed }
+        }
+        return matchOutcomeDateFormatter.date(from: string)
+    }
+
     /// Create the match-outcome table. Idempotent; called from createTables().
     func createMatchOutcomeTablesImpl() {
         let sql = """
@@ -33,6 +88,7 @@ extension SpeakerDatabase {
         """
         executeSQL(sql)
         executeSQL("CREATE INDEX IF NOT EXISTS idx_match_outcomes_profile ON speaker_match_outcomes(profile_id);")
+        executeSQL("CREATE INDEX IF NOT EXISTS idx_match_outcomes_profile_recorded ON speaker_match_outcomes(profile_id, recorded_at DESC);")
         executeSQL("CREATE INDEX IF NOT EXISTS idx_match_outcomes_transcript ON speaker_match_outcomes(transcript_id);")
         executeSQL("CREATE INDEX IF NOT EXISTS idx_match_outcomes_recorded ON speaker_match_outcomes(recorded_at);")
     }
@@ -130,6 +186,97 @@ extension SpeakerDatabase {
         }
     }
 
+    /// Most-recent-first outcome kinds for profiles that have recorded outcomes,
+    /// capped at `limit` rows per profile in a single queue hop. When `profileIds`
+    /// is provided, queries only those profiles via one reused prepared statement.
+    public func recentMatchOutcomeKindsByProfile(
+        limit: Int,
+        profileIds: [UUID]? = nil
+    ) -> [UUID: [SpeakerMatchOutcomeKind]] {
+        guard limit > 0 else { return [:] }
+        if isExecutingOnQueue {
+            return recentMatchOutcomeKindsByProfileImpl(limit: limit, profileIds: profileIds)
+        }
+        return queue.sync {
+            recentMatchOutcomeKindsByProfileImpl(limit: limit, profileIds: profileIds)
+        }
+    }
+
+    private func recentMatchOutcomeKindsByProfileImpl(
+        limit: Int,
+        profileIds: [UUID]?
+    ) -> [UUID: [SpeakerMatchOutcomeKind]] {
+        guard isDatabaseOpen else { return [:] }
+        if let profileIds {
+            guard !profileIds.isEmpty else { return [:] }
+            let sql = """
+            SELECT kind FROM speaker_match_outcomes
+            WHERE profile_id = ?
+            ORDER BY recorded_at DESC, rowid DESC
+            LIMIT ?;
+            """
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+                AppLogger.speakers.error("Failed to prepare batched match outcome query", ["sqlite_error": dbErrorMessage()])
+                return [:]
+            }
+            defer { sqlite3_finalize(statement) }
+
+            var result: [UUID: [SpeakerMatchOutcomeKind]] = [:]
+            result.reserveCapacity(profileIds.count)
+            for profileId in profileIds {
+                sqlite3_reset(statement)
+                sqlite3_clear_bindings(statement)
+                sqlite3_bind_text(statement, 1, (profileId.uuidString as NSString).utf8String, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_int64(statement, 2, Int64(limit))
+                var kinds: [SpeakerMatchOutcomeKind] = []
+                while sqlite3_step(statement) == SQLITE_ROW {
+                    let kindStr = sqlite3_column_text(statement, 0).map(String.init(cString:)) ?? ""
+                    guard let kind = SpeakerMatchOutcomeKind(rawValue: kindStr) else {
+                        AppLogger.speakers.warning("Skipping corrupt match outcome row", ["raw_kind": kindStr])
+                        continue
+                    }
+                    kinds.append(kind)
+                }
+                if !kinds.isEmpty {
+                    result[profileId] = kinds
+                }
+            }
+            return result
+        }
+
+        let sql = """
+        SELECT profile_id, kind
+        FROM (
+            SELECT profile_id, kind,
+                   ROW_NUMBER() OVER (PARTITION BY profile_id ORDER BY recorded_at DESC, rowid DESC) AS rn
+            FROM speaker_match_outcomes
+        )
+        WHERE rn <= ?
+        ORDER BY profile_id, rn;
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            AppLogger.speakers.error("Failed to prepare batched match outcome query", ["sqlite_error": dbErrorMessage()])
+            return [:]
+        }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int64(statement, 1, Int64(limit))
+
+        var result: [UUID: [SpeakerMatchOutcomeKind]] = [:]
+        while sqlite3_step(statement) == SQLITE_ROW {
+            let profileIdStr = sqlite3_column_text(statement, 0).map(String.init(cString:)) ?? ""
+            let kindStr = sqlite3_column_text(statement, 1).map(String.init(cString:)) ?? ""
+            guard let profileId = UUID(uuidString: profileIdStr),
+                  let kind = SpeakerMatchOutcomeKind(rawValue: kindStr) else {
+                AppLogger.speakers.warning("Skipping corrupt match outcome row", ["raw_kind": kindStr])
+                continue
+            }
+            result[profileId, default: []].append(kind)
+        }
+        return result
+    }
+
     /// All outcomes recorded for one saved transcript, most recent first.
     /// The app layer uses this after a save to emit bucketed analytics for
     /// silent auto-recognitions without a new Core→app callback seam.
@@ -223,7 +370,7 @@ extension SpeakerDatabase {
                 callCountAtMatch: callCount,
                 channel: channel,
                 transcriptId: transcriptId,
-                recordedAt: Self.matchOutcomeDateFormatter.date(from: recordedAtStr) ?? Date()
+                recordedAt: Self.parseISO8601Date(recordedAtStr) ?? Date()
             ))
         }
         return outcomes

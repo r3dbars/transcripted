@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 import Foundation
 #if canImport(TranscriptedCore)
@@ -36,7 +37,7 @@ struct AVFoundationMeetingAudioConverter: MeetingAudioFileConverting {
 }
 
 struct AVFoundationMeetingAudioPlaybackMixer: MeetingAudioPlaybackMixing {
-    private static let chunkFrames: AVAudioFrameCount = 4096
+    private static let chunkFrames: AVAudioFrameCount = 65_536
     private static let systemGain: Float = 0.95
     private static let microphoneGain: Float = 0.90
 
@@ -91,6 +92,12 @@ struct AVFoundationMeetingAudioPlaybackMixer: MeetingAudioPlaybackMixing {
             var systemDone = false
             let microphoneReader = try MixInputReader(file: microphoneFile, outputFormat: outputFormat)
             let systemReader = try MixInputReader(file: systemFile, outputFormat: outputFormat)
+            guard let outputBuffer = AVAudioPCMBuffer(
+                pcmFormat: outputFormat,
+                frameCapacity: Self.chunkFrames
+            ) else {
+                throw MeetingAudioStorageError.mixBufferAllocationFailed
+            }
 
             while !microphoneDone || !systemDone {
                 let microphoneBuffer = try microphoneReader.read(maximumFrames: Self.chunkFrames)
@@ -105,12 +112,6 @@ struct AVFoundationMeetingAudioPlaybackMixer: MeetingAudioPlaybackMixing {
                 )
                 guard frameCount > 0 else { continue }
 
-                guard let outputBuffer = AVAudioPCMBuffer(
-                    pcmFormat: outputFormat,
-                    frameCapacity: AVAudioFrameCount(frameCount)
-                ) else {
-                    throw MeetingAudioStorageError.mixBufferAllocationFailed
-                }
                 outputBuffer.frameLength = AVAudioFrameCount(frameCount)
 
                 mix(
@@ -145,7 +146,62 @@ struct AVFoundationMeetingAudioPlaybackMixer: MeetingAudioPlaybackMixing {
         let output = MixChunkView(outputBuffer)
         guard let out = output.data else { return }
         let writable = max(0, min(frameCount, output.frameLength))
+        guard writable > 0 else { return }
         withExtendedLifetime((microphoneBuffer, systemBuffer, outputBuffer)) {
+            if !output.isInterleaved && !system.isInterleaved && !microphone.isInterleaved {
+                let sysGainScalar = Self.systemGain
+                let micGainScalar = Self.microphoneGain
+                let sysGainVec = SIMD4<Float>(repeating: sysGainScalar)
+                let micGainVec = SIMD4<Float>(repeating: micGainScalar)
+                let lowVec = SIMD4<Float>(repeating: -0.98)
+                let highVec = SIMD4<Float>(repeating: 0.98)
+                let sysCount = system.data != nil ? min(writable, system.frameLength) : 0
+                let micCount = microphone.data != nil ? min(writable, microphone.frameLength) : 0
+                let activeCount = max(sysCount, micCount)
+
+                for channel in 0..<outputChannelCount {
+                    let dst = out[min(channel, output.channelCount - 1)]
+                    if sysCount > 0 && micCount > 0, let sysData = system.data, let micData = microphone.data {
+                        let sysPtr = sysData[system.channelCount == 1 ? 0 : min(channel, system.channelCount - 1)]
+                        let micPtr = micData[microphone.channelCount == 1 ? 0 : min(channel, microphone.channelCount - 1)]
+                        let overlap = min(sysCount, micCount)
+                        let simdEnd = overlap & ~3
+                        var i = 0
+                        while i < simdEnd {
+                            let s = SIMD4<Float>(sysPtr[i], sysPtr[i + 1], sysPtr[i + 2], sysPtr[i + 3])
+                            let m = SIMD4<Float>(micPtr[i], micPtr[i + 1], micPtr[i + 2], micPtr[i + 3])
+                            // Exact IEEE-754 multiply-then-add (no FMA) and NaN-safe clamp.
+                            let mixed = (s * sysGainVec) + (m * micGainVec)
+                            let clamped = pointwiseMin(highVec, pointwiseMax(lowVec, mixed))
+                            dst[i] = clamped[0]
+                            dst[i + 1] = clamped[1]
+                            dst[i + 2] = clamped[2]
+                            dst[i + 3] = clamped[3]
+                            i += 4
+                        }
+                        while i < overlap {
+                            dst[i] = limited((sysPtr[i] * sysGainScalar) + (micPtr[i] * micGainScalar))
+                            i += 1
+                        }
+                        if sysCount > overlap {
+                            Self.scaleAndClampPlanar(src: sysPtr + overlap, dst: dst + overlap, count: sysCount - overlap, gain: sysGainScalar, gainVec: sysGainVec, lowVec: lowVec, highVec: highVec)
+                        } else if micCount > overlap {
+                            Self.scaleAndClampPlanar(src: micPtr + overlap, dst: dst + overlap, count: micCount - overlap, gain: micGainScalar, gainVec: micGainVec, lowVec: lowVec, highVec: highVec)
+                        }
+                    } else if sysCount > 0, let sysData = system.data {
+                        let sysPtr = sysData[system.channelCount == 1 ? 0 : min(channel, system.channelCount - 1)]
+                        Self.scaleAndClampPlanar(src: sysPtr, dst: dst, count: sysCount, gain: sysGainScalar, gainVec: sysGainVec, lowVec: lowVec, highVec: highVec)
+                    } else if micCount > 0, let micData = microphone.data {
+                        let micPtr = micData[microphone.channelCount == 1 ? 0 : min(channel, microphone.channelCount - 1)]
+                        Self.scaleAndClampPlanar(src: micPtr, dst: dst, count: micCount, gain: micGainScalar, gainVec: micGainVec, lowVec: lowVec, highVec: highVec)
+                    }
+                    if activeCount < writable {
+                        vDSP_vclr(dst + activeCount, 1, vDSP_Length(writable - activeCount))
+                    }
+                }
+                return
+            }
+
             for channel in 0..<outputChannelCount {
                 let destination = min(channel, output.channelCount - 1)
                 for frame in 0..<writable {
@@ -190,10 +246,39 @@ struct AVFoundationMeetingAudioPlaybackMixer: MeetingAudioPlaybackMixing {
         min(0.98, max(-0.98, sample))
     }
 
+    private static func scaleAndClampPlanar(
+        src: UnsafePointer<Float>,
+        dst: UnsafeMutablePointer<Float>,
+        count: Int,
+        gain: Float,
+        gainVec: SIMD4<Float>,
+        lowVec: SIMD4<Float>,
+        highVec: SIMD4<Float>
+    ) {
+        let simdEnd = count & ~3
+        var i = 0
+        while i < simdEnd {
+            let v = SIMD4<Float>(src[i], src[i + 1], src[i + 2], src[i + 3])
+            let clamped = pointwiseMin(highVec, pointwiseMax(lowVec, v * gainVec))
+            dst[i] = clamped[0]
+            dst[i + 1] = clamped[1]
+            dst[i + 2] = clamped[2]
+            dst[i + 3] = clamped[3]
+            i += 4
+        }
+        while i < count {
+            dst[i] = min(0.98, max(-0.98, src[i] * gain))
+            i += 1
+        }
+    }
+
     private final class MixInputReader {
         private let file: AVAudioFile
         private let outputFormat: AVAudioFormat
         private let converter: AVAudioConverter?
+        private var directReadBuffer: AVAudioPCMBuffer?
+        private var convertedOutputBuffer: AVAudioPCMBuffer?
+        private var sourceBuffer: AVAudioPCMBuffer?
         private var didReachInputEnd = false
         private var didReachOutputEnd = false
 
@@ -226,15 +311,24 @@ struct AVFoundationMeetingAudioPlaybackMixer: MeetingAudioPlaybackMixing {
             }
 
             let framesToRead = min(AVAudioFramePosition(maximumFrames), remainingFrames)
-            guard framesToRead > 0,
-                  let buffer = AVAudioPCMBuffer(
+            guard framesToRead > 0 else { return nil }
+            let needed = AVAudioFrameCount(framesToRead)
+            let buffer: AVAudioPCMBuffer
+            if let existing = directReadBuffer, existing.frameCapacity >= needed {
+                buffer = existing
+            } else {
+                guard let allocated = AVAudioPCMBuffer(
                     pcmFormat: outputFormat,
-                    frameCapacity: AVAudioFrameCount(framesToRead)
-                  ) else {
-                return nil
+                    frameCapacity: max(needed, maximumFrames)
+                ) else {
+                    return nil
+                }
+                directReadBuffer = allocated
+                buffer = allocated
             }
+            buffer.frameLength = 0
 
-            try file.read(into: buffer, frameCount: AVAudioFrameCount(framesToRead))
+            try file.read(into: buffer, frameCount: needed)
             if buffer.frameLength == 0 {
                 didReachOutputEnd = true
                 return nil
@@ -246,12 +340,20 @@ struct AVFoundationMeetingAudioPlaybackMixer: MeetingAudioPlaybackMixing {
             maximumFrames: AVAudioFrameCount,
             converter: AVAudioConverter
         ) throws -> AVAudioPCMBuffer? {
-            guard let outputBuffer = AVAudioPCMBuffer(
-                pcmFormat: outputFormat,
-                frameCapacity: maximumFrames
-            ) else {
-                throw MeetingAudioStorageError.mixBufferAllocationFailed
+            let outputBuffer: AVAudioPCMBuffer
+            if let existing = convertedOutputBuffer, existing.frameCapacity >= maximumFrames {
+                outputBuffer = existing
+            } else {
+                guard let allocated = AVAudioPCMBuffer(
+                    pcmFormat: outputFormat,
+                    frameCapacity: maximumFrames
+                ) else {
+                    throw MeetingAudioStorageError.mixBufferAllocationFailed
+                }
+                convertedOutputBuffer = allocated
+                outputBuffer = allocated
             }
+            outputBuffer.frameLength = 0
 
             var conversionError: NSError?
             let input = ConverterInput(reader: self)
@@ -318,15 +420,24 @@ struct AVFoundationMeetingAudioPlaybackMixer: MeetingAudioPlaybackMixing {
             guard remainingFrames > 0 else { return nil }
 
             let framesToRead = min(AVAudioFramePosition(maximumFrames), remainingFrames)
-            guard framesToRead > 0,
-                  let buffer = AVAudioPCMBuffer(
+            guard framesToRead > 0 else { return nil }
+            let needed = AVAudioFrameCount(framesToRead)
+            let buffer: AVAudioPCMBuffer
+            if let existing = sourceBuffer, existing.frameCapacity >= needed {
+                buffer = existing
+            } else {
+                guard let allocated = AVAudioPCMBuffer(
                     pcmFormat: file.processingFormat,
-                    frameCapacity: AVAudioFrameCount(framesToRead)
-                  ) else {
-                return nil
+                    frameCapacity: max(needed, maximumFrames)
+                ) else {
+                    return nil
+                }
+                sourceBuffer = allocated
+                buffer = allocated
             }
+            buffer.frameLength = 0
 
-            try file.read(into: buffer, frameCount: AVAudioFrameCount(framesToRead))
+            try file.read(into: buffer, frameCount: needed)
             return buffer.frameLength > 0 ? buffer : nil
         }
 

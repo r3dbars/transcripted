@@ -192,41 +192,44 @@ public enum NemotronTurnBuilder {
     ) -> [Run] {
         var runs: [Run] = []
         var current: Run?
-        for frame in 0..<usableFrames {
-            let base = frame * numSpeakers
-            var winner = -1
-            var winnerProbability: Float = 0
-            for speaker in 0..<numSpeakers {
-                let probability = probabilities[base + speaker]
-                guard probability.isFinite, probability >= threshold else { continue }
-                if winner < 0 || probability > winnerProbability {
-                    winner = speaker
-                    winnerProbability = probability
+        probabilities.withUnsafeBufferPointer { buffer in
+            guard let ptr = buffer.baseAddress else { return }
+            for frame in 0..<usableFrames {
+                let base = frame * numSpeakers
+                var winner = -1
+                var winnerProbability: Float = 0
+                for speaker in 0..<numSpeakers {
+                    let probability = ptr[base + speaker]
+                    guard probability.isFinite, probability >= threshold else { continue }
+                    if winner < 0 || probability > winnerProbability {
+                        winner = speaker
+                        winnerProbability = probability
+                    }
                 }
-            }
 
-            if winner < 0 {
-                if let open = current {
-                    runs.append(open)
-                    current = nil
+                if winner < 0 {
+                    if let open = current {
+                        runs.append(open)
+                        current = nil
+                    }
+                    continue
                 }
-                continue
-            }
 
-            if var open = current, open.speaker == winner {
-                open.end = frame + 1
-                open.probabilitySum += Double(winnerProbability)
-                open.activeFrames += 1
-                current = open
-            } else {
-                if let open = current { runs.append(open) }
-                current = Run(
-                    speaker: winner,
-                    start: frame,
-                    end: frame + 1,
-                    probabilitySum: Double(winnerProbability),
-                    activeFrames: 1
-                )
+                if var open = current, open.speaker == winner {
+                    open.end = frame + 1
+                    open.probabilitySum += Double(winnerProbability)
+                    open.activeFrames += 1
+                    current = open
+                } else {
+                    if let open = current { runs.append(open) }
+                    current = Run(
+                        speaker: winner,
+                        start: frame,
+                        end: frame + 1,
+                        probabilitySum: Double(winnerProbability),
+                        activeFrames: 1
+                    )
+                }
             }
         }
         if let open = current { runs.append(open) }
@@ -246,24 +249,39 @@ public enum NemotronTurnBuilder {
     ) -> [Run] {
         var out: [Run] = []
         out.reserveCapacity(runs.count)
+        let blockedCount = blockedBy.count
+        var blockedCursor = 0
         for run in runs {
             if var last = out.last,
                last.speaker == run.speaker,
-               run.start - last.end <= maxGapFrames,
-               !blocksRebridge(
-                left: last,
-                right: run,
-                blockedBy: blockedBy,
-                flickerFrames: flickerFrames,
-                transcriptionFloorFrames: transcriptionFloorFrames
-               ) {
-                last.end = run.end
-                last.probabilitySum += run.probabilitySum
-                last.activeFrames += run.activeFrames
-                out[out.count - 1] = last
-            } else {
-                out.append(run)
+               run.start - last.end <= maxGapFrames {
+                var blocked = false
+                if blockedCount > 0,
+                   last.end - last.start >= transcriptionFloorFrames,
+                   run.end - run.start >= transcriptionFloorFrames {
+                    while blockedCursor < blockedCount && blockedBy[blockedCursor].end <= last.end {
+                        blockedCursor += 1
+                    }
+                    var idx = blockedCursor
+                    while idx < blockedCount && blockedBy[idx].start < run.start {
+                        let dropped = blockedBy[idx]
+                        if dropped.speaker != last.speaker,
+                           dropped.end - dropped.start > flickerFrames {
+                            blocked = true
+                            break
+                        }
+                        idx += 1
+                    }
+                }
+                if !blocked {
+                    last.end = run.end
+                    last.probabilitySum += run.probabilitySum
+                    last.activeFrames += run.activeFrames
+                    out[out.count - 1] = last
+                    continue
+                }
             }
+            out.append(run)
         }
         return out
     }
@@ -279,15 +297,17 @@ public enum NemotronTurnBuilder {
         flickerFrames: Int,
         transcriptionFloorFrames: Int
     ) -> Bool {
-        let others = blockedBy.filter { dropped in
-            dropped.speaker != left.speaker && dropped.start < right.start && dropped.end > left.end
-        }
-        guard let longest = others.max(by: { ($0.end - $0.start) < ($1.end - $1.start) }) else {
-            return false
-        }
-        if longest.end - longest.start <= flickerFrames { return false }
+        guard !blockedBy.isEmpty else { return false }
         if left.end - left.start < transcriptionFloorFrames { return false }
         if right.end - right.start < transcriptionFloorFrames { return false }
-        return true
+        for dropped in blockedBy {
+            if dropped.speaker != left.speaker,
+               dropped.start < right.start,
+               dropped.end > left.end,
+               dropped.end - dropped.start > flickerFrames {
+                return true
+            }
+        }
+        return false
     }
 }

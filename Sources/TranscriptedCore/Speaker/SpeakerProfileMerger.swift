@@ -124,7 +124,7 @@ extension SpeakerDatabase {
         var statement: OpaquePointer?
         if sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK {
             let embeddingData = snapshot.embedding.withUnsafeBufferPointer { Data(buffer: $0) }
-            let lastSeen = ISO8601DateFormatter().string(from: snapshot.lastSeen) as NSString
+            let lastSeen = Self.isoFormatter.string(from: snapshot.lastSeen) as NSString
             sqlite3_bind_int(statement, 1, Int32(snapshot.callCount))
             sqlite3_bind_blob(statement, 2, (embeddingData as NSData).bytes, Int32(embeddingData.count), SQLITE_TRANSIENT)
             sqlite3_bind_text(statement, 3, lastSeen.utf8String, -1, SQLITE_TRANSIENT)
@@ -231,7 +231,6 @@ extension SpeakerDatabase {
         }
 
         let previousCallCount = getSpeakerImpl(id: profile.id)?.callCount
-        let isoFormatter = ISO8601DateFormatter()
         let sql = """
         UPDATE speakers
         SET display_name = ?, name_source = ?, embedding = ?, first_seen = ?, last_seen = ?, call_count = ?, confidence = ?, dispute_count = ?
@@ -244,8 +243,8 @@ extension SpeakerDatabase {
             let embeddingData = profile.embedding.withUnsafeBufferPointer { Data(buffer: $0) }
             let displayName = profile.displayName as NSString?
             let nameSource = profile.nameSource as NSString?
-            let firstSeen = isoFormatter.string(from: profile.firstSeen) as NSString
-            let lastSeen = isoFormatter.string(from: profile.lastSeen) as NSString
+            let firstSeen = Self.isoFormatter.string(from: profile.firstSeen) as NSString
+            let lastSeen = Self.isoFormatter.string(from: profile.lastSeen) as NSString
 
             if let displayName {
                 sqlite3_bind_text(statement, 1, displayName.utf8String, -1, SQLITE_TRANSIENT)
@@ -388,8 +387,7 @@ extension SpeakerDatabase {
         let normalized = SpeakerVectorMath.l2Normalize(blended)
 
         // Update target: blended embedding, summed call count, bumped confidence
-        let isoFormatter = ISO8601DateFormatter()
-        let now = isoFormatter.string(from: Date())
+        let now = Self.isoFormatter.string(from: Date())
         let newCallCount = target.callCount + source.callCount
         let newConfidence = min(1.0, target.confidence + 0.15)
 
@@ -515,7 +513,7 @@ extension SpeakerDatabase {
                 while sqlite3_step(statement) == SQLITE_ROW {
                     // A source that exists again (restored outside unmerge) is its own person.
                     if let source = sqlite3_column_text(statement, 0).map(String.init(cString:)).flatMap(UUID.init(uuidString:)),
-                       getSpeakerImpl(id: source) == nil,
+                       !speakerExistsImpl(id: source),
                        visited.insert(source).inserted {
                         next.append(source)
                     }
@@ -558,19 +556,23 @@ extension SpeakerDatabase {
         let speakers = allSpeakersImpl()
         guard speakers.count > 1 else { return }
 
+        let normalizedNames = speakers.map(normalizedProfileName)
         var mergedIds: Set<UUID> = []
         var mergeCount = 0
 
         // Each mergeProfilesImpl call is individually transactional (UPDATE + DELETE).
         // No outer transaction — SQLite doesn't support nested BEGIN EXCLUSIVE.
         for i in 0..<speakers.count {
+            guard speakers[i].disputeCount == 0 else { continue }
             guard !mergedIds.contains(speakers[i].id) else { continue }
             guard !protectedIds.contains(speakers[i].id) else { continue }
+            let lhsName = normalizedNames[i]
 
             for j in (i + 1)..<speakers.count {
+                guard speakers[j].disputeCount == 0 else { continue }
                 guard !mergedIds.contains(speakers[j].id) else { continue }
                 guard !protectedIds.contains(speakers[j].id) else { continue }
-                guard !shouldSkipDuplicateMerge(speakers[i], speakers[j]) else { continue }
+                if let lhsName, let rhsName = normalizedNames[j], lhsName != rhsName { continue }
 
                 let similarity = SpeakerVectorMath.cosineSimilarity(speakers[i].embedding, speakers[j].embedding)
                 guard similarity >= threshold else { continue }
@@ -604,20 +606,6 @@ extension SpeakerDatabase {
         if mergeCount > 0 {
             AppLogger.speakers.info("Duplicate merge complete", ["merged": "\(mergeCount)", "remaining": "\(speakers.count - mergeCount)"])
         }
-    }
-
-    private func shouldSkipDuplicateMerge(_ lhs: SpeakerProfile, _ rhs: SpeakerProfile) -> Bool {
-        if lhs.disputeCount > 0 || rhs.disputeCount > 0 {
-            return true
-        }
-
-        let lhsName = normalizedProfileName(lhs)
-        let rhsName = normalizedProfileName(rhs)
-        if let lhsName, let rhsName, lhsName != rhsName {
-            return true
-        }
-
-        return false
     }
 
     private func normalizedProfileName(_ profile: SpeakerProfile) -> String? {
@@ -668,7 +656,7 @@ extension SpeakerDatabase {
         }
         // Only prune profiles created more than 1 hour ago — don't prune profiles from
         // the current recording that are about to be named in the speaker naming flow.
-        let cutoff = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-3600))
+        let cutoff = Self.isoFormatter.string(from: Date().addingTimeInterval(-3600))
         let protectedIds = persistedReviewClipSpeakerIds()
             .union(reviewProtectedIds)
             .sorted { $0.uuidString < $1.uuidString }

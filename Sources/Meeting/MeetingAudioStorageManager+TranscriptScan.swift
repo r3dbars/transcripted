@@ -59,9 +59,7 @@ extension MeetingAudioStorageManager {
         let stem = String(name.dropLast("_audio".count))
         let transcriptURL = meetingsFolder.appendingPathComponent(stem).appendingPathExtension("md")
         guard fileManager.fileExists(atPath: transcriptURL.path),
-              let properties = try? transcriptURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
-              properties.isRegularFile == true, properties.isSymbolicLink != true else { return nil }
-        guard let raw = try? previewString(at: transcriptURL),
+              let raw = previewRegularFileString(at: transcriptURL),
               let values = transcriptedMeetingFrontmatterValues(raw),
               let captureID = TranscriptFrontmatter.captureID(in: values) else {
             return nil
@@ -74,11 +72,37 @@ extension MeetingAudioStorageManager {
         )
     }
 
-    private static func previewString(at url: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        let data = try autoreleasepool(invoking: { try handle.read(upToCount: frontmatterPreviewByteLimit) }) ?? Data()
-        return String(decoding: data, as: UTF8.self)
+    private static func previewRegularFileString(at url: URL) -> String? {
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return nil }
+
+        let readTarget = min(Int(st.st_size), frontmatterPreviewByteLimit)
+        guard readTarget > 0 else { return "" }
+
+        var bytes = [UInt8](repeating: 0, count: readTarget)
+        let bytesRead = bytes.withUnsafeMutableBytes { rawBuffer -> Int in
+            guard let base = rawBuffer.baseAddress else { return -1 }
+            var total = 0
+            while total < readTarget {
+                let n = read(fd, base.advanced(by: total), readTarget - total)
+                if n > 0 {
+                    total += n
+                } else if n == 0 {
+                    break
+                } else if errno == EINTR {
+                    continue
+                } else {
+                    return -1
+                }
+            }
+            return total
+        }
+        guard bytesRead >= 0 else { return nil }
+        return String(decoding: bytes.prefix(bytesRead), as: UTF8.self)
     }
 
     /// The frontmatter of an app-owned meeting transcript, or nil for any
