@@ -226,12 +226,22 @@ enum RecentMeetingsScanner {
                         parsedItems.deinitialize()
                         parsedItems.deallocate()
                     }
+                    struct DisjointBuffer: @unchecked Sendable {
+                        let buffer: UnsafeMutableBufferPointer<RecentMeetingItem?>
+                    }
+                    struct CancelCheck: @unchecked Sendable {
+                        let task: UnsafeCurrentTask?
+                        var isCancelled: Bool { task?.isCancelled == true }
+                    }
+                    let pendingParse = toParse
+                    let output = DisjointBuffer(buffer: parsedItems)
                     withUnsafeCurrentTask { parentTask in
-                        guard parentTask?.isCancelled != true else { return }
-                        DispatchQueue.concurrentPerform(iterations: toParse.count) { idx in
-                            if parentTask?.isCancelled == true { return }
-                            let (candidate, _) = toParse[idx]
-                            parsedItems[idx] = parseItem(
+                        let cancelCheck = CancelCheck(task: parentTask)
+                        guard !cancelCheck.isCancelled else { return }
+                        DispatchQueue.concurrentPerform(iterations: pendingParse.count) { idx in
+                            if cancelCheck.isCancelled { return }
+                            let (candidate, _) = pendingParse[idx]
+                            output.buffer[idx] = parseItem(
                                 at: candidate.url,
                                 fallbackDate: candidate.date,
                                 resolveAudio: false,

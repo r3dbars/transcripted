@@ -124,11 +124,20 @@ enum DictationTranscriptStore {
                     buf.deinitialize()
                     buf.deallocate()
                 }
+                struct DisjointBuffer: @unchecked Sendable {
+                    let buffer: UnsafeMutableBufferPointer<DictationFileStats>
+                }
+                struct CancelCheck: @unchecked Sendable {
+                    let task: UnsafeCurrentTask?
+                    var isCancelled: Bool { task?.isCancelled == true }
+                }
+                let output = DisjointBuffer(buffer: buf)
                 withUnsafeCurrentTask { parentTask in
+                    let cancelCheck = CancelCheck(task: parentTask)
                     DispatchQueue.concurrentPerform(iterations: misses.count) { idx in
-                        if parentTask?.isCancelled == true { return }
+                        if cancelCheck.isCancelled { return }
                         let url = URL(fileURLWithPath: misses[idx].1.path, isDirectory: false)
-                        buf[idx] = fileStats(in: url, isCancelled: { parentTask?.isCancelled == true })
+                        output.buffer[idx] = fileStats(in: url, isCancelled: { cancelCheck.isCancelled })
                     }
                 }
                 if Task.isCancelled {

@@ -521,7 +521,7 @@ extension FileManager {
     }
 }
 
-private enum TranscriptedMCPManifestCache {
+private final class TranscriptedMCPManifestCache: @unchecked Sendable {
     private struct Stamp: Equatable {
         let captureLibraryPath: String
         let mtimeSec: Int
@@ -530,8 +530,9 @@ private enum TranscriptedMCPManifestCache {
         let inode: UInt64
     }
 
-    private static let lock = NSLock()
-    private static var entries: [String: Stamp] = [:]
+    private static let shared = TranscriptedMCPManifestCache()
+    private let lock = NSLock()
+    private var entries: [String: Stamp] = [:]
 
     static func matches(manifestPath: String, captureLibraryPath: String, stat st: stat) -> Bool {
         guard (st.st_mode & S_IFMT) == S_IFREG,
@@ -543,9 +544,9 @@ private enum TranscriptedMCPManifestCache {
             size: st.st_size,
             inode: st.st_ino
         )
-        lock.lock()
-        defer { lock.unlock() }
-        return entries[manifestPath] == candidate
+        shared.lock.lock()
+        defer { shared.lock.unlock() }
+        return shared.entries[manifestPath] == candidate
     }
 
     static func record(manifestPath: String, captureLibraryPath: String, stat st: stat) {
@@ -558,12 +559,12 @@ private enum TranscriptedMCPManifestCache {
             size: st.st_size,
             inode: st.st_ino
         )
-        lock.lock()
-        if entries.count >= 64 {
-            entries.removeAll(keepingCapacity: true)
+        shared.lock.lock()
+        if shared.entries.count >= 64 {
+            shared.entries.removeAll(keepingCapacity: true)
         }
-        entries[manifestPath] = stamp
-        lock.unlock()
+        shared.entries[manifestPath] = stamp
+        shared.lock.unlock()
     }
 }
 
