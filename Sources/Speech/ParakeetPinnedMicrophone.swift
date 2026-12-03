@@ -157,7 +157,7 @@ extension ParakeetEngine {
         prewarmRetryTask?.cancel()
         prewarmRetryTask = nil
         prewarmRetryCount = 0
-        recoveryState.deferUntilNextUse()
+        recoveryState.deferUntilNextUse(afterWake: true)
         publishRecoveryState()
     }
 

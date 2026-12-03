@@ -339,7 +339,14 @@ extension DictationSession {
                 }
             }
 
-            try? await Task.sleep(nanoseconds: TranscriptedConstants.dictationReadinessPollInterval)
+            let pollInterval = TranscriptedConstants.dictationReadinessPollInterval
+            if action == .refreshInputReadiness, startAttempts == 0,
+               appState.sttRouter.isAwaitingInputReadinessAfterWake {
+                let nextPoll = ProcessInfo.processInfo.systemUptime + Double(pollInterval) / 1_000_000_000
+                await appState.sttRouter.waitForWakeInputReadiness(until: min(nextPoll, deadline))
+            } else {
+                try? await Task.sleep(nanoseconds: pollInterval)
+            }
         }
 
         guard isDictating(), !Task.isCancelled else { return .aborted }

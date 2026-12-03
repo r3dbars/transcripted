@@ -2,6 +2,7 @@
 // Small policy for deciding how dictation should react while waiting for
 // Parakeet input readiness.
 
+import Combine
 import Foundation
 
 enum DictationReadinessWaitAction: Equatable {
@@ -16,6 +17,17 @@ struct DictationReadinessWaitPolicy {
     private static let refreshesBeforeRecoveryStart = 4
     private static let startFailuresBeforeForcedRecovery = 2
     private static let maxRecoveryStartAttempts = 2
+
+    static func readyInputChanges(
+        isRecovering: AnyPublisher<Bool, Never>,
+        inputFormatReady: AnyPublisher<Bool, Never>
+    ) -> AnyPublisher<Void, Never> {
+        isRecovering.combineLatest(inputFormatReady)
+            .filter { !$0.0 && $0.1 }
+            .first()
+            .map { _ in () }
+            .eraseToAnyPublisher()
+    }
 
     static func action(
         isRecovering: Bool,
