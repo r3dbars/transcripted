@@ -83,41 +83,87 @@ enum DictationTranscriptStore {
         let folder = directory ?? DictationStoragePaths.transcriptsFolder
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory),
-              isDirectory.boolValue,
-              let files = try? FileManager.default.contentsOfDirectory(
-                at: folder,
-                includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey],
-                options: [.skipsHiddenFiles]
-              ) else {
+              isDirectory.boolValue else {
             return DictationTranscriptCounts(total: 0, today: 0, totalWords: 0)
         }
 
-        let todayURL = DictationTranscriptWriter.dailyFileURL(for: today, in: folder)
+        guard let entries = scanDayFileEntries(in: folder) else {
+            return DictationTranscriptCounts(total: 0, today: 0, totalWords: 0)
+        }
+        if Task.isCancelled {
+            return DictationTranscriptCounts(total: 0, today: 0, totalWords: 0)
+        }
+
+        let todayFilename = DictationTranscriptWriter.dailyFileURL(for: today, in: folder).lastPathComponent
         var total = 0
         var todayCount = 0
         var totalWords = 0
 
+        let (cachedHits, misses) = statsCache.lookupBatch(entries.map { ($0.name, $0.signature) })
         var scannedPaths = Set<String>()
-        for file in files where isDictationDayFile(file) {
-            // Return before the prune below: a cancelled scan only saw some of
-            // the day files, and pruning to those would throw away every other
-            // file's cached stats and force the next refresh to reparse them.
-            if Task.isCancelled {
-                return DictationTranscriptCounts(total: 0, today: 0, totalWords: 0)
-            }
-            guard let signature = DictationFileStatsCache.Signature(url: file) else { continue }
-            scannedPaths.insert(signature.path)
-            let stats = statsCache.stats(for: signature) {
-                fileStats(in: file)
-            }
+        scannedPaths.reserveCapacity(entries.count)
+
+        for (name, sig, stats) in cachedHits {
+            scannedPaths.insert(sig.path)
             total += stats.entries
             totalWords += stats.words
-            if file.lastPathComponent == todayURL.lastPathComponent {
+            if name == todayFilename {
                 todayCount = stats.entries
             }
         }
-        statsCache.prune(keeping: scannedPaths)
 
+        if !misses.isEmpty {
+            var computed: [DictationFileStats] = Array(
+                repeating: DictationFileStats(entries: 0, words: 0),
+                count: misses.count
+            )
+            if misses.count >= 16 {
+                let buf = UnsafeMutableBufferPointer<DictationFileStats>.allocate(capacity: misses.count)
+                buf.initialize(repeating: DictationFileStats(entries: 0, words: 0))
+                defer {
+                    buf.deinitialize()
+                    buf.deallocate()
+                }
+                withUnsafeCurrentTask { parentTask in
+                    DispatchQueue.concurrentPerform(iterations: misses.count) { idx in
+                        if parentTask?.isCancelled == true { return }
+                        let url = URL(fileURLWithPath: misses[idx].1.path, isDirectory: false)
+                        buf[idx] = fileStats(in: url, isCancelled: { parentTask?.isCancelled == true })
+                    }
+                }
+                if Task.isCancelled {
+                    return DictationTranscriptCounts(total: 0, today: 0, totalWords: 0)
+                }
+                for idx in 0..<misses.count {
+                    computed[idx] = buf[idx]
+                }
+            } else {
+                for idx in 0..<misses.count {
+                    if Task.isCancelled {
+                        return DictationTranscriptCounts(total: 0, today: 0, totalWords: 0)
+                    }
+                    let url = URL(fileURLWithPath: misses[idx].1.path, isDirectory: false)
+                    computed[idx] = fileStats(in: url)
+                }
+            }
+
+            var toStore: [(DictationFileStatsCache.Signature, DictationFileStats)] = []
+            toStore.reserveCapacity(misses.count)
+            for idx in 0..<misses.count {
+                let (name, sig) = misses[idx]
+                let stats = computed[idx]
+                scannedPaths.insert(sig.path)
+                toStore.append((sig, stats))
+                total += stats.entries
+                totalWords += stats.words
+                if name == todayFilename {
+                    todayCount = stats.entries
+                }
+            }
+            statsCache.storeBatch(toStore)
+        }
+
+        statsCache.prune(keeping: scannedPaths)
         return DictationTranscriptCounts(total: total, today: todayCount, totalWords: totalWords)
     }
 
@@ -197,23 +243,36 @@ enum DictationTranscriptStore {
         let folder = directory ?? DictationStoragePaths.transcriptsFolder
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory),
-              isDirectory.boolValue,
-              let files = try? FileManager.default.contentsOfDirectory(
-                at: folder,
-                includingPropertiesForKeys: [.contentModificationDateKey],
-                options: [.skipsHiddenFiles]
-              ) else {
+              isDirectory.boolValue else {
             return []
         }
 
-        let dayFiles = files
-            .filter { isDictationDayFile($0) }
-            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+        let dayFilePaths: [String]
+        if let fastNames = scanDayFilenames(in: folder) {
+            let prefix = folder.path.hasSuffix("/") ? folder.path : folder.path + "/"
+            dayFilePaths = fastNames
+                .sorted(by: >)
+                .map { prefix + $0 }
+        } else {
+            guard let files = try? FileManager.default.contentsOfDirectory(
+                at: folder,
+                includingPropertiesForKeys: [.contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            ) else {
+                return []
+            }
+            dayFilePaths = files
+                .filter { isDictationDayFile($0) }
+                .map(\.lastPathComponent)
+                .sorted(by: >)
+                .map { folder.appendingPathComponent($0, isDirectory: false).path }
+        }
 
         var collectedEntries: [SavedDictationEntry] = []
-        for file in dayFiles {
+        for path in dayFilePaths {
             if Task.isCancelled { break }
             let remaining = limit - collectedEntries.count
+            let file = URL(fileURLWithPath: path, isDirectory: false)
             collectedEntries.append(contentsOf: entries(in: file, limit: remaining))
             if collectedEntries.count >= limit {
                 break
@@ -231,8 +290,48 @@ enum DictationTranscriptStore {
             .map(\.element)
     }
 
+    private struct DayFileScanEntry {
+        let name: String
+        let signature: DictationFileStatsCache.Signature
+    }
+
+    private static func scanDayFilenames(in folder: URL) -> [String]? {
+        DictationDayFileBulkScanner.scanFilenames(in: folder, prefix: dictationDayPrefix)
+    }
+
+    private static func scanDayFileEntries(in folder: URL) -> [DayFileScanEntry]? {
+        if let bulk = DictationDayFileBulkScanner.scanEntries(in: folder, prefix: dictationDayPrefix) {
+            return bulk.map {
+                DayFileScanEntry(
+                    name: $0.name,
+                    signature: DictationFileStatsCache.Signature(
+                        path: $0.path,
+                        modifiedAt: $0.modifiedAt,
+                        size: $0.size
+                    )
+                )
+            }
+        }
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: folder,
+            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return nil
+        }
+        var results: [DayFileScanEntry] = []
+        results.reserveCapacity(files.count)
+        for file in files where isDictationDayFile(file) {
+            if Task.isCancelled { return [] }
+            guard let signature = DictationFileStatsCache.Signature(url: file) else { continue }
+            results.append(DayFileScanEntry(name: file.lastPathComponent, signature: signature))
+        }
+        return results
+    }
+
     private static func isDictationDayFile(_ url: URL) -> Bool {
-        url.pathExtension == "md" && url.lastPathComponent.hasPrefix(dictationDayPrefix)
+        let name = url.lastPathComponent
+        return name.hasPrefix(dictationDayPrefix) && name.hasSuffix(".md")
     }
 
     /// What `deleteEntryReversibly` did, carrying everything needed to
@@ -398,8 +497,8 @@ enum DictationTranscriptStore {
         if let limit, limit > 0 {
             // Undo can append an older restored section. Rank the whole day
             // before limiting; equal instants consistently favor later sections.
-            return splitSections(in: content)
-                .compactMap { parseEntry(from: $0, in: url) }
+            return splitSectionSlices(in: content)
+                .compactMap { parseEntry(fromLines: $0, in: url) }
                 .enumerated()
                 .sorted { lhs, rhs in
                     if lhs.element.createdAt != rhs.element.createdAt {
@@ -411,82 +510,14 @@ enum DictationTranscriptStore {
                 .map(\.element)
         }
 
-        return splitSections(in: content)
-            .compactMap { parseEntry(from: $0, in: url) }
+        return splitSectionSlices(in: content)
+            .compactMap { parseEntry(fromLines: $0, in: url) }
     }
 
-    private struct DictationFileStats {
-        let entries: Int
-        let words: Int
-    }
-
-    private final class DictationFileStatsCache: @unchecked Sendable {
-        struct Signature: Hashable {
-            let path: String
-            let modifiedAt: Date
-            let size: Int
-
-            init?(url: URL) {
-                let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]
-                guard let values = try? url.resourceValues(forKeys: keys),
-                      values.isRegularFile != false,
-                      let modifiedAt = values.contentModificationDate,
-                      let size = values.fileSize else {
-                    return nil
-                }
-
-                self.path = url.standardizedFileURL.path
-                self.modifiedAt = modifiedAt
-                self.size = size
-            }
-        }
-
-        private struct Entry {
-            let signature: Signature
-            let stats: DictationFileStats
-        }
-
-        private let lock = NSLock()
-        private var entriesByPath: [String: Entry] = [:]
-        private var missCount = 0
-
-        var misses: Int {
-            lock.lock()
-            defer { lock.unlock() }
-            return missCount
-        }
-
-        func stats(for signature: Signature, load: () -> DictationFileStats) -> DictationFileStats {
-            lock.lock()
-            let cached = entriesByPath[signature.path]
-            lock.unlock()
-            if cached?.signature == signature, let stats = cached?.stats {
-                return stats
-            }
-
-            let stats = load()
-            lock.lock()
-            entriesByPath[signature.path] = Entry(signature: signature, stats: stats)
-            missCount += 1
-            lock.unlock()
-            return stats
-        }
-
-        func prune(keeping paths: Set<String>) {
-            lock.lock()
-            entriesByPath = entriesByPath.filter { paths.contains($0.key) }
-            lock.unlock()
-        }
-
-        func reset() {
-            lock.lock()
-            entriesByPath.removeAll()
-            missCount = 0
-            lock.unlock()
-        }
-    }
-
-    private static func fileStats(in url: URL) -> DictationFileStats {
+    private static func fileStats(
+        in url: URL,
+        isCancelled: () -> Bool = { Task.isCancelled }
+    ) -> DictationFileStats {
         guard let content = try? String(contentsOf: url, encoding: .utf8) else {
             return DictationFileStats(entries: 0, words: 0)
         }
@@ -496,9 +527,9 @@ enum DictationTranscriptStore {
         var scanningMetadata = false
         var sawMetadataLine = false
 
-        for line in content.components(separatedBy: "\n") {
-            if Task.isCancelled { break }
-            if isEntryHeading(line) {
+        for rawLine in DictationDayFileBulkScanner.splitUTF8Lines(content) {
+            if isCancelled() { break }
+            if rawLine.hasPrefix("## "), isEntryHeading(rawLine) {
                 entries += 1
                 scanningMetadata = true
                 sawMetadataLine = false
@@ -507,7 +538,7 @@ enum DictationTranscriptStore {
 
             guard scanningMetadata else { continue }
 
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty {
                 if sawMetadataLine {
                     scanningMetadata = false
@@ -524,46 +555,70 @@ enum DictationTranscriptStore {
         return DictationFileStats(entries: entries, words: words)
     }
 
-    private static func splitSections(in content: String) -> [String] {
-        let lines = content.components(separatedBy: "\n")
-        var sections: [String] = []
-        var currentSection: [String] = []
+    private static let backtickCharacterSet = CharacterSet(charactersIn: "`")
 
-        for line in lines {
-            if isEntryHeading(line) {
-                if !currentSection.isEmpty {
-                    sections.append(currentSection.joined(separator: "\n"))
+    private static func splitSections(in content: String) -> [String] {
+        let lines = DictationDayFileBulkScanner.splitUTF8Lines(content)
+        var sections: [String] = []
+        var sectionStart: Int?
+
+        for idx in lines.indices {
+            let line = lines[idx]
+            if line.hasPrefix("## "), isEntryHeading(line) {
+                if let start = sectionStart {
+                    sections.append(lines[start..<idx].joined(separator: "\n"))
                 }
-                currentSection = [line]
-            } else if !currentSection.isEmpty {
-                currentSection.append(line)
+                sectionStart = idx
             }
         }
 
-        if !currentSection.isEmpty {
-            sections.append(currentSection.joined(separator: "\n"))
+        if let start = sectionStart {
+            sections.append(lines[start...].joined(separator: "\n"))
         }
 
         return sections
     }
 
-    private static let entryHeadingRegex = try? NSRegularExpression(
-        pattern: #"^## \d{1,2}:\d{2} [AP]M - .+"#
-    )
+    private static func splitSectionSlices(in content: String) -> [ArraySlice<Substring>] {
+        let lines = DictationDayFileBulkScanner.splitUTF8Lines(content)
+        var sections: [ArraySlice<Substring>] = []
+        var sectionStart: Int?
+
+        for idx in lines.indices {
+            let line = lines[idx]
+            if line.hasPrefix("## "), isEntryHeading(line) {
+                if let start = sectionStart {
+                    sections.append(lines[start..<idx])
+                }
+                sectionStart = idx
+            }
+        }
+
+        if let start = sectionStart {
+            sections.append(lines[start...])
+        }
+
+        return sections
+    }
 
     static func isEntryHeading(_ line: String) -> Bool {
-        // Every match starts with "## ", so this cheap check skips the regex
-        // for the body and metadata lines that make up most of a day file.
-        guard line.hasPrefix("## "), let regex = entryHeadingRegex else { return false }
-        let range = NSRange(line.startIndex..<line.endIndex, in: line)
-        return regex.firstMatch(in: line, range: range) != nil
+        DictationDayFileBulkScanner.isEntryHeadingBytes(line.utf8)
+    }
+
+    private static func isEntryHeading(_ line: Substring) -> Bool {
+        DictationDayFileBulkScanner.isEntryHeadingBytes(line.utf8)
     }
 
     private static func parseEntry(from rawSection: String, in url: URL) -> SavedDictationEntry? {
-        let lines = rawSection.components(separatedBy: "\n")
-        guard let heading = lines.first, heading.hasPrefix("## ") else {
+        let lines = DictationDayFileBulkScanner.splitUTF8Lines(rawSection)
+        return parseEntry(fromLines: lines[...], in: url)
+    }
+
+    private static func parseEntry(fromLines lines: ArraySlice<Substring>, in url: URL) -> SavedDictationEntry? {
+        guard let firstLine = lines.first, firstLine.hasPrefix("## ") else {
             return nil
         }
+        let heading = String(firstLine)
 
         let title = parseTitle(from: heading)
         var entryID: String?
@@ -572,7 +627,7 @@ enum DictationTranscriptStore {
         var sourceAppBundleID: String?
         var delivery = DictationDelivery.failed
         var audioRelativePath: String?
-        var bodyLines: [String] = []
+        var bodyLines: [Substring] = []
         var inBody = false
         var sawMetadata = false
 
@@ -595,7 +650,7 @@ enum DictationTranscriptStore {
             if trimmed.hasPrefix("Entry ID:") {
                 sawMetadata = true
                 entryID = metadataValue(from: trimmed, prefix: "Entry ID:")
-                    .trimmingCharacters(in: CharacterSet(charactersIn: "`"))
+                    .trimmingCharacters(in: backtickCharacterSet)
             } else if trimmed.hasPrefix("Captured:") {
                 sawMetadata = true
                 createdAtText = metadataValue(from: trimmed, prefix: "Captured:")
@@ -608,7 +663,7 @@ enum DictationTranscriptStore {
             } else if trimmed.hasPrefix("Bundle ID:") {
                 sawMetadata = true
                 sourceAppBundleID = metadataValue(from: trimmed, prefix: "Bundle ID:")
-                    .trimmingCharacters(in: CharacterSet(charactersIn: "`"))
+                    .trimmingCharacters(in: backtickCharacterSet)
             } else if trimmed.hasPrefix("Delivery:") {
                 sawMetadata = true
                 let rawDelivery = metadataValue(from: trimmed, prefix: "Delivery:")
@@ -618,7 +673,7 @@ enum DictationTranscriptStore {
             } else if trimmed.hasPrefix("Audio:") {
                 sawMetadata = true
                 let value = metadataValue(from: trimmed, prefix: "Audio:")
-                    .trimmingCharacters(in: CharacterSet(charactersIn: "`"))
+                    .trimmingCharacters(in: backtickCharacterSet)
                 audioRelativePath = value.isEmpty ? nil : value
             } else if !sawMetadata {
                 inBody = true
@@ -627,9 +682,8 @@ enum DictationTranscriptStore {
         }
 
         let text = bodyLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        let fallbackCreatedAt = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
         let createdAt = parseCreatedAt(createdAtText)
-            ?? fallbackCreatedAt
+            ?? (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
             ?? Date(timeIntervalSince1970: 0)
 
         return SavedDictationEntry(

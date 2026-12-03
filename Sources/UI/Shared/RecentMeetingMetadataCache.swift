@@ -138,8 +138,9 @@ final class RecentMeetingMetadataCache: @unchecked Sendable {
 
     private let lock = NSLock()
     private var db: OpaquePointer?
+    private var lookupStmtFull: OpaquePointer?
+    private var lookupStmtToday: OpaquePointer?
     private var lastPruneAt: Date?
-    private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
     /// - Parameter databaseURL: pass `nil` for a private in-memory cache (tests).
@@ -150,12 +151,13 @@ final class RecentMeetingMetadataCache: @unchecked Sendable {
                 withIntermediateDirectories: true
             )
             // Owner-only: this is a derived cache of meeting metadata, keep it off
-            // broader default permissions on multi-user systems. No WAL/busy/sync
-            // pragmas — this cache doesn't need them.
+            // broader default permissions on multi-user systems.
             guard sqlite3_open(databaseURL.path, &db) == SQLITE_OK else {
                 db = nil
                 return
             }
+            sqlite3_busy_timeout(db, 5_000)
+            sqlite3_exec(db, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;", nil, nil, nil)
             FileManager.default.restrictSQLiteArtifactsToOwnerOnly(at: databaseURL)
         } else {
             guard sqlite3_open(":memory:", &db) == SQLITE_OK else {
@@ -167,6 +169,8 @@ final class RecentMeetingMetadataCache: @unchecked Sendable {
     }
 
     deinit {
+        if let lookupStmtFull { sqlite3_finalize(lookupStmtFull) }
+        if let lookupStmtToday { sqlite3_finalize(lookupStmtToday) }
         if let db { sqlite3_close(db) }
     }
 
@@ -211,24 +215,45 @@ final class RecentMeetingMetadataCache: @unchecked Sendable {
         defer { lock.unlock() }
         guard let db else { return nil }
 
-        let sql = """
-        SELECT payload FROM \(table.rawValue)
-        WHERE path = ? AND transcript_modified = ? AND transcript_size = ?
-          AND summary_modified = 0 AND summary_size = -1;
-        """
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
-        defer { sqlite3_finalize(stmt) }
+        let stmt: OpaquePointer?
+        switch table {
+        case .full:
+            if lookupStmtFull == nil {
+                let sql = """
+                SELECT payload FROM \(table.rawValue)
+                WHERE path = ? AND transcript_modified = ? AND transcript_size = ?
+                  AND summary_modified = 0 AND summary_size = -1;
+                """
+                _ = sqlite3_prepare_v2(db, sql, -1, &lookupStmtFull, nil)
+            }
+            stmt = lookupStmtFull
+        case .today:
+            if lookupStmtToday == nil {
+                let sql = """
+                SELECT payload FROM \(table.rawValue)
+                WHERE path = ? AND transcript_modified = ? AND transcript_size = ?
+                  AND summary_modified = 0 AND summary_size = -1;
+                """
+                _ = sqlite3_prepare_v2(db, sql, -1, &lookupStmtToday, nil)
+            }
+            stmt = lookupStmtToday
+        }
+        guard let stmt else { return nil }
+        defer {
+            sqlite3_reset(stmt)
+            sqlite3_clear_bindings(stmt)
+        }
 
         sqlite3_bind_text(stmt, 1, path, -1, SQLITE_TRANSIENT)
         sqlite3_bind_double(stmt, 2, stamp.transcriptModified)
         sqlite3_bind_int64(stmt, 3, stamp.transcriptSize)
 
         guard sqlite3_step(stmt) == SQLITE_ROW,
-              let cString = sqlite3_column_text(stmt, 0) else { return nil }
-        let json = String(cString: cString)
-        guard let data = json.data(using: .utf8),
-              let payload = try? decoder.decode(CachedRecentMeetingMetadata.self, from: data) else {
+              let bytes = sqlite3_column_blob(stmt, 0) else { return nil }
+        let byteCount = Int(sqlite3_column_bytes(stmt, 0))
+        guard byteCount > 0 else { return nil }
+        let data = Data(bytes: bytes, count: byteCount)
+        guard let payload = try? decoder.decode(CachedRecentMeetingMetadata.self, from: data) else {
             return nil
         }
         return payload
@@ -269,8 +294,7 @@ final class RecentMeetingMetadataCache: @unchecked Sendable {
         var rows: [String: Row] = [:]
         rows.reserveCapacity(rawRows.count)
         for raw in rawRows {
-            guard let data = raw.json.data(using: .utf8),
-                  let metadata = try? decoder.decode(CachedRecentMeetingMetadata.self, from: data) else {
+            guard let metadata = try? decoder.decode(CachedRecentMeetingMetadata.self, from: raw.data) else {
                 continue
             }
             rows[raw.path] = Row(stamp: raw.stamp, metadata: metadata, includesSpeakerDetails: table == .full)
@@ -278,7 +302,7 @@ final class RecentMeetingMetadataCache: @unchecked Sendable {
         return rows
     }
 
-    private func rawRowsForAllRows(table: Table) -> [(path: String, stamp: RecentMeetingCacheStamp, json: String)] {
+    private func rawRowsForAllRows(table: Table) -> [(path: String, stamp: RecentMeetingCacheStamp, data: Data)] {
         lock.lock()
         defer { lock.unlock() }
         guard let db else { return [] }
@@ -291,15 +315,17 @@ final class RecentMeetingMetadataCache: @unchecked Sendable {
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
         defer { sqlite3_finalize(stmt) }
 
-        var rows: [(path: String, stamp: RecentMeetingCacheStamp, json: String)] = []
+        var rows: [(path: String, stamp: RecentMeetingCacheStamp, data: Data)] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
             guard let pathCString = sqlite3_column_text(stmt, 0),
-                  let payloadCString = sqlite3_column_text(stmt, 3) else { continue }
+                  let payloadBytes = sqlite3_column_blob(stmt, 3) else { continue }
+            let payloadLen = Int(sqlite3_column_bytes(stmt, 3))
+            guard payloadLen > 0 else { continue }
             let stamp = RecentMeetingCacheStamp(
                 transcriptModified: sqlite3_column_double(stmt, 1),
                 transcriptSize: sqlite3_column_int64(stmt, 2)
             )
-            rows.append((String(cString: pathCString), stamp, String(cString: payloadCString)))
+            rows.append((String(cString: pathCString), stamp, Data(bytes: payloadBytes, count: payloadLen)))
         }
         return rows
     }
@@ -319,11 +345,15 @@ final class RecentMeetingMetadataCache: @unchecked Sendable {
         table: Table
     ) {
         guard !rows.isEmpty else { return }
-        let encoded: [(path: String, stamp: RecentMeetingCacheStamp, json: String)] = rows.compactMap { row in
-            guard let json = try? encoder.encode(row.metadata),
-                  let jsonString = String(data: json, encoding: .utf8) else { return nil }
-            return (row.path, row.stamp, jsonString)
+        let localEncoder = JSONEncoder()
+        var encoded: [(path: String, stamp: RecentMeetingCacheStamp, data: Data)] = []
+        encoded.reserveCapacity(rows.count)
+        for row in rows {
+            if let data = try? localEncoder.encode(row.metadata) {
+                encoded.append((row.path, row.stamp, data))
+            }
         }
+        guard !encoded.isEmpty else { return }
 
         lock.lock()
         defer { lock.unlock() }
@@ -343,7 +373,10 @@ final class RecentMeetingMetadataCache: @unchecked Sendable {
             sqlite3_bind_text(stmt, 1, row.path, -1, SQLITE_TRANSIENT)
             sqlite3_bind_double(stmt, 2, row.stamp.transcriptModified)
             sqlite3_bind_int64(stmt, 3, row.stamp.transcriptSize)
-            sqlite3_bind_text(stmt, 4, row.json, -1, SQLITE_TRANSIENT)
+            row.data.withUnsafeBytes { rawBuffer in
+                let ptr = rawBuffer.bindMemory(to: CChar.self).baseAddress
+                sqlite3_bind_text(stmt, 4, ptr, Int32(rawBuffer.count), SQLITE_TRANSIENT)
+            }
             sqlite3_step(stmt)
             sqlite3_reset(stmt)
         }
@@ -367,16 +400,38 @@ final class RecentMeetingMetadataCache: @unchecked Sendable {
     /// the SQL step loop, then the missing rows deleted in a single transaction.
     /// Call it from the background refresh path only — never the main thread.
     @discardableResult
-    func pruneMissingPaths(fileManager: FileManager = .default) -> Int {
+    func pruneMissingPaths(
+        fileManager: FileManager = .default,
+        inDirectory directory: URL? = nil,
+        existingPaths: Set<String>? = nil
+    ) -> Int {
         // The stats run outside the lock so a search or Today build that
         // needs the cache isn't held up for one `stat` per cached row.
         let paths = cachedPaths()
+        guard !paths.isEmpty else { return 0 }
+
+        let dirPrefix: String?
+        if let directory, existingPaths != nil {
+            let raw = directory.path
+            dirPrefix = raw.hasSuffix("/") ? raw : raw + "/"
+        } else {
+            dirPrefix = nil
+        }
 
         // A cancelled Home refresh stops statting here. Rows found missing so
         // far are still dropped; the rest wait for the next prune.
         var candidates: [String] = []
         for path in paths {
             if Task.isCancelled { break }
+            if let dirPrefix, let existingPaths, path.hasPrefix(dirPrefix) {
+                let relative = path.dropFirst(dirPrefix.count)
+                if !relative.contains("/") {
+                    if !existingPaths.contains(path) {
+                        candidates.append(path)
+                    }
+                    continue
+                }
+            }
             if !fileManager.fileExists(atPath: path) {
                 candidates.append(path)
             }
@@ -432,7 +487,9 @@ final class RecentMeetingMetadataCache: @unchecked Sendable {
     @discardableResult
     func pruneMissingPathsIfNeeded(
         now: Date = Date(),
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        inDirectory directory: URL? = nil,
+        existingPaths: @autoclosure () -> Set<String>? = nil
     ) -> Int {
         lock.lock()
         if let lastPruneAt,
@@ -444,7 +501,11 @@ final class RecentMeetingMetadataCache: @unchecked Sendable {
         lastPruneAt = now
         lock.unlock()
 
-        let removed = pruneMissingPaths(fileManager: fileManager)
+        let removed = pruneMissingPaths(
+            fileManager: fileManager,
+            inDirectory: directory,
+            existingPaths: existingPaths()
+        )
         if Task.isCancelled {
             // A cancelled prune stopped partway; let the next refresh finish it
             // instead of waiting out the interval.
