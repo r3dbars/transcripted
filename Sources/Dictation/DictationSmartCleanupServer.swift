@@ -175,7 +175,7 @@ final class DictationSmartCleanupLlamaServer: DictationSmartCleanupEngine, @unch
         guard FileManager.default.isExecutableFile(atPath: helperPath) else { throw DictationSmartCleanupServerError.helperMissing }
         if configuration.requiresBundleSeal, !Self.bundleSealIsValid() { throw DictationSmartCleanupServerError.bundleSealInvalid }
         let ports = configuration.ports
-        await Task.detached(priority: .utility) { for port in ports { Self.reapOrphanedHelper(helperPath: helperPath, port: port) } }.value
+        await Task.detached(priority: .utility) { Self.reapOrphanedHelpers(helperPath: helperPath, ports: ports) }.value
         try checkGeneration(expectedGeneration)
         for port in ports where Self.portIsFree(port) {
             do { try await launch(helperPath: helperPath, port: port, expectedGeneration: expectedGeneration); return }
@@ -236,7 +236,7 @@ final class DictationSmartCleanupLlamaServer: DictationSmartCleanupEngine, @unch
         let helperPath = configuration.helperURL.standardizedFileURL.path
         guard FileManager.default.isExecutableFile(atPath: helperPath), !isWarm else { return }
         let ports = configuration.ports
-        await Task.detached(priority: .utility) { for port in ports { Self.reapOrphanedHelper(helperPath: helperPath, port: port) } }.value
+        await Task.detached(priority: .utility) { Self.reapOrphanedHelpers(helperPath: helperPath, ports: ports) }.value
     }
 
     // MARK: - Requests
@@ -405,11 +405,10 @@ final class DictationSmartCleanupLlamaServer: DictationSmartCleanupEngine, @unch
     }
 
     static func portIsFree(_ port: Int) -> Bool {
+        guard (1...65_535).contains(port) else { return false }
         let descriptor = socket(AF_INET, SOCK_STREAM, 0)
         guard descriptor >= 0 else { return false }
         defer { close(descriptor) }
-        var reuse: Int32 = 1
-        setsockopt(descriptor, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
         var address = sockaddr_in()
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         address.sin_family = sa_family_t(AF_INET)
@@ -438,13 +437,30 @@ final class DictationSmartCleanupLlamaServer: DictationSmartCleanupEngine, @unch
     }
 
     static func reapOrphanedHelper(helperPath: String, port: Int) {
-        let listeners = allPIDs().filter { holdsListeningSocket(pid: $0, port: port) }
-        guard listeners.count == 1, let pid = listeners.first,
-              processPath(pid: pid) == URL(fileURLWithPath: helperPath).standardizedFileURL.path,
-              parentPID(of: pid) == 1 else { return }
-        kill(pid, SIGTERM)
-        usleep(300_000)
-        if holdsListeningSocket(pid: pid, port: port) { kill(pid, SIGKILL) }
+        reapOrphanedHelpers(helperPath: helperPath, ports: port...port)
+    }
+
+    private static func reapOrphanedHelpers(helperPath: String, ports: ClosedRange<Int>) {
+        // Fast path: if every port is already free, skip all proc_* enumeration.
+        let occupiedPorts = ports.filter { !portIsFree($0) }
+        guard !occupiedPorts.isEmpty else { return }
+
+        let expectedPath = URL(fileURLWithPath: helperPath).standardizedFileURL.path
+        let pids = allPIDs()
+        // Filter by parent PID (init/launchd) and executable path before inspecting sockets.
+        let orphanCandidates = pids.filter {
+            parentPID(of: $0) == 1 && processPath(pid: $0) == expectedPath
+        }
+        guard !orphanCandidates.isEmpty else { return }
+
+        for port in occupiedPorts {
+            let matching = orphanCandidates.filter { holdsListeningSocket(pid: $0, port: port) }
+            guard matching.count == 1, let pid = matching.first else { continue }
+            guard !pids.contains(where: { $0 != pid && holdsListeningSocket(pid: $0, port: port) }) else { continue }
+            kill(pid, SIGTERM)
+            usleep(300_000)
+            if holdsListeningSocket(pid: pid, port: port) { kill(pid, SIGKILL) }
+        }
     }
 
     private static func allPIDs() -> [pid_t] {

@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 import Foundation
 
@@ -61,23 +62,21 @@ enum DictationAudioLevelMeter {
         let channelCount = Int(buffer.format.channelCount)
         guard !frames.isEmpty, channelCount > 0 else { return nil }
 
+        let totalSamples = frames.count * channelCount
         var sumOfSquares: Float = 0
         if buffer.format.isInterleaved {
-            let samples = channelData[0]
-            for index in (frames.lowerBound * channelCount)..<(frames.upperBound * channelCount) {
-                let sample = samples[index]
-                sumOfSquares += sample * sample
-            }
+            let start = channelData[0] + frames.lowerBound * channelCount
+            vDSP_svesq(start, 1, &sumOfSquares, vDSP_Length(totalSamples))
         } else {
+            let frameCount = vDSP_Length(frames.count)
+            let lowerBound = frames.lowerBound
             for channel in 0..<channelCount {
-                let samples = channelData[channel]
-                for frame in frames {
-                    let sample = samples[frame]
-                    sumOfSquares += sample * sample
-                }
+                var channelSum: Float = 0
+                vDSP_svesq(channelData[channel] + lowerBound, 1, &channelSum, frameCount)
+                sumOfSquares += channelSum
             }
         }
-        return (sumOfSquares, frames.count * channelCount)
+        return (sumOfSquares, totalSamples)
     }
 
     /// The meter's 0...1 scale for a mean square: the dB of its RMS, placed
