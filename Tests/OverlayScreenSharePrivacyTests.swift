@@ -42,6 +42,12 @@ func testOverlayScreenSharePrivacy() async {
         assertFalse(panel.canBecomeKey, "clicking the island must not pull focus from the app being dictated into")
         assertFalse(panel.canBecomeMain, "the island is never a main window")
         assertEqual(panel.level, .statusBar, "the island sits in the menu bar, above it, below open menus")
+        assertTrue(panel.collectionBehavior.contains(.transient), "Mission Control can hide the island during the transition")
+        assertFalse(panel.collectionBehavior.contains(.stationary), "the island must not stay above Mission Control")
+        assertTrue(
+            panel.collectionBehavior.contains([.canJoinAllSpaces, .fullScreenAuxiliary]),
+            "the recording island remains eligible to appear in full-screen spaces"
+        )
         assertEqual(panel.tabbingMode, .disallowed, "window tabbing would register AppKit's Sidecar device cache")
         let suiteName = "OverlayScreenSharePrivacyTests.island.\(UUID().uuidString)"
         if let defaults = UserDefaults(suiteName: suiteName) {
