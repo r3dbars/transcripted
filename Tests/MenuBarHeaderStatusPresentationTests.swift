@@ -1,5 +1,5 @@
 func testMenuBarHeaderStatusPresentation() {
-    runSuite("MenuBarHeaderStatusPresentation — recording wins over every other state") {
+    runSuite("MenuBarHeaderStatusPresentation — recording takes priority while models load") {
         let recordingWhileReady = MenuBarHeaderStatusPresentation.resolve(
             isReady: true,
             isMeetingRecording: true,
@@ -39,6 +39,24 @@ func testMenuBarHeaderStatusPresentation() {
         assertEqual(warming.tone, .working, "warmup header should use the working tone")
     }
 
+    runSuite("A failed warmup shows caution and keeps the failure explanation") {
+        let failures = [
+            ("Failed", "Waiting", "The local dictation model failed to load"),
+            ("Ready", "Failed", "Meeting transcription models failed to load"),
+        ]
+        for (dictationStatus, meetingsStatus, subtitle) in failures {
+            let failed = MenuBarHeaderStatusPresentation.resolve(
+                isReady: false,
+                isMeetingRecording: false,
+                warmupSubtitle: subtitle,
+                dictationStatus: dictationStatus,
+                meetingsStatus: meetingsStatus
+            )
+            assertEqual(failed.text, subtitle, "the header should explain which model failed")
+            assertEqual(failed.tone, .caution, "model failure should use the attention tone")
+        }
+    }
+
     runSuite("MenuBarHeaderStatusPresentation — a meeting still transcribing is not Ready") {
         let transcribing = MenuBarHeaderStatusPresentation.resolve(
             isReady: true,
@@ -66,7 +84,7 @@ func testMenuBarHeaderStatusPresentation() {
         assertEqual(emptyStatus.text, "Ready", "an empty transcribing status should fall back to Ready")
     }
 
-    runSuite("MenuBarHeaderStatusPresentation — starting and saving are not red Recording") {
+    runSuite("MenuBarHeaderStatusPresentation — starting and saving use work-in-progress copy") {
         let starting = MenuBarHeaderStatusPresentation.resolve(
             isReady: true,
             isMeetingRecording: true,
@@ -74,7 +92,7 @@ func testMenuBarHeaderStatusPresentation() {
             capturePhase: .starting
         )
         assertEqual(starting.text, "Starting…", "the header should say the meeting is starting while the mic engages")
-        assertEqual(starting.tone, .working, "starting should use the working tone, not recording red")
+        assertEqual(starting.tone, .working, "starting should use the working tone")
 
         let saving = MenuBarHeaderStatusPresentation.resolve(
             isReady: true,
@@ -84,7 +102,7 @@ func testMenuBarHeaderStatusPresentation() {
             capturePhase: .saving
         )
         assertEqual(saving.text, "Saving…", "the header should say the audio is being saved after Stop")
-        assertEqual(saving.tone, .working, "saving should use the working tone, not recording red")
+        assertEqual(saving.tone, .working, "saving should use the working tone")
 
         let recording = MenuBarHeaderStatusPresentation.resolve(
             isReady: true,

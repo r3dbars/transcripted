@@ -75,6 +75,34 @@ func testNotchIslandGeometry() {
         assertEqual(wide.width, 185 + 2 * 224, "wide wings keep their width under a drop-down")
     }
 
+    runSuite("A tall speaker review stays above the Dock with room for the spring") {
+        var laptop = macBook
+        laptop.frame = CGRect(x: 100, y: -200, width: 1470, height: 800)
+        laptop.visibleBottom = -132
+        let maximum = NotchIslandGeometry.maximumDropHeight(screen: laptop)
+        let size = NotchIslandGeometry.islandSize(screen: laptop, leftContent: 120, rightContent: 0, dropHeight: 1_200)
+        let frame = NotchIslandGeometry.frame(screen: laptop, size: size)
+        assertEqual(size.height, laptop.rowHeight + NotchIslandGeometry.dropTopGap + maximum)
+        assertEqual(frame.minY, -132 + NotchIslandMotion.springMargin)
+    }
+
+    runSuite("Two wings fit side by side on a width-clamped display without a notch") {
+        let clamped = NotchIslandGeometry.tabWingWidths(left: 240, right: 160, available: 300)
+        assertEqual(clamped.left, 180)
+        assertEqual(clamped.right, 120)
+        let fitted = NotchIslandGeometry.tabWingWidths(left: 240, right: 160, available: 460)
+        assertEqual(fitted.left, 300)
+        assertEqual(fitted.right, 160, "the trailing wing keeps its natural width when it fits")
+    }
+
+    runSuite("The island uses one pointer boundary for clicks and countdowns") {
+        let frame = CGRect(x: 100, y: 300, width: 460, height: 100)
+        assertTrue(NotchIslandGeometry.containsPointer(CGPoint(x: 250, y: 400), in: frame))
+        assertTrue(NotchIslandGeometry.containsPointer(CGPoint(x: 250, y: 301), in: frame))
+        assertFalse(NotchIslandGeometry.containsPointer(CGPoint(x: 250, y: 299), in: frame))
+        assertFalse(NotchIslandGeometry.containsPointer(CGPoint(x: 99, y: 350), in: frame))
+    }
+
     runSuite("NotchIslandGeometry never runs off a narrow screen") {
         let narrow = NotchIslandGeometry.screenInfo(
             frame: CGRect(x: 0, y: 0, width: 400, height: 300),

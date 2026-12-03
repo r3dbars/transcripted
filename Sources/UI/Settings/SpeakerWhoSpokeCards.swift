@@ -122,6 +122,7 @@ struct SpeakerWhoSpokeSection: View {
 private struct SpeakerWhoSpokeCardChrome: ViewModifier {
     func body(content: Content) -> some View {
         content
+            .frame(maxWidth: .infinity, alignment: .topLeading)
             .padding(.horizontal, SpeakerWhoSpokeLayout.cardPadding)
             .padding(.vertical, 18)
             .background(
@@ -146,6 +147,7 @@ enum SpeakerWhoSpokeLayout {
     /// The island's review rows at the page card's width.
     static let contentWidth: CGFloat = 600
     static let cardPadding: CGFloat = 20
+    static let cardWidth = contentWidth + 2 * cardPadding
     static let cornerRadius: CGFloat = 16
     static let cardFill = Color(red: 0.043, green: 0.043, blue: 0.047)
     static let edgeFill = Color(red: 0.07, green: 0.07, blue: 0.075)
@@ -332,7 +334,7 @@ private struct SpeakerWhoSpokeCardFrame: View {
         SpeakerWhoSpokeCardHost(review: review, invitees: invitees) { measured in
             if abs(measured - height) > 0.5 { height = measured }
         }
-        .frame(width: SpeakerWhoSpokeLayout.contentWidth, height: max(height, 10), alignment: .topLeading)
+        .frame(height: max(height, 10), alignment: .topLeading)
     }
 }
 

@@ -48,14 +48,14 @@ struct AgentConnectionSettingsPage: View {
 
             connectSection
 
-            if hasConnectedAgent {
-                AgentSearchSection(
-                    writingController: writingController,
-                    isWindowOpen: isWindowOpen
-                )
-            } else {
+            if !hasConnectedAgent {
                 preconnectReassurance
             }
+
+            AgentSearchSection(
+                writingController: writingController,
+                isWindowOpen: isWindowOpen
+            )
         }
         .frame(maxWidth: 620, alignment: .leading)
         .accessibilityElement(children: .contain)
@@ -206,7 +206,7 @@ struct AgentConnectionSettingsPage: View {
                     HStack(spacing: 5) {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(LibraryTokens.accent)
+                            .foregroundStyle(LibraryTokens.ink2)
                         Text("Connected")
                             .font(LibraryTokens.meta.weight(.medium))
                             .foregroundStyle(LibraryTokens.ink2)

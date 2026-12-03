@@ -18,6 +18,13 @@ One source for the look ("quiet paper, live green"): `Sources/UI/Shared/DesignTo
 
 Green is never a button, "starred", "copied", "saved", "ready", "You" or today's date. Those are `ink`/`ink2`. Speaker names use the voice-print palette (`HomeMeetingSpeakerColor`, `VoicePrintStyle`), so a person is one color everywhere.
 
+Text contrast is measured after compositing translucent tokens over the surface.
+In light and dark appearances, `ink2` reaches 5:1 and `ink3` reaches 4.5:1 on paper,
+sidebar, and raised paper (paper with `fill`). Capture green reaches 4.9:1 on
+paper and 4.5:1 on the selected sidebar. Attention amber reaches 4.7:1 on paper
+and raised paper. macOS Increase Contrast keeps each appearance's base surfaces
+and strengthens secondary and tertiary ink, dividers, and button borders.
+
 ## Shape
 
 `DesignTokens.Radius.control` (6: buttons, rows, chips, inputs), `.surface` (12: cards, toasts, lists), `.pill(height:)`. `LibraryTokens.radiusControl` / `radiusRaised` are the same values. Minimum hit target: `DesignTokens.minimumHitTarget` (40).
@@ -31,7 +38,7 @@ Green is never a button, "starred", "copied", "saved", "ready", "You" or today's
 | `.body` | SF 13 (`.medium` for row titles) | Reading text, rows |
 | `.meta` | SF 12 | Durations, counts, subtitles |
 | `.small` | SF 11 | Footnotes, chips |
-| `.label` | SF 11 semibold, uppercase, tracked | Section labels (`LibrarySectionLabel`, `SettingsCardLabel`, day headers) |
+| `.label` | SF 11 semibold, uppercase, 0.5 pt tracking | Section labels (`LibrarySectionLabel`, `SettingsCardLabel`, day headers) |
 
 SwiftUI: `Text("Today").textRole(.label)` applies font, tracking and case; `TextRole.heading.font()` gives just the font. AppKit: `TextRole.meta.nsFont(weight: .semibold)`. Timers use monospaced digits at a role's size, formatted `5:07` (`MeetingDurationFormatter.formatDuration`, `NotchIslandPresentation.timerText`).
 
@@ -45,7 +52,7 @@ Button("Show in Finder") { … }.buttonStyle(.transcriptedSecondary)   // hairli
 Button("Not now") { … }.buttonStyle(.transcriptedQuiet)              // text only
 ```
 
-Height follows `.controlSize`: mini 20, small 24, regular 28, large 40 (onboarding and setup nav). One primary per view. Destructive actions stay secondary or quiet ink behind their existing confirm; only the confirm itself is red. No `.borderedProminent`, no `.tint(.orange)`, no green or blue fills.
+Height follows `.controlSize`: mini 20, small 24, regular 28, large 40 (onboarding and setup nav). Inline Settings actions use a 40-point hit target with compact text. The button styles skip hover and press animations when Reduce Motion is on. One primary per view. Destructive actions stay secondary or quiet ink behind their existing confirm; only the confirm itself is red. No `.borderedProminent`, no `.tint(.orange)`, no green or blue fills.
 
 On the black island the same three are `NotchIslandButton.Style.accent` (white pill, the primary), `.plain` / `.subtle`, and `.link`; `.destructive` is red only for the confirm step that loses something (the island's "Discard this recording?"). Every drop-down's buttons come from `NotchIslandDropButtons` with a role (`NotchIslandPromptButtonRole`), never from the title. In the popover, filled rows (`MenuTokens.buttonBackgroundNS`) are the ink primary.
 

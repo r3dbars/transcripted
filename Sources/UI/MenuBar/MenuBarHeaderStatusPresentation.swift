@@ -11,27 +11,27 @@ struct MenuBarHeaderStatusPresentation: Equatable {
         case recording
         case ready
         case working
+        case caution
     }
 
     let text: String
     let tone: Tone
 
-    /// Recording wins over everything: an active meeting capture is the one
-    /// state the user must never misread (shown as "Starting…"/"Saving…"
-    /// while the mic engages or the audio is handed off). A meeting
-    /// transcript being made comes next, so the popover never reads "Ready" while minutes of work
-    /// are still running. Otherwise ready shows "Ready", and a warming-up
-    /// header surfaces the warmup subtitle as-is.
+    /// A failed warmup needs attention. Otherwise capture takes priority,
+    /// followed by transcription, readiness, and warmup progress.
     static func resolve(
         isReady: Bool,
         isMeetingRecording: Bool,
         warmupSubtitle: String,
         transcribingStatus: String? = nil,
-        capturePhase: MenuBarMeetingCapturePhase? = nil
+        capturePhase: MenuBarMeetingCapturePhase? = nil,
+        dictationStatus: String? = nil,
+        meetingsStatus: String? = nil
     ) -> MenuBarHeaderStatusPresentation {
+        if dictationStatus == "Failed" || meetingsStatus == "Failed" {
+            return MenuBarHeaderStatusPresentation(text: warmupSubtitle, tone: .caution)
+        }
         if isMeetingRecording {
-            // Red only while the mic is really recording; starting and
-            // saving are work in progress.
             let phase = capturePhase ?? .recording
             return MenuBarHeaderStatusPresentation(
                 text: phase.headerText,

@@ -14,6 +14,7 @@ struct OnboardingWindowShell<Content: View>: View {
     let movingBack: Bool
     let primaryTitle: String
     let primaryDisabled: Bool
+    let returnAdvances: Bool
     let secondaryTitle: String?
     let onBack: () -> Void
     let onNext: () -> Void
@@ -25,6 +26,7 @@ struct OnboardingWindowShell<Content: View>: View {
         movingBack: Bool = false,
         primaryTitle: String,
         primaryDisabled: Bool,
+        returnAdvances: Bool,
         secondaryTitle: String?,
         onBack: @escaping () -> Void,
         onNext: @escaping () -> Void,
@@ -35,6 +37,7 @@ struct OnboardingWindowShell<Content: View>: View {
         self.movingBack = movingBack
         self.primaryTitle = primaryTitle
         self.primaryDisabled = primaryDisabled
+        self.returnAdvances = returnAdvances
         self.secondaryTitle = secondaryTitle
         self.onBack = onBack
         self.onNext = onNext
@@ -55,6 +58,7 @@ struct OnboardingWindowShell<Content: View>: View {
                 canGoBack: canGoBack,
                 primaryTitle: primaryTitle,
                 primaryDisabled: primaryDisabled,
+                returnAdvances: returnAdvances,
                 secondaryTitle: secondaryTitle,
                 onBack: onBack,
                 onNext: onNext,
@@ -83,6 +87,7 @@ private struct NavBar: View {
     let canGoBack: Bool
     let primaryTitle: String
     let primaryDisabled: Bool
+    let returnAdvances: Bool
     let secondaryTitle: String?
     let onBack: () -> Void
     let onNext: () -> Void
@@ -109,6 +114,7 @@ private struct NavBar: View {
 
             Button(primaryTitle, action: onNext)
                 .buttonStyle(.transcriptedPrimary)
+                .keyboardShortcut(returnAdvances ? .defaultAction : nil)
                 .controlSize(.large)
                 .disabled(primaryDisabled)
                 .accessibilityIdentifier("transcripted.onboarding.nav.primary")
@@ -178,12 +184,12 @@ struct DoneStage: View {
 
     private var microphoneMissingNotice: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Dictation and meetings need the microphone. Until it's on, you can still transcribe files from Transcribe a file.")
+            Text("Dictation and meetings need the microphone. Until it's on, you can still transcribe files from Meetings.")
                 .textRole(.body)
                 .foregroundStyle(LibraryTokens.ink2)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Button("Open Settings", action: onOpenMicrophoneSettings)
+            Button("Open System Settings", action: onOpenMicrophoneSettings)
                 .buttonStyle(.transcriptedSecondary)
                 .accessibilityIdentifier("transcripted.onboarding.done.open-microphone-settings")
         }
@@ -209,7 +215,7 @@ struct DoneStage: View {
                 .foregroundStyle(LibraryTokens.ink2)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Button("Open Settings") {
+            Button("Open System Settings") {
                 PhysicalDictationTriggerPreferences.openKeyboardSettings()
             }
             .buttonStyle(.transcriptedQuiet)

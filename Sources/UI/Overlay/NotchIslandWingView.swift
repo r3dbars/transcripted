@@ -14,6 +14,7 @@ final class NotchIslandWingView: NSView {
     static let itemGap: CGFloat = 6
     static let outerPadding: CGFloat = 14
     static let innerPadding: CGFloat = 10
+    private static let maximumLabelWidth: CGFloat = 160
 
     let side: Side
     var centersContent = false {
@@ -32,6 +33,7 @@ final class NotchIslandWingView: NSView {
     init(side: Side) {
         self.side = side
         super.init(frame: .zero)
+        clipsToBounds = true
     }
 
     @available(*, unavailable)
@@ -108,7 +110,15 @@ final class NotchIslandWingView: NSView {
 
     override func layout() {
         super.layout()
-        let total = contentWidth
+        var widths = itemWidths
+        var overflow = contentWidth - max(0, bounds.width - Self.outerPadding - Self.innerPadding)
+        for index in items.indices where overflow > 0 {
+            guard case .text = items[index] else { continue }
+            let reduction = min(overflow, widths[index])
+            widths[index] -= reduction
+            overflow -= reduction
+        }
+        let total = widths.reduce(0, +) + CGFloat(max(0, widths.count - 1)) * Self.itemGap
         var x: CGFloat
         if centersContent {
             x = ((bounds.width - total) / 2).rounded()
@@ -118,7 +128,7 @@ final class NotchIslandWingView: NSView {
             case .trailing: x = bounds.width - Self.outerPadding - total
             }
         }
-        for (view, width) in zip(itemViews, itemWidths) {
+        for (view, width) in zip(itemViews, widths) {
             let height = min(bounds.height, Self.naturalHeight(of: view))
             view.frame = NSRect(x: x, y: ((bounds.height - height) / 2).rounded(), width: width, height: height)
             x += width + Self.itemGap
@@ -189,7 +199,7 @@ final class NotchIslandWingView: NSView {
                     let font = label.font ?? NotchIslandPalette.liveFont
                     return ceil((template as NSString).size(withAttributes: [.font: font]).width) + Self.labelInset
                 }
-                return ceil(label.fittingSize.width)
+                return min(Self.maximumLabelWidth, ceil(label.fittingSize.width))
             }
             if let image = (view as? NSImageView)?.image {
                 return ceil(image.size.width)
@@ -220,7 +230,9 @@ final class NotchIslandWingView: NSView {
             view.imageScaling = .scaleNone
             return view
         case .text(let text, let style):
-            return NotchIslandPalette.label(text, font: NotchIslandPalette.font(for: style), color: NotchIslandPalette.color(for: style))
+            let label = NotchIslandPalette.label(text, font: NotchIslandPalette.font(for: style), color: NotchIslandPalette.color(for: style))
+            label.lineBreakMode = .byTruncatingTail
+            return label
         case .live(let value, let style):
             let label = NotchIslandPalette.label(Self.liveText(value, live: live), font: NotchIslandPalette.liveFont, color: NotchIslandPalette.color(for: style))
             label.alignment = side == .trailing ? .right : .left

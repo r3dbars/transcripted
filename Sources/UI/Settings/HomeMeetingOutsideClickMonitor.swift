@@ -34,6 +34,11 @@ enum HomeMeetingOutsideClickPolicy {
         let downWindowFrame: CGRect
         let upWindowFrame: CGRect
         let interactiveCardRectInWindow: CGRect
+        var exceededDragThreshold: Bool = false
+    }
+
+    static func exceedsClickDragDistance(from start: CGPoint, to end: CGPoint) -> Bool {
+        hypot(end.x - start.x, end.y - start.y) > maxClickDragDistance
     }
 
     /// Computes the window-space rect belonging to the expanded card.
@@ -81,14 +86,13 @@ enum HomeMeetingOutsideClickPolicy {
               !context.hasBlockingPresentation else {
             return false
         }
+        guard !context.exceededDragThreshold else { return false }
         guard !windowFrameChanged(from: context.downWindowFrame, to: context.upWindowFrame) else {
             return false
         }
-        let distance = hypot(
-            context.upPointInWindow.x - context.downPointInWindow.x,
-            context.upPointInWindow.y - context.downPointInWindow.y
-        )
-        guard distance <= maxClickDragDistance else { return false }
+        guard !exceedsClickDragDistance(from: context.downPointInWindow, to: context.upPointInWindow) else {
+            return false
+        }
         return !containsPoint(context.interactiveCardRectInWindow, context.upPointInWindow)
     }
 
@@ -146,6 +150,7 @@ final class OutsideClickAnchorView: NSView {
     var onOutsideClick: (() -> Void)?
 
     nonisolated(unsafe) private var downMonitor: Any?
+    nonisolated(unsafe) private var dragMonitor: Any?
     nonisolated(unsafe) private var upMonitor: Any?
     nonisolated(unsafe) private var notificationObservers: [NSObjectProtocol] = []
     private var pendingClick: PendingClick?
@@ -158,6 +163,9 @@ final class OutsideClickAnchorView: NSView {
     deinit {
         if let downMonitor {
             NSEvent.removeMonitor(downMonitor)
+        }
+        if let dragMonitor {
+            NSEvent.removeMonitor(dragMonitor)
         }
         if let upMonitor {
             NSEvent.removeMonitor(upMonitor)
@@ -206,6 +214,10 @@ final class OutsideClickAnchorView: NSView {
             self?.handleMouseDown(event)
             return event
         }
+        dragMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDragged) { [weak self] event in
+            self?.handleMouseDragged(event)
+            return event
+        }
         upMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
             self?.handleMouseUp(event)
             return event
@@ -250,6 +262,10 @@ final class OutsideClickAnchorView: NSView {
         if let downMonitor {
             NSEvent.removeMonitor(downMonitor)
             self.downMonitor = nil
+        }
+        if let dragMonitor {
+            NSEvent.removeMonitor(dragMonitor)
+            self.dragMonitor = nil
         }
         if let upMonitor {
             NSEvent.removeMonitor(upMonitor)
@@ -316,6 +332,20 @@ final class OutsideClickAnchorView: NSView {
             DispatchQueue.main.async { [weak self] in
                 self?.checkTrackingLoopFallback(clickID: clickID)
             }
+        }
+    }
+
+    private func handleMouseDragged(_ event: NSEvent) {
+        guard let click = pendingClick else { return }
+        guard let hostWindow = window, event.window === hostWindow else {
+            pendingClick = nil
+            return
+        }
+        if HomeMeetingOutsideClickPolicy.exceedsClickDragDistance(
+            from: click.downPointInWindow,
+            to: event.locationInWindow
+        ) {
+            pendingClick = nil
         }
     }
 

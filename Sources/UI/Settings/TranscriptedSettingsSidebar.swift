@@ -40,7 +40,7 @@ struct SidebarQuietButtonStyle: ButtonStyle {
     }
 }
 
-/// One sidebar destination: a plain button around `SettingsSidebarRow`.
+/// One sidebar destination: a button around `SettingsSidebarRow`.
 /// The automation identifier sits on the button, the single element AX
 /// exposes for the row. Put on the row's HStack instead, SwiftUI copies it
 /// onto each child and the button joins them, so a row with the "New" badge
@@ -56,7 +56,8 @@ struct SettingsSidebarButton: View {
         Button(action: action) {
             SettingsSidebarRow(page: page, isSelected: isSelected, isRecordingMeeting: isRecordingMeeting)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SettingsSidebarRowButtonStyle())
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier(page.automationIdentifier)
     }
 }
@@ -80,7 +81,20 @@ struct SettingsSidebarRow: View {
     }
 }
 
-/// The look every sidebar row shares, the six places and the Settings and
+private struct SettingsSidebarRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .overlay {
+                if configuration.isPressed {
+                    RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
+                        .fill(DesignTokens.fill)
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+}
+
+/// The look every sidebar row shares, the five places and the Settings and
 /// Feedback rows under them: a quiet fill for selection, a fainter one on
 /// hover, no strokes, glows, or shadows.
 struct SettingsSidebarRowLabel<Trailing: View>: View {
@@ -109,6 +123,7 @@ struct SettingsSidebarRowLabel<Trailing: View>: View {
             RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
                 .fill(isSelected ? DesignTokens.fillStrong : (isHovering ? LibraryTokens.rowHover : Color.clear))
         )
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .help(help)
         .onHover { isHovering = $0 }
     }

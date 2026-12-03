@@ -70,8 +70,11 @@ final class NotchIslandDropView: NSView {
     /// so the island's layout passes don't each solve the stack again.
     private(set) var measuredHeight: CGFloat?
 
-    func measureHeight() -> CGFloat {
-        let height = fittingHeight
+    func measureHeight(maximum: CGFloat = .greatestFiniteMagnitude) -> CGFloat {
+        if case .speakerReview = drop, let review = speakerReviewView as? NotchIslandSpeakerReviewView {
+            review.fitVoiceViewport(within: maximum - stack.edgeInsets.top - stack.edgeInsets.bottom)
+        }
+        let height = min(fittingHeight, maximum)
         measuredHeight = height
         return height
     }

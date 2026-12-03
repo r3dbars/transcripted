@@ -12,8 +12,8 @@ import SwiftUI
 // (`DictationPlaybackBar.swift`).
 
 /// Stable `CaptureUndoManager` ids for dictation entries. The prefix keeps
-/// dictation offers distinguishable from meeting offers (whose ids are raw
-/// transcript paths) so each surface renders only its own orphaned offers.
+/// dictation offers distinguishable from meeting offers so each page shows
+/// only its own Undo toasts.
 enum DictationUndoID {
     private static let prefix = "dictation:"
 
@@ -63,7 +63,9 @@ struct QuietDictationCard: View {
     /// Kept-audio facts once loaded; nil while unknown.
     let audioInfo: DictationAudioInfoStore.Info?
     let isTranscribingAgain: Bool
-    @ObservedObject var playback: DictationPlaybackController
+    let isActivePlayback: Bool
+    let isPlaying: Bool
+    let playback: DictationPlaybackController
     let menuItems: [HomeRowMenuItem]
     let onTogglePlayback: () -> Void
     let onCopy: () -> Void
@@ -82,10 +84,6 @@ struct QuietDictationCard: View {
 
     private var isLong: Bool {
         fullHeight > clampedHeight + 1
-    }
-
-    private var isActivePlayback: Bool {
-        playback.isActive(entry.id)
     }
 
     private var metadata: [DictationCardFormatting.MetadataItem] {
@@ -111,7 +109,6 @@ struct QuietDictationCard: View {
             }
 
             DictationCardBar(
-                entryID: entry.id,
                 metadata: metadata,
                 hasAudio: audioInfo?.isAvailable == true,
                 isCheckingAudio: entry.audioRelativePath != nil && audioInfo == nil,
@@ -119,7 +116,7 @@ struct QuietDictationCard: View {
                 showsActions: isHovering || isActivePlayback,
                 isCopied: isCopied,
                 menuItems: menuItems,
-                playback: playback,
+                isPlaying: isPlaying,
                 onTogglePlayback: onTogglePlayback,
                 onCopy: onCopy
             )
@@ -216,13 +213,48 @@ struct QuietDictationCard: View {
     }
 }
 
+/// Keeps unchanged cards out of the rendering work when playback switches
+/// rows or audio metadata finishes loading for another entry.
+struct QuietDictationCardRow: View, Equatable {
+    let card: QuietDictationCard
+
+    var body: some View { card }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        MainActor.assumeIsolated { lhs.card.drawsSame(as: rhs.card) }
+    }
+}
+
+private extension QuietDictationCard {
+    func drawsSame(as other: QuietDictationCard) -> Bool {
+        entry.url == other.entry.url
+            && entry.entryID == other.entry.entryID
+            && entry.title == other.entry.title
+            && entry.text == other.entry.text
+            && entry.createdAt == other.entry.createdAt
+            && entry.delivery == other.entry.delivery
+            && entry.sourceAppName == other.entry.sourceAppName
+            && entry.sourceAppBundleID == other.entry.sourceAppBundleID
+            && entry.audioRelativePath == other.entry.audioRelativePath
+            && isCopied == other.isCopied
+            && audioInfo == other.audioInfo
+            && isTranscribingAgain == other.isTranscribingAgain
+            && isActivePlayback == other.isActivePlayback
+            && isPlaying == other.isPlaying
+            && playback === other.playback
+            && menuItems.elementsEqual(other.menuItems, by: { $0.drawsSame(as: $1) })
+    }
+}
+
 /// Each ⋯ menu item as a named VoiceOver action on the card.
 private struct DictationMenuAccessibilityActions: ViewModifier {
     let items: [HomeRowMenuItem]
 
     func body(content: Content) -> some View {
-        items.filter(\.isEnabled).reduce(AnyView(content)) { view, item in
-            AnyView(view.accessibilityAction(named: Text(item.title), item.action))
+        content.accessibilityActions {
+            ForEach(items.filter(\.isEnabled), id: \.title) { item in
+                Button(item.title, action: item.action)
+            }
         }
     }
 }

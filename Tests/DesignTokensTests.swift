@@ -5,7 +5,8 @@ func testDesignTokens() {
     runSuite("DesignTokens — six text roles at the agreed sizes") {
         let sizes = TextRole.allCases.map(\.size)
         assertEqual(sizes, [28, 15, 13, 12, 11, 11], "display, heading, body, meta, small, label")
-        assertTrue(TextRole.label.isUppercased && TextRole.label.tracking > 0, "the label role is uppercase and tracked")
+        assertTrue(TextRole.label.isUppercased, "the label role is uppercase")
+        assertEqual(TextRole.label.tracking, 0.5, "labels use half-point tracking")
         assertTrue(
             TextRole.allCases.filter { $0 != .label }.allSatisfy { !$0.isUppercased && $0.tracking == 0 },
             "only the label role changes case or tracking"
@@ -41,6 +42,76 @@ func testDesignTokens() {
         assertEqual(LibraryTokens.radiusRaised, DesignTokens.Radius.surface, "raised cards use the surface radius")
     }
 
+    runSuite("DesignTokens — normal text meets contrast targets in light and dark appearances") {
+        let appearances: [(NSAppearance.Name, Bool)] = [
+            (.aqua, false),
+            (.darkAqua, false),
+            (.accessibilityHighContrastAqua, true),
+            (.accessibilityHighContrastDarkAqua, true)
+        ]
+        for (name, highContrast) in appearances {
+            guard let appearance = NSAppearance(named: name) else {
+                assertTrue(false, "Could not load \(name.rawValue)")
+                continue
+            }
+
+            DesignTokens.withHighContrastOverride(highContrast) {
+                appearance.performAsCurrentDrawingAppearance {
+                    let paper = TokenSRGB(DesignTokens.NS.paper)
+                    let sidebar = TokenSRGB(DesignTokens.NS.paperSidebar)
+                    let fill = TokenSRGB(DesignTokens.NS.fill).composited(over: paper)
+                    let selectedSidebar = TokenSRGB(DesignTokens.NS.fillStrong).composited(over: sidebar)
+                    let ink = TokenSRGB(DesignTokens.NS.ink)
+                    let ink2 = TokenSRGB(DesignTokens.NS.ink2)
+                    let ink3 = TokenSRGB(DesignTokens.NS.ink3)
+                    let live = TokenSRGB(DesignTokens.NS.live)
+                    let attention = TokenSRGB(DesignTokens.NS.attention)
+
+                    for (surface, background) in [("paper", paper), ("sidebar", sidebar), ("fill", fill)] {
+                        let ink2Contrast = ink2.contrast(on: background)
+                        let ink3Contrast = ink3.contrast(on: background)
+                        let context = "\(name.rawValue) on \(surface)"
+                        assertTrue(ink2Contrast >= 5, "ink2 \(context): \(ink2Contrast):1")
+                        assertTrue(ink3Contrast >= 4.5, "ink3 \(context): \(ink3Contrast):1")
+                        assertTrue(ink.contrast(on: background) > ink2Contrast && ink2Contrast > ink3Contrast, "ink hierarchy \(context)")
+                    }
+
+                    assertTrue(live.contrast(on: paper) >= 4.9, "live on paper in \(name.rawValue)")
+                    assertTrue(live.contrast(on: selectedSidebar) >= 4.5, "live timer on selected sidebar in \(name.rawValue)")
+                    assertTrue(live.contrast(on: fill) >= 4.5, "live on fill in \(name.rawValue)")
+                    assertTrue(attention.contrast(on: paper) >= 4.7, "attention on paper in \(name.rawValue)")
+                    assertTrue(attention.contrast(on: fill) >= 4.7, "attention on fill in \(name.rawValue)")
+                }
+            }
+        }
+    }
+
+    runSuite("DesignTokens — High Contrast keeps the base surfaces and strengthens ink and borders") {
+        let appearancePairs: [(NSAppearance.Name, NSAppearance.Name)] = [
+            (.aqua, .accessibilityHighContrastAqua),
+            (.darkAqua, .accessibilityHighContrastDarkAqua)
+        ]
+        for (standardName, highContrastName) in appearancePairs {
+            let tokens = [DesignTokens.NS.paper, DesignTokens.NS.paperSidebar, DesignTokens.NS.ink,
+                          DesignTokens.NS.ink2, DesignTokens.NS.ink3, DesignTokens.NS.hairline,
+                          DesignTokens.NS.hairlineStrong]
+            guard let standard = DesignTokens.withHighContrastOverride(false, perform: {
+                      resolvedTokens(tokens, in: standardName)
+                  }),
+                  let highContrast = DesignTokens.withHighContrastOverride(true, perform: {
+                      resolvedTokens(tokens, in: highContrastName)
+                  }) else {
+                continue
+            }
+
+            assertEqual(Array(highContrast.prefix(3)), Array(standard.prefix(3)), highContrastName.rawValue)
+            for (normal, boosted) in zip(standard.dropFirst(3), highContrast.dropFirst(3)) {
+                assertTrue(boosted.contrast(on: highContrast[0]) > normal.contrast(on: standard[0]), highContrastName.rawValue)
+            }
+            assertTrue(highContrast[6].contrast(on: highContrast[0]) >= 3, "secondary border in \(highContrastName.rawValue)")
+        }
+    }
+
     runSuite("DesignTokens — island prompt buttons take their style from what they do") {
         let warning = NotchIslandMeetingContent.Prompt(
             title: "No sound",
@@ -52,5 +123,56 @@ func testDesignTokens() {
         )
         assertEqual(warning.primaryRole, .primary, "a warning's Stop and transcribe defaults to the primary, not red")
         assertEqual(warning.secondaryRole, .standard, "Dismiss stays the quiet pill")
+    }
+}
+
+private func resolvedTokens(_ tokens: [NSColor], in name: NSAppearance.Name) -> [TokenSRGB]? {
+    guard let appearance = NSAppearance(named: name) else {
+        assertTrue(false, "Could not load \(name.rawValue)")
+        return nil
+    }
+    var resolved: [TokenSRGB] = []
+    appearance.performAsCurrentDrawingAppearance {
+        resolved = tokens.map { TokenSRGB($0) }
+    }
+    return resolved
+}
+
+private struct TokenSRGB: Equatable {
+    let channels: [Double]
+    let alpha: Double
+
+    init(_ color: NSColor) {
+        // Resolve the dynamic color while the test appearance is current.
+        let rgb = color.usingColorSpace(.sRGB)!
+        self.init(
+            channels: [Double(rgb.redComponent), Double(rgb.greenComponent), Double(rgb.blueComponent)],
+            alpha: Double(rgb.alphaComponent)
+        )
+    }
+
+    private init(channels: [Double], alpha: Double) {
+        self.channels = channels
+        self.alpha = alpha
+    }
+
+    func composited(over background: Self) -> Self {
+        let blended = zip(channels, background.channels).map { foreground, background in
+            alpha * foreground + (1 - alpha) * background
+        }
+        return Self(channels: blended, alpha: 1)
+    }
+
+    func contrast(on background: Self) -> Double {
+        let foreground = composited(over: background).luminance
+        let backdrop = background.luminance
+        return (max(foreground, backdrop) + 0.05) / (min(foreground, backdrop) + 0.05)
+    }
+
+    private var luminance: Double {
+        let linear = channels.map { channel in
+            channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
     }
 }

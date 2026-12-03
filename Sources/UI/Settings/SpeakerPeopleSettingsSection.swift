@@ -101,10 +101,7 @@ struct SpeakerPeopleSettingsSection: View {
             if model.profiles.isEmpty {
                 // While people are still moving in, "No speakers yet" would be wrong.
                 if !model.isMovingPeopleToNewVoiceModel {
-                    VStack(alignment: .leading, spacing: 12) {
-                        LibrarySectionLabel(text: SpeakerMeetingReviewPolicy.directoryTitle)
-                        SpeakersEmptyStateView(onStartMeeting: onStartMeeting)
-                    }
+                    SpeakersEmptyStateView(onStartMeeting: onStartMeeting)
                 }
             } else if directoryCount > 0 || !model.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 // Everyone else, by voice print: "Named automatically",
@@ -126,15 +123,7 @@ struct SpeakerPeopleSettingsSection: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        // Clicking anywhere outside an open person card collapses it, same
-        // click-away grammar as Meetings and Dictations. The card swallows
-        // its own inside taps.
-        .homeBackgroundTapCatcher {
-            if expandedPersonID != nil {
-                expandedPersonID = nil
-            }
-        }
+        .frame(maxWidth: SpeakerWhoSpokeLayout.cardWidth, alignment: .leading)
         .onDisappear {
             expandedPersonID = nil
             SpeakerClipPlayback.stop()

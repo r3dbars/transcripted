@@ -120,9 +120,12 @@ final class MeetingOverlayController: NSObject {
     var missedCallPrompt: MeetingPromptUnrecordedCall?
     static let missedCallNudgeTimeoutSeconds = 30
 
-    deinit {
+    isolated deinit {
         autoHideTask?.cancel()
         promptCountdownTask?.cancel()
+        systemAudioAutoHideTask?.cancel()
+        discardConfirmation.onChange = nil
+        discardConfirmation.keep()
     }
 
     // MARK: - Dependencies

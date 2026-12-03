@@ -1,6 +1,5 @@
 // NotchIslandGeometry.swift
-// Where the notch island sits and how big it is. Every width comes from what
-// the wings hold, so nothing is ever clipped:
+// Where the notch island sits and how big it is.
 // - On a MacBook with a notch the island is centered on the notch and both
 //   wings are as wide as the wider one, so the camera stays in the middle.
 // - On a display without a notch there is no fake notch: the island hangs
@@ -18,6 +17,8 @@ struct NotchIslandScreenInfo: Equatable {
     var notchWidth: CGFloat?
     /// Height of the wing row: the notch height, or a tab height elsewhere.
     var rowHeight: CGFloat
+    /// The lower edge of the usable display, when the Dock is visible.
+    var visibleBottom: CGFloat? = nil
 
     var hasNotch: Bool { notchWidth != nil }
 }
@@ -55,6 +56,23 @@ enum NotchIslandGeometry {
         content > 0 ? content + wingPadding : 0
     }
 
+    static func maximumDropHeight(screen: NotchIslandScreenInfo) -> CGFloat {
+        let bottom = max(screen.frame.minY, screen.visibleBottom ?? screen.frame.minY)
+        return max(0, screen.frame.maxY - bottom - NotchIslandMotion.springMargin - screen.rowHeight - dropTopGap)
+    }
+
+    /// Divide a plain display's row without letting either wing cross the other.
+    static func tabWingWidths(left: CGFloat, right: CGFloat, available: CGFloat) -> (left: CGFloat, right: CGFloat) {
+        guard left > 0, right > 0 else { return (left > 0 ? available : 0, right > 0 ? available : 0) }
+        let rightWidth = left + right <= available ? right : (available * right / (left + right)).rounded(.down)
+        return (available - rightWidth, rightWidth)
+    }
+
+    /// Screen coordinates include the display's top edge when the pointer is pinned there.
+    static func containsPointer(_ point: CGPoint, in frame: CGRect) -> Bool {
+        point.x >= frame.minX && point.x < frame.maxX && point.y > frame.minY && point.y <= frame.maxY
+    }
+
     static func islandSize(
         screen: NotchIslandScreenInfo,
         leftContent: CGFloat,
@@ -73,7 +91,7 @@ enum NotchIslandGeometry {
         var height = screen.rowHeight
         if let dropHeight {
             width = max(width, dropWidth)
-            height += dropTopGap + dropHeight
+            height += dropTopGap + min(dropHeight, maximumDropHeight(screen: screen))
         }
         width = min(width, screen.frame.width - 2 * screenMargin)
         return CGSize(width: width, height: height)
@@ -127,7 +145,8 @@ enum NotchIslandGeometry {
         frame: CGRect,
         safeAreaTop: CGFloat,
         leftAuxiliaryWidth: CGFloat?,
-        rightAuxiliaryWidth: CGFloat?
+        rightAuxiliaryWidth: CGFloat?,
+        visibleBottom: CGFloat? = nil
     ) -> NotchIslandScreenInfo {
         if safeAreaTop > 0,
            let leftAuxiliaryWidth,
@@ -137,11 +156,12 @@ enum NotchIslandGeometry {
                 return NotchIslandScreenInfo(
                     frame: frame,
                     notchWidth: notchWidth,
-                    rowHeight: max(safeAreaTop, 24)
+                    rowHeight: max(safeAreaTop, 24),
+                    visibleBottom: visibleBottom
                 )
             }
         }
-        return NotchIslandScreenInfo(frame: frame, notchWidth: nil, rowHeight: tabRowHeight)
+        return NotchIslandScreenInfo(frame: frame, notchWidth: nil, rowHeight: tabRowHeight, visibleBottom: visibleBottom)
     }
 }
 
@@ -173,16 +193,10 @@ enum NotchIslandScreenChoice {
                 return screen
             }
         }
-        if let screen = screenFrames.first(where: { pointer(mouseLocation, isIn: $0) }) {
+        if let screen = screenFrames.first(where: { NotchIslandGeometry.containsPointer(mouseLocation, in: $0) }) {
             return screen
         }
         return mainScreenFrame ?? screenFrames.first
-    }
-
-    /// `NSMouseInRect` for unflipped screen coordinates: the pointer pinned
-    /// to a display's top edge reports y == maxY and still counts as on it.
-    private static func pointer(_ point: CGPoint, isIn rect: CGRect) -> Bool {
-        point.x >= rect.minX && point.x < rect.maxX && point.y > rect.minY && point.y <= rect.maxY
     }
 }
 

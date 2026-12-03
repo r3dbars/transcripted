@@ -1,34 +1,16 @@
 // CaptureUndo.swift
-// The shared "delete now, offer Undo for a few seconds" seam that replaces
-// delete-confirmation dialogs across Home (meetings) and Dictations, per the
-// redesign prototype's inline `.undoline` row ("Deleted "…" · Undo").
-//
-// Design: the destructive step always runs immediately (files move to the
-// Trash, or a day file is rewritten without the deleted entry) so the row
-// can disappear from the list right away. `CaptureUndoManager` then holds a
-// short grace window during which the caller-supplied `id` has a pending
-// `UndoOffer` the UI can render an `UndoLineView` for; `undo(_:)` reverses
-// the action byte-for-byte, and `finalize(_:)` (called automatically once
-// the window elapses, or explicitly) makes it permanent.
-//
-// This file intentionally does not know about meetings or dictations. The
-// trash-planning logic for meetings already lives in `HomeMeetingDeletion`;
-// the day-file entry-removal logic already lives in `DictationTranscriptStore`.
-// Callers perform the delete themselves (meetings through
-// `HomeMeetingDeletion.trash`/`restore` under the transcript serializer), then
-// call `stage` with the reversing action; this file only runs the
-// grace-window bookkeeping.
+// The shared grace period for reversible deletes in Meetings and Dictations.
+// Callers perform the delete, then stage its reversal and optional finalizer.
+// The manager owns the timers and the pages host their offers as floating toasts.
 
+import AppKit
 import Combine
 import Foundation
 import SwiftUI
 
 // MARK: - Offer
 
-/// A single reversible destructive action awaiting the user's grace window to
-/// elapse. The shell looks this up by `id` (a meeting id, a dictation
-/// entry id, …) and renders one `UndoLineView` in place of the deleted row
-/// while it exists.
+/// A reversible delete awaiting the end of its grace period.
 struct UndoOffer: Identifiable, Equatable, Sendable {
     let id: String
     /// e.g. `Deleted "Product review"` — see `CaptureUndoMessage.deleted(_:)`.
@@ -36,8 +18,7 @@ struct UndoOffer: Identifiable, Equatable, Sendable {
     let expiresAt: Date
 }
 
-/// Copy helper so every call site builds the same "Deleted "…"" string the
-/// prototype's inline undo row uses (smart quotes, not straight ones).
+/// Builds the deletion message shared by both capture pages.
 enum CaptureUndoMessage {
     static func deleted(_ title: String) -> String {
         "Deleted \u{201C}\(title)\u{201D}"
@@ -53,7 +34,6 @@ enum CaptureUndoMessage {
 final class CaptureUndoManager: ObservableObject {
     static let shared = CaptureUndoManager()
 
-    /// Matches the redesign prototype's inline undo row (6000ms timeout).
     /// `nonisolated` because it is a plain constant used in a default
     /// argument expression, which is evaluated outside actor isolation.
     nonisolated static let defaultGraceWindow: TimeInterval = 6
@@ -62,6 +42,7 @@ final class CaptureUndoManager: ObservableObject {
 
     private var pending: [String: PendingUndo] = [:]
     private var expirations: [String: DispatchWorkItem] = [:]
+    private var pausedRemaining: [String: TimeInterval] = [:]
     private let graceWindow: TimeInterval
     private let now: () -> Date
 
@@ -80,6 +61,32 @@ final class CaptureUndoManager: ObservableObject {
 
     func offer(for id: String) -> UndoOffer? {
         offers.first { $0.id == id }
+    }
+
+    /// Hover freezes the remaining grace period until the pointer leaves.
+    func pause(_ id: String) {
+        guard pausedRemaining[id] == nil, let offer = offer(for: id) else { return }
+        let remaining = offer.expiresAt.timeIntervalSince(now())
+        guard remaining > 0 else {
+            finalize(id)
+            return
+        }
+        pausedRemaining[id] = remaining
+        cancelExpiration(id)
+    }
+
+    func resume(_ id: String) {
+        guard let index = offers.firstIndex(where: { $0.id == id }),
+              let remaining = pausedRemaining.removeValue(forKey: id) else { return }
+        let offer = offers[index]
+        offers[index] = UndoOffer(id: id, message: offer.message, expiresAt: now().addingTimeInterval(remaining))
+        scheduleExpiration(id, after: remaining)
+    }
+
+    func remainingFraction(for offer: UndoOffer, at date: Date) -> Double {
+        guard graceWindow > 0 else { return 0 }
+        let remaining = pausedRemaining[offer.id] ?? offer.expiresAt.timeIntervalSince(date)
+        return min(1, max(0, remaining / graceWindow))
     }
 
     // MARK: Staged reversible actions (caller already performed the mutation)
@@ -133,21 +140,24 @@ final class CaptureUndoManager: ObservableObject {
         let offer = UndoOffer(id: id, message: message, expiresAt: now().addingTimeInterval(graceWindow))
         pending[id] = PendingUndo(revert: revert, finalize: finalize)
         offers.append(offer)
+        scheduleExpiration(id, after: graceWindow)
+        return offer
+    }
 
+    private func scheduleExpiration(_ id: String, after interval: TimeInterval) {
         let workItem = DispatchWorkItem { [weak self] in
             self?.finalize(id)
         }
         expirations[id] = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + graceWindow, execute: workItem)
-
-        return offer
+        DispatchQueue.main.asyncAfter(deadline: .now() + interval, execute: workItem)
     }
 
-    /// A second delete of an id that is still pending should not happen from
-    /// well-behaved callers (the row is showing the undo line, not its
-    /// normal actions), but finalize — not revert — the stale entry
-    /// defensively so a previously-trashed file is never silently orphaned
-    /// by a fresh `register` overwriting its bookkeeping.
+    private func cancelExpiration(_ id: String) {
+        expirations.removeValue(forKey: id)?.cancel()
+    }
+
+    /// Finalize a superseded delete so replacing its ID cannot orphan the
+    /// earlier action's bookkeeping.
     private func cancelExisting(_ id: String) {
         if pending[id] != nil {
             finalize(id)
@@ -156,8 +166,8 @@ final class CaptureUndoManager: ObservableObject {
 
     private func resolve(_ id: String, _ apply: (PendingUndo) -> Void) {
         guard let pendingUndo = pending.removeValue(forKey: id) else { return }
-        expirations[id]?.cancel()
-        expirations[id] = nil
+        cancelExpiration(id)
+        pausedRemaining[id] = nil
         offers.removeAll { $0.id == id }
         apply(pendingUndo)
     }
@@ -229,41 +239,177 @@ enum CaptureTrashOperation {
     }
 }
 
+// MARK: - Floating toast
 
-// MARK: - UndoLineView
+/// The page's view lives inside the Settings detail scroll view. Attach the
+/// toast above that viewport so scrolling and search cannot move or clip it.
+struct CaptureUndoToastOverlay: NSViewRepresentable {
+    let offers: [UndoOffer]
+    let manager: CaptureUndoManager
 
-/// The inline "Deleted "…" · Undo" row from the redesign prototype's
-/// `.undoline`. Renders in place of a deleted row for the life of its
-/// `UndoOffer`.
-struct UndoLineView: View {
-    let offer: UndoOffer
-    var onUndo: () -> Void
+    func makeNSView(context: Context) -> Anchor { Anchor() }
 
-    @State private var isHoveringUndo = false
+    func updateNSView(_ anchor: Anchor, context: Context) {
+        anchor.configure(offers: offers, manager: manager)
+    }
 
-    var body: some View {
-        HStack(spacing: 4) {
-            Text(offer.message)
-            Text("\u{00B7}")
-            Button("Undo", action: onUndo)
-                .buttonStyle(.plain)
-                .foregroundStyle(LibraryTokens.ink)
-                .underline(isHoveringUndo)
-                .onHover { isHoveringUndo = $0 }
-                .accessibilityIdentifier("transcripted.undo-line.undo.\(offer.id)")
+    static func dismantleNSView(_ anchor: Anchor, coordinator: ()) {
+        anchor.detach()
+    }
+
+    final class Anchor: NSView {
+        private var host: NSHostingView<CaptureUndoToastStack>?
+        private var keyMonitor: Any?
+        private var offers: [UndoOffer] = []
+        private weak var manager: CaptureUndoManager?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window == nil {
+                detach()
+            } else {
+                installIfNeeded()
+            }
         }
-        .font(LibraryTokens.meta)
-        .foregroundStyle(LibraryTokens.ink3)
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityIdentifier("transcripted.undo-line.\(offer.id)")
+
+        func configure(offers: [UndoOffer], manager: CaptureUndoManager) {
+            guard self.offers != offers || self.manager !== manager else { return }
+            self.offers = offers
+            self.manager = manager
+            if offers.isEmpty {
+                detach()
+            } else if let host {
+                host.rootView = CaptureUndoToastStack(offers: offers, manager: manager)
+            } else {
+                installIfNeeded()
+            }
+        }
+
+        private func installIfNeeded() {
+            guard host == nil, !offers.isEmpty, let manager,
+                  let viewport = enclosingScrollView, let container = window?.contentView else { return }
+            let host = NSHostingView(rootView: CaptureUndoToastStack(offers: offers, manager: manager))
+            host.sizingOptions = .intrinsicContentSize
+            host.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(host, positioned: .above, relativeTo: nil)
+            let preferredWidth = host.widthAnchor.constraint(equalToConstant: 480)
+            preferredWidth.priority = .defaultHigh
+            NSLayoutConstraint.activate([
+                host.centerXAnchor.constraint(equalTo: viewport.centerXAnchor),
+                host.bottomAnchor.constraint(equalTo: viewport.bottomAnchor, constant: -12),
+                host.leadingAnchor.constraint(greaterThanOrEqualTo: viewport.leadingAnchor, constant: 16),
+                host.trailingAnchor.constraint(lessThanOrEqualTo: viewport.trailingAnchor, constant: -16),
+                preferredWidth
+            ])
+            self.host = host
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                let handled = MainActor.assumeIsolated {
+                    guard let self, let window = self.window, event.window === window,
+                          event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+                          event.charactersIgnoringModifiers?.lowercased() == "z",
+                          (window.firstResponder as? NSTextView)?.isEditable != true,
+                          let offer = self.offers.last, let manager = self.manager,
+                          manager.isPending(offer.id) else { return false }
+                    // Holding the keys undoes one deletion per press.
+                    if !event.isARepeat { manager.undo(offer.id) }
+                    return true
+                }
+                return handled ? nil : event
+            }
+        }
+
+        func detach() {
+            if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+            keyMonitor = nil
+            guard let host else { return }
+            let stack = host.rootView
+            host.removeFromSuperview()
+            self.host = nil
+            // A page switch or window close can remove the host before
+            // AppKit delivers the mouse-exited event.
+            Task { @MainActor in
+                for offer in stack.offers {
+                    stack.manager.resume(offer.id)
+                }
+            }
+        }
     }
 }
 
-extension UndoLineView {
-    /// Convenience for the common case of binding directly to the shared
-    /// manager instead of wiring a standalone `onUndo` closure.
-    init(offer: UndoOffer, manager: CaptureUndoManager) {
-        self.init(offer: offer) { manager.undo(offer.id) }
+private struct CaptureUndoToastStack: View {
+    let offers: [UndoOffer]
+    let manager: CaptureUndoManager
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ForEach(offers) { offer in
+                CaptureUndoToast(offer: offer, manager: manager, isLatest: offer.id == offers.last?.id)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(4)
+        .transcriptedRootTint()
+    }
+}
+
+private struct CaptureUndoToast: View {
+    let offer: UndoOffer
+    let manager: CaptureUndoManager
+    let isLatest: Bool
+    @State private var isHovering = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: LibraryTokens.radiusRaised, style: .continuous)
+        VStack(spacing: 4) {
+            HStack(spacing: 12) {
+                Text(offer.message)
+                    .font(LibraryTokens.body)
+                    .foregroundStyle(LibraryTokens.ink)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                Button { manager.undo(offer.id) } label: {
+                    Text("Undo")
+                        .frame(minWidth: 44, minHeight: 28)
+                }
+                .buttonStyle(.transcriptedSecondary)
+                .controlSize(.small)
+                .help(isLatest ? "Undo deletion (⌘Z)" : "Undo deletion")
+                .accessibilityIdentifier("transcripted.undo-line.undo.\(offer.id)")
+            }
+
+            TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: isHovering)) { context in
+                let fraction = manager.remainingFraction(for: offer, at: context.date)
+                GeometryReader { geometry in
+                    Capsule()
+                        .fill(LibraryTokens.hairline)
+                        .overlay(alignment: .leading) {
+                            Capsule()
+                                .fill(LibraryTokens.ink3.opacity(0.55))
+                                .frame(width: geometry.size.width * fraction)
+                        }
+                }
+            }
+            .frame(height: 2)
+            .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(shape.fill(LibraryTokens.contentBackground))
+        .overlay(shape.strokeBorder(LibraryTokens.hairline, lineWidth: 1))
+        .shadow(color: .black.opacity(0.16), radius: 5, y: 2)
+        .contentShape(shape)
+        .onHover { hovering in
+            if hovering {
+                manager.pause(offer.id)
+            } else {
+                manager.resume(offer.id)
+            }
+            isHovering = hovering
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("transcripted.undo-line.\(offer.id)")
     }
 }

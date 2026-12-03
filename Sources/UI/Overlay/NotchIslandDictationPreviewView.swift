@@ -19,7 +19,7 @@ final class NotchIslandDictationPreviewView: NSView {
 
     private static let font = TextRole.body.nsFont()
     private static let settledColor = NotchIslandPalette.bodyText
-    private static let tentativeColor = NSColor(white: 1, alpha: 0.42)
+    private static let tentativeColor = NSColor(white: 1, alpha: 0.6)
     private static let paragraph: NSParagraphStyle = {
         let style = NSMutableParagraphStyle()
         style.minimumLineHeight = lineHeight

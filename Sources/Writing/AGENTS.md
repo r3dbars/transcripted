@@ -2,7 +2,7 @@
 
 ## What this owns
 
-`Sources/Writing/` is the app side of opt-in **"Save my writing"** (capture-only, off by default). Users opt in on the **Agent** page (`Sources/UI/Settings/AgentConnectionSettingsPage.swift` → `Sources/UI/Settings/WritingCaptureSettingsCard.swift`) to capture what they type into local, secret-scrubbed Markdown day files (`captures/writing/Writing_YYYY-MM-DD.md`) so AI tools and Today have context across meetings, dictations, and writing.
+`Sources/Writing/` is the app side of opt-in **"Save my writing"** (capture-only, off by default). Users opt in on the **Agent** page (`Sources/UI/Settings/AgentConnectionSettingsPage.swift` → `Sources/UI/Settings/AgentSearchSettingsRow.swift`) to capture what they type into local, secret-scrubbed Markdown day files (`captures/writing/Writing_YYYY-MM-DD.md`) so AI tools and Today have context across meetings, dictations, and writing.
 
 Autocomplete, local LLMs (`llama-server`), GGUF model downloads, Screen Memory, Personal History learning, and Write for Me (`NextSentence`) were spun out; zero LLM downloads and zero Screen Recording permission are required.
 
@@ -19,7 +19,7 @@ The library (`Sources/TranscriptedWriting/`) and the capture-only IMKit keyboard
 ## Entry points
 
 - `WritingController.swift` — the `@MainActor` runtime host. `TranscriptedAppState` owns one, calls `startIfEnabled(log:)` at launch, `handleSystemWake()` on wake, and `stop()` at quit; `TranscriptedApp` calls `noteTerminationRequest()`. Starts only the owner-only unix socket (`GhostBrainServerHost`), the local Markdown day-file writer (`WritingDayFileWriter`), and the keyboard installer (`GhostKeyboardInstallerHost`). Runs only while `Save my writing` is on (or `WritingDebugEnabled` is set).
-- `WritingCaptureCardModel.swift` — `@MainActor` view model for `WritingCaptureSettingsCard` on the Agent page: toggle opt-in, keyboard install/activation status, `All apps` vs `Picked apps` scope, saved-writing byte summary, and "Delete all saved writing".
+- `WritingCaptureCardModel.swift` — `@MainActor` view model for Writing capture controls on the Agent page: toggle opt-in, keyboard install/activation status, `All apps` vs `Picked apps` scope, saved-writing byte summary, and "Delete all saved writing".
 - `WritingSetupState.swift` — `WritingSetupState` and `WritingActivation` (Foundation-only for fast tests).
 - `WritingDayFileWriter.swift` — host side of Save my writing: builds `WritingDayFileRecorder` against `<capture-library>/writing`, closes idle entries on a timer, flushes at quit (with recovery journal in app state), and posts a notification after each append so Home and Today refresh.
 - `WritingDayFileReader.swift` — reads one `Writing_<YYYY-MM-dd>.md` for Today. Never writes.

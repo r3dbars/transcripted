@@ -3,6 +3,7 @@ import SwiftUI
 /// A durable meeting/import preference, kept separate from dictation settings.
 struct MeetingLanguageSettingRow: View {
     let model: TranscriptionModelChoice
+    var showsDivider = true
 
     @AppStorage(TranscriptionLanguagePreferences.preferenceKey)
     private var storedLanguageCode = TranscriptionLanguagePreferences.automaticValue
@@ -46,7 +47,9 @@ struct MeetingLanguageSettingRow: View {
                 .padding(.bottom, 12)
             }
 
-            Divider()
+            if showsDivider {
+                SettingsRowHairline()
+            }
         }
     }
 

@@ -67,3 +67,60 @@ final class NotchIslandPanel: NSPanel {
         frameRect
     }
 }
+
+
+/// Tracks the foreground app while the non-activating panel borrows its keyboard.
+@MainActor
+final class NotchIslandKeyboardFocus {
+    private var returnApp: NSRunningApplication?
+    private var returnTask: Task<Void, Never>?
+    private var isReturning = false
+
+    func takeKeyboard(_ panel: NotchIslandPanel?) {
+        guard let panel, panel.acceptsKeyForTyping, !isReturning else { return }
+        cancelPendingReturn()
+        if !panel.isKeyWindow { returnApp = Self.frontmostOtherApp() }
+        panel.makeKey()
+    }
+
+    func cancelPendingReturn() {
+        returnTask?.cancel()
+        returnTask = nil
+    }
+
+    func scheduleReturn(_ panel: NotchIslandPanel?, shouldReturn: @escaping @MainActor () -> Bool) {
+        guard let panel, panel.isKeyWindow, !isReturning else { return }
+        cancelPendingReturn()
+        // Submit can advance directly to the next field, which cancels this.
+        returnTask = Task { @MainActor [weak self, weak panel] in
+            guard !Task.isCancelled, shouldReturn() else { return }
+            self?.returnKeyboardIfHeld(panel)
+        }
+    }
+
+    /// Release the WindowServer's key focus by briefly ordering the panel out.
+    func returnKeyboardIfHeld(_ panel: NotchIslandPanel?) {
+        guard !isReturning else { return }
+        cancelPendingReturn()
+        defer { returnApp = nil }
+        guard let panel, panel.isKeyWindow else { return }
+        isReturning = true
+        defer { isReturning = false }
+        let app = returnApp ?? Self.frontmostOtherApp()
+        panel.makeFirstResponder(nil)
+        let acceptsKey = panel.acceptsKeyForTyping
+        panel.acceptsKeyForTyping = false
+        if panel.isVisible {
+            panel.orderOut(nil)
+            panel.orderFrontRegardless()
+        }
+        panel.acceptsKeyForTyping = acceptsKey
+        if let app, !app.isTerminated { app.activate(options: []) }
+    }
+
+    static func frontmostOtherApp() -> NSRunningApplication? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
+        return app
+    }
+}

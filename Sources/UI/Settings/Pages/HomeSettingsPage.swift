@@ -108,6 +108,12 @@ struct HomeSettingsPage: View {
                     }
                 }
         }
+        .background {
+            CaptureUndoToastOverlay(
+                offers: captureUndo.offers.filter { !DictationUndoID.isDictationUndoID($0.id) },
+                manager: captureUndo
+            )
+        }
         .onAppear {
             clock = .current()
             // A titles download that was holding off gets another go. Here,
@@ -212,25 +218,9 @@ struct HomeSettingsPage: View {
     }
 
     private var homeMeetingsListSection: some View {
-        // Undo offers whose meeting is no longer in the scanned sections (a
-        // background rescan during the grace window dropped the trashed
-        // file). Render them here so the Undo affordance never disappears
-        // before its window closes.
-        let orphanedOffers: [UndoOffer] = captureUndo.offers.isEmpty ? [] : {
-            let visibleRowIDs = Set(meetingDaySections.flatMap { $0.items }.compactMap { item -> String? in
-                if case .saved(let meeting) = item { return meeting.id }
-                return nil
-            })
-            return captureUndo.offers.filter {
-                !DictationUndoID.isDictationUndoID($0.id) && !visibleRowIDs.contains($0.id)
-            }
-        }()
         let sections = daySections
         let peopleLookup = knownPeopleByLowercasedName ?? Self.cachedPeopleLookup(for: knownPeople)
         return VStack(alignment: .leading, spacing: 0) {
-            ForEach(orphanedOffers) { offer in
-                UndoLineView(offer: offer, manager: captureUndo)
-            }
             homeMeetingsList(sections: sections, peopleLookup: peopleLookup)
             if !isSearchingMeetings && !homeViewModel.isLoading && sections.isEmpty && setupChecklist.isShown {
                 TodaySetupChecklist(
@@ -285,7 +275,12 @@ struct HomeSettingsPage: View {
     /// The rows regrouped with the page's clock, each carrying its header.
     private var daySections: [HomeDaySection<MeetingsPageDayRow<HomeMeetingListItem>>] {
         HomeMeetingCardPresentation.daySections(
-            meetingDaySections.flatMap(\.items),
+            Array(meetingDaySections.lazy.flatMap(\.items).filter { item in
+                if case .saved(let meeting) = item {
+                    return !captureUndo.isPending(meeting.id)
+                }
+                return true
+            }),
             date: \.date,
             clock: clock
         )
@@ -319,53 +314,49 @@ struct HomeSettingsPage: View {
     ) -> some View {
         switch item {
         case .saved(let meeting):
-            if let offer = captureUndo.offer(for: meeting.id) {
-                UndoLineView(offer: offer, manager: captureUndo)
-            } else {
-                let isExpanded = openState.isOpen(meeting.id, expandedID: homeExpandedMeetingID)
-                QuietMeetingCardRow(card: QuietMeetingCard(
-                    item: meeting,
-                    dayHeader: dayHeader,
-                    clock: clock,
-                    isExpanded: isExpanded,
-                    // The preview belongs to the open meeting (under its new
-                    // path while a rename settles).
-                    preview: isExpanded && homeExpandedMeetingPreview?.id == homeExpandedMeetingID ? homeExpandedMeetingPreview : nil,
-                    isCopied: homeCopiedRowID == meeting.id,
-                    menuItems: meetingRowMenuItems(meeting),
-                    showsMicBoostHint: RecentMeetingMicBoostHintPolicy.shouldOfferEnableAction(
-                        audioHealth: meeting.audioHealth,
-                        meetingDate: meeting.date,
-                        voiceProcessingPreferenceEnabled: voiceProcessingEnabled,
-                        hintsHiddenThrough: micBoostHintsHiddenThrough
-                    ),
-                    voicesToName: meetingVoicesToName(meeting),
-                    isTranscriptShown: openState.isTranscriptShown(for: meeting.id),
-                    showsAllLines: openState.showsAllLines(for: meeting.id),
-                    // Closed cards don't mount the Esc shortcut; keep their value
-                    // constant so focusing Search doesn't invalidate all 300 cards.
-                    escapeClosesCard: isExpanded ? !isSearchFocused : true,
-                    knownPeople: knownPeople,
-                    savedSpeakerIDs: savedSpeakerIDs,
-                    knownPeopleByLowercasedName: peopleLookup,
-                    knownPeopleVersion: knownPeopleVersion,
-                    onToggleExpanded: { onOpenMeeting(meeting) },
-                    onCollapse: { onCollapseMeetingExpansion(meeting.id, true) },
-                    onOutsideCollapse: { onCollapseMeetingExpansion(meeting.id, false) },
-                    onCopy: { onCopyMeeting(meeting) },
-                    onWhoSpoke: { onWhoSpoke(meeting) },
-                    makeWhoSpokeSession: { onClose in makeWhoSpokeSession(meeting, onClose) },
-                    onToggleTranscript: {
-                        // Read live: an unchanged card keeps this closure across renders.
-                        withAnimation(AccessibilityDisplayPolicy.reduceMotion ? nil : .easeOut(duration: 0.2)) { openState.toggleTranscript() }
-                    },
-                    onShowAllLines: { openState.showAllLines() },
-                    onAssignSpeakers: { assignments, completion in
-                        onAssignMeetingSpeakers(meeting, assignments, completion)
-                    }
-                ))
-                .equatable()
-            }
+            let isExpanded = openState.isOpen(meeting.id, expandedID: homeExpandedMeetingID)
+            QuietMeetingCardRow(card: QuietMeetingCard(
+                item: meeting,
+                dayHeader: dayHeader,
+                clock: clock,
+                isExpanded: isExpanded,
+                // The preview belongs to the open meeting (under its new
+                // path while a rename settles).
+                preview: isExpanded && homeExpandedMeetingPreview?.id == homeExpandedMeetingID ? homeExpandedMeetingPreview : nil,
+                isCopied: homeCopiedRowID == meeting.id,
+                menuItems: meetingRowMenuItems(meeting),
+                showsMicBoostHint: RecentMeetingMicBoostHintPolicy.shouldOfferEnableAction(
+                    audioHealth: meeting.audioHealth,
+                    meetingDate: meeting.date,
+                    voiceProcessingPreferenceEnabled: voiceProcessingEnabled,
+                    hintsHiddenThrough: micBoostHintsHiddenThrough
+                ),
+                voicesToName: meetingVoicesToName(meeting),
+                isTranscriptShown: openState.isTranscriptShown(for: meeting.id),
+                showsAllLines: openState.showsAllLines(for: meeting.id),
+                // Closed cards don't mount the Esc shortcut; keep their value
+                // constant so focusing Search doesn't invalidate all 300 cards.
+                escapeClosesCard: isExpanded ? !isSearchFocused : true,
+                knownPeople: knownPeople,
+                savedSpeakerIDs: savedSpeakerIDs,
+                knownPeopleByLowercasedName: peopleLookup,
+                knownPeopleVersion: knownPeopleVersion,
+                onToggleExpanded: { onOpenMeeting(meeting) },
+                onCollapse: { onCollapseMeetingExpansion(meeting.id, true) },
+                onOutsideCollapse: { onCollapseMeetingExpansion(meeting.id, false) },
+                onCopy: { onCopyMeeting(meeting) },
+                onWhoSpoke: { onWhoSpoke(meeting) },
+                makeWhoSpokeSession: { onClose in makeWhoSpokeSession(meeting, onClose) },
+                onToggleTranscript: {
+                    // Read live: an unchanged card keeps this closure across renders.
+                    withAnimation(AccessibilityDisplayPolicy.reduceMotion ? nil : .easeOut(duration: 0.2)) { openState.toggleTranscript() }
+                },
+                onShowAllLines: { openState.showAllLines() },
+                onAssignSpeakers: { assignments, completion in
+                    onAssignMeetingSpeakers(meeting, assignments, completion)
+                }
+            ))
+            .equatable()
         case .failed(let failedMeeting):
             let failedOpen = homeExpandedMeetingID == MeetingsPageOpenState.failedMeetingKey(failedMeeting.id)
             HomeFailedMeetingInlineRow(

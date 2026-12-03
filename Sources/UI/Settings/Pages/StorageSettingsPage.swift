@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-/// Settings › Library: four rows — the capture folder, how long meeting
+/// Settings › Storage: four rows — the capture folder, how long meeting
 /// audio and dictation audio are kept, and Free up space (what the voice
 /// models take, with a Review… breakdown and the cleanup). Row explanations
 /// live in ⓘ popovers. Local confirmation state lives here; persisted state
@@ -51,7 +51,7 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SettingsCardLabel(text: "Library")
+            SettingsCardLabel(text: "Storage & retention")
             SettingsCard {
                 libraryRow
                 deleteAudioRow
@@ -118,6 +118,14 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
         }
     }
 
+    private var isUsingDefaultCaptureLibrary: Bool {
+        // An unreachable custom folder can still be reset while captures use the fallback.
+        let defaultURL = FileManager.default.transcriptedAppSupportRootURL
+            .appendingPathComponent("captures", isDirectory: true)
+        return unavailableCaptureLibraryPath == nil
+            && captureLibraryURL.standardizedFileURL == defaultURL.standardizedFileURL
+    }
+
     private var libraryRow: some View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsControlRow(
@@ -146,7 +154,7 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
                     SettingsInlineActionButton(title: "Reset") {
                         onResetCaptureLibrary()
                     }
-                    .disabled(captureLibraryMigrationInProgress)
+                    .disabled(captureLibraryMigrationInProgress || isUsingDefaultCaptureLibrary)
                 }
             }
 
@@ -163,7 +171,7 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .overlay(alignment: .bottom) { Divider() }
+                .overlay(alignment: .bottom) { SettingsRowHairline() }
             }
         }
     }

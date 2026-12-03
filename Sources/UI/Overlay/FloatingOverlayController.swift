@@ -113,10 +113,9 @@ class FloatingOverlayController {
     /// Combine subscriptions for engine state → island updates
     private var subscriptions = Set<AnyCancellable>()
 
-    deinit {
-        if let monitor = escapeMonitor {
-            NSEvent.removeMonitor(monitor)
-        }
+    isolated deinit {
+        if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
+        if let notPastedKeyMonitor { NSEvent.removeMonitor(notPastedKeyMonitor) }
         errorDismissTask?.cancel()
         loadingTimerTask?.cancel()
         successDismissTask?.cancel()

@@ -23,13 +23,13 @@ enum DesignTokens {
         /// Primary text and primary-button fill.
         static let ink = dynamic(dark: rgb(0xF7F7F5), light: rgb(0x1A1A19))
         /// Secondary text: durations, counts, status lines.
-        static let ink2 = inkAlpha(0.55)
+        static let ink2 = inkAlpha(dark: 0.65, light: 0.68, highContrastDark: 0.82, highContrastLight: 0.84)
         /// Tertiary text: timestamps, hints, labels.
-        static let ink3 = inkAlpha(0.34)
+        static let ink3 = inkAlpha(dark: 0.54, light: 0.64, highContrastDark: 0.72, highContrastLight: 0.76)
         /// Dividers and quiet strokes.
-        static let hairline = dynamic(dark: rgb(0xF7F7F5, alpha: 0.12), light: rgb(0x1A1A19, alpha: 0.08))
+        static let hairline = inkAlpha(dark: 0.12, light: 0.08, highContrastDark: 0.25, highContrastLight: 0.23)
         /// Secondary-button border; a hairline that still reads as a control.
-        static let hairlineStrong = dynamic(dark: rgb(0xF7F7F5, alpha: 0.22), light: rgb(0x1A1A19, alpha: 0.16))
+        static let hairlineStrong = inkAlpha(dark: 0.30, light: 0.26, highContrastDark: 0.45, highContrastLight: 0.52)
         /// The one neutral fill: hover rows, raised cards, chips.
         static let fill = dynamic(dark: rgb(0xF7F7F5, alpha: 0.06), light: rgb(0x1A1A19, alpha: 0.045))
         /// Selected or pressed fill.
@@ -41,19 +41,19 @@ enum DesignTokens {
         static let controlTint = dynamic(dark: rgb(0x9C9C99), light: rgb(0x1A1A19))
 
         /// Capture green. Live or just-worked only.
-        static let live = dynamic(dark: liveOnDark, light: rgb(0x1F8A66))
+        static let live = dynamic(dark: liveOnDark, light: liveOnLight)
         /// Capture green on an always-dark surface (the island, the Writing card).
         static let liveOnDark = rgb(0x2EBD8C)
         /// Capture green on an always-light surface (an ink-filled button in
         /// dark mode, where the ink fill is light). The same value as `live`'s light side.
-        static let liveOnLight = rgb(0x1F8A66)
+        static let liveOnLight = rgb(0x146A4D)
         /// Failed or needs-action states.
-        static let attention = dynamic(dark: rgb(0xE0A33E), light: rgb(0xB07E1F))
+        static let attention = dynamic(dark: attentionOnDark, light: attentionOnLight)
         /// Attention amber on an always-dark surface (the island).
         static let attentionOnDark = rgb(0xE0A33E)
         /// Attention amber on an always-light surface. The same value as
         /// `attention`'s light side.
-        static let attentionOnLight = rgb(0xB07E1F)
+        static let attentionOnLight = rgb(0x885B0D)
         /// The truly destructive confirm, and nothing else. Recording is
         /// live, so its dot is `live` green.
         static let danger = NSColor.systemRed
@@ -63,8 +63,18 @@ enum DesignTokens {
         static let meetingsStream = dynamic(dark: rgb(0xB396DA), light: rgb(0x6B4C8A))
         static let writingStream = dynamic(dark: rgb(0xE0A86A), light: rgb(0x9E5F1E))
 
-        private static func inkAlpha(_ alpha: CGFloat) -> NSColor {
-            dynamic(dark: rgb(0xF7F7F5, alpha: alpha), light: rgb(0x1A1A19, alpha: alpha))
+        private static func inkAlpha(
+            dark: CGFloat,
+            light: CGFloat,
+            highContrastDark: CGFloat,
+            highContrastLight: CGFloat
+        ) -> NSColor {
+            dynamic(
+                dark: rgb(0xF7F7F5, alpha: dark),
+                light: rgb(0x1A1A19, alpha: light),
+                highContrastDark: rgb(0xF7F7F5, alpha: highContrastDark),
+                highContrastLight: rgb(0x1A1A19, alpha: highContrastLight)
+            )
         }
     }
 
@@ -102,9 +112,49 @@ enum DesignTokens {
 
     // MARK: Helpers
 
-    static func dynamic(dark: NSColor, light: NSColor) -> NSColor {
+    private static let highContrastOverrideLock = NSLock()
+    nonisolated(unsafe) private static var highContrastOverride: Bool?
+
+    static func withHighContrastOverride<T>(_ value: Bool?, perform body: () -> T) -> T {
+        highContrastOverrideLock.lock()
+        let previous = highContrastOverride
+        highContrastOverride = value
+        highContrastOverrideLock.unlock()
+        defer {
+            highContrastOverrideLock.lock()
+            highContrastOverride = previous
+            highContrastOverrideLock.unlock()
+        }
+        return body()
+    }
+
+    private static func isIncreaseContrastEnabled() -> Bool {
+        highContrastOverrideLock.lock()
+        let override = highContrastOverride
+        highContrastOverrideLock.unlock()
+        return override ?? NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    }
+
+    static func dynamic(
+        dark: NSColor,
+        light: NSColor,
+        highContrastDark: NSColor? = nil,
+        highContrastLight: NSColor? = nil
+    ) -> NSColor {
         NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            let increaseContrast = isIncreaseContrastEnabled()
+            switch appearance.bestMatch(from: [
+                .accessibilityHighContrastDarkAqua, .accessibilityHighContrastAqua, .darkAqua, .aqua
+            ]) {
+            case .accessibilityHighContrastDarkAqua:
+                return highContrastDark ?? dark
+            case .accessibilityHighContrastAqua:
+                return highContrastLight ?? light
+            case .darkAqua:
+                return increaseContrast ? (highContrastDark ?? dark) : dark
+            default:
+                return increaseContrast ? (highContrastLight ?? light) : light
+            }
         }
     }
 

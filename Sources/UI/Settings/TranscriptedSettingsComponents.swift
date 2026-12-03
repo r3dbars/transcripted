@@ -75,40 +75,24 @@ enum SettingsInteractionPalette {
 
     static func hoverFill(for tone: SettingsInteractionTone) -> Color {
         switch tone {
-        case .neutral:
-            return Color.primary.opacity(0.04)
-        case .accent:
-            return LibraryTokens.ink.opacity(0.13)
-        case .warning:
-            return LibraryTokens.attention.opacity(0.12)
-        case .destructive:
-            return DesignTokens.danger.opacity(0.10)
+        case .neutral, .destructive: return DesignTokens.fill
+        case .accent: return DesignTokens.fillStrong
+        case .warning: return LibraryTokens.attention.opacity(0.12)
         }
     }
 
     static func pressedFill(for tone: SettingsInteractionTone) -> Color {
         switch tone {
-        case .neutral:
-            return Color.primary.opacity(0.07)
-        case .accent:
-            return LibraryTokens.ink.opacity(0.18)
-        case .warning:
-            return LibraryTokens.attention.opacity(0.17)
-        case .destructive:
-            return DesignTokens.danger.opacity(0.15)
+        case .neutral, .accent, .destructive: return DesignTokens.fillStrong
+        case .warning: return LibraryTokens.attention.opacity(0.17)
         }
     }
 
     static func hoverStroke(for tone: SettingsInteractionTone) -> Color {
         switch tone {
-        case .neutral:
-            return Color.primary.opacity(0.10)
-        case .accent:
-            return LibraryTokens.ink.opacity(0.30)
-        case .warning:
-            return LibraryTokens.attention.opacity(0.26)
-        case .destructive:
-            return DesignTokens.danger.opacity(0.22)
+        case .neutral, .destructive: return DesignTokens.hairline
+        case .accent: return DesignTokens.hairlineStrong
+        case .warning: return LibraryTokens.attention.opacity(0.26)
         }
     }
 }
@@ -169,18 +153,20 @@ struct SettingsHoverButtonStyle: ButtonStyle {
         let lineWidth: CGFloat
 
         @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @State private var isHovering = false
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             configuration.label
+                .frame(minHeight: LibraryTokens.minimumHitTarget)
                 .background(shape.fill(fillColor))
-                .overlay(shape.stroke(strokeColor, lineWidth: lineWidth))
+                .overlay(shape.strokeBorder(strokeColor, lineWidth: lineWidth))
                 .contentShape(shape)
                 .opacity(isEnabled ? 1 : 0.55)
                 .onHover { isHovering = $0 }
-                .animation(SettingsInteractionPalette.animation, value: isHovering)
-                .animation(SettingsInteractionPalette.pressAnimation, value: configuration.isPressed)
+                .animation(reduceMotion ? nil : SettingsInteractionPalette.animation, value: isHovering)
+                .animation(reduceMotion ? nil : SettingsInteractionPalette.pressAnimation, value: configuration.isPressed)
         }
 
         private var fillColor: Color {
@@ -227,55 +213,19 @@ struct SettingsInlineActionButton: View {
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: symbolName)
                 }
                 .labelStyle(.titleAndIcon)
-                .font(.caption.weight(.semibold).monospacedDigit())
-                .lineLimit(1)
-                // Optically even: the symbol side reads heavier, so it gets less.
-                .padding(.leading, 8)
-                .padding(.trailing, 10)
-                .padding(.vertical, 6)
+                .monospacedDigit()
             } else {
-                // Tabular digits, so counts like "Choose apps (12)" don't jitter.
+                // Tabular digits keep counts like "Choose apps (12)" steady.
                 Text(title)
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .lineLimit(1)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .monospacedDigit()
             }
         }
-        .buttonStyle(SettingsHoverButtonStyle(
-            tone: tone,
-            normalFill: normalFill,
-            normalStroke: normalStroke
+        .buttonStyle(TranscriptedButtonStyle(
+            kind: tone == .destructive ? .quiet : .secondary,
+            minimumHeight: LibraryTokens.minimumHitTarget
         ))
-        .frame(minHeight: LibraryTokens.minimumHitTarget)
-        .contentShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous))
+        .controlSize(.small)
         .settingsAutomationIdentifier(automationIdentifier)
-    }
-
-    private var normalFill: Color {
-        switch tone {
-        case .neutral:
-            return Color.primary.opacity(0.025)
-        case .accent:
-            return LibraryTokens.ink.opacity(0.08)
-        case .warning:
-            return LibraryTokens.attention.opacity(0.08)
-        case .destructive:
-            return DesignTokens.danger.opacity(0.06)
-        }
-    }
-
-    private var normalStroke: Color {
-        switch tone {
-        case .neutral:
-            return Color.primary.opacity(0.06)
-        case .accent:
-            return LibraryTokens.ink.opacity(0.16)
-        case .warning:
-            return LibraryTokens.attention.opacity(0.16)
-        case .destructive:
-            return DesignTokens.danger.opacity(0.14)
-        }
     }
 }
 
@@ -313,12 +263,13 @@ struct SettingsStatusCard: View {
                     .frame(width: 10, height: 10)
 
                 Text(title)
-                    .font(.headline)
+                    .textRole(.heading)
+                    .foregroundStyle(LibraryTokens.ink)
 
                 Spacer()
 
                 Text(status)
-                    .font(.caption.weight(.semibold))
+                    .textRole(.meta, weight: .semibold)
                     .monospacedDigit()
                     .foregroundStyle(tintColor)
                     .frame(
@@ -328,8 +279,8 @@ struct SettingsStatusCard: View {
             }
 
             Text(detail)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .textRole(.small)
+                .foregroundStyle(LibraryTokens.ink2)
                 .fixedSize(horizontal: false, vertical: true)
 
             if let progress {
@@ -340,19 +291,9 @@ struct SettingsStatusCard: View {
             }
 
             if let actionTitle, let action {
-                Button {
-                    action()
-                } label: {
-                    Text(actionTitle)
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                }
-                .buttonStyle(SettingsHoverButtonStyle(
-                    tone: statusActionTone,
-                    normalFill: Color.primary.opacity(0.025),
-                    normalStroke: Color.primary.opacity(0.06)
-                ))
+                Button(actionTitle, action: action)
+                    .buttonStyle(.transcriptedSecondary)
+                    .controlSize(.small)
             }
         }
         .padding(16)
@@ -376,17 +317,6 @@ struct SettingsStatusCard: View {
             return LibraryTokens.accent
         case .caution:
             return LibraryTokens.attention
-        }
-    }
-
-    private var statusActionTone: SettingsInteractionTone {
-        switch tone {
-        case .ready:
-            return .neutral
-        case .working:
-            return .accent
-        case .caution:
-            return .warning
         }
     }
 }
@@ -434,28 +364,29 @@ struct PermissionStatusRow: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(kind.title)
-                    .font(.subheadline.weight(.semibold))
+                    .textRole(.body, weight: .semibold)
+                    .foregroundStyle(LibraryTokens.ink)
                 Text(kind.summary)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .textRole(.small)
+                    .foregroundStyle(LibraryTokens.ink2)
                     .fixedSize(horizontal: false, vertical: true)
                 if kind == .systemAudioRecording {
                     if systemAudioStatusIsLive {
                         // macOS's own answer: no hedging needed.
                         if !granted {
                             Text("Off. Meetings record just your mic until you turn it on.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .textRole(.small)
+                                .foregroundStyle(LibraryTokens.ink2)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     } else if granted {
                         Text("Worked last time we checked.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .textRole(.small)
+                            .foregroundStyle(LibraryTokens.ink2)
                     } else {
                         Text("Not checked yet. Play some audio in another app, then check again.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .textRole(.small)
+                            .foregroundStyle(LibraryTokens.ink2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     // Only people still on the old screen-and-audio grant
@@ -468,20 +399,10 @@ struct PermissionStatusRow: View {
 
             Spacer()
 
-            Button {
-                action()
-            } label: {
-                Text(granted ? "Review" : kind.actionButtonTitle)
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-            }
-            .buttonStyle(SettingsHoverButtonStyle(
-                tone: granted ? .neutral : .warning,
-                normalFill: Color.primary.opacity(0.025),
-                normalStroke: Color.primary.opacity(0.06)
-            ))
-            .accessibilityIdentifier("transcripted.settings.permissions.\(kind.rawValue).action")
+            Button(granted ? "Review" : kind.actionButtonTitle, action: action)
+                .buttonStyle(.transcriptedSecondary)
+                .controlSize(.small)
+                .accessibilityIdentifier("transcripted.settings.permissions.\(kind.rawValue).action")
         }
     }
 
@@ -490,11 +411,11 @@ struct PermissionStatusRow: View {
         // the old screen-and-audio permission, so it's framed as setup steps.
         DisclosureGroup("How to turn it on") {
             Text(TranscriptedPermissionKind.systemAudioRecordingMigrationInstructions)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .textRole(.small)
+                .foregroundStyle(LibraryTokens.ink2)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .font(.caption)
+        .textRole(.small)
         .accessibilityIdentifier("transcripted.settings.permissions.systemAudioRecording.migration")
     }
 }

@@ -257,7 +257,7 @@ It sits inside Settings › Advanced.
 - current app version and update status on one line
 - one update button whose word follows the status (`Check for updates`,
   `Install`, `Restart`, ...; see `UpdateStatusWords.buttonTitle`)
-- `Automatic updates` (`Check on launch` / `Notify me` / `Download automatically`)
+- `Automatic updates` (`Off` / `Notify me` / `Download automatically`)
 - `Feedback` (`Send feedback…`)
 
 Send diagnostics is not here; it sits in the Privacy group next to Crash reports.

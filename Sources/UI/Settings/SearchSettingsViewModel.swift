@@ -33,8 +33,10 @@ final class SearchSettingsViewModel: ObservableObject {
     }
 
     @Published private(set) var sources: MCPSearchSourcesConfig = .allEnabled
+    @Published private(set) var hasLoadedSources = false
     @Published private(set) var snapshot: SearchIndexSnapshot?
     @Published private(set) var isLoadingSnapshot = false
+    @Published private(set) var snapshotLoadErrorMessage: String?
     @Published private(set) var isIndexing = false
     @Published private(set) var indexProgressFraction: Double?
     @Published private(set) var indexProgressText: String?
@@ -62,6 +64,8 @@ final class SearchSettingsViewModel: ObservableObject {
     @Published private(set) var filteredSearchableFiles: [SearchIndexFile] = []
     @Published private(set) var filteredSkippedFiles: [SearchIndexSkippedFile] = []
     @Published private(set) var writingCaptureEnabled = false
+    @Published private(set) var isDeletingWriting = false
+    @Published private(set) var writingDeleteFailed = false
 
     static let pageSize = 50
 
@@ -71,7 +75,9 @@ final class SearchSettingsViewModel: ObservableObject {
     private let supportRoot: URL
 
     private var cancellables: Set<AnyCancellable> = []
+    private var sourcesLoadTask: Task<Void, Never>?
     private var inspectTask: Task<Void, Never>?
+    private var fallbackFolders: [SearchIndexFolder] = []
     private var indexTask: Task<Void, Never>?
     private var indexGeneration = 0
     private var sourcesGeneration = 0
@@ -144,7 +150,10 @@ final class SearchSettingsViewModel: ObservableObject {
     }
 
     var folders: [SearchIndexFolder] {
-        snapshot?.folders ?? []
+        if let folders = snapshot?.folders, !folders.isEmpty {
+            return folders
+        }
+        return fallbackFolders
     }
 
     var smarterSearchPhase: SmarterSearchPhase {
@@ -196,14 +205,20 @@ final class SearchSettingsViewModel: ObservableObject {
         guard !isActive else { return }
         isActive = true
         writingCaptureEnabled = writingCardModel.isEnabled
+        isDeletingWriting = writingCardModel.isDeleting
+        writingDeleteFailed = writingCardModel.deleteFailed
         bindObservers()
-        loadInitialState()
+        loadPersistedSources()
+        reloadSnapshot()
     }
 
     func disappear() {
         isActive = false
         confirmingTurnOff = false
         confirmingWritingOptIn = false
+        sourcesLoadTask?.cancel()
+        sourcesLoadTask = nil
+        hasLoadedSources = false
         inspectTask?.cancel()
         inspectTask = nil
         indexGeneration += 1
@@ -215,6 +230,8 @@ final class SearchSettingsViewModel: ObservableObject {
         indexProgressText = nil
         // Release potentially large file arrays while the tab/window is closed.
         snapshot = nil
+        snapshotLoadErrorMessage = nil
+        fallbackFolders = []
         recomputeDerivedFileState()
         cancellables.removeAll()
     }
@@ -297,18 +314,21 @@ final class SearchSettingsViewModel: ObservableObject {
     // MARK: - Source toggles
 
     func setMeetingsEnabled(_ enabled: Bool) {
+        guard hasLoadedSources else { return }
         guard sources.meetings != enabled else { return }
         sources.meetings = enabled
         persistSourcesAndUpdateUI(turnedOnKind: enabled ? "meeting" : nil)
     }
 
     func setDictationsEnabled(_ enabled: Bool) {
+        guard hasLoadedSources else { return }
         guard sources.dictations != enabled else { return }
         sources.dictations = enabled
         persistSourcesAndUpdateUI(turnedOnKind: enabled ? "dictation" : nil)
     }
 
     func setWritingEnabled(_ enabled: Bool) {
+        guard hasLoadedSources else { return }
         if enabled {
             if !writingCaptureEnabled && writingDayCount == 0 {
                 confirmingWritingOptIn = true
@@ -326,6 +346,7 @@ final class SearchSettingsViewModel: ObservableObject {
     }
 
     func confirmTurnOnWritingCapture() {
+        guard hasLoadedSources else { return }
         confirmingWritingOptIn = false
         writingCardModel.setEnabled(true)
         writingCaptureEnabled = writingCardModel.isEnabled
@@ -346,11 +367,12 @@ final class SearchSettingsViewModel: ObservableObject {
     func stopWritingCaptureAndDeleteFiles() {
         writingCardModel.deleteAllSavedWriting()
         writingCaptureEnabled = writingCardModel.isEnabled
-        if sources.writing {
+        isDeletingWriting = writingCardModel.isDeleting
+        writingDeleteFailed = writingCardModel.deleteFailed
+        if hasLoadedSources && sources.writing {
             sources.writing = false
             persistSourcesAndUpdateUI(turnedOnKind: nil)
         }
-        reloadSnapshot()
     }
 
     // MARK: - File list actions
@@ -363,11 +385,6 @@ final class SearchSettingsViewModel: ObservableObject {
         guard selectedFileTab != tab else { return }
         selectedFileTab = tab
         visibleFileLimit = Self.pageSize
-    }
-
-    func openFoldersDrawer() {
-        detailsExpanded = true
-        selectedFileTab = .folders
     }
 
     /// Opens only verified regular `.md` files (never follows symlinks).
@@ -431,50 +448,102 @@ final class SearchSettingsViewModel: ObservableObject {
                 self.recomputeDerivedFileState()
             }
             .store(in: &cancellables)
+
+        writingCardModel.$isDeleting
+            .removeDuplicates()
+            .sink { [weak self] deleting in
+                guard let self, self.isActive else { return }
+                let wasDeleting = self.isDeletingWriting
+                self.isDeletingWriting = deleting
+                if wasDeleting && !deleting {
+                    self.reloadSnapshot()
+                }
+            }
+            .store(in: &cancellables)
+
+        writingCardModel.$deleteFailed
+            .removeDuplicates()
+            .sink { [weak self] failed in
+                guard let self, self.isActive else { return }
+                self.writingDeleteFailed = failed
+            }
+            .store(in: &cancellables)
     }
 
-    private func loadInitialState() {
+    private func loadPersistedSources() {
+        guard isActive else { return }
         let root = supportRoot
         let capturedGeneration = sourcesGeneration
-        isLoadingSnapshot = true
-        inspectTask?.cancel()
-        inspectTask = Task { [weak self] in
+        sourcesLoadTask?.cancel()
+        hasLoadedSources = false
+
+        sourcesLoadTask = Task { [weak self] in
             let loadedSources = await Task.detached(priority: .userInitiated) {
                 MCPSearchSourcesConfig.load(supportRoot: root)
             }.value
-            guard let self, !Task.isCancelled else { return }
+            guard !Task.isCancelled, let self, self.isActive else { return }
             if self.sourcesGeneration == capturedGeneration {
                 self.sources = loadedSources
-            }
-
-            do {
-                let result = try await self.bridge.inspectIndex()
-                guard !Task.isCancelled else { return }
-                self.snapshot = result
                 self.recomputeDerivedFileState()
-                self.isLoadingSnapshot = false
-            } catch {
-                guard !Task.isCancelled else { return }
-                self.isLoadingSnapshot = false
             }
+            self.hasLoadedSources = true
         }
     }
 
-    private func reloadSnapshot() {
-        isLoadingSnapshot = true
+    func reloadSnapshot() {
+        guard isActive else { return }
+        let root = supportRoot
+        let dataDirectory = bridge.environmentOverrides["TRANSCRIPTED_DATA_DIR"]
         inspectTask?.cancel()
+        isLoadingSnapshot = true
+
         inspectTask = Task { [weak self] in
             guard let self else { return }
+
+            let loadErrorMessage: String?
             do {
                 let result = try await self.bridge.inspectIndex()
                 guard !Task.isCancelled else { return }
                 self.snapshot = result
                 self.recomputeDerivedFileState()
-                self.isLoadingSnapshot = false
+                loadErrorMessage = nil
             } catch {
                 guard !Task.isCancelled else { return }
-                self.isLoadingSnapshot = false
+                loadErrorMessage = "Couldn't load the search index."
             }
+
+            if self.snapshot?.folders.isEmpty ?? true {
+                // The paths still matter for manual setup when the helper can't inspect them.
+                let folders = await Task.detached(priority: .userInitiated) {
+                    Self.resolveFallbackFolders(dataDirectory: dataDirectory, supportRoot: root)
+                }.value
+                guard !Task.isCancelled else { return }
+                self.fallbackFolders = folders
+            }
+            self.snapshotLoadErrorMessage = loadErrorMessage
+            self.isLoadingSnapshot = false
+        }
+    }
+
+    private nonisolated static func resolveFallbackFolders(
+        dataDirectory: String?,
+        supportRoot: URL
+    ) -> [SearchIndexFolder] {
+        let root = dataDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? TranscriptedStoragePreferences.customCaptureLibraryURL()
+            ?? supportRoot.appendingPathComponent("captures", isDirectory: true)
+        let folders = [
+            ("meeting", "Meetings", FileManager.meetingsDirectory(in: root)),
+            ("dictation", "Dictations", FileManager.dictationsDirectory(in: root)),
+            ("writing", "Writing", FileManager.writingDirectory(in: root)),
+        ]
+        return folders.map { kind, label, folder in
+            var isDirectory: ObjCBool = false
+            let exists = FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory)
+            return SearchIndexFolder(
+                kind: kind, label: label, path: folder.path,
+                exists: exists && isDirectory.boolValue, isLegacy: false, searchableCount: 0, skippedCount: 0
+            )
         }
     }
 

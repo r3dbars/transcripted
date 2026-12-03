@@ -72,7 +72,6 @@ struct SpeakerNameAutocompleteField: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .focusable(false)
         .accessibilityLabel(session.isBrowsingAll ? "Hide saved people" : "Browse saved people")
         .accessibilityIdentifier(browseIdentifier)
     }

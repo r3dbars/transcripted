@@ -203,6 +203,20 @@ func testHomeMeetingOutsideClickMonitor() async {
             Policy.shouldCollapseOnRelease(upContext(downPoint: outside, upPoint: CGPoint(x: outside.x + 12, y: outside.y))),
             "pointer drag past threshold does not collapse"
         )
+        assertTrue(
+            Policy.exceedsClickDragDistance(from: outside, to: CGPoint(x: outside.x + 12, y: outside.y)),
+            "drag helper detects excursion past threshold"
+        )
+        assertFalse(
+            Policy.exceedsClickDragDistance(from: outside, to: CGPoint(x: outside.x + 5, y: outside.y - 4)),
+            "drag helper allows small trackpad wobble"
+        )
+        var outAndBack = upContext(downPoint: outside, upPoint: CGPoint(x: outside.x + 1, y: outside.y))
+        outAndBack.exceededDragThreshold = true
+        assertFalse(
+            Policy.shouldCollapseOnRelease(outAndBack),
+            "out-and-back drag that exceeded threshold mid-gesture does not collapse"
+        )
         assertFalse(
             Policy.shouldCollapseOnRelease(upContext(
                 downPoint: CGPoint(x: 450, y: 630),

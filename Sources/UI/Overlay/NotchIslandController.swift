@@ -1,12 +1,4 @@
-// NotchIslandController.swift
-// The one notch island shared by dictation, meetings and the call-detected
-// prompt. Each controller keeps
-// its own state machine, timers and actions and pushes a plain snapshot here
-// (NotchIsland*Content). This composes them with NotchIslandPresentation,
-// sizes the panel with NotchIslandGeometry for the display it picks (the one
-// with the focused text field for a dictation, else the one under the pointer),
-// grows it out of the notch (or down from the top edge of a display without
-// one), and routes taps back to whichever controller owns them.
+// The shared panel composing dictation, meetings, call prompts and speaker review.
 
 import AppKit
 import Combine
@@ -55,9 +47,7 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
     private var speakerReview: NotchIslandSpeakerReviewContent?
     private var reportedSpeakerReviewVisible: Bool?
     private var reportedCallPromptVisible: Bool?
-    /// The app that was in front when a name box took the keyboard. It gets
-    /// the keyboard back once naming ends.
-    private var keyboardReturnApp: NSRunningApplication?
+    private let keyboardFocus = NotchIslandKeyboardFocus()
     private var recentInsert: NotchIslandRecentInsert?
     private(set) var targetApp: NSRunningApplication?
     private var listeningSince: Date?
@@ -84,6 +74,7 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
     /// while the shape springs).
     private var targetFrame: NSRect?
     private var hideGeneration = 0
+    private var hideFallbackTask: Task<Void, Never>?
     private var hoverTask: Task<Void, Never>?
     private var recentInsertTask: Task<Void, Never>?
     private var tickTask: Task<Void, Never>?
@@ -112,7 +103,11 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
         }
     }
 
-    deinit {
+    isolated deinit {
+        stopPointerWatch()
+        dictationBarsClock.stop()
+        keyboardFocus.cancelPendingReturn()
+        hideFallbackTask?.cancel()
         if let screenObserver {
             NotificationCenter.default.removeObserver(screenObserver)
         }
@@ -125,7 +120,7 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
     /// saved meeting, like hovering the old pills did).
     var isPointerOverIsland: Bool {
         guard isShown, let frame = targetFrame else { return false }
-        return frame.insetBy(dx: -4, dy: -4).contains(NSEvent.mouseLocation)
+        return NotchIslandGeometry.containsPointer(NSEvent.mouseLocation, in: frame)
     }
 
     /// Builds the panel and draws a sample island off-screen so the next
@@ -258,12 +253,9 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
         if let content {
             live.callSecondsLeft = content.secondsLeft
         }
-        guard content != callPrompt else {
-            refreshLive()
-            return
-        }
+        guard content != nil || callPrompt != nil else { return }
         callPrompt = content
-        render()
+        render(refreshCallPrompt: content != nil)
     }
 
     func updateCallPromptSeconds(_ secondsLeft: Int) {
@@ -278,12 +270,15 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
     /// owned by the review's presenter and kept alive across drop-down
     /// rebuilds so typing and playback carry on.
     func showSpeakerReview(_ content: NotchIslandSpeakerReviewContent?, view: NSView?) {
-        let (panel, islandView) = ensurePanel()
+        let (_, islandView) = ensurePanel()
+        if content?.reviewID != speakerReview?.reviewID {
+            keyboardFocus.returnKeyboardIfHeld(panel)
+        }
         speakerReview = content
         islandView.speakerReviewView = content == nil ? nil : view
-        // Once naming ends (Done, Later, or a newer review), the name boxes
-        // can't take the keyboard again; render() hands it back if they had it.
-        panel.acceptsKeyForTyping = content?.stage == .naming
+        (view as? NotchIslandSpeakerReviewView)?.onEndedKeyboardEditing = { [weak self] in
+            self?.scheduleKeyboardReturn()
+        }
         render()
     }
 
@@ -311,61 +306,20 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
         render()
     }
 
-    /// A name box was clicked: take the keyboard, only while the review asks.
     func makeKeyForTyping() {
-        guard let panel, panel.acceptsKeyForTyping else { return }
-        if !panel.isKeyWindow {
-            // The panel is non-activating, so the app the person was in is
-            // still the frontmost app while they type a name here.
-            keyboardReturnApp = Self.frontmostOtherApp()
-        }
-        panel.makeKey()
+        keyboardFocus.takeKeyboard(panel)
     }
 
-    /// Gives the keyboard back to the app the person was in, without hiding
-    /// the island and without activating Transcripted.
-    ///
-    /// The island is a non-activating panel: clicking a name box made it the
-    /// key window but left the other app active (its menu bar stays up). So
-    /// only key focus has to move back. AppKit has no public "stop being key"
-    /// for a window that stays on screen (`resignKey()` is documented as
-    /// never to be called directly and only updates AppKit's side), but
-    /// ordering a key non-activating panel out hands key focus back to the
-    /// active app, which is what `hide()` has always relied on. The panel can
-    /// no longer become key at this point, so ordering it straight back in,
-    /// in the same pass with its layers untouched, leaves the island where it
-    /// was. Re-activating the app that was frontmost then asks it to take its
-    /// key window back, in case the window server has not already; it never
-    /// activates Transcripted.
-    private func returnKeyboardIfHeld() {
-        guard let panel, panel.isKeyWindow else {
-            keyboardReturnApp = nil
-            return
+    private func scheduleKeyboardReturn() {
+        keyboardFocus.scheduleReturn(panel) { [weak self] in
+            let review = self?.islandView?.speakerReviewView as? NotchIslandSpeakerReviewView
+            return review?.hasFocusedNameField != true
         }
-        let returnTo = keyboardReturnApp ?? Self.frontmostOtherApp()
-        keyboardReturnApp = nil
-        panel.makeFirstResponder(nil)
-        let couldTakeKey = panel.acceptsKeyForTyping
-        panel.acceptsKeyForTyping = false
-        if panel.isVisible {
-            panel.orderOut(nil)
-            panel.orderFrontRegardless()
-        }
-        panel.acceptsKeyForTyping = couldTakeKey
-        if let returnTo, !returnTo.isTerminated {
-            returnTo.activate(options: [])
-        }
-    }
-
-    private static func frontmostOtherApp() -> NSRunningApplication? {
-        guard let app = NSWorkspace.shared.frontmostApplication,
-              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
-        return app
     }
 
     // MARK: - Rendering
 
-    func render(animated: Bool = true) {
+    func render(animated: Bool = true, refreshCallPrompt: Bool = false) {
         if NotchIslandPresentation.stickyKey(dictation: dictation, meeting: meeting, callPrompt: callPrompt, speakerReview: speakerReview) == nil {
             collapsedStickyKey = nil
         }
@@ -381,8 +335,14 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
         lastLayout = layout
         reportSpeakerReviewVisibility(layout.showsSpeakerReview)
         reportCallPromptVisibility()
-        if !NotchIslandPresentation.speakerReviewKeepsKeyboard(speakerReview, onScreen: layout.showsSpeakerReview) {
-            returnKeyboardIfHeld()
+        let review = islandView?.speakerReviewView as? NotchIslandSpeakerReviewView
+        panel?.acceptsKeyForTyping = NotchIslandPresentation.speakerReviewKeepsKeyboard(
+            speakerReview, onScreen: layout.showsSpeakerReview, hasOpenNameField: review?.hasOpenNameField == true
+        )
+        if !layout.showsSpeakerReview || speakerReview?.stage != .naming {
+            keyboardFocus.returnKeyboardIfHeld(panel)
+        } else if panel?.acceptsKeyForTyping == false {
+            scheduleKeyboardReturn()
         }
         guard !layout.isEmpty else {
             hide(animated: animated)
@@ -395,7 +355,7 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
         panel.applyScreenSharingPreference()
         let screen = currentScreen()
         live.dictationElapsed = listeningSince.map { Date().timeIntervalSince($0) } ?? 0
-        islandView.apply(layout, live: live)
+        islandView.apply(layout, live: live, refreshCallPrompt: refreshCallPrompt)
         var edgeProgress: Double?
         if layout.showsEdgeProgress, case .transcribing(let progress?, _)? = meeting?.phase {
             edgeProgress = progress
@@ -408,7 +368,7 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
             screen: screen,
             leftContent: widths.left,
             rightContent: widths.right,
-            dropHeight: islandView.measureDropHeight()
+            dropHeight: islandView.measureDropHeight(screen: screen)
         )
         let frame = NotchIslandGeometry.frame(screen: screen, size: size)
 
@@ -417,6 +377,8 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
             islandView.resetBlur()
             isShown = true
             hideGeneration += 1
+            hideFallbackTask?.cancel()
+            hideFallbackTask = nil
             let appearingFromHidden = !panel.isVisible
             let start = appearingFromHidden ? NotchIslandGeometry.collapsedFrame(screen: screen) : presentedShapeFrame(panel, islandView)
             let startRadius = appearingFromHidden ? NotchIslandGeometry.collapsedRadius(screen: screen) : islandView.shapeCornerRadius
@@ -432,7 +394,10 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
             updateTicker()
             return
         }
-        guard targetFrame != frame || islandView.shapeCornerRadius != radius else { return }
+        guard targetFrame != frame || islandView.shapeCornerRadius != radius else {
+            pointerMoved(syncCountdowns: true)
+            return
+        }
         targetFrame = frame
         springShape(
             panel,
@@ -443,7 +408,7 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
             radius: radius,
             spring: animated ? NotchIslandMotion.resize : nil
         )
-        pointerMoved()
+        pointerMoved(syncCountdowns: true)
     }
 
     private func growSpring(_ screen: NotchIslandScreenInfo) -> NotchIslandMotion.Spring {
@@ -509,7 +474,7 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
 
     private func startPointerWatch() {
         guard pointerMonitors.isEmpty else {
-            pointerMoved()
+            pointerMoved(syncCountdowns: true)
             return
         }
         let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged]
@@ -525,7 +490,7 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
         }) {
             pointerMonitors.append(local)
         }
-        pointerMoved()
+        pointerMoved(syncCountdowns: true)
     }
 
     private func stopPointerWatch() {
@@ -536,13 +501,13 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
 
     /// Clicks go to whatever is under the envelope unless the pointer is on
     /// the island itself.
-    private func pointerMoved() {
-        guard isShown, let panel, let frame = targetFrame else { return }
-        let inside = frame.contains(NSEvent.mouseLocation)
+    private func pointerMoved(syncCountdowns: Bool = false) {
+        guard isShown, let panel else { return }
+        let inside = isPointerOverIsland
         if panel.ignoresMouseEvents == inside {
             panel.ignoresMouseEvents = !inside
         }
-        handleHover(inside)
+        handleHover(inside, syncCountdowns: syncCountdowns)
     }
 
     /// Timers and countdowns tick without rebuilding the island, unless a
@@ -574,8 +539,9 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
         let generation = hideGeneration
         let finish = { [weak self] in
             guard let self, self.hideGeneration == generation, !self.isShown else { return }
+            self.hideFallbackTask?.cancel()
+            self.hideFallbackTask = nil
             self.panel?.orderOut(nil)
-            self.keyboardReturnApp = nil
             self.screen = nil
         }
         guard animated, !NotchIslandPalette.reduceMotion, let screen else {
@@ -598,8 +564,9 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
         )
         // Core Animation's "done" can be lost (the Mac sleeping mid-shrink);
         // take the window down anyway once the shrink must be over.
-        Task { @MainActor in
+        hideFallbackTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: NotchIslandMotion.hideFallbackNanoseconds)
+            guard !Task.isCancelled else { return }
             finish()
         }
     }
@@ -643,7 +610,8 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
                 frame: nsScreen.frame,
                 safeAreaTop: nsScreen.safeAreaInsets.top,
                 leftAuxiliaryWidth: nsScreen.auxiliaryTopLeftArea?.width,
-                rightAuxiliaryWidth: nsScreen.auxiliaryTopRightArea?.width
+                rightAuxiliaryWidth: nsScreen.auxiliaryTopRightArea?.width,
+                visibleBottom: nsScreen.visibleFrame.minY
             )
         } else {
             resolved = NotchIslandScreenInfo(
@@ -662,7 +630,7 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
     /// A "Not pasted" notice with no dictation app pastes into whatever is in
     /// front, so that app's field counts then.
     private func focusedFieldRect() -> CGRect? {
-        guard let app = targetApp ?? Self.frontmostOtherApp(),
+        guard let app = targetApp ?? NotchIslandKeyboardFocus.frontmostOtherApp(),
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
               let axRect = AccessibilityBridge.focusedTextFieldRect(for: app),
               let primaryFrame = NSScreen.screens.first?.frame else { return nil }
@@ -711,12 +679,15 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
 
     // MARK: - Pointer and taps
 
-    private func handleHover(_ hovered: Bool) {
-        guard hovered != isHovered else { return }
+    private func handleHover(_ hovered: Bool, syncCountdowns: Bool) {
+        let changed = hovered != isHovered
+        // A new drop's ring and clock need the current hover even with no pointer motion.
+        guard changed || syncCountdowns else { return }
         isHovered = hovered
+        islandView?.setCountdownPaused(hovered)
         if callPrompt != nil { callHoverHandler?(hovered) }
         if speakerReview != nil { speakerReviewHoverHandler?(hovered) }
-        islandView?.setCountdownPaused(hovered)
+        guard changed, isShown, isHovered == hovered else { return }
         hoverTask?.cancel()
         hoverTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: hovered ? Self.hoverOpenDelay : Self.hoverCloseDelay)

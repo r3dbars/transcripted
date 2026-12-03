@@ -32,25 +32,22 @@ struct OnboardingPracticeStage: View {
     /// before the screen shows the saved words itself.
     private static let pasteGraceNanoseconds: UInt64 = 1_200_000_000
 
-    private var presentation: OnboardingPracticePresentation {
-        OnboardingPracticePresentation.make(
+    var body: some View {
+        let phase = OnboardingPracticePresentation.phase(
+            accessibilityGranted: accessibilityGranted,
+            keyEnabled: keyEnabled,
+            modelState: sttRouter.modelDownloadState,
+            isRecording: sttRouter.isRecording,
+            isTranscribing: sttRouter.isTranscribing,
+            takeDone: isDone,
+            heardNothing: heardNothing
+        )
+        let presentation = OnboardingPracticePresentation.make(
             kind: kind,
-            phase: OnboardingPracticePresentation.phase(
-                accessibilityGranted: accessibilityGranted,
-                keyEnabled: keyEnabled,
-                modelState: sttRouter.modelDownloadState,
-                isRecording: sttRouter.isRecording,
-                isTranscribing: sttRouter.isTranscribing,
-                takeDone: isDone,
-                heardNothing: heardNothing
-            ),
+            phase: phase,
             keyDisplay: keyDisplay,
             keyBehavior: keyBehavior
         )
-    }
-
-    var body: some View {
-        let presentation = presentation
         OnboardingStageLayout(
             label: progressLabel,
             headline: presentation.headline,
@@ -61,7 +58,7 @@ struct OnboardingPracticeStage: View {
         ) {
             VStack(alignment: .leading, spacing: 14) {
                 field
-                status(presentation)
+                status(presentation, phase: phase)
             }
         }
         .onAppear { fieldFocused = true }
@@ -116,16 +113,19 @@ struct OnboardingPracticeStage: View {
         .frame(height: 112)
         .background(
             RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
-                .fill(DesignTokens.paper)
+                .fill(LibraryTokens.raisedFill)
         )
         .overlay(
             RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
-                .stroke(fieldFocused ? DesignTokens.hairlineStrong : DesignTokens.hairline, lineWidth: 1)
+                .strokeBorder(fieldFocused ? DesignTokens.hairlineStrong : LibraryTokens.raisedStroke, lineWidth: 1)
         )
     }
 
     @ViewBuilder
-    private func status(_ presentation: OnboardingPracticePresentation) -> some View {
+    private func status(
+        _ presentation: OnboardingPracticePresentation,
+        phase: OnboardingPracticePresentation.Phase
+    ) -> some View {
         if let status = presentation.status {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -142,7 +142,7 @@ struct OnboardingPracticeStage: View {
                     Text(status)
                         .textRole(.meta)
                         .monospacedDigit()
-                        .foregroundStyle(isDone ? LibraryTokens.ink : LibraryTokens.ink2)
+                        .foregroundStyle(statusColor(for: phase))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if presentation.showsProgress {
@@ -160,6 +160,14 @@ struct OnboardingPracticeStage: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("transcripted.onboarding.practice.status")
+        }
+    }
+
+    private func statusColor(for phase: OnboardingPracticePresentation.Phase) -> Color {
+        switch phase {
+        case .failed: return LibraryTokens.attention
+        case .done: return LibraryTokens.ink
+        default: return LibraryTokens.ink2
         }
     }
 

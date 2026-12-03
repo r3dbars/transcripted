@@ -30,6 +30,7 @@ final class NotchIslandVoiceRowView: NSView, NSTextFieldDelegate {
     }
 
     var onChange: (() -> Void)?
+    var onEndedKeyboardEditing: (() -> Void)?
     var onInteract: (() -> Void)?
     var onWantsKeyboard: (() -> Void)?
     var onSubmit: (() -> Void)?
@@ -468,7 +469,9 @@ final class NotchIslandVoiceRowView: NSView, NSTextFieldDelegate {
         onWantsKeyboard?()
         DispatchQueue.main.async { [weak self] in
             guard let self, self.isEditing, self.lock == nil, let window = self.nameField.window else { return }
-            window.makeFirstResponder(self.nameField)
+            if window.makeFirstResponder(self.nameField) {
+                self.scrollToVisible(self.bounds)
+            }
         }
     }
 }

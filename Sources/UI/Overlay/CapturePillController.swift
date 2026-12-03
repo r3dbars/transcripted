@@ -37,10 +37,8 @@ struct CallPromptTimeoutClock: Equatable {
     /// A new prompt gets the full timeout and a fresh off-screen allowance,
     /// but stays held if it is already waiting off screen (a newer prompt
     /// replacing one behind a dictation).
-    mutating func start(timeout: TimeInterval, now: Date) -> Step {
-        // Hover is reported only when it changes; a new prompt starts
-        // unhovered, as the old pill did.
-        hovered = false
+    mutating func start(timeout: TimeInterval, now: Date, hovered: Bool = false) -> Step {
+        self.hovered = hovered
         heldRemaining = nil
         offScreenAllowance = Self.offScreenHoldLimit
         offScreenSince = offScreen ? now : nil
@@ -173,7 +171,7 @@ final class CapturePillController {
         let timeoutSeconds = max(1, Int(ceil(timeout)))
         // Start the clock first: showing the prompt reports whether it
         // is on screen, which may hold it straight away.
-        apply(timeoutClock.start(timeout: timeout, now: Date()))
+        apply(timeoutClock.start(timeout: timeout, now: Date(), hovered: island.isPointerOverIsland))
         let title = candidate.suggestedTranscriptTitle ?? candidate.title
         island.updateCallPrompt(NotchIslandCallPromptContent(
             title: title,
