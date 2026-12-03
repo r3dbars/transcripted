@@ -58,19 +58,8 @@ extension DictationSessionController {
             let target = DictationPasteTarget.capture(sourceApp: frontmost)
             let outcome = self.textPaster.paste(text, target: target)
             self.recordStaleAccessibilityGrantObservation(outcome, target: target)
-            switch outcome {
-            case .pasted, .likelyPasted:
-                overlayController.showSuccessAndDismiss(title: "Pasted")
-            case .copied(let retryMessage, reason: let reason):
-                self.showNotPasted(
-                    text,
-                    message: retryMessage,
-                    unconfirmed: reason == .pasteNotConfirmed,
-                    overlayController: overlayController
-                )
-            case .failed(let failure, reason: _):
-                overlayController.showError(failure)
-            }
+            guard self.overlayController === overlayController else { return }
+            _ = self.showPasteAgainOutcome(outcome, text: text)
         }
     }
 

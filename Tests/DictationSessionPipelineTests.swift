@@ -304,6 +304,7 @@ func testDictationSessionPipeline() async {
 
     runSuite("Audio that needs recovery but has no WAV offers Retry Saving, not an empty-speech note") {
         let host = PipelineFakeHost()
+        host.dictationHasRecoverableRecording = true
         host.finishEmptyTake(taskSessionID: host.currentDictationSessionID, host.emptySteps(.audioNeedsRecovery, heldFor: 5))
         assertEqual(host.dictatingWhenRetrySavingShown, [false])
         assertTrue(host.messages.isEmpty)
@@ -326,13 +327,14 @@ func testDictationSessionPipeline() async {
                    "the long-take copy explains the button")
     }
 
-    runSuite("A short take's saved recording is dropped with a plain try-again message") {
+    runSuite("A short take offers Transcribe It when its saved audio needs recovery") {
         let needsRecovery = PipelineFakeHost()
         needsRecovery.stoppedAudioRecovery = needsRecovery.recovery()
-        needsRecovery.finishEmptyTake(taskSessionID: needsRecovery.currentDictationSessionID, needsRecovery.emptySteps(.audioNeedsRecovery, heldFor: 5))
-        assertEqual(needsRecovery.messages.last?.message, "Didn't catch that. Try again.")
-        assertNil(needsRecovery.messages.last?.actionTitle, "no Transcribe It, so nothing to come back to")
-        assertEqual(needsRecovery.events.all.last, "discard explicit=true", "the WAV is deleted as the take ends")
+        needsRecovery.finishEmptyTake(taskSessionID: needsRecovery.currentDictationSessionID, needsRecovery.emptySteps(.audioNeedsRecovery, heldFor: 5, canOfferShortRecording: true))
+        assertTrue(needsRecovery.messages.last?.message.contains("did not become text") == true)
+        assertEqual(needsRecovery.messages.last?.actionTitle, "Transcribe It")
+        assertNotNil(needsRecovery.messages.last?.action)
+        assertFalse(needsRecovery.events.all.contains("discard explicit=true"), "the action must have a WAV to use")
 
         let modelFailed = PipelineFakeHost()
         modelFailed.stoppedAudioRecovery = modelFailed.recovery()
@@ -604,9 +606,14 @@ private final class PipelineFakeHost: DictationSessionPipelineHost {
         )
     }
 
-    func emptySteps(_ reason: DictationEmptyTranscriptionReason, heldFor seconds: CFAbsoluteTime) -> DictationEmptyTakeSteps {
+    func emptySteps(
+        _ reason: DictationEmptyTranscriptionReason,
+        heldFor seconds: CFAbsoluteTime,
+        canOfferShortRecording: Bool = false
+    ) -> DictationEmptyTakeSteps {
         DictationEmptyTakeSteps(
             reason: reason,
+            canOfferShortRecording: canOfferShortRecording,
             stopRequestedAt: 100 + seconds,
             sessionStartedAt: 100,
             heldBackText: { self.heldBackText },

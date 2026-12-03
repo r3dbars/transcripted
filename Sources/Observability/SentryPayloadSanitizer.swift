@@ -23,6 +23,33 @@ enum SentryPayloadSanitizer {
         "identifier",
     ]
 
+    /// Native image records require a code file for symbolication. Keep names
+    /// from the app and macOS without sending install paths or third-party names.
+    static func nativeImageCodeFile(_ path: String?) -> String {
+        let redacted = "redacted-image"
+        guard let path, !path.isEmpty else { return redacted }
+        let components = path.split(separator: "/")
+        guard let basename = components.last, basename != ".", basename != ".." else {
+            return redacted
+        }
+        switch basename {
+        case "Transcripted", "Sentry", "Sparkle":
+            return String(basename)
+        default:
+            break
+        }
+
+        guard path.hasPrefix("/System/Library/") || path.hasPrefix("/usr/lib/"),
+              !components.contains("."), !components.contains(".."),
+              basename.utf8.allSatisfy({ byte in
+                  (65...90).contains(byte) || (97...122).contains(byte) || (48...57).contains(byte)
+                      || byte == 45 || byte == 46 || byte == 95
+              }) else {
+            return redacted
+        }
+        return String(basename)
+    }
+
     static func sanitizeTags(_ tags: [String: String]) -> [String: String] {
         var sanitized: [String: String] = [:]
 

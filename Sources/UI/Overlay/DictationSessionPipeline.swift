@@ -426,6 +426,7 @@ extension DictationSessionPipelineHost {
 /// The overlay and telemetry calls for a take whose text came back empty.
 struct DictationEmptyTakeSteps {
     var reason: DictationEmptyTranscriptionReason
+    var canOfferShortRecording: Bool = false
     /// When the stop was requested; the press is measured from the session start.
     var stopRequestedAt: CFAbsoluteTime
     var sessionStartedAt: CFAbsoluteTime
@@ -451,7 +452,8 @@ extension DictationSessionPipelineHost {
             pressDuration: steps.stopRequestedAt - steps.sessionStartedAt,
             hasHeldBackText: steps.heldBackText() != nil,
             hasSavedRecording: stoppedAudioRecovery != nil,
-            audioStillInMemory: dictationHasRecoverableRecording
+            audioStillInMemory: dictationHasRecoverableRecording,
+            canOfferShortRecording: steps.canOfferShortRecording
         )
         steps.report(decision)
         let message = DictationNoSpeechPresentationPolicy.message(

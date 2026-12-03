@@ -467,6 +467,36 @@ enum DictationStoppedAudioRecoveryStore {
         }
     }
 
+    /// A failed short take must be long enough for the Meetings importer.
+    /// Clear its pending retention flag before offering it so the next
+    /// launch can purge it if the person doesn't use it.
+    static func prepareShortTakeForTranscription(
+        _ recovery: DictationStoppedAudioRecovery,
+        directory: URL? = nil,
+        fileManager: FileManager = .default
+    ) -> Bool {
+        DictationAudioArchive.lockStorageMutation()
+        defer { DictationAudioArchive.unlockStorageMutation() }
+        let folder = (directory ?? defaultDirectory).standardizedFileURL
+        let audioURL = recovery.url.standardizedFileURL
+        guard audioURL.isFileURL,
+              audioURL.deletingLastPathComponent().path == folder.path,
+              var metadata = try? readOwnedMetadata(for: audioURL, fileManager: fileManager),
+              metadata.sessionID == recovery.sessionID, metadata.archiveIntent == nil,
+              // TranscriptionTaskManager rejects imported audio under two seconds.
+              let duration = recordedDuration(ofWAVAt: audioURL), duration >= 2 else {
+            return false
+        }
+        guard metadata.retentionRequested == true else { return true }
+        metadata.retentionRequested = false
+        do {
+            try write(metadata, to: metadataURL(for: audioURL), fileManager: fileManager)
+            return true
+        } catch {
+            return false
+        }
+    }
+
     /// Deletes short recordings saved before `cutoff`, with their metadata.
     /// Launch runs this with the launch time, and nothing asks about what's
     /// left. A take under 30 s (`DictationFailedTakePolicy`) is cheaper to
