@@ -91,10 +91,13 @@ enum WhisperVoicedSpeechGate {
         // fake long pitch period. A low voice's fundamental goes with it, but
         // its harmonics repeat at the same period, so the pitch peak stays.
         // The low-pass drops hiss, which would bury that peak in a noisy room.
-        var filters = [Biquad.highPass(cutoff: 120), Biquad.highPass(cutoff: 120), Biquad.lowPass(cutoff: 1_000)]
+        var filterDelay = [Float](repeating: 0, count: 2 * filterSectionCount + 2)
         var scan = RunScan(stopAt: stopAt)
         // Filtered audio from the next unscanned frame's start onward.
         var pending: [Float] = []
+        pending.reserveCapacity(min(samples.count, blockSamples) + frameSamples + maximumLag + 1)
+        var squareSums: [Double] = []
+        squareSums.reserveCapacity(min(samples.count, blockSamples) + frameSamples + maximumLag + 2)
         var blockStart = samples.startIndex
         while blockStart < samples.endIndex, scan.longest < stopAt {
             let blockEnd = min(samples.endIndex, blockStart + blockSamples)
@@ -103,25 +106,21 @@ enum WhisperVoicedSpeechGate {
                 && blockEnd - blockStart > firstScanSamples
             let initialEnd = probePrefix ? blockStart + firstScanSamples : blockEnd
             pending.append(contentsOf: samples[blockStart..<initialEnd])
-            var squareSums = [Double](repeating: 0, count: pending.count + 1)
+            ensureSquareSumsCapacity(&squareSums, count: pending.count + 1)
             var frameStart = 0
             var filteredEnd = carriedSamples
             var summedEnd = 0
             if probePrefix {
-                for index in filters.indices {
-                    filters[index].apply(to: &pending, range: 0..<firstScanSamples)
-                }
+                applyBandPassFilter(to: &pending, range: 0..<firstScanSamples, delay: &filterDelay)
                 accumulateSquares(in: pending, range: 0..<firstScanSamples, sums: &squareSums)
                 frameStart = scan.scanFrames(in: pending, sums: squareSums, from: 0, through: firstScanSamples)
                 if scan.longest >= stopAt { return scan.longest }
                 pending.append(contentsOf: samples[initialEnd..<blockEnd])
-                squareSums.append(contentsOf: repeatElement(0, count: blockEnd - initialEnd))
+                ensureSquareSumsCapacity(&squareSums, count: pending.count + 1)
                 filteredEnd = firstScanSamples
                 summedEnd = firstScanSamples
             }
-            for index in filters.indices {
-                filters[index].apply(to: &pending, range: filteredEnd..<pending.count)
-            }
+            applyBandPassFilter(to: &pending, range: filteredEnd..<pending.count, delay: &filterDelay)
             // Resume with the same filter state, frame grid, and squared-energy
             // prefix sum the full block would have used.
             accumulateSquares(in: pending, range: summedEnd..<pending.count, sums: &squareSums)
@@ -132,10 +131,26 @@ enum WhisperVoicedSpeechGate {
         return scan.longest
     }
 
+    private static func ensureSquareSumsCapacity(_ sums: inout [Double], count: Int) {
+        if sums.count < count {
+            sums.append(contentsOf: repeatElement(0, count: count - sums.count))
+        }
+        sums[0] = 0
+    }
+
     private static func accumulateSquares(in buffer: [Float], range: Range<Int>, sums: inout [Double]) {
+        guard !range.isEmpty else { return }
         // Running sum of squares, so each lag's energy is one subtraction.
-        for index in range {
-            sums[index + 1] = sums[index] + Double(buffer[index] * buffer[index])
+        buffer.withUnsafeBufferPointer { src in
+            sums.withUnsafeMutableBufferPointer { dst in
+                guard let srcBase = src.baseAddress, let dstBase = dst.baseAddress else { return }
+                var running = dstBase[range.lowerBound]
+                for index in range {
+                    let sample = srcBase[index]
+                    running += Double(sample * sample)
+                    dstBase[index + 1] = running
+                }
+            }
         }
     }
 
@@ -146,6 +161,7 @@ enum WhisperVoicedSpeechGate {
         var run = 0
         var previousLag = 0
         var correlations = [Float](repeating: 0, count: maximumLag + 2)
+        var dots = [Float](repeating: 0, count: lagWindowCount)
 
         init(stopAt: Int) {
             self.stopAt = stopAt
@@ -156,35 +172,43 @@ enum WhisperVoicedSpeechGate {
         mutating func scanFrames(in buffer: [Float], sums: [Double], from frameStart: Int, through end: Int) -> Int {
             var start = frameStart
             buffer.withUnsafeBufferPointer { pointer in
-                guard let base = pointer.baseAddress else { return }
-                while start + frameSamples + maximumLag + 1 <= end, longest < stopAt {
-                    defer { start += hopSamples }
-                    let energy = sums[start + frameSamples] - sums[start]
-                    let rms = Float((energy / Double(frameSamples)).squareRoot())
-                    guard rms >= minimumFrameRMS,
-                          let lag = pitchLag(
-                              base: base,
-                              start: start,
-                              energy: energy,
-                              squareSums: sums,
-                              correlations: &correlations
-                          ) else {
-                        run = 0
-                        continue
+                sums.withUnsafeBufferPointer { sumsPointer in
+                    guard let base = pointer.baseAddress, let sumsBase = sumsPointer.baseAddress else { return }
+                    while start + frameSamples + maximumLag + 1 <= end, longest < stopAt {
+                        defer { start += hopSamples }
+                        let energy = sumsBase[start + frameSamples] - sumsBase[start]
+                        let rms = Float((energy / Double(frameSamples)).squareRoot())
+                        guard rms >= minimumFrameRMS,
+                              let lag = pitchLag(
+                                  base: base,
+                                  start: start,
+                                  energy: energy,
+                                  sumsBase: sumsBase,
+                                  dots: &dots,
+                                  correlations: &correlations
+                              ) else {
+                            run = 0
+                            continue
+                        }
+                        let drift = abs(Float(lag - previousLag))
+                        if run > 0, drift <= pitchDriftTolerance * Float(previousLag) {
+                            run += 1
+                        } else {
+                            run = 1
+                        }
+                        previousLag = lag
+                        longest = max(longest, run)
                     }
-                    let drift = abs(Float(lag - previousLag))
-                    if run > 0, drift <= pitchDriftTolerance * Float(previousLag) {
-                        run += 1
-                    } else {
-                        run = 1
-                    }
-                    previousLag = lag
-                    longest = max(longest, run)
                 }
             }
             return start
         }
     }
+
+    private static let lagWindowStart = minimumLag - 1
+    private static let lagWindowEnd = maximumLag + 1
+    private static let lagWindowCount = lagWindowEnd - lagWindowStart + 1
+    private static let minimumCorrelationSquaredMargin = Double(voicedCorrelation) * Double(voicedCorrelation) * 0.999
 
     /// The frame's pitch period: the lag of the strongest peak in its
     /// normalized autocorrelation between the shortest and longest period,
@@ -194,78 +218,129 @@ enum WhisperVoicedSpeechGate {
         base: UnsafePointer<Float>,
         start: Int,
         energy: Double,
-        squareSums: [Double],
+        sumsBase: UnsafePointer<Double>,
+        dots: inout [Float],
         correlations: inout [Float]
     ) -> Int? {
         guard energy > 0 else { return nil }
         let frame = base + start
-        let count = vDSP_Length(frameSamples)
-        for lag in (minimumLag - 1)...(maximumLag + 1) {
-            var dot: Float = 0
-            vDSP_dotpr(frame, 1, frame + lag, 1, &dot, count)
-            let shiftedEnergy = squareSums[start + lag + frameSamples] - squareSums[start + lag]
-            let denominator = (energy * shiftedEnergy).squareRoot()
-            correlations[lag] = denominator > 0 ? Float(Double(dot) / denominator) : 0
-        }
-        var bestLag: Int?
-        var bestValue = voicedCorrelation
-        for lag in minimumLag...maximumLag {
-            let value = correlations[lag]
-            if value >= bestValue, value >= correlations[lag - 1], value >= correlations[lag + 1] {
-                bestValue = value
-                bestLag = lag
+        let lagStart = lagWindowStart
+        let lagCount = lagWindowCount
+        let minRatioSq = minimumCorrelationSquaredMargin
+
+        return dots.withUnsafeMutableBufferPointer { dotsBuffer -> Int? in
+            guard let dotsPtr = dotsBuffer.baseAddress else { return nil }
+            // Single SIMD cross-correlation across all 199 candidate lags.
+            vDSP_conv(
+                frame + lagStart, 1,
+                frame, 1,
+                dotsPtr, 1,
+                vDSP_Length(lagCount),
+                vDSP_Length(frameSamples)
+            )
+
+            // Fast pass: check whether any candidate lag clears the squared
+            // correlation floor before writing `correlations` or taking sqrts.
+            let shiftedBase = sumsBase + start + lagStart
+            let threshEnergy = minRatioSq * energy
+            var hasCandidate = false
+            for offset in 0..<lagCount {
+                let dot = dotsPtr[offset]
+                if dot > 0 {
+                    let shiftedEnergy = shiftedBase[offset + frameSamples] - shiftedBase[offset]
+                    let dotD = Double(dot)
+                    if dotD * dotD >= threshEnergy * shiftedEnergy {
+                        hasCandidate = true
+                        break
+                    }
+                }
+            }
+            guard hasCandidate else { return nil }
+
+            return correlations.withUnsafeMutableBufferPointer { corrBuffer -> Int? in
+                guard let corrPtr = corrBuffer.baseAddress else { return nil }
+                for offset in 0..<lagCount {
+                    let dot = dotsPtr[offset]
+                    let lag = lagStart + offset
+                    if dot > 0 {
+                        let shiftedEnergy = shiftedBase[offset + frameSamples] - shiftedBase[offset]
+                        let denomSq = energy * shiftedEnergy
+                        let dotD = Double(dot)
+                        if denomSq > 0, dotD * dotD >= minRatioSq * denomSq {
+                            corrPtr[lag] = Float(dotD / denomSq.squareRoot())
+                        } else {
+                            corrPtr[lag] = 0
+                        }
+                    } else {
+                        corrPtr[lag] = 0
+                    }
+                }
+
+                var bestLag: Int?
+                var bestValue = voicedCorrelation
+                for lag in minimumLag...maximumLag {
+                    let value = corrPtr[lag]
+                    if value >= bestValue, value >= corrPtr[lag - 1], value >= corrPtr[lag + 1] {
+                        bestValue = value
+                        bestLag = lag
+                    }
+                }
+                return bestLag
             }
         }
-        return bestLag
     }
 
-    /// A second-order filter (RBJ cookbook), Q = 1/sqrt(2). Keeps its state
-    /// between calls, so blocks filter as one continuous signal.
-    private struct Biquad {
-        let b0: Float, b1: Float, b2: Float, a1: Float, a2: Float
-        private var x1: Float = 0, x2: Float = 0, y1: Float = 0, y2: Float = 0
+    private static let filterSectionCount = 3
 
-        init(b0: Float, b1: Float, b2: Float, a1: Float, a2: Float) {
-            self.b0 = b0
-            self.b1 = b1
-            self.b2 = b2
-            self.a1 = a1
-            self.a2 = a2
+    /// Three cascaded RBJ biquads (2x 120 Hz high-pass, 1x 1 kHz low-pass,
+    /// Q = 1/sqrt(2)) compiled into one Accelerate setup. Read-only after init.
+    private nonisolated(unsafe) static let bandPassSetup: vDSP_biquad_Setup = {
+        let coefficients: [Double] =
+            biquadHighPassCoefficients(cutoff: 120)
+            + biquadHighPassCoefficients(cutoff: 120)
+            + biquadLowPassCoefficients(cutoff: 1_000)
+        guard let setup = vDSP_biquad_CreateSetup(coefficients, vDSP_Length(filterSectionCount)) else {
+            preconditionFailure("Failed to create vDSP_biquad setup")
         }
+        return setup
+    }()
 
-        static func lowPass(cutoff: Double) -> Biquad {
-            let (cosine, alpha) = terms(cutoff)
-            let a0 = 1 + alpha
-            return Biquad(
-                b0: Float((1 - cosine) / 2 / a0), b1: Float((1 - cosine) / a0), b2: Float((1 - cosine) / 2 / a0),
-                a1: Float(-2 * cosine / a0), a2: Float((1 - alpha) / a0)
-            )
-        }
+    private static func biquadTerms(_ cutoff: Double) -> (cosine: Double, alpha: Double) {
+        let omega = 2 * Double.pi * cutoff / sampleRate
+        return (cos(omega), sin(omega) / 2.0.squareRoot())
+    }
 
-        static func highPass(cutoff: Double) -> Biquad {
-            let (cosine, alpha) = terms(cutoff)
-            let a0 = 1 + alpha
-            return Biquad(
-                b0: Float((1 + cosine) / 2 / a0), b1: Float(-(1 + cosine) / a0), b2: Float((1 + cosine) / 2 / a0),
-                a1: Float(-2 * cosine / a0), a2: Float((1 - alpha) / a0)
-            )
-        }
+    private static func biquadLowPassCoefficients(cutoff: Double) -> [Double] {
+        let (cosine, alpha) = biquadTerms(cutoff)
+        let a0 = 1 + alpha
+        return [
+            (1 - cosine) / 2 / a0,
+            (1 - cosine) / a0,
+            (1 - cosine) / 2 / a0,
+            -2 * cosine / a0,
+            (1 - alpha) / a0,
+        ]
+    }
 
-        private static func terms(_ cutoff: Double) -> (cosine: Double, alpha: Double) {
-            let omega = 2 * Double.pi * cutoff / sampleRate
-            return (cos(omega), sin(omega) / 2.0.squareRoot())
-        }
+    private static func biquadHighPassCoefficients(cutoff: Double) -> [Double] {
+        let (cosine, alpha) = biquadTerms(cutoff)
+        let a0 = 1 + alpha
+        return [
+            (1 + cosine) / 2 / a0,
+            -(1 + cosine) / a0,
+            (1 + cosine) / 2 / a0,
+            -2 * cosine / a0,
+            (1 - alpha) / a0,
+        ]
+    }
 
-        mutating func apply(to samples: inout [Float], range: Range<Int>) {
-            for index in range {
-                let x = samples[index]
-                let y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
-                x2 = x1
-                x1 = x
-                y2 = y1
-                y1 = y
-                samples[index] = y
-            }
+    private static func applyBandPassFilter(to samples: inout [Float], range: Range<Int>, delay: inout [Float]) {
+        let count = range.count
+        guard count > 0 else { return }
+        samples.withUnsafeMutableBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return }
+            let slice = base + range.lowerBound
+            vDSP_biquad(bandPassSetup, &delay, slice, 1, slice, 1, vDSP_Length(count))
         }
     }
 }

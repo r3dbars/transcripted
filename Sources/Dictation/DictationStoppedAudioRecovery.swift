@@ -1,6 +1,7 @@
 // DictationStoppedAudioRecovery.swift
 // Durable audio checkpoint for a stopped dictation awaiting transcription.
 
+import Accelerate
 import Foundation
 import Darwin
 import CryptoKit
@@ -13,34 +14,16 @@ struct DictationStoppedAudioRecovery: Equatable, Sendable {
 
 struct DictationStoppedAudioRecoveryRetryRegistry {
     private var recoveries: [UUID: DictationStoppedAudioRecovery] = [:]
-
-    mutating func retain(_ recovery: DictationStoppedAudioRecovery, for failedMeetingID: UUID) {
-        recoveries[failedMeetingID] = recovery
-    }
-
-    func recovery(for failedMeetingID: UUID) -> DictationStoppedAudioRecovery? {
-        recoveries[failedMeetingID]
-    }
-
-    mutating func remove(for failedMeetingID: UUID) -> DictationStoppedAudioRecovery? {
-        recoveries.removeValue(forKey: failedMeetingID)
-    }
+    mutating func retain(_ recovery: DictationStoppedAudioRecovery, for failedMeetingID: UUID) { recoveries[failedMeetingID] = recovery }
+    func recovery(for failedMeetingID: UUID) -> DictationStoppedAudioRecovery? { recoveries[failedMeetingID] }
+    mutating func remove(for failedMeetingID: UUID) -> DictationStoppedAudioRecovery? { recoveries.removeValue(forKey: failedMeetingID) }
 }
 
 enum DictationStoppedAudioRecoveryCommitPolicy {
-    static func shouldPersist(
-        taskCancelled: Bool,
-        isDictating: Bool,
-        taskSessionID: UUID,
-        currentSessionID: UUID
-    ) -> Bool {
+    static func shouldPersist(taskCancelled: Bool, isDictating: Bool, taskSessionID: UUID, currentSessionID: UUID) -> Bool {
         !taskCancelled && isDictating && taskSessionID == currentSessionID
     }
-
-    static func shouldRetainPersistedRecovery(
-        taskSessionID: UUID,
-        preservationSessionID: UUID?
-    ) -> Bool {
+    static func shouldRetainPersistedRecovery(taskSessionID: UUID, preservationSessionID: UUID?) -> Bool {
         taskSessionID == preservationSessionID
     }
 }
@@ -55,6 +38,7 @@ enum DictationStoppedAudioRecoveryStore {
         let audioFilename: String
         var archiveIntent: ArchiveIntent? = nil
         var retentionRequested: Bool? = nil
+        var checkpointDigest: String? = nil
     }
 
     private struct ArchiveIntent: Codable {
@@ -88,12 +72,18 @@ enum DictationStoppedAudioRecoveryStore {
         let folder = directory ?? defaultDirectory
         try fileManager.createPrivateDirectory(at: folder)
         let url = folder.appendingPathComponent("dictation_\(sessionID.uuidString.lowercased()).wav")
-        try wavData(samples16k: samples16k).write(to: url, options: .atomic)
-        fileManager.restrictFileToOwnerOnly(at: url)
-        try synchronizeFileAndDirectory(url)
+        let wav = wavData(samples16k: samples16k)
+        let digest = sha256Hex(wav)
+        try writePrivateAtomicFile(wav, to: url)
         let recovery = DictationStoppedAudioRecovery(url: url, sessionID: sessionID, createdAt: createdAt)
         do {
-            try writeMetadata(for: recovery, retentionRequested: retentionRequested, fileManager: fileManager)
+            let metadata = Metadata(
+                version: 1, sessionID: recovery.sessionID, createdAt: recovery.createdAt,
+                audioFilename: recovery.url.lastPathComponent, retentionRequested: retentionRequested,
+                checkpointDigest: digest
+            )
+            try writePrivateAtomicFile(try JSONEncoder().encode(metadata), to: metadataURL(for: recovery.url))
+            try synchronizeDirectory(folder)
         } catch {
             try? fileManager.removeItem(at: url)
             throw error
@@ -102,64 +92,36 @@ enum DictationStoppedAudioRecoveryStore {
     }
 
     /// Matches a selected import to its own checkpoint without reading other takes.
-    static func recovery(
-        forAudioURL sourceURL: URL,
-        directory: URL? = nil,
-        fileManager: FileManager = .default
-    ) -> DictationStoppedAudioRecovery? {
+    static func recovery(forAudioURL sourceURL: URL, directory: URL? = nil, fileManager: FileManager = .default) -> DictationStoppedAudioRecovery? {
         let folder = (directory ?? defaultDirectory).standardizedFileURL
         let audioURL = sourceURL.standardizedFileURL
-        guard audioURL.isFileURL,
-              audioURL.pathExtension == "wav",
+        guard audioURL.isFileURL, audioURL.pathExtension == "wav",
               audioURL.deletingLastPathComponent().path == folder.path,
-              let metadata = try? readOwnedMetadata(for: audioURL, fileManager: fileManager) else {
-            return nil
-        }
-        return DictationStoppedAudioRecovery(
-            url: audioURL,
-            sessionID: metadata.sessionID,
-            createdAt: metadata.createdAt
-        )
+              let metadata = try? readOwnedMetadata(for: audioURL, fileManager: fileManager) else { return nil }
+        return DictationStoppedAudioRecovery(url: audioURL, sessionID: metadata.sessionID, createdAt: metadata.createdAt)
     }
 
-    static func pendingRecoveries(
-        limit: Int = 10,
-        directory: URL? = nil,
-        fileManager: FileManager = .default
-    ) -> [DictationStoppedAudioRecovery] {
+    static func pendingRecoveries(limit: Int = 10, directory: URL? = nil, fileManager: FileManager = .default) -> [DictationStoppedAudioRecovery] {
         guard limit > 0 else { return [] }
         let folder = directory ?? defaultDirectory
         guard let enumerator = fileManager.enumerator(
-            at: folder,
-            includingPropertiesForKeys: [.isRegularFileKey],
+            at: folder, includingPropertiesForKeys: [.isRegularFileKey],
             options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants]
         ) else { return [] }
-
         var recoveries: [DictationStoppedAudioRecovery] = []
         for case let metadataURL as URL in enumerator where metadataURL.pathExtension == "json" {
             guard let metadata = try? JSONDecoder().decode(Metadata.self, from: Data(contentsOf: metadataURL)),
                   metadata.version == 1 else { continue }
             let audioURL = folder.appendingPathComponent(metadata.audioFilename, isDirectory: false)
             guard fileManager.fileExists(atPath: audioURL.path) else { continue }
-            recoveries.append(DictationStoppedAudioRecovery(
-                url: audioURL,
-                sessionID: metadata.sessionID,
-                createdAt: metadata.createdAt
-            ))
+            recoveries.append(DictationStoppedAudioRecovery(url: audioURL, sessionID: metadata.sessionID, createdAt: metadata.createdAt))
         }
         return mostRecent(recoveries, limit: limit)
     }
 
-    static func mostRecent(
-        _ recoveries: [DictationStoppedAudioRecovery],
-        limit: Int
-    ) -> [DictationStoppedAudioRecovery] {
+    static func mostRecent(_ recoveries: [DictationStoppedAudioRecovery], limit: Int) -> [DictationStoppedAudioRecovery] {
         guard limit > 0 else { return [] }
-        return Array(
-            recoveries
-                .sorted { $0.createdAt > $1.createdAt }
-                .prefix(limit)
-        )
+        return Array(recoveries.sorted { $0.createdAt > $1.createdAt }.prefix(limit))
     }
 
     @discardableResult
@@ -204,25 +166,34 @@ enum DictationStoppedAudioRecoveryStore {
         fileManager: FileManager = .default,
         compressKeptAudio: (URL) -> Void = DictationAudioArchive.compressInBackground
     ) -> Bool {
+        retireImpl(
+            recovery, afterSaving: result, keptAudioRelativePath: keptAudioRelativePath,
+            dictationsFolder: dictationsFolder, fileManager: fileManager,
+            compressKeptAudio: compressKeptAudio, archiveIntentAlreadyMarked: false, knownDigest: nil
+        )
+    }
+
+    private static func retireImpl(
+        _ recovery: DictationStoppedAudioRecovery?,
+        afterSaving result: DictationTranscriptPersistenceResult,
+        keptAudioRelativePath: String?,
+        dictationsFolder: URL?,
+        fileManager: FileManager,
+        compressKeptAudio: (URL) -> Void,
+        archiveIntentAlreadyMarked: Bool,
+        knownDigest: String?
+    ) -> Bool {
         DictationAudioArchive.lockStorageMutation()
         defer { DictationAudioArchive.unlockStorageMutation() }
         if result.saved != nil, let recovery, let keptAudioRelativePath {
-            // Direct callers also get durable ownership. The shared save path
-            // records this before Markdown, closing the save/crash gap.
-            guard (try? markArchiveIntent(
-                recovery, relativePath: keptAudioRelativePath,
-                dictationsFolder: dictationsFolder, fileManager: fileManager
-            )) != nil else { return false }
-            // An intent protects audio across a save/crash boundary but is
-            // not evidence of saved words. Maintenance owns only receipts
-            // whose text save actually completed and was checkpointed.
-            guard (try? markTranscriptCommitted(recovery, fileManager: fileManager)) != nil else { return false }
+            guard let digest = try? ensureArchiveIntentAndMarkCommitted(
+                recovery, relativePath: keptAudioRelativePath, dictationsFolder: dictationsFolder,
+                fileManager: fileManager, skipIntentValidation: archiveIntentAlreadyMarked, knownDigest: knownDigest
+            ) else { return false }
             guard let keptURL = DictationAudioArchive.keep(
-               recovery: recovery,
-               relativePath: keptAudioRelativePath,
-               dictationsFolder: dictationsFolder,
-               fileManager: fileManager
-           ) else { return false }
+                recovery: recovery, relativePath: keptAudioRelativePath,
+                dictationsFolder: dictationsFolder, fileManager: fileManager, expectedDigest: digest
+            ) else { return false }
             compressKeptAudio(keptURL)
             return true
         }
@@ -248,28 +219,25 @@ enum DictationStoppedAudioRecoveryStore {
         // preference only after acquiring ownership, not when the task queued.
         let keepWindow = currentKeepWindow?() ?? keepWindow
         let audioRelativePath = DictationAudioArchive.plannedRelativePath(
-            for: recovery,
-            window: keepWindow,
-            fileManager: fileManager
+            for: recovery, window: keepWindow, fileManager: fileManager
         )
+        var markedDigest: String?
         var result = DictationTranscriptPersistenceResult.measure {
             if let recovery, let audioRelativePath {
                 // Write-ahead ownership: a crash after text save must not let
                 // launch classify this as a disposable failed short take.
-                try markArchiveIntent(
+                markedDigest = try markArchiveIntent(
                     recovery, relativePath: audioRelativePath,
                     dictationsFolder: dictationsFolder, fileManager: fileManager
                 )
             }
             return try save(audioRelativePath)
         }
-        let retired = retire(
-            recovery,
-            afterSaving: result,
-            keptAudioRelativePath: audioRelativePath,
-            dictationsFolder: dictationsFolder,
-            fileManager: fileManager,
-            compressKeptAudio: compressKeptAudio
+        let retired = retireImpl(
+            recovery, afterSaving: result, keptAudioRelativePath: audioRelativePath,
+            dictationsFolder: dictationsFolder, fileManager: fileManager,
+            compressKeptAudio: compressKeptAudio,
+            archiveIntentAlreadyMarked: markedDigest != nil, knownDigest: markedDigest
         )
         if result.saved != nil, audioRelativePath != nil, !retired {
             result.pendingAudioRetention = recovery
@@ -277,37 +245,63 @@ enum DictationStoppedAudioRecoveryStore {
         return result
     }
 
+    @discardableResult
     private static func markArchiveIntent(
-        _ recovery: DictationStoppedAudioRecovery,
-        relativePath: String,
-        dictationsFolder: URL?,
-        fileManager: FileManager
-    ) throws {
+        _ recovery: DictationStoppedAudioRecovery, relativePath: String,
+        dictationsFolder: URL?, fileManager: FileManager
+    ) throws -> String {
         guard DictationAudioArchive.takeStem(fromRelativePath: relativePath)
                 == recovery.sessionID.uuidString.lowercased() else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
         var metadata = try readOwnedMetadata(for: recovery.url, fileManager: fileManager)
         let folder = (dictationsFolder ?? DictationStoragePaths.transcriptsFolder).standardizedFileURL
-        if metadata.archiveIntent?.relativePath == relativePath,
-           metadata.archiveIntent?.dictationsFolder == folder { return }
-        metadata.archiveIntent = ArchiveIntent(
-            relativePath: relativePath,
-            dictationsFolder: folder,
-            checkpointDigest: try checkpointDigest(at: recovery.url)
-        )
+        if let existing = metadata.archiveIntent,
+           existing.relativePath == relativePath, existing.dictationsFolder == folder {
+            return existing.checkpointDigest
+        }
+        let digest = try resolvedCheckpointDigest(for: recovery.url, metadata: metadata)
+        metadata.archiveIntent = ArchiveIntent(relativePath: relativePath, dictationsFolder: folder, checkpointDigest: digest)
         try write(metadata, to: metadataURL(for: recovery.url), fileManager: fileManager)
+        return digest
     }
 
-    private static func markTranscriptCommitted(
-        _ recovery: DictationStoppedAudioRecovery,
-        fileManager: FileManager
-    ) throws {
+    /// Combines archive-intent verification and committed-text marking into a
+    /// single metadata read/write/sync cycle during `retire`.
+    private static func ensureArchiveIntentAndMarkCommitted(
+        _ recovery: DictationStoppedAudioRecovery, relativePath: String,
+        dictationsFolder: URL?, fileManager: FileManager,
+        skipIntentValidation: Bool, knownDigest: String?
+    ) throws -> String {
+        if !skipIntentValidation {
+            guard DictationAudioArchive.takeStem(fromRelativePath: relativePath)
+                    == recovery.sessionID.uuidString.lowercased() else {
+                throw CocoaError(.fileWriteInvalidFileName)
+            }
+        }
         var metadata = try readOwnedMetadata(for: recovery.url, fileManager: fileManager)
-        guard metadata.archiveIntent != nil else { throw CocoaError(.fileReadCorruptFile) }
-        if metadata.archiveIntent?.transcriptCommitted == true { return }
-        metadata.archiveIntent?.transcriptCommitted = true
-        try write(metadata, to: metadataURL(for: recovery.url), fileManager: fileManager)
+        let folder = (dictationsFolder ?? DictationStoragePaths.transcriptsFolder).standardizedFileURL
+        var dirty = false
+        let digest: String
+        if let existing = metadata.archiveIntent,
+           skipIntentValidation || (existing.relativePath == relativePath && existing.dictationsFolder == folder) {
+            digest = knownDigest ?? existing.checkpointDigest
+        } else {
+            digest = try knownDigest ?? resolvedCheckpointDigest(for: recovery.url, metadata: metadata)
+            metadata.archiveIntent = ArchiveIntent(relativePath: relativePath, dictationsFolder: folder, checkpointDigest: digest)
+            dirty = true
+        }
+        if metadata.archiveIntent?.transcriptCommitted != true {
+            metadata.archiveIntent?.transcriptCommitted = true
+            dirty = true
+        }
+        if dirty { try write(metadata, to: metadataURL(for: recovery.url), fileManager: fileManager) }
+        return digest
+    }
+
+    private static func resolvedCheckpointDigest(for url: URL, metadata: Metadata) throws -> String {
+        if let cached = metadata.checkpointDigest, cached.count == 64 { return cached }
+        return try checkpointDigest(at: url)
     }
 
     /// The current save result proves this exact take's text committed even
@@ -385,7 +379,8 @@ enum DictationStoppedAudioRecoveryStore {
                 retired += 1
             } else if let intent = metadata.archiveIntent, let kept = DictationAudioArchive.keep(
                 recovery: recovery, relativePath: intent.relativePath,
-                dictationsFolder: intent.dictationsFolder, fileManager: fileManager
+                dictationsFolder: intent.dictationsFolder, fileManager: fileManager,
+                expectedDigest: intent.checkpointDigest
             ) {
                 compressKeptAudio(kept)
                 retired += 1
@@ -455,7 +450,22 @@ enum DictationStoppedAudioRecoveryStore {
         defer { try? handle.close() }
         var digest = SHA256()
         while let data = try handle.read(upToCount: 65_536), !data.isEmpty { digest.update(data: data) }
-        return digest.finalize().map { String(format: "%02x", $0) }.joined()
+        return hexDigest(digest.finalize())
+    }
+
+    private static func sha256Hex(_ data: Data) -> String {
+        hexDigest(SHA256.hash(data: data))
+    }
+
+    static func hexDigest(_ digest: SHA256.Digest) -> String {
+        let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(64)
+        for byte in digest {
+            bytes.append(hexDigits[Int(byte >> 4)])
+            bytes.append(hexDigits[Int(byte & 0x0F)])
+        }
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     /// Drops the restart-discovery metadata for a checkpoint WAV (used once
@@ -647,37 +657,62 @@ enum DictationStoppedAudioRecoveryStore {
         return nil
     }
 
-    private static func writeMetadata(
-        for recovery: DictationStoppedAudioRecovery,
-        retentionRequested: Bool,
-        fileManager: FileManager
-    ) throws {
-        let metadata = Metadata(
-            version: 1,
-            sessionID: recovery.sessionID,
-            createdAt: recovery.createdAt,
-            audioFilename: recovery.url.lastPathComponent,
-            retentionRequested: retentionRequested
-        )
-        try write(metadata, to: metadataURL(for: recovery.url), fileManager: fileManager)
+    private static func write(_ metadata: Metadata, to url: URL, fileManager: FileManager) throws {
+        try writePrivateAtomicFile(try JSONEncoder().encode(metadata), to: url)
+        try synchronizeDirectory(url.deletingLastPathComponent())
     }
 
-    private static func write(_ metadata: Metadata, to url: URL, fileManager: FileManager) throws {
-        try JSONEncoder().encode(metadata).write(to: url, options: .atomic)
-        fileManager.restrictFileToOwnerOnly(at: url)
-        try synchronizeFileAndDirectory(url)
+    /// Writes `data` to a private (0600) temp sibling, fsyncs the open fd, then
+    /// atomically renames into `url`. Caller must call `synchronizeDirectory`.
+    private static func writePrivateAtomicFile(_ data: Data, to url: URL) throws {
+        let tempPath = url.deletingLastPathComponent()
+            .appendingPathComponent(".\(url.lastPathComponent).tmp-\(UUID().uuidString.lowercased())").path
+        let fd = open(tempPath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        var closed = false
+        do {
+            try data.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                var written = 0
+                while written < raw.count {
+                    let n = Darwin.write(fd, base.advanced(by: written), raw.count - written)
+                    if n < 0 {
+                        if errno == EINTR { continue }
+                        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                    }
+                    if n == 0 { throw POSIXError(.EIO) }
+                    written += n
+                }
+            }
+            _ = fchmod(fd, 0o600)
+            guard fsync(fd) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            close(fd); closed = true
+            guard rename(tempPath, url.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        } catch {
+            if !closed { close(fd) }
+            unlink(tempPath)
+            throw error
+        }
+    }
+
+    static func synchronizeFile(_ url: URL) throws {
+        let handle = try FileHandle(forUpdating: url)
+        defer { try? handle.close() }
+        try handle.synchronize()
+    }
+
+    static func synchronizeDirectory(_ directory: URL) throws {
+        let descriptor = open(directory.path, O_RDONLY)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(descriptor) }
+        guard fsync(descriptor) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     }
 
     /// Check file and containing-directory persistence before a caller gives
     /// up another copy. Atomic replacement alone is not a power-loss fence.
     static func synchronizeFileAndDirectory(_ url: URL) throws {
-        let handle = try FileHandle(forUpdating: url)
-        defer { try? handle.close() }
-        try handle.synchronize()
-        let descriptor = open(url.deletingLastPathComponent().path, O_RDONLY)
-        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        defer { close(descriptor) }
-        guard fsync(descriptor) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        try synchronizeFile(url)
+        try synchronizeDirectory(url.deletingLastPathComponent())
     }
 
     private static func metadataURL(for audioURL: URL) -> URL {
@@ -688,47 +723,67 @@ enum DictationStoppedAudioRecoveryStore {
         let bytesPerSample: UInt16 = 2
         let channelCount: UInt16 = 1
         let dataByteCount = UInt32(samples16k.count) * UInt32(bytesPerSample)
-        var data = Data(capacity: 44 + Int(dataByteCount))
+        let totalBytes = 44 + Int(dataByteCount)
+        guard let base = malloc(totalBytes) else { fatalError("Failed to allocate WAV buffer") }
 
-        data.append(contentsOf: "RIFF".utf8)
-        append(UInt32(36) + dataByteCount, to: &data)
-        data.append(contentsOf: "WAVEfmt ".utf8)
-        append(UInt32(16), to: &data)
-        append(UInt16(1), to: &data)
-        append(channelCount, to: &data)
-        append(sampleRate, to: &data)
-        append(sampleRate * UInt32(channelCount) * UInt32(bytesPerSample), to: &data)
-        append(channelCount * bytesPerSample, to: &data)
-        append(UInt16(16), to: &data)
-        data.append(contentsOf: "data".utf8)
-        append(dataByteCount, to: &data)
+        @inline(__always) func storeASCII(_ s: StaticString, at offset: Int) {
+            s.withUTF8Buffer { base.advanced(by: offset).copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+        }
+        @inline(__always) func storeLE<T: FixedWidthInteger>(_ value: T, at offset: Int) {
+            var le = value.littleEndian
+            withUnsafeBytes(of: &le) { base.advanced(by: offset).copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+        }
+        storeASCII("RIFF", at: 0); storeLE(UInt32(36) + dataByteCount, at: 4)
+        storeASCII("WAVEfmt ", at: 8); storeLE(UInt32(16), at: 16); storeLE(UInt16(1), at: 20)
+        storeLE(channelCount, at: 22); storeLE(sampleRate, at: 24)
+        storeLE(sampleRate * UInt32(channelCount) * UInt32(bytesPerSample), at: 28)
+        storeLE(channelCount * bytesPerSample, at: 32); storeLE(UInt16(16), at: 34)
+        storeASCII("data", at: 36); storeLE(dataByteCount, at: 40)
 
-        // Convert into one contiguous Int16 block, then append it in a single
-        // call. The per-sample `append(_:to:)` helper pays a `withUnsafeBytes`
-        // closure plus a `Sequence` append for every sample, which dominated
-        // this function: at a 5-minute take that is 4.8M round trips.
-        // The arithmetic below is byte-for-byte the old expression — the NaN
-        // guard, the clamp, `Float(Int16.max)`, and bare `.rounded()`
-        // (schoolbook, half-away-from-zero) are all load-bearing for that.
-        let pcm = [Int16](unsafeUninitializedCapacity: samples16k.count) { buffer, initializedCount in
-            samples16k.withUnsafeBufferPointer { source in
-                for index in 0..<source.count {
-                    let sample = source[index]
-                    let finiteSample = sample.isFinite ? sample : 0
-                    let clamped = max(-1, min(1, finiteSample))
-                    buffer[index] = Int16((clamped * Float(Int16.max)).rounded()).littleEndian
+        // Convert Float samples directly into the single uninitialized WAV buffer.
+        // Chunked vDSP (`vclip` -> `vsmul` -> `vlim(±0.5)` -> `vadd` -> `vfix16`)
+        // matches schoolbook half-away-from-zero rounding; any non-finite chunk
+        // falls back to the scalar path so NaN/Inf always become 0.
+        let pcmBase = base.advanced(by: 44).assumingMemoryBound(to: Int16.self)
+        samples16k.withUnsafeBufferPointer { source in
+            guard let srcBase = source.baseAddress else { return }
+            let count = source.count
+            var low: Float = -1
+            var high: Float = 1
+            var scale = Float(Int16.max)
+            var zero: Float = 0
+            var half: Float = 0.5
+            let chunkSize = 8_192
+            var fBuf = [Float](repeating: 0, count: min(count, chunkSize))
+            var sBuf = [Float](repeating: 0, count: min(count, chunkSize))
+            var offset = 0
+            fBuf.withUnsafeMutableBufferPointer { fb in
+                sBuf.withUnsafeMutableBufferPointer { sb in
+                    guard let fPtr = fb.baseAddress, let sPtr = sb.baseAddress else { return }
+                    while offset < count {
+                        let n = min(chunkSize, count - offset)
+                        let len = vDSP_Length(n)
+                        var sum: Float = 0
+                        vDSP_sve(srcBase + offset, 1, &sum, len)
+                        if sum.isFinite {
+                            vDSP_vclip(srcBase + offset, 1, &low, &high, fPtr, 1, len)
+                            vDSP_vsmul(fPtr, 1, &scale, fPtr, 1, len)
+                            vDSP_vlim(fPtr, 1, &zero, &half, sPtr, 1, len)
+                            vDSP_vadd(fPtr, 1, sPtr, 1, fPtr, 1, len)
+                            vDSP_vfix16(fPtr, 1, pcmBase + offset, 1, len)
+                        } else {
+                            for index in 0..<n {
+                                let sample = srcBase[offset + index]
+                                let finiteSample = sample.isFinite ? sample : 0
+                                let clamped = max(-1, min(1, finiteSample))
+                                pcmBase[offset + index] = Int16((clamped * scale).rounded()).littleEndian
+                            }
+                        }
+                        offset += n
+                    }
                 }
             }
-            initializedCount = samples16k.count
         }
-        pcm.withUnsafeBufferPointer { data.append($0) }
-        return data
-    }
-
-    private static func append<T: FixedWidthInteger>(_ value: T, to data: inout Data) {
-        var littleEndian = value.littleEndian
-        withUnsafeBytes(of: &littleEndian) { bytes in
-            data.append(contentsOf: bytes)
-        }
+        return Data(bytesNoCopy: base, count: totalBytes, deallocator: .free)
     }
 }

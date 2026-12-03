@@ -2,6 +2,7 @@
 // Kept dictation audio: one file per take under <capture-library>/dictations/audio/.
 
 import AVFoundation
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -55,7 +56,8 @@ enum DictationAudioArchive {
         recovery: DictationStoppedAudioRecovery,
         relativePath: String,
         dictationsFolder: URL? = nil,
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        expectedDigest: String? = nil
     ) -> URL? {
         lockStorageMutation()
         defer { unlockStorageMutation() }
@@ -81,10 +83,23 @@ enum DictationAudioArchive {
             }
             // Stage a copy even on the same volume. A rename alone would
             // retire the checkpoint before the destination's durability fence.
-            try fileManager.copyItem(at: recovery.url, to: staged)
-            fileManager.restrictFileToOwnerOnly(at: staged)
-            try DictationStoppedAudioRecoveryStore.synchronizeFileAndDirectory(staged)
-            guard fileManager.contentsEqual(atPath: recovery.url.path, andPath: staged.path) else { return nil }
+            if type(of: fileManager) === FileManager.self {
+                // Stream-copy into an owner-only staged file, verify against the
+                // known checkpoint digest in the same pass, and fsync the open fd.
+                guard try stageCopyHashAndSync(from: recovery.url, to: staged, expectedDigest: expectedDigest) else {
+                    return nil
+                }
+            } else {
+                // Preserve FileManager subclass hooks used by failure-injection tests.
+                try fileManager.copyItem(at: recovery.url, to: staged)
+                fileManager.restrictFileToOwnerOnly(at: staged)
+                try DictationStoppedAudioRecoveryStore.synchronizeFile(staged)
+                if let expectedDigest {
+                    guard (try? sha256Hex(at: staged)) == expectedDigest else { return nil }
+                } else {
+                    guard fileManager.contentsEqual(atPath: recovery.url.path, andPath: staged.path) else { return nil }
+                }
+            }
             try fileManager.moveItem(at: staged, to: destination)
             // A nested injected operation may deliberately discard the take
             // while publishing. Never leave our staged copy resurrected.
@@ -92,14 +107,70 @@ enum DictationAudioArchive {
                 try? fileManager.removeItem(at: destination)
                 return nil
             }
-            fileManager.restrictFileToOwnerOnly(at: destination)
-            try DictationStoppedAudioRecoveryStore.synchronizeFileAndDirectory(destination)
+            // Staged file already has 0600 permissions and was fsynced before rename;
+            // syncing the directory makes the rename durable before retiring recovery.
+            try DictationStoppedAudioRecoveryStore.synchronizeDirectory(audioFolder)
             try fileManager.removeItem(at: recovery.url)
         } catch {
             return nil
         }
         DictationStoppedAudioRecoveryStore.removeMetadata(forAudioURL: recovery.url, fileManager: fileManager)
         return destination
+    }
+
+    private static func stageCopyHashAndSync(from source: URL, to staged: URL, expectedDigest: String?) throws -> Bool {
+        let srcFd = open(source.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard srcFd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(srcFd) }
+
+        let dstFd = open(staged.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard dstFd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(dstFd) }
+
+        var buffer = [UInt8](repeating: 0, count: 262_144)
+        var hasher = expectedDigest != nil ? SHA256() : nil
+        try buffer.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            while true {
+                let bytesRead = Darwin.read(srcFd, base, raw.count)
+                if bytesRead < 0 {
+                    if errno == EINTR { continue }
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+                if bytesRead == 0 { break }
+                if hasher != nil {
+                    hasher?.update(bufferPointer: UnsafeRawBufferPointer(start: base, count: bytesRead))
+                }
+                var written = 0
+                while written < bytesRead {
+                    let n = Darwin.write(dstFd, base.advanced(by: written), bytesRead - written)
+                    if n < 0 {
+                        if errno == EINTR { continue }
+                        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                    }
+                    if n == 0 { throw POSIXError(.EIO) }
+                    written += n
+                }
+            }
+        }
+        if let expectedDigest, let hasher {
+            guard DictationStoppedAudioRecoveryStore.hexDigest(hasher.finalize()) == expectedDigest else {
+                return false
+            }
+        }
+        _ = fchmod(dstFd, 0o600)
+        guard fsync(dstFd) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return true
+    }
+
+    private static func sha256Hex(at url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while let data = try handle.read(upToCount: 65_536), !data.isEmpty {
+            hasher.update(data: data)
+        }
+        return DictationStoppedAudioRecoveryStore.hexDigest(hasher.finalize())
     }
 
     // MARK: - Compress
