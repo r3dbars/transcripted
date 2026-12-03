@@ -384,11 +384,13 @@ extension WritingSecretScrubber {
 
     // MARK: Values the standalone rule used to skip
 
+    private static let dollarIdentifierPattern = regex(#"^\$[A-Za-z_][A-Za-z0-9_]*$"#)
+
     /// `$unsh1ne`, `$Ecret99`: a password that starts with `$`, not a shell
     /// variable (`$HOME`, `$db_pass`, `${TOKEN}`) or an amount (`$120k`).
     static func isDollarValue(_ line: String) -> Bool {
         guard line.hasPrefix("$"), let second = line.dropFirst().first, second.isLetter else { return false }
-        if matchesWhole(line, regex(#"^\$[A-Za-z_][A-Za-z0-9_]*$"#)), !isLeetCommonPassword(line) { return false }
+        if matchesWhole(line, dollarIdentifierPattern), !isLeetCommonPassword(line) { return false }
         return !isPlaceholderOrCode(line)
     }
 }

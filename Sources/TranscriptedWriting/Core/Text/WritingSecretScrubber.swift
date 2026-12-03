@@ -200,8 +200,30 @@ public enum WritingSecretScrubber {
     }
 
     private static func isSingleCharacter(_ line: String) -> Bool {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        return trimmed.count == 1
+        var sawOne = false
+        for ch in line {
+            if ch == " " || ch == "\t" || (ch.isWhitespace && !ch.isNewline) {
+                continue
+            }
+            if sawOne { return false }
+            sawOne = true
+        }
+        return sawOne
+    }
+
+    static func hasAtLeast13ASCIIDigits(_ text: String) -> Bool {
+        var count = 0
+        for byte in text.utf8 {
+            if byte >= 0x30 && byte <= 0x39 {
+                count += 1
+                if count >= 13 { return true }
+            }
+        }
+        return false
+    }
+
+    private static func isAllASCIIDigits(_ text: String) -> Bool {
+        !text.utf8.isEmpty && text.utf8.allSatisfy { $0 >= 0x30 && $0 <= 0x39 }
     }
 
     private struct PromptState {
@@ -238,14 +260,16 @@ public enum WritingSecretScrubber {
         var absorbed: Set<Int> = []
         var prompt: PromptState?
         var cardFollowUpsLeft = 0
-        var previousMentionsCode = false
+        /// Evaluated lazily only when the next non-empty line is a 4–5 digit short code.
+        var previousCodeCandidateLine: String?
         var inCodeList = false
         var previousAsksPassword = false
 
+        let firstEntryUnitIndex = units.firstIndex(where: { !$0.isContext })
         var index = 0
         while index < units.count {
             let unit = units[index]
-            let trimmed = unit.text.trimmingCharacters(in: .whitespaces)
+            let trimmed = trimASCIIWhitespaces(unit.text)
             defer { index += 1 }
             guard !trimmed.isEmpty else { continue }
             // Context units are never written out, so marking one is harmless.
@@ -258,13 +282,13 @@ public enum WritingSecretScrubber {
                 // rules again over their own output changes nothing.
                 if WritingScrubberTokenIdentity.isPasswordToken(trimmed) {
                     prompt = state.consume(trimmed)
-                    previousMentionsCode = false
+                    previousCodeCandidateLine = nil
                     continue
                 }
                 if isPromptAnswer(trimmed, state: state, terminal: terminal) {
                     mark(.password)
                     prompt = state.consume(trimmed)
-                    previousMentionsCode = false
+                    previousCodeCandidateLine = nil
                     continue
                 }
                 prompt = nil
@@ -276,26 +300,27 @@ public enum WritingSecretScrubber {
                     answered: 0,
                     allowsSpaces: asked.passphrase && terminal == .terminal
                 )
-                previousMentionsCode = mentionsCode(trimmed)
+                previousCodeCandidateLine = trimmed
                 continue
             }
 
             // A code over several boxes of 2–4 digits, when that's the
             // whole entry (`482`, `913`).
-            if !unit.isContext, let end = splitCodeEnd(units, from: index) {
+            if index == firstEntryUnitIndex, let end = splitCodeEnd(units, from: index) {
                 mark(.code)
                 for absorbedIndex in (index + 1)...end { absorbed.insert(absorbedIndex) }
                 index = end
-                previousMentionsCode = false
+                previousCodeCandidateLine = nil
                 continue
             }
             // A card number split over boxes, one group per line.
-            if !unit.isContext, let end = splitCardEnd(units, from: index) {
+            if !unit.isContext, trimmed.utf8.count <= 8, isAllASCIIDigits(trimmed),
+               let end = splitCardEnd(units, from: index) {
                 mark(.card)
                 for absorbedIndex in (index + 1)...end { absorbed.insert(absorbedIndex) }
                 index = end
                 cardFollowUpsLeft = cardFollowUpUnits
-                previousMentionsCode = false
+                previousCodeCandidateLine = nil
                 continue
             }
 
@@ -315,20 +340,21 @@ public enum WritingSecretScrubber {
             }
             if lineHoldsCard(trimmed) {
                 cardFollowUpsLeft = cardFollowUpUnits
-                previousMentionsCode = mentionsCode(trimmed)
+                previousCodeCandidateLine = trimmed
                 continue
             }
             if isCardDigits(trimmed) {
                 // A card typed one digit per line.
                 mark(.card)
                 cardFollowUpsLeft = cardFollowUpUnits
-                previousMentionsCode = false
+                previousCodeCandidateLine = nil
                 continue
             }
 
-            if isOneTimeCode(trimmed) || (previousMentionsCode && isShortCode(trimmed)) {
+            if isOneTimeCode(trimmed)
+                || (isShortCode(trimmed) && previousCodeCandidateLine.map(mentionsCode) == true) {
                 mark(.code)
-                previousMentionsCode = false
+                previousCodeCandidateLine = nil
                 continue
             }
             // Under "backup codes:" and the like, each code on its own line
@@ -337,15 +363,15 @@ public enum WritingSecretScrubber {
                 mark(.code)
                 continue
             }
-            inCodeList = firstMatch(trimmed, codeListPattern) != nil
+            inCodeList = mayContainCodeList(trimmed) && firstMatch(trimmed, codeListPattern) != nil
             // `wifi password:` on one line, the password alone on the next.
             if previousAsksPassword, !trimmed.contains(where: \.isWhitespace), isLikelySecretValue(trimmed) {
                 mark(.password)
                 previousAsksPassword = false
-                previousMentionsCode = false
+                previousCodeCandidateLine = nil
                 continue
             }
-            previousAsksPassword = firstMatch(trimmed, asksPasswordPattern) != nil
+            previousAsksPassword = trimmed.utf8.contains(0x3A) && firstMatch(trimmed, asksPasswordPattern) != nil
             // An editor line is code, not a field someone typed a password into.
             if terminal != .editor,
                let kind = standalonePasswordKind(
@@ -353,10 +379,10 @@ public enum WritingSecretScrubber {
                    app: terminal == .terminal ? .terminal : inBrowser ? .browser : .other
                ) {
                 mark(kind)
-                previousMentionsCode = false
+                previousCodeCandidateLine = nil
                 continue
             }
-            previousMentionsCode = mentionsCode(trimmed)
+            previousCodeCandidateLine = trimmed
         }
 
         guard !redactions.isEmpty else { return text }
@@ -436,11 +462,21 @@ public enum WritingSecretScrubber {
     // MARK: Codes and cards
 
     private static func isOneTimeCode(_ line: String) -> Bool {
-        matchesWhole(line, oneTimeCodePattern)
+        let utf8 = line.utf8
+        guard utf8.count >= 6 else { return false }
+        if utf8.allSatisfy({ $0 < 0x80 }) {
+            guard utf8.count <= 9, let first = utf8.first, first >= 0x30 && first <= 0x39 else { return false }
+        }
+        return matchesWhole(line, oneTimeCodePattern)
     }
 
     private static func isShortCode(_ line: String) -> Bool {
-        matchesWhole(line, shortCodePattern)
+        let utf8 = line.utf8
+        guard utf8.count >= 4 else { return false }
+        if utf8.allSatisfy({ $0 < 0x80 }) {
+            return (4...5).contains(utf8.count) && isAllASCIIDigits(line)
+        }
+        return matchesWhole(line, shortCodePattern)
     }
 
     private static func isCVV(_ line: String) -> Bool {
@@ -461,19 +497,26 @@ public enum WritingSecretScrubber {
     /// A redaction token never mentions a code: `⟨redacted:code⟩` has
     /// `code` in it, and a second pass would read the number after it as one.
     private static func mentionsCode(_ line: String) -> Bool {
-        let range = NSRange(location: 0, length: (line as NSString).length)
-        let words = tokenPattern.stringByReplacingMatches(in: line, range: range, withTemplate: " ")
+        let words: String
+        if line.contains(tokenOpen) {
+            let range = NSRange(location: 0, length: (line as NSString).length)
+            words = tokenPattern.stringByReplacingMatches(in: line, range: range, withTemplate: " ")
+        } else {
+            words = line
+        }
         return firstMatch(words, codeKeywordPattern) != nil
     }
 
     private static func isCardDigits(_ line: String) -> Bool {
+        guard hasAtLeast13ASCIIDigits(line) else { return false }
         let digits = line.filter { $0 != " " && $0 != "-" }
         guard digits.allSatisfy(isDigit), (13...19).contains(digits.count) else { return false }
         return isCardNumber(digits)
     }
 
     static func lineHoldsCard(_ line: String) -> Bool {
-        cardPatterns.contains { pattern in
+        guard hasAtLeast13ASCIIDigits(line) else { return false }
+        return cardPatterns.contains { pattern in
             var found = false
             enumerateMatches(line, pattern) { match in
                 if let range = Range(match.range, in: line), isCardNumber(String(line[range])) { found = true }
@@ -545,6 +588,7 @@ public enum WritingSecretScrubber {
     static let strongSymbols = Set("!@#$%^&*+=?<>|~")
     private static let trailingPunctuation = CharacterSet(charactersIn: ".,!?;:…)\"'\u{2019}\u{201D}")
     private static let leadingPunctuation = CharacterSet(charactersIn: "(\"'\u{2018}\u{201C}")
+    private static let unquotedTrimChars = CharacterSet(charactersIn: "\"',;.")
 
     /// Where a one-token line was typed, for how sure the standalone rule
     /// has to be.
@@ -583,7 +627,7 @@ public enum WritingSecretScrubber {
         }
         // `KEY=value` and `label:value`: the inline rules redact just the value.
         if firstMatch(line, labelledLinePattern) != nil { return nil }
-        let unquoted = line.trimmingCharacters(in: CharacterSet(charactersIn: "\"',;."))
+        let unquoted = line.trimmingCharacters(in: unquotedTrimChars)
         if let first = unquoted.first, !dollarValue, "@#/~-$€£:\\`<[{".contains(first) { return nil }
         for pattern in notSecretPatterns where matchesWhole(line, pattern) || matchesWhole(unquoted, pattern) {
             return nil
@@ -653,20 +697,21 @@ public enum WritingSecretScrubber {
     private static func isStructuredSecret(_ line: String) -> Bool {
         if !SecretRules.scrub(line, config: structuredOnly).findings.isEmpty { return true }
         if lineHoldsCard(line) { return true }
-        if let match = firstMatch(line, genericTokenPattern), let range = Range(match.range, in: line),
+        if line.utf8.count >= 32,
+           let match = firstMatch(line, genericTokenPattern), let range = Range(match.range, in: line),
            isRandomToken(String(line[range])) {
             return true
         }
-        return tokenFormatPatterns.contains { firstMatch(line, $0) != nil }
+        return lineMatchesAnyTokenFormat(line)
     }
 
     /// A 4–5 digit number followed by what it counts ("1500 lines", "1000
     /// items") is a quantity, not a code. 6–8 digits are always a code.
     static func isCountedNumber(_ match: NSTextCheckingResult, group: Int, in text: String) -> Bool {
         let range = match.range(at: group)
-        guard range.location != NSNotFound, range.length <= 5 else { return false }
-        let after = (text as NSString).substring(from: range.location + range.length)
-        let next = after.drop { $0 == " " || $0 == "\t" }.prefix { $0.isLetter }.lowercased()
+        guard range.location != NSNotFound, range.length <= 5,
+              let swiftRange = Range(range, in: text) else { return false }
+        let next = text[swiftRange.upperBound...].drop { $0 == " " || $0 == "\t" }.prefix { $0.isLetter }.lowercased()
         return countNouns.contains(next)
     }
 
@@ -688,10 +733,19 @@ public enum WritingSecretScrubber {
     /// address, not a secret; links whose path is the secret (webhooks) are
     /// in `tokenFormatPatterns`, and `?token=` values in the key rule.
     static func isInsideURL(_ range: NSRange, in text: String) -> Bool {
-        let before = (text as NSString).substring(to: range.location)
-        let word = before.split(whereSeparator: \.isWhitespace).last.map(String.init) ?? ""
-        guard let last = before.last, !last.isWhitespace else { return false }
-        return word.contains("://") || word.lowercased().hasPrefix("www.")
+        guard let swiftRange = Range(range, in: text) else { return false }
+        let start = swiftRange.lowerBound
+        guard start > text.startIndex else { return false }
+        let beforeLast = text[text.index(before: start)]
+        guard !beforeLast.isWhitespace else { return false }
+        var wordStart = start
+        while wordStart > text.startIndex {
+            let prev = text.index(before: wordStart)
+            if text[prev].isWhitespace { break }
+            wordStart = prev
+        }
+        let word = text[wordStart..<start]
+        return word.contains("://") || word.prefix(4).lowercased() == "www."
     }
 
     /// A long token that reads as random rather than as a path or a name:

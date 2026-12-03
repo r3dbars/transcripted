@@ -30,6 +30,8 @@ final class WritingDayFileWriter {
 
     let recorder: WritingDayFileRecorder
     private var idleTimer: Timer?
+    private var isStarted = false
+    private var recorderNeedsIdleSweep = false
     private let rescrubAllowed = RescrubFlag()
 
     init(
@@ -39,6 +41,7 @@ final class WritingDayFileWriter {
         problemStarted: @escaping @MainActor @Sendable (WritingDayFileStore.StoreError) -> Void = { _ in }
     ) {
         let names = WritingAppDisplayNames()
+        let weakWriter = WeakWriterBox()
         recorder = WritingDayFileRecorder(
             directory: directory,
             pendingDirectory: pendingDirectory,
@@ -54,13 +57,42 @@ final class WritingDayFileWriter {
             },
             writeProblemStarted: { error in
                 Task { @MainActor in problemStarted(error) }
+            },
+            idleSweepNeededChanged: { needed in
+                // Use DispatchQueue.main.async so transitions from serial
+                // storageQueue always arrive in strict FIFO order on @MainActor.
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        weakWriter.value?.noteRecorderIdleSweepNeeded(needed)
+                    }
+                }
             }
         )
+        weakWriter.value = self
     }
 
     nonisolated static let scrubbedRulesVersionKey = "WritingDayFilesScrubbedRulesVersion"
 
     func start() {
+        guard !isStarted else { return }
+        isStarted = true
+        syncIdleSweepTimer()
+        let recorder = recorder
+        DispatchQueue.global(qos: .utility).async { recorder.closeIdleEntries() }
+        rescrubOlderDayFilesIfNeeded()
+    }
+
+    private func noteRecorderIdleSweepNeeded(_ needed: Bool) {
+        recorderNeedsIdleSweep = needed
+        syncIdleSweepTimer()
+    }
+
+    private func syncIdleSweepTimer() {
+        guard isStarted, recorderNeedsIdleSweep else {
+            idleTimer?.invalidate()
+            idleTimer = nil
+            return
+        }
         guard idleTimer == nil else { return }
         let recorder = recorder
         let timer = Timer.scheduledTimer(withTimeInterval: Self.idleSweepInterval, repeats: true) { _ in
@@ -68,8 +100,6 @@ final class WritingDayFileWriter {
         }
         timer.tolerance = Self.idleSweepTolerance
         idleTimer = timer
-        DispatchQueue.global(qos: .utility).async { recorder.closeIdleEntries() }
-        rescrubOlderDayFilesIfNeeded()
     }
 
     private func rescrubOlderDayFilesIfNeeded() {
@@ -97,11 +127,16 @@ final class WritingDayFileWriter {
     @discardableResult
     func stop() -> Bool {
         guard recorder.flush() else { return false }
+        isStarted = false
         rescrubAllowed.set(false)
         idleTimer?.invalidate()
         idleTimer = nil
         return true
     }
+}
+
+private final class WeakWriterBox: @unchecked Sendable {
+    @MainActor weak var value: WritingDayFileWriter?
 }
 
 private final class RescrubFlag: @unchecked Sendable {
