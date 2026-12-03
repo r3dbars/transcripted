@@ -185,6 +185,22 @@ func testParakeetRecoveryState() async {
         assertTrue(state.isStale(generation: staleGeneration), "idle deferral must supersede stale recovery work")
     }
 
+    runSuite("Pending route notifications invalidate suspended reads before recovery runs") {
+        let mailbox = ParakeetInputDeviceRefreshMailbox()
+        let initial = mailbox.routeGeneration
+        _ = mailbox.submit()
+        assertEqual(mailbox.routeGeneration, initial, "a display name refresh keeps a route read valid")
+        for source in [ParakeetConfigChangeSource.defaultInputDevice, .audioEngine] {
+            let reading = mailbox.routeGeneration
+            _ = mailbox.submit(configChangeSource: source)
+            assertTrue(mailbox.routeGeneration != reading, "even coalesced route changes supersede a read")
+        }
+        let replacement = mailbox.routeGeneration
+        _ = mailbox.takeNext()
+        _ = mailbox.takeNext()
+        assertEqual(mailbox.routeGeneration, replacement, "draining admits a fresh stable read")
+    }
+
     runSuite("ParakeetInputDeviceRefreshMailbox — a notification storm admits one worker and one pending request") {
         let mailbox = ParakeetInputDeviceRefreshMailbox()
         let countLock = NSLock()

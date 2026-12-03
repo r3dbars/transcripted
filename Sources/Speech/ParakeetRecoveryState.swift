@@ -189,6 +189,11 @@ struct ParakeetInputDeviceRefreshRequest: Sendable {
 /// into one latest request.
 final class ParakeetInputDeviceRefreshMailbox: @unchecked Sendable {
     private let lock = NSLock()
+    private var notificationGeneration: UInt64 = 0
+
+    // Advance at callback arrival, before the worker suspends on the HAL lookup.
+    var routeGeneration: UInt64 { lock.withLock { notificationGeneration } }
+
     private var workerScheduled = false
     private var hasPendingRequest = false
     private var pendingConfigChangeSource: ParakeetConfigChangeSource?
@@ -204,6 +209,7 @@ final class ParakeetInputDeviceRefreshMailbox: @unchecked Sendable {
             guard !isClosed else { return false }
             hasPendingRequest = true
             if let configChangeSource {
+                notificationGeneration &+= 1
                 pendingConfigChangeSource = configChangeSource
                 pendingObservedAt = observedAt
                 pendingBindingToken = bindingToken
