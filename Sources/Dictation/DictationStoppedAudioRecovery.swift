@@ -343,6 +343,7 @@ enum DictationStoppedAudioRecoveryStore {
         directory: URL? = nil,
         dictationsFolder: URL? = nil,
         window: DictationAudioKeepWindow,
+        isCancelled: () -> Bool = { false },
         currentKeepWindow: (() -> DictationAudioKeepWindow)? = nil,
         now: Date = Date(),
         fileManager: FileManager = .default,
@@ -352,15 +353,18 @@ enum DictationStoppedAudioRecoveryStore {
         DictationAudioArchive.lockStorageMutation()
         defer { DictationAudioArchive.unlockStorageMutation() }
         let folder = directory ?? defaultDirectory
-        guard let contents = try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return 0 }
+        guard !isCancelled(), let contents = try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return 0 }
         var retired = 0
-        for receipt in contents where receipt.pathExtension == "json" {
+        for receipt in contents {
+            guard !isCancelled() else { break }
+            guard receipt.pathExtension == "json" else { continue }
             let url = receipt.deletingPathExtension().appendingPathExtension("wav")
             guard let metadata = try? readOwnedMetadata(for: url, allowMissingAudio: true, fileManager: fileManager),
                   metadata.archiveIntent?.transcriptCommitted == true else { continue }
             if let dictationsFolder, let intent = metadata.archiveIntent,
                intent.dictationsFolder != dictationsFolder.standardizedFileURL { continue }
             let window = currentKeepWindow?() ?? window
+            guard !isCancelled() else { break }
             let recovery = DictationStoppedAudioRecovery(url: url, sessionID: metadata.sessionID, createdAt: metadata.createdAt)
             if let days = window.days, days == 0 || metadata.createdAt < now.addingTimeInterval(-Double(days) * 86_400) {
                 if cleanup(recovery, explicitDiscard: true, fileManager: fileManager) {
@@ -375,6 +379,7 @@ enum DictationStoppedAudioRecoveryStore {
                 guard (try? fileManager.attributesOfItem(atPath: archived.deletingLastPathComponent().path))?[.type] as? FileAttributeType == .typeDirectory,
                       (try? fileManager.attributesOfItem(atPath: archived.path))?[.type] as? FileAttributeType == .typeRegular,
                       (try? checkpointDigest(at: archived)) == intent.checkpointDigest else { continue }
+                guard !isCancelled() else { break }
                 removeMetadata(forAudioURL: url, fileManager: fileManager)
                 compressKeptAudio(archived)
                 retired += 1

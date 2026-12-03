@@ -548,7 +548,10 @@ class TranscriptedAppState: ObservableObject {
             // Kept dictation audio past its window (Settings → Storage). Launch
             // harnesses run under a temp HOME, so this never reaches a real library.
             guard !Task.isCancelled else { return }
-            DictationAudioArchive.prune(window: AudioStoragePreferences.dictationAudioKeepWindow())
+            DictationAudioArchive.prune(
+                window: AudioStoragePreferences.dictationAudioKeepWindow(),
+                isCancelled: { Task.isCancelled }
+            )
             guard !Task.isCancelled else { return }
             let result = await MeetingAudioStorageManager.processExistingRetainedAudio(
                 in: MeetingStoragePaths.transcriptsFolder

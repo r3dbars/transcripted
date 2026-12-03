@@ -277,10 +277,12 @@ enum DictationAudioArchive {
         now: Date = Date(),
         dictationsFolder: URL? = nil,
         fileManager: FileManager = .default,
+        isCancelled: () -> Bool = { false },
         currentKeepWindow: (() -> DictationAudioKeepWindow)? = nil
     ) -> Int {
         lockStorageMutation()
         defer { unlockStorageMutation() }
+        guard !isCancelled() else { return 0 }
         let policy = currentKeepWindow ?? {
             dictationsFolder == nil ? AudioStoragePreferences.dictationAudioKeepWindow() : window
         }
@@ -288,12 +290,12 @@ enum DictationAudioArchive {
         var pendingRemoved = 0
         if dictationsFolder == nil {
             DictationStoppedAudioRecoveryStore.retryPendingAudioRetention(
-                window: initialWindow, currentKeepWindow: policy,
+                window: initialWindow, isCancelled: isCancelled, currentKeepWindow: policy,
                 now: now, fileManager: fileManager,
                 onDiscard: { _ in pendingRemoved += 1 }
             )
         }
-        guard let days = initialWindow.days else { return pendingRemoved }
+        guard !isCancelled(), let days = initialWindow.days else { return pendingRemoved }
         let folder = dictationsFolder ?? DictationStoragePaths.transcriptsFolder
         let audioFolder = audioFolder(in: folder)
         let fd = open(audioFolder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -308,8 +310,10 @@ enum DictationAudioArchive {
         if days > 0 {
             let cutoff = now.addingTimeInterval(-TimeInterval(days) * 86_400)
             unlockStorageMutation()
-            let needsSweep = mayHaveExpiredAudio(in: audioFolder, descriptor: fd, before: cutoff, fileManager: fileManager)
+            let needsSweep = mayHaveExpiredAudio(in: audioFolder, descriptor: fd, before: cutoff,
+                                                 fileManager: fileManager, isCancelled: isCancelled)
             lockStorageMutation()
+            guard !isCancelled() else { return pendingRemoved }
             if !needsSweep {
                 guard let currentDays = policy().days, currentDays < days else { return pendingRemoved }
             }
@@ -322,7 +326,9 @@ enum DictationAudioArchive {
         guard sameDirectory(),
               let names = try? fileManager.contentsOfDirectory(atPath: audioFolder.path) else { return pendingRemoved }
         var removed = pendingRemoved
-        for name in names where isOurFileName(name) {
+        for name in names {
+            guard !isCancelled() else { break }
+            guard isOurFileName(name) else { continue }
             // When only a few takes expired, skip Foundation's per-file
             // attributes for entries whose birth and modification times
             // both rule out expiry. Older or ambiguous dates use the full
@@ -353,15 +359,20 @@ enum DictationAudioArchive {
                   (attributes[.systemFileNumber] as? NSNumber)?.uint64Value == UInt64(leaf.st_ino),
                   (attributes[.systemNumber] as? NSNumber)?.uint32Value == UInt32(bitPattern: leaf.st_dev)
             else { continue }
+            guard !isCancelled() else { break }
             if unlinkat(fd, name, 0) == 0 { removed += 1 }
         }
         return removed
     }
 
-    private static func mayHaveExpiredAudio(in folder: URL, descriptor: Int32, before cutoff: Date, fileManager: FileManager) -> Bool {
+    private static func mayHaveExpiredAudio(
+        in folder: URL, descriptor: Int32, before cutoff: Date, fileManager: FileManager,
+        isCancelled: () -> Bool
+    ) -> Bool {
         guard let names = try? fileManager.contentsOfDirectory(atPath: folder.path) else { return true }
         return names.contains { name in
-            (name.hasSuffix(".m4a") || name.hasSuffix(".wav"))
+            if isCancelled() { return true }
+            return (name.hasSuffix(".m4a") || name.hasSuffix(".wav"))
                 && !canSkipEntry(name, descriptor: descriptor, cutoff: cutoff.timeIntervalSince1970)
                 && isOurFileName(name)
         }
