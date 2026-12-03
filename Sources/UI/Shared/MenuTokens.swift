@@ -61,7 +61,7 @@ enum MenuTokens {
     static let buttonTextNS = DesignTokens.NS.paper
 
     // Layout
-    static let panelWidth: CGFloat = 304
+    static let panelWidth: CGFloat = 320
     static let panelHeight: CGFloat = 480
     static let innerPadding: CGFloat = 10
     static let sectionSpacing: CGFloat = 7

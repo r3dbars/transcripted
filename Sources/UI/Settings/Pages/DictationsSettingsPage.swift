@@ -7,7 +7,7 @@ import SwiftUI
 /// delete, and the STT call stay owned by the parent and arrive as closures.
 ///
 /// Delete/undo routes through the app-wide `CaptureUndoManager` (not
-/// page-local state) so a pending "Deleted · Undo" offer survives navigating
+/// page-local state) so a pending Undo offer survives navigating
 /// away and back during the grace window.
 struct DictationsSettingsPage: View {
     @ObservedObject var homeViewModel: HomeViewModel
@@ -35,7 +35,7 @@ struct DictationsSettingsPage: View {
     @ObservedObject private var transcribeAgain = DictationTranscribeAgainRunner.shared
     @ObservedObject private var captureUndo = CaptureUndoManager.shared
     @StateObject private var search = DictationSearchModel()
-    @State private var findIsVisible = false
+    @State private var playbackSession: DictationPlaybackController.Session?
     @State private var searchQuery = ""
     @State private var findFieldFocusToken = 0
 
@@ -44,25 +44,20 @@ struct DictationsSettingsPage: View {
             // No day count here: Today owns that number.
             header
 
-            if findIsVisible || !searchQuery.isEmpty {
-                HomeMeetingSearchField(
-                    query: $searchQuery,
-                    focusRequestToken: findFieldFocusToken,
-                    placeholder: "Find dictations",
-                    clearAccessibilityLabel: "Clear dictation filter",
-                    automationIdentifier: "transcripted.dictations.search.field"
-                )
-                .padding(.top, 6)
-                .transition(.opacity)
-            }
-
-            orphanedUndoOffers
-
             homeDictationsListSection
+        }
+        .background {
+            CaptureUndoToastOverlay(
+                offers: undoOffers,
+                manager: captureUndo
+            )
         }
         .onAppear {
             search.resumeIfStale()
         }
+        // Session changes affect the two card shells involved. Seeks and
+        // playhead ticks are handled by the active player's own view.
+        .onReceive(playback.$session.removeDuplicates()) { playbackSession = $0 }
         .onDisappear {
             // A window close isn't leaving the page: playback keeps going.
             guard windowIsOpen() else { return }
@@ -73,12 +68,17 @@ struct DictationsSettingsPage: View {
         }
         // Read the library again when what's on disk moves under a search:
         // a refresh, a delete or its undo, a save or Transcribe again.
-        .onChange(of: homeViewModel.dictationDaySections.flatMap(\.items).map(\.id)) { _, _ in
-            libraryChanged()
+        .onReceive(homeViewModel.$dictationDaySections.dropFirst()) { nextSections in
+            // @Published sends the new slice before replacing the current one.
+            let currentEntries = homeViewModel.dictationDaySections.lazy.flatMap(\.items)
+            let nextEntries = nextSections.lazy.flatMap(\.items)
+            if !currentEntries.elementsEqual(nextEntries, by: { $0.id == $1.id }) {
+                libraryChanged()
+            }
         }
-        .onChange(of: captureUndo.offers.map(\.id)) { old, new in
-            // A new offer keeps its card in place as the undo line; only an
-            // offer that ended (undone or expired) means the file changed.
+        .onChange(of: undoOffers.map(\.id)) { old, new in
+            // Search can keep its snapshot during the grace window. Refresh
+            // when an offer is resolved and its entry may have been restored.
             if !Set(old).isSubset(of: Set(new)) {
                 libraryChanged()
             }
@@ -100,76 +100,50 @@ struct DictationsSettingsPage: View {
         }
     }
 
-    /// Same title and Find button as the Meetings header, so the two pages
-    /// read as one family. ⌘F reveals and focuses the field while this page
-    /// is showing (the window handles it before the menu's Find Meetings).
+    /// Same title and inline folding search as the Meetings header, so the
+    /// two pages read as one family. ⌘F expands and focuses the field while
+    /// this page is showing (the window handles it before the menu's Find Meetings).
     private var header: some View {
-        HStack(alignment: .center, spacing: 6) {
+        HStack(alignment: .center, spacing: 8) {
             Text("Dictations")
                 .font(LibraryTokens.title)
             Spacer()
-            QuietHeaderIconButton(
-                systemName: "magnifyingglass",
-                help: "Find dictations",
-                automationIdentifier: "transcripted.dictations.find.toggle",
-                action: toggleFind
+            HeaderSearchControl(
+                query: $searchQuery,
+                placeholder: "Search dictations",
+                helpText: "Search dictations (\u{2318}F)",
+                clearAccessibilityLabel: "Clear dictation filter",
+                toggleAutomationIdentifier: "transcripted.dictations.find.toggle",
+                fieldAutomationIdentifier: "transcripted.dictations.search.field",
+                focusRequestToken: findFieldFocusToken
             )
         }
         .background {
-            Button("Find dictations", action: revealFind)
-                .keyboardShortcut("f", modifiers: .command)
-                .opacity(0)
-                .frame(width: 0, height: 0)
-                .accessibilityHidden(true)
-        }
-    }
-
-    private func toggleFind() {
-        withAnimation(.snappy(duration: 0.18)) {
-            findIsVisible.toggle()
-            if findIsVisible {
+            Button("Search dictations") {
                 findFieldFocusToken += 1
-            } else {
-                searchQuery = ""
             }
+            .keyboardShortcut("f", modifiers: .command)
+            .opacity(0)
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
         }
-    }
-
-    private func revealFind() {
-        withAnimation(.snappy(duration: 0.18)) {
-            findIsVisible = true
-        }
-        findFieldFocusToken += 1
     }
 
     private var isSearching: Bool {
         DictationSearch.isActive(query: searchQuery)
     }
 
-    private var listSections: [HomeDaySection<SavedDictationEntry>] {
-        isSearching ? search.sections : homeViewModel.dictationDaySections
+    private var undoOffers: [UndoOffer] {
+        captureUndo.offers.filter { DictationUndoID.isDictationUndoID($0.id) }
     }
 
-    /// Undo offers whose entry is no longer in the loaded day sections
-    /// (a refresh rescanned disk mid-window and dropped the rewritten
-    /// entry). Rendering them here keeps the Undo affordance alive for the
-    /// whole grace window no matter what refreshes happen underneath.
-    @ViewBuilder
-    private var orphanedUndoOffers: some View {
-        let visibleIDs = Set(
-            listSections
-                .flatMap { $0.items }
-                .map { DictationUndoID.id(for: $0) }
-        )
-        let orphans = captureUndo.offers.filter {
-            DictationUndoID.isDictationUndoID($0.id) && !visibleIDs.contains($0.id)
-        }
-        if !orphans.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(orphans) { offer in
-                    UndoLineView(offer: offer, manager: captureUndo)
-                }
-            }
+    private var listSections: [HomeDaySection<SavedDictationEntry>] {
+        let sections = isSearching ? search.sections : homeViewModel.dictationDaySections
+        guard !undoOffers.isEmpty else { return sections }
+        return sections.compactMap { section in
+            let visibleEntries = section.items.filter { !captureUndo.isPending(DictationUndoID.id(for: $0)) }
+            guard !visibleEntries.isEmpty else { return nil }
+            return HomeDaySection(day: section.day, label: section.label, items: visibleEntries)
         }
     }
 
@@ -206,27 +180,26 @@ struct DictationsSettingsPage: View {
         }
     }
 
-    @ViewBuilder
     private func dictationRow(for entry: SavedDictationEntry) -> some View {
-        if let offer = captureUndo.offer(for: DictationUndoID.id(for: entry)) {
-            UndoLineView(offer: offer, manager: captureUndo)
-        } else {
-            QuietDictationCard(
-                entry: entry,
-                isCopied: homeCopiedRowID == entry.id,
-                audioInfo: audioInfo.info(for: entry),
-                isTranscribingAgain: transcribeAgain.runningEntryID == entry.id,
-                playback: playback,
-                menuItems: menuItems(for: entry),
-                onTogglePlayback: { togglePlayback(entry) },
-                onCopy: { onCopyDictation(entry) },
-                onLoadAudioInfo: { await audioInfo.load(entry) },
-                onShowMore: {
-                    ProductUsageTelemetry.trackResult(kind: .dictation, action: .preview, surface: .dictations,
-                                                      succeeded: true, artifactDate: entry.createdAt)
-                }
-            )
-        }
+        let isActivePlayback = playbackSession?.entryID == entry.id
+        return QuietDictationCardRow(card: QuietDictationCard(
+            entry: entry,
+            isCopied: homeCopiedRowID == entry.id,
+            audioInfo: audioInfo.info(for: entry),
+            isTranscribingAgain: transcribeAgain.runningEntryID == entry.id,
+            isActivePlayback: isActivePlayback,
+            isPlaying: isActivePlayback && playbackSession?.phase == .playing,
+            playback: playback,
+            menuItems: menuItems(for: entry),
+            onTogglePlayback: { togglePlayback(entry) },
+            onCopy: { onCopyDictation(entry) },
+            onLoadAudioInfo: { await audioInfo.load(entry) },
+            onShowMore: {
+                ProductUsageTelemetry.trackResult(kind: .dictation, action: .preview, surface: .dictations,
+                                                  succeeded: true, artifactDate: entry.createdAt)
+            }
+        ))
+        .equatable()
     }
 
     private func togglePlayback(_ entry: SavedDictationEntry) {

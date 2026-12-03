@@ -1,12 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// Settings' Agent page, designed around a simple two-step flow:
-/// 1. Connect an AI tool (once connected, shows a green checkmark and collapses
-///    the other connect options behind "Connect another tool").
-/// 2. Choose what your AI can read (Smart search automatically turns on once
-///    connected, followed by Meetings, Dictations, and unified Writing controls),
-///    plus a single collapsed disclosure for Files, Skipped & Folders.
+/// Settings' Agent page, designed around a calm two-section layout:
+/// 1. Connected AI tools (with other connect options collapsed behind
+///    "Connect another tool").
+/// 2. Sources (Smart search status + Meetings, Dictations, and Writing),
+///    plus a collapsed "Folders & CLI" disclosure.
 struct AgentConnectionSettingsPage: View {
     let writingController: WritingController
     var isWindowOpen: Bool = true
@@ -45,21 +44,18 @@ struct AgentConnectionSettingsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            SettingsPageIntro(
-                title: "Agent",
-                summary: "Connect your AI and choose what it can read on this Mac."
-            )
+            SettingsPageIntro(title: "Agent")
 
             connectSection
 
-            if hasConnectedAgent {
-                AgentSearchSection(
-                    writingController: writingController,
-                    isWindowOpen: isWindowOpen
-                )
-            } else {
+            if !hasConnectedAgent {
                 preconnectReassurance
             }
+
+            AgentSearchSection(
+                writingController: writingController,
+                isWindowOpen: isWindowOpen
+            )
         }
         .frame(maxWidth: 620, alignment: .leading)
         .accessibilityElement(children: .contain)
@@ -71,7 +67,7 @@ struct AgentConnectionSettingsPage: View {
 
     private var connectSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            LibrarySectionLabel(text: hasConnectedAgent ? "Connected" : "Step 1 · Connect an AI tool")
+            LibrarySectionLabel(text: hasConnectedAgent ? "Connected" : "Tools")
 
             SettingsCard {
                 VStack(spacing: 0) {
@@ -145,26 +141,19 @@ struct AgentConnectionSettingsPage: View {
                     .foregroundStyle(LibraryTokens.ink3)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .background(LibraryTokens.raisedFill.opacity(0.6))
+            .padding(.vertical, 10)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .overlay(alignment: .top) {
             Divider().foregroundStyle(LibraryTokens.hairline)
         }
+        .help("Connect another detected tool or copy a setup prompt")
         .accessibilityIdentifier("transcripted.settings.agent.more-tools")
     }
 
     private var otherToolsDisclosureTitle: String {
-        if showOtherConnectTools {
-            return "Hide other tools"
-        }
-        let names = unconnectedDetectedAgents.prefix(2).map(\.displayName)
-        if names.isEmpty {
-            return "Connect another tool or copy setup prompt"
-        }
-        return "Connect another tool (\(names.joined(separator: ", ")), or copy prompt)"
+        showOtherConnectTools ? "Hide other tools" : "Connect another tool"
     }
 
     private var preconnectReassurance: some View {
@@ -186,6 +175,7 @@ struct AgentConnectionSettingsPage: View {
     private func agentRow(_ agent: AgentMCPAgent, isPrimaryUnconnected: Bool) -> some View {
         let phase = rowPhases[agent] ?? .idle
         let isConnected = connectedAgents.contains(agent)
+        let subtitle = agentRowSubtitle(agent, isConnected: isConnected, phase: phase)
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 12) {
@@ -198,11 +188,13 @@ struct AgentConnectionSettingsPage: View {
                     Text(agent.displayName)
                         .font(LibraryTokens.rowTitle)
                         .foregroundStyle(LibraryTokens.ink)
-                    Text(agentRowDetail(agent, isConnected: isConnected, phase: phase))
-                        .font(LibraryTokens.meta)
-                        .foregroundStyle(LibraryTokens.ink2)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(LibraryTokens.meta)
+                            .foregroundStyle(LibraryTokens.ink2)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
 
                 Spacer(minLength: 12)
@@ -214,7 +206,7 @@ struct AgentConnectionSettingsPage: View {
                     HStack(spacing: 5) {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(LibraryTokens.accent)
+                            .foregroundStyle(LibraryTokens.ink2)
                         Text("Connected")
                             .font(LibraryTokens.meta.weight(.medium))
                             .foregroundStyle(LibraryTokens.ink2)
@@ -261,7 +253,8 @@ struct AgentConnectionSettingsPage: View {
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.vertical, 11)
+        .help(agentRowHelp(agent, isConnected: isConnected))
     }
 
     private var copyPromptRow: some View {
@@ -275,7 +268,7 @@ struct AgentConnectionSettingsPage: View {
                 Text("Something else")
                     .font(LibraryTokens.rowTitle)
                     .foregroundStyle(LibraryTokens.ink)
-                Text("Copy a setup prompt for any AI")
+                Text("Setup prompt for any AI")
                     .font(LibraryTokens.meta)
                     .foregroundStyle(LibraryTokens.ink2)
                     .lineLimit(1)
@@ -349,19 +342,24 @@ struct AgentConnectionSettingsPage: View {
         }
     }
 
-    private func agentRowDetail(_ agent: AgentMCPAgent, isConnected: Bool, phase: RowPhase) -> String {
+    private func agentRowSubtitle(_ agent: AgentMCPAgent, isConnected: Bool, phase: RowPhase) -> String? {
         if isConnected {
             if phase == .connected {
                 return "Restart \(agent.displayName) to finish."
             }
-            switch agent {
-            case .claudeDesktop:
-                return "Desktop app · restart after updates"
-            case .claudeCode, .codex, .cursor:
-                return "\(agentKind(agent)) · restart if running"
-            }
+            return nil
         }
         return agentKind(agent)
+    }
+
+    private func agentRowHelp(_ agent: AgentMCPAgent, isConnected: Bool) -> String {
+        guard isConnected else { return agentKind(agent) }
+        switch agent {
+        case .claudeDesktop:
+            return "Desktop app · restart after updates"
+        case .claudeCode, .codex, .cursor:
+            return "\(agentKind(agent)) · restart if running"
+        }
     }
 
     /// Plain words for what each agent is ("Terminal", not "CLI").

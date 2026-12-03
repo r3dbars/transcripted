@@ -25,7 +25,7 @@ struct SettingsCard<Content: View>: View {
 }
 
 /// A labelled card: the section label, then its rows. The identifier goes on
-/// the card for automation and doubles as the scroll anchor.
+/// the card for automation, and the group is the scroll anchor.
 struct SettingsGroup<Content: View>: View {
     let title: String
     let identifier: String
@@ -39,8 +39,14 @@ struct SettingsGroup<Content: View>: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(identifier)
-            .id(identifier)
         }
+        .id(identifier)
+    }
+}
+
+struct SettingsRowHairline: View {
+    var body: some View {
+        Rectangle().fill(LibraryTokens.hairline).frame(height: 1)
     }
 }
 
@@ -119,7 +125,7 @@ struct SettingsCardLabel: View {
     let text: String
 
     var body: some View {
-        // The shared section label: mono, uppercase, tracked (`TextRole.label`).
+        // The shared section label: SF 11 semibold, uppercase, tracked (`TextRole.label`).
         Text(text)
             .textRole(.label)
             .foregroundStyle(LibraryTokens.ink3)
@@ -149,7 +155,7 @@ struct SettingsControlRow<Control: View>: View {
         .frame(minHeight: 44)
         .overlay(alignment: .bottom) {
             if showsDivider {
-                Divider()
+                SettingsRowHairline()
             }
         }
         .accessibilityElement(children: .contain)
@@ -186,7 +192,7 @@ struct GeneralInfoButton: View {
                     Circle()
                         .fill(Color.primary.opacity(isHovering ? 0.10 : 0.04))
                 )
-                .frame(width: LibraryTokens.minimumHitTarget, height: LibraryTokens.minimumHitTarget)
+                .frame(width: 28, height: LibraryTokens.minimumHitTarget, alignment: .leading)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -233,6 +239,8 @@ struct GeneralTitleLabel: View {
 
 /// Whether the Notch island shows up in screen sharing (off by default).
 struct NotchIslandScreenSharingRow: View {
+    var showsDivider = true
+
     @AppStorage(NotchIslandPreferences.visibleInScreenSharingKey)
     private var visibleInScreenSharing = false
 
@@ -247,7 +255,8 @@ struct NotchIslandScreenSharingRow: View {
                 title: "Show island in screen sharing",
                 message: "Off hides the island from screen sharing, recordings and screenshots. Turn it on to demo it."
             ),
-            automationIdentifier: "transcripted.settings.general.island-screen-sharing"
+            automationIdentifier: "transcripted.settings.general.island-screen-sharing",
+            showsDivider: showsDivider
         )
     }
 }
@@ -320,7 +329,7 @@ struct GeneralToggleRow: View {
         .frame(minHeight: 44)
         .overlay(alignment: .bottom) {
             if showsDivider {
-                Divider()
+                SettingsRowHairline()
             }
         }
     }
@@ -370,7 +379,7 @@ struct GeneralActionRow: View {
         .onHover { isHovering = $0 }
         .overlay(alignment: .bottom) {
             if showsDivider {
-                Divider()
+                SettingsRowHairline()
             }
         }
         .accessibilityLabel(Text(title))

@@ -39,12 +39,14 @@ extension NotchIslandVoiceRowView {
         textColumn.setHuggingPriority(.required, for: .vertical)
         textColumn.setClippingResistancePriority(.defaultLow, for: .horizontal)
 
+        controls.clipsToBounds = false
         controls.orientation = .horizontal
         controls.alignment = .centerY
         controls.spacing = 8
         controls.setHuggingPriority(.required, for: .horizontal)
         controls.setClippingResistancePriority(.required, for: .horizontal)
 
+        topLine.clipsToBounds = false
         topLine.orientation = .horizontal
         topLine.alignment = .centerY
         topLine.spacing = Self.printGap
@@ -299,16 +301,17 @@ extension NotchIslandVoiceRowView {
             names.shown.insert(SpeakerNameSelectionPolicy.ownerLabel, at: 0)
         }
         guard !names.shown.isEmpty else { return nil }
-        var views: [NSView] = []
+        let width = rowWidth - Self.belowIndent
+        var views: [NotchIslandChipButton] = []
         for name in names.shown {
             let isOwner = name == SpeakerNameSelectionPolicy.ownerLabel
-            let chip = NotchIslandChipButton(title: isOwner ? "Me" : name)
+            let chip = NotchIslandChipButton(title: isOwner ? "Me" : name, maximumWidth: width)
             chip.onPress = { [weak self] in self?.pick(name) }
             chip.setAccessibilityHelp(isOwner ? "This is your own voice." : "\(name) was on the calendar invite.")
             views.append(chip)
         }
         if names.hidden > 0 {
-            let more = NotchIslandChipButton(title: "\u{203A}")
+            let more = NotchIslandChipButton(title: "\u{203A}", maximumWidth: width)
             more.onPress = { [weak self] in
                 guard let self else { return }
                 self.showAllInvitees = true
@@ -318,9 +321,25 @@ extension NotchIslandVoiceRowView {
             more.setAccessibilityLabel("Show \(names.hidden) more invitees")
             views.append(more)
         }
-        let chips = NSStackView(views: views)
-        chips.orientation = .horizontal
+        let chips = NSStackView()
+        chips.orientation = .vertical
+        chips.alignment = .leading
         chips.spacing = 6
+        var line = NSStackView()
+        var lineWidth: CGFloat = 0
+        for chip in views {
+            let chipWidth = chip.intrinsicContentSize.width
+            if lineWidth == 0 || lineWidth + line.spacing + chipWidth > width {
+                line = NSStackView()
+                line.orientation = .horizontal
+                line.spacing = 6
+                chips.addArrangedSubview(line)
+                lineWidth = 0
+            }
+            if lineWidth > 0 { lineWidth += line.spacing }
+            line.addArrangedSubview(chip)
+            lineWidth += chipWidth
+        }
         return indented(chips)
     }
 

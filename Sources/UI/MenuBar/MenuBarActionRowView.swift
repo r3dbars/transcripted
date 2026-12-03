@@ -56,8 +56,19 @@ final class MenuBarActionRowView: NSControl {
     private var rowTitle = ""
     private var fullTrailingText = ""
 
+    override var isHidden: Bool {
+        didSet {
+            if isHidden != oldValue {
+                resetInteraction()
+            }
+        }
+    }
+
     override var isEnabled: Bool {
         didSet {
+            if isEnabled != oldValue {
+                resetInteraction()
+            }
             setAccessibilityEnabled(isEnabled)
             updateAppearance()
             window?.invalidateCursorRects(for: self)
@@ -79,12 +90,13 @@ final class MenuBarActionRowView: NSControl {
     }
 
     /// `displayTitle` is the shorter text a `.button` shows; `title` stays
-    /// the smoke snapshot title. Voice Control matches the words on screen,
-    /// so the accessibility label is whatever the row shows.
+    /// the smoke snapshot title. Pass an explicit accessibility label when
+    /// a short title omits context that VoiceOver should announce.
     func update(
         symbolName: String,
         title: String,
         displayTitle: String? = nil,
+        accessibilityLabel: String? = nil,
         detail: String,
         trailingText: String? = nil,
         tone: Tone = .standard,
@@ -96,7 +108,7 @@ final class MenuBarActionRowView: NSControl {
         rowTitle = title
         self.isEnabled = isEnabled
         let visibleTitle = displayTitle ?? title
-        setAccessibilityLabel(visibleTitle)
+        setAccessibilityLabel(accessibilityLabel ?? visibleTitle)
         setAccessibilityHelp(detail.isEmpty ? nil : detail)
         toolTip = size == .button && !detail.isEmpty ? detail : nil
 
@@ -104,9 +116,7 @@ final class MenuBarActionRowView: NSControl {
         // A button has no room for a second line; its detail is the tooltip.
         detailLabel.stringValue = size == .button ? "" : detail
         detailLabel.isHidden = detailLabel.stringValue.isEmpty
-        fullTrailingText = trailingText ?? ""
-        trailingLabel.stringValue = fullTrailingText
-        trailingLabel.isHidden = fullTrailingText.isEmpty
+        updateTrailingText(trailingText ?? "")
         currentHeight = resolvedHeight()
 
         if let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: title) {
@@ -131,6 +141,8 @@ final class MenuBarActionRowView: NSControl {
     func updateTrailingText(_ text: String) {
         guard text != fullTrailingText else { return }
         fullTrailingText = text
+        let value = text.trimmingCharacters(in: .whitespaces)
+        setAccessibilityValue(value.isEmpty ? nil : value)
         trailingLabel.stringValue = text
         trailingLabel.isHidden = text.isEmpty
         needsLayout = true
@@ -423,7 +435,7 @@ final class MenuBarActionRowView: NSControl {
             fade.toValue = color
             fade.duration = duration
             layer.add(fade, forKey: "backgroundFade")
-        } else if layer.backgroundColor != color {
+        } else {
             // A press (or a Reduce Motion change) snaps: drop a hover fade
             // still in flight so it doesn't keep easing over the new color.
             layer.removeAnimation(forKey: "backgroundFade")
@@ -434,6 +446,16 @@ final class MenuBarActionRowView: NSControl {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         updateAppearance()
+    }
+
+    private func resetInteraction() {
+        isHovering = false
+        isPressing = false
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        resetInteraction()
+        super.viewWillMove(toWindow: newWindow)
     }
 
     override func updateTrackingAreas() {
@@ -459,7 +481,7 @@ final class MenuBarActionRowView: NSControl {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        guard isEnabled else { return }
+        guard isEnabled, !isHidden else { return }
         isHovering = true
         onHoverStart?()
     }
@@ -470,7 +492,7 @@ final class MenuBarActionRowView: NSControl {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard isEnabled else { return }
+        guard isEnabled, !isHidden else { return }
         isPressing = true
         onPressStart?()
     }
@@ -478,12 +500,12 @@ final class MenuBarActionRowView: NSControl {
     override func mouseUp(with event: NSEvent) {
         let inside = bounds.contains(convert(event.locationInWindow, from: nil))
         defer { isPressing = false }
-        guard isEnabled, inside else { return }
+        guard isEnabled, !isHidden, inside else { return }
         onPress?()
     }
 
     override func accessibilityPerformPress() -> Bool {
-        guard isEnabled else { return false }
+        guard isEnabled, !isHidden else { return false }
         // Answer the accessibility press first, then act. A row that opens a
         // window or closes the popover would otherwise hold the caller past
         // its accessibility timeout, so VoiceOver and the UI smoke would see
@@ -505,7 +527,7 @@ final class MenuBarActionRowView: NSControl {
     override func keyDown(with event: NSEvent) {
         // Space (49) and Return / keypad Enter (36 / 76) activate the focused row,
         // matching how AppKit buttons respond to keyboard activation.
-        if isEnabled, event.keyCode == 49 || event.keyCode == 36 || event.keyCode == 76 {
+        if isEnabled, !isHidden, event.keyCode == 49 || event.keyCode == 36 || event.keyCode == 76 {
             onPress?()
             return
         }

@@ -35,17 +35,20 @@ final class MenuBarPrimaryActionsView: NSView {
         meetingTrailing: String,
         dictationState: MenuBarPrimaryActionState,
         meetingState: MenuBarPrimaryActionState,
-        isMeetingRecording: Bool
+        isMeetingRecording: Bool = false,
+        isDictating: Bool = false,
+        capturePhase: MenuBarMeetingCapturePhase? = nil
     ) {
-        // Buttons stay monochrome; color is reserved for state, so the one
-        // green icon in the popover always means "recording right now".
+        let phase = capturePhase ?? (isMeetingRecording ? .recording : nil)
+        // A green icon signals an active recording.
         dictationRow.update(
             symbolName: dictationState.symbolName,
             title: dictationState.title,
             displayTitle: MenuBarPrimaryButtonTitle.short(for: dictationState.title),
+            accessibilityLabel: dictationState.title,
             detail: dictationState.subtitle,
-            trailingText: dictationTrailing,
-            tone: .standard,
+            trailingText: isDictating ? nil : dictationTrailing,
+            tone: isDictating ? .recording : .standard,
             size: .button,
             isEnabled: dictationState.isEnabled
         )
@@ -53,10 +56,13 @@ final class MenuBarPrimaryActionsView: NSView {
         meetingRow.update(
             symbolName: meetingState.symbolName,
             title: meetingState.title,
-            displayTitle: MenuBarPrimaryButtonTitle.short(for: meetingState.title),
-            detail: meetingState.subtitle,
-            trailingText: meetingTrailing,
-            tone: isMeetingRecording ? .recording : .standard,
+            displayTitle: phase == .starting
+                ? MenuBarMeetingCapturePhase.starting.headerText
+                : MenuBarPrimaryButtonTitle.short(for: meetingState.title),
+            accessibilityLabel: meetingState.title,
+            detail: phase == .starting ? "Stop the pending recording." : meetingState.subtitle,
+            trailingText: phase == nil || phase == .recording ? meetingTrailing : nil,
+            tone: phase == .recording ? .recording : .standard,
             size: .button,
             isEnabled: meetingState.isEnabled
         )

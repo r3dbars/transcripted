@@ -180,6 +180,38 @@ func testCaptureUndo() async {
         }
     }
 
+    await runSuite("CaptureUndoManager — hovering preserves only the hovered offer's remaining grace") {
+        await MainActor.run {
+            var now = Date(timeIntervalSince1970: 1_700_000_000)
+            let manager = CaptureUndoManager(graceWindow: 6, now: { now })
+            var didUndo = false
+            let offer = manager.stage(id: "hovered", message: "Deleted a meeting", undoAction: { didUndo = true })
+            let other = manager.stage(id: "other", message: "Deleted another meeting", undoAction: {})
+
+            now = now.addingTimeInterval(3)
+            manager.pause(offer.id)
+            now = now.addingTimeInterval(10)
+            manager.pause(offer.id)
+
+            assertEqual(manager.remainingFraction(for: offer, at: now), 0.5, "hover should freeze the countdown")
+            assertEqual(manager.offer(for: other.id)?.expiresAt, other.expiresAt, "hover should leave other deadlines alone")
+
+            manager.resume(offer.id)
+            let deadline = now.addingTimeInterval(3)
+            assertEqual(manager.offer(for: offer.id)?.expiresAt, deadline, "resume should use the remaining grace")
+            now = now.addingTimeInterval(1)
+            manager.resume(offer.id)
+            assertEqual(manager.offer(for: offer.id)?.expiresAt, deadline, "repeated resume should leave the deadline alone")
+
+            manager.pause(offer.id)
+            manager.undo(offer.id)
+            manager.resume(offer.id)
+            assertTrue(didUndo, "undo should still work while hovering")
+            assertNil(manager.offer(for: offer.id), "a resolved offer cannot resume")
+            manager.finalize(other.id)
+        }
+    }
+
     await runSuite("CaptureUndoManager — a second delete for the same id finalizes the stale offer first") {
         let fm = FileManager.default
         let root = temporaryCaptureUndoTestRoot()

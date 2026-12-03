@@ -535,16 +535,32 @@ func testNotchIslandPresentation() {
         assertNil(notchLayout(meeting: meeting, collapsedStickyKey: key).drop)
     }
 
-    runSuite("The island keeps the keyboard only while it is asking for names on screen") {
+    runSuite("Only a visible review with an open name field can take the keyboard") {
         let naming = NotchIslandSpeakerReviewContent(reviewID: UUID(), meetingTitle: "Standup", stage: .naming)
         let done = NotchIslandSpeakerReviewContent(reviewID: UUID(), meetingTitle: "Standup", stage: .done(leftForLater: 0))
-        assertTrue(NotchIslandPresentation.speakerReviewKeepsKeyboard(naming, onScreen: true), "typing a name keeps it")
+        let call = NotchIslandCallPromptContent(title: "Zoom call", detail: "Record this meeting?", secondsLeft: 30)
+        let visible = notchLayout(speakerReview: naming).showsSpeakerReview
+        assertTrue(NotchIslandPresentation.speakerReviewKeepsKeyboard(naming, onScreen: visible, hasOpenNameField: true))
         assertFalse(
-            NotchIslandPresentation.speakerReviewKeepsKeyboard(naming, onScreen: false),
-            "a dictation or the next meeting covering the review gives it back"
+            NotchIslandPresentation.speakerReviewKeepsKeyboard(naming, onScreen: visible, hasOpenNameField: false),
+            "a recognized-only review can take the keyboard after a name field opens"
         )
-        assertFalse(NotchIslandPresentation.speakerReviewKeepsKeyboard(done, onScreen: true), "Everyone's named gives it back")
-        assertFalse(NotchIslandPresentation.speakerReviewKeepsKeyboard(nil, onScreen: false), "a finished or replaced review gives it back")
+        for covered in [
+            notchLayout(dictation: listening(), speakerReview: naming),
+            notchLayout(callPrompt: call, speakerReview: naming),
+        ] {
+            assertFalse(NotchIslandPresentation.speakerReviewKeepsKeyboard(naming, onScreen: covered.showsSpeakerReview, hasOpenNameField: true))
+        }
+        assertFalse(NotchIslandPresentation.speakerReviewKeepsKeyboard(done, onScreen: true, hasOpenNameField: true))
+    }
+
+    runSuite("A new call prompt under a stationary pointer starts with its full time held") {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        var clock = CallPromptTimeoutClock()
+        assertEqual(clock.start(timeout: 30, now: now, hovered: true), .hold(expiresIn: nil))
+        assertEqual(clock.setHovered(true, now: now.addingTimeInterval(40)), .keepGoing)
+        assertEqual(clock.start(timeout: 45, now: now.addingTimeInterval(60), hovered: true), .hold(expiresIn: nil))
+        assertEqual(clock.setHovered(false, now: now.addingTimeInterval(120)), .run(seconds: 45))
     }
 
     runSuite("A meeting tick that only moves the clock skips the full island rebuild") {
@@ -641,7 +657,8 @@ private func notchLayout(
     callPrompt: NotchIslandCallPromptContent? = nil,
     recentInsert: NotchIslandRecentInsert? = nil,
     expanded: Bool = false,
-    collapsedStickyKey: String? = nil
+    collapsedStickyKey: String? = nil,
+    speakerReview: NotchIslandSpeakerReviewContent? = nil
 ) -> NotchIslandLayout {
     NotchIslandPresentation.layout(
         dictation: dictation,
@@ -649,7 +666,8 @@ private func notchLayout(
         callPrompt: callPrompt,
         recentInsert: recentInsert,
         expanded: expanded,
-        collapsedStickyKey: collapsedStickyKey
+        collapsedStickyKey: collapsedStickyKey,
+        speakerReview: speakerReview
     )
 }
 

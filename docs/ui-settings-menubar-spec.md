@@ -225,7 +225,7 @@ This page should reuse the simple "prompt first, manual setup second" mental mod
 
 ### Card layout (2026-08 restyle)
 
-The combined settings page shows four groups under mono section labels:
+The combined settings page shows four groups under section labels:
 Dictation (Dictation key, Behavior, Microphone, Clean up pasted text,
 Auto-send), Meetings (Meetings key, Auto-detect calls, Live transcript),
 Library (Folder, Keep meeting audio, Keep dictation audio, Free up space) and
@@ -257,7 +257,7 @@ It sits inside Settings › Advanced.
 - current app version and update status on one line
 - one update button whose word follows the status (`Check for updates`,
   `Install`, `Restart`, ...; see `UpdateStatusWords.buttonTitle`)
-- `Automatic updates` (`Check on launch` / `Notify me` / `Download automatically`)
+- `Automatic updates` (`Off` / `Notify me` / `Download automatically`)
 - `Feedback` (`Send feedback…`)
 
 Send diagnostics is not here; it sits in the Privacy group next to Crash reports.

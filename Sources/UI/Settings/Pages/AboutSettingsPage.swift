@@ -150,7 +150,7 @@ struct AboutSettingsPage: View {
 
         var title: String {
             switch self {
-            case .off: return "Check on launch"
+            case .off: return "Off"
             case .notify: return "Notify me"
             case .download: return "Download automatically"
             }
@@ -244,7 +244,7 @@ struct SendDiagnosticsSettingsRow: View {
                     message: "Sends support an anonymous snapshot of how the app is doing. No transcripts, audio or names."
                 ),
                 automationIdentifier: "transcripted.settings.about.send-diagnostics",
-                showsDivider: footnote != nil
+                showsDivider: false
             ) {
                 SettingsInlineActionButton(title: isSending ? "Sending…" : "Send…") {
                     onSend()
@@ -252,23 +252,24 @@ struct SendDiagnosticsSettingsRow: View {
                 .disabled(!(CrashReporter.isAvailable && crashReportingEnabled) || isSending)
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                if let footnote {
-                    Text(footnote)
-                        .font(LibraryTokens.meta)
-                        .foregroundStyle(LibraryTokens.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Button("Email support") {
-                    onEmailSupport()
-                }
+            if let footnote {
+                Text(footnote)
+                    .font(LibraryTokens.meta)
+                    .foregroundStyle(LibraryTokens.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 8)
+            }
+
+            Divider()
+
+            Button("Email support", action: onEmailSupport)
                 .buttonStyle(.transcriptedQuiet)
                 .controlSize(.small)
                 .accessibilityIdentifier("transcripted.settings.about.email-support")
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
         }
     }
 

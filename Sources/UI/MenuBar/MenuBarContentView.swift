@@ -131,18 +131,25 @@ final class MenuBarContentView: NSView {
         configureKeyViewLoop()
     }
 
-    /// Chains the visible action rows into one explicit key-view loop so Tab
-    /// travels them in visual order — update callout (when shown), then the
-    /// primary section, then the utility section — matching
-    /// `FocusOrderContract.menuBarPopoverOrder`. AppKit's inferred loop is
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        configureKeyViewLoop()
+    }
+
+    /// Tab follows the visual order, starting with a clickable header warning
+    /// when present, then the action rows. AppKit's inferred loop is
     /// unreliable for these manually laid-out flipped rows, so we set it.
     private func configureKeyViewLoop() {
-        let chain = MenuBarKeyViewLoop.orderedRows(
+        var chain: [NSView] = MenuBarKeyViewLoop.orderedRows(
             updateCallout: updateCalloutRow,
             primary: primaryActionsView.keyboardFocusableRows,
             utility: utilityActionsView.keyboardFocusableRows
         )
-        window?.initialFirstResponder = MenuBarKeyViewLoop.link(chain)
+        if let warning = headerView.keyboardFocusableWarning {
+            chain.insert(warning, at: 0)
+        }
+        MenuBarKeyViewLoop.link(chain)
+        window?.initialFirstResponder = chain.first(where: \.acceptsFirstResponder)
     }
 
     /// A pointer already resting on a button when the menu opens shouldn't tick.

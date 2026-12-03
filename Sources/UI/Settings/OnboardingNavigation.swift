@@ -2,8 +2,7 @@ import Foundation
 
 /// First-run steps, in order. One ask per screen, then two real dictations,
 /// then the promise and Done. Calendar, agent connect and file import are not
-/// setup steps; they live where they always did (Settings › General, Agent,
-/// Transcribe a file).
+/// setup steps. They live in Settings › General, Agent, and Meetings, respectively.
 ///
 /// Paste access comes before the first take because the dictation key rides
 /// an event tap that needs Accessibility: without it the key does nothing.
@@ -220,9 +219,10 @@ struct OnboardingNavigation: Equatable {
         case .systemAudio:
             return "Optional"
         case .microphone, .accessibility, .tryIt, .tryHandsFree:
-            // Count the hands-free take as soon as it can come, so the total
-            // doesn't grow after the first take.
+            // Count eligible practice takes before the microphone is granted
+            // or the first take completes, so neither event changes the total.
             var counting = self
+            counting.microphoneGranted = true
             counting.tryItDone = true
             let counted: [OnboardingStepKind] = [.microphone, .accessibility, .tryIt, .tryHandsFree]
                 .filter(counting.isShown)

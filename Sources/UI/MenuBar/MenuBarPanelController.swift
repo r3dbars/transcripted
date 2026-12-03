@@ -27,6 +27,8 @@ final class MenuBarPanelController: NSViewController {
     private let openSettingsWindow: (TranscriptedSettingsPage) -> Void
     private let preferredSourceAppProvider: () -> NSRunningApplication?
 
+    weak var presentedPopover: NSPopover?
+
     private var contentView: MenuBarContentView?
     private var subscriptions = Set<AnyCancellable>()
     private var scheduledRefreshTask: Task<Void, Never>?
@@ -105,10 +107,11 @@ final class MenuBarPanelController: NSViewController {
         let warmupStatus = appState.meetingSession.warmupStatus
         let isMeetingRecording = appState.meetingSession.isCaptureSessionActive
         let capturePhase = MenuBarMeetingCapturePhase.resolve(appState.meetingSession.state)
+        let isDictating = appState.sttRouter.isRecording
         let modelState = appState.sttRouter.modelDownloadState
         let dictationState = FirstRunExperience.dictationAction(
             for: modelState,
-            isDictating: appState.sttRouter.isRecording
+            isDictating: isDictating
         )
         let meetingState = FirstRunExperience.meetingAction(
             dictationReady: appState.sttRouter.isModelLoaded,
@@ -144,12 +147,13 @@ final class MenuBarPanelController: NSViewController {
         // elapsed timer instead of the start shortcut.
         content.primaryActionsView.update(
             dictationTrailing: appState.contextCapture.dictationShortcutDisplay,
-            meetingTrailing: isMeetingRecording
+            meetingTrailing: capturePhase == .recording
                 ? MeetingDurationFormatter.formatDuration(appState.meetingSession.recordingDuration)
                 : appState.contextCapture.meetingShortcutDisplay,
             dictationState: dictationState,
             meetingState: meetingState,
-            isMeetingRecording: isMeetingRecording
+            isDictating: isDictating,
+            capturePhase: capturePhase
         )
 
         content.updateProminentUpdate(
@@ -178,7 +182,14 @@ final class MenuBarPanelController: NSViewController {
 
         content.needsLayout = true
         content.layoutSubtreeIfNeeded()
-        preferredContentSize = content.preferredPanelSize
+        let size = content.preferredPanelSize
+        if preferredContentSize != size {
+            preferredContentSize = size
+        }
+        if let popover = presentedPopover, popover.isShown,
+           popover.contentViewController === self, popover.contentSize != size {
+            popover.contentSize = size
+        }
     }
 
     func launchUISmokeReport(
@@ -250,6 +261,14 @@ final class MenuBarPanelController: NSViewController {
         appState.sttRouter.$modelDownloadState
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
+                self?.scheduleRefresh()
+            }
+            .store(in: &subscriptions)
+
+        appState.sttRouter.$isRecording
+            .combineLatest(appState.sttRouter.$isTranscribing)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _, _ in
                 self?.scheduleRefresh()
             }
             .store(in: &subscriptions)
@@ -342,15 +361,15 @@ final class MenuBarPanelController: NSViewController {
         )
     }
 
-    /// The timer tick's narrow update. Outside a capture session the meeting
-    /// row shows its shortcut, not a timer, so fall back to a full refresh;
-    /// a full refresh already on its way writes the timer itself.
+    /// The timer tick only updates the row during steady capture.
+    /// A full refresh already on its way writes the timer itself.
     private func refreshMeetingTimer() {
         guard scheduledRefreshTask == nil, let content = contentView else { return }
-        guard appState.meetingSession.isCaptureSessionActive, lastTickedState == currentTickedState else {
+        guard lastTickedState == currentTickedState else {
             scheduleRefresh()
             return
         }
+        guard MenuBarMeetingCapturePhase.resolve(appState.meetingSession.state) == .recording else { return }
         // The hotkey status was re-read every second here before; it only
         // publishes on a real change, which schedules a full refresh.
         appState.contextCapture.refreshShortcutStatus()

@@ -35,7 +35,7 @@ enum NotchIslandPalette {
     static let buttonPlain = NSColor(white: 0.17, alpha: 1)
     static let buttonSubtle = NSColor(white: 0.11, alpha: 1)
     static let destructive = DesignTokens.NS.danger
-    /// Live: listening bars, the live dot and edge, progress rings, "You".
+    /// Live: listening bars, the live dot and edge, and progress rings.
     /// Capture green, never the Mac's accent color, so a live take looks the
     /// same here and in the main window.
     static var accent: NSColor { DesignTokens.NS.liveOnDark }
@@ -338,18 +338,22 @@ final class NotchIslandView: NSView {
     }
 
     /// The drop-down's height, measured once per render.
-    func measureDropHeight() -> CGFloat? { dropView?.measureHeight() }
+    func measureDropHeight(screen: NotchIslandScreenInfo) -> CGFloat? {
+        dropView?.measureHeight(maximum: NotchIslandGeometry.maximumDropHeight(screen: screen))
+    }
 
     var currentCornerRadius: CGFloat { cornerRadius }
 
     /// Corner radius of the shape the mask is heading to.
     var shapeCornerRadius: CGFloat { shapeRadius }
 
-    func apply(_ layout: NotchIslandLayout, live: NotchIslandLiveValues) {
+    func apply(_ layout: NotchIslandLayout, live: NotchIslandLiveValues, refreshCallPrompt: Bool = false) {
         leftWing.setItems(layout.left, live: live)
         rightWing.setItems(layout.right, live: live)
-        if layout.drop != dropView?.drop,
-           !(layout.drop.map { dropView?.adoptIfOnlyCountdownChanged($0) ?? false } ?? false) {
+        let replacesCallPrompt: Bool
+        if case .callPrompt? = layout.drop { replacesCallPrompt = refreshCallPrompt } else { replacesCallPrompt = false }
+        let dropChanged = layout.drop != dropView?.drop
+        if replacesCallPrompt || (dropChanged && !(layout.drop.map { dropView?.adoptIfOnlyCountdownChanged($0) ?? false } ?? false)) {
             let hadDrop = dropView != nil
             if let outgoing = dropView {
                 outgoing.removeFromSuperview()
@@ -648,13 +652,9 @@ final class NotchIslandView: NSView {
         } else {
             let left = NotchIslandGeometry.wingWidth(content: leftWing.contentWidth)
             let right = NotchIslandGeometry.wingWidth(content: rightWing.contentWidth)
-            if left > 0, right > 0 {
-                leftWing.frame = NSRect(x: x0, y: y0, width: max(left, width - right), height: rowHeight)
-                rightWing.frame = NSRect(x: x0 + width - right, y: y0, width: right, height: rowHeight)
-            } else {
-                leftWing.frame = NSRect(x: x0, y: y0, width: left > 0 ? width : 0, height: rowHeight)
-                rightWing.frame = NSRect(x: x0, y: y0, width: right > 0 ? width : 0, height: rowHeight)
-            }
+            let wings = NotchIslandGeometry.tabWingWidths(left: left, right: right, available: width)
+            leftWing.frame = NSRect(x: x0, y: y0, width: wings.left, height: rowHeight)
+            rightWing.frame = NSRect(x: x0 + width - wings.right, y: y0, width: wings.right, height: rowHeight)
         }
         if let dropView {
             let dropWidth = min(NotchIslandGeometry.dropWidth, width)

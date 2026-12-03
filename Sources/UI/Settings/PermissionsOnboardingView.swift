@@ -99,6 +99,7 @@ struct PermissionsOnboardingView: View {
             movingBack: stepMovingBack,
             primaryTitle: navigation.primaryTitle,
             primaryDisabled: navigation.primaryDisabled,
+            returnAdvances: !currentStep.isPractice,
             secondaryTitle: navigation.secondaryTitle,
             onBack: goBack,
             onNext: performPrimaryAction,

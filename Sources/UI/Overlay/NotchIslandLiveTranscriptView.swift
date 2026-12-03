@@ -29,15 +29,14 @@ final class NotchIslandLiveTranscriptView: NSView {
     private var tentativeLength = 0
 
     private static let font = TextRole.body.nsFont()
-    /// The shared section-label role (mono, tracked, uppercase).
+    /// The shared section-label role (SF 11 semibold, tracked, uppercase).
     private static let headerFont = TextRole.label.nsFont()
-    /// Your header is the live green, softened; the others' the island's
-    /// secondary text, so it still reads at this size.
-    private static let youColor = DesignTokens.NS.liveOnDark.withAlphaComponent(0.78)
+    /// Neutral ink for both speaker labels, with a little more emphasis on You.
+    private static let youColor = NSColor(white: 1, alpha: 0.78)
     private static let othersColor = NotchIslandPalette.secondaryText
     private static let committedColor = NSColor(white: 1, alpha: 0.9)
     /// Words the decoder is still hearing: faint, so they read as a draft.
-    private static let tentativeColor = NSColor(white: 1, alpha: 0.34)
+    private static let tentativeColor = NSColor(white: 1, alpha: 0.6)
     private static let paragraph: NSParagraphStyle = {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 2.5

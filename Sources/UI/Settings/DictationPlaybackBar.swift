@@ -7,7 +7,6 @@ import SwiftUI
 /// Metadata footer: length · time · words · [app chip] [· problem], with hover
 /// Copy / ⋯ and the neutral play disc on the right.
 struct DictationCardBar: View {
-    let entryID: String
     let metadata: [DictationCardFormatting.MetadataItem]
     /// Kept audio is known to exist: show the play button.
     let hasAudio: Bool
@@ -17,13 +16,11 @@ struct DictationCardBar: View {
     let showsActions: Bool
     let isCopied: Bool
     let menuItems: [HomeRowMenuItem]
-    @ObservedObject var playback: DictationPlaybackController
+    let isPlaying: Bool
     let onTogglePlayback: () -> Void
     let onCopy: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var isPlaying: Bool { playback.isPlaying(entryID) }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -220,27 +217,33 @@ struct DictationInlinePlayer: View {
 
     @GestureState private var dragFraction: Double?
     @State private var isHoveringTrack = false
+    @State private var elapsedText = DictationCardFormatting.clockText(seconds: 0)
 
     private var duration: TimeInterval { playback.session?.duration ?? 0 }
     private var isPlaying: Bool { playback.isPlaying(entryID) }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: nil, paused: !isPlaying || dragFraction != nil)) { _ in
+        let totalText = DictationCardFormatting.clockText(seconds: duration)
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isPlaying || dragFraction != nil)) { _ in
             let fraction = dragFraction ?? playback.progress(for: entryID)
+            let elapsedSecond = (fraction * duration).rounded(.down)
             HStack(spacing: 10) {
-                track(fraction: fraction)
+                track(fraction: fraction, totalText: totalText)
 
                 HStack(spacing: 2) {
-                    Text(DictationCardFormatting.clockText(seconds: fraction * duration))
+                    Text(elapsedText)
                         .foregroundStyle(LibraryTokens.ink)
                     Text("/")
                         .foregroundStyle(LibraryTokens.ink3)
-                    Text(DictationCardFormatting.clockText(seconds: duration))
+                    Text(totalText)
                         .foregroundStyle(LibraryTokens.ink3)
                 }
                 .font(LibraryTokens.metaNumeric)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
+            }
+            .onChange(of: elapsedSecond, initial: true) { _, second in
+                elapsedText = DictationCardFormatting.clockText(seconds: second)
             }
             .padding(.horizontal, 10)
             .frame(height: 30)
@@ -255,7 +258,7 @@ struct DictationInlinePlayer: View {
         }
     }
 
-    private func track(fraction: Double) -> some View {
+    private func track(fraction: Double, totalText: String) -> some View {
         let clamped = min(max(fraction, 0), 1)
         let knobSize: CGFloat = dragFraction != nil ? 11 : (isHoveringTrack ? 10 : 8.5)
         return GeometryReader { proxy in
@@ -293,9 +296,7 @@ struct DictationInlinePlayer: View {
         .frame(height: 20)
         .accessibilityElement()
         .accessibilityLabel(Text("Playback position"))
-        .accessibilityValue(Text(
-            "\(DictationCardFormatting.clockText(seconds: clamped * duration)) of \(DictationCardFormatting.clockText(seconds: duration))"
-        ))
+        .accessibilityValue(Text("\(elapsedText) of \(totalText)"))
         .accessibilityAdjustableAction { direction in
             let step = max(1, duration / 10)
             switch direction {

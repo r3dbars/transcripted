@@ -25,17 +25,22 @@ struct TranscriptedSettingsFallbackView: View {
     var body: some View {
         VStack(spacing: 14) {
             Text(TranscriptedSettingsFallback.title)
-                .font(.headline)
+                .textRole(.heading)
+                .foregroundStyle(LibraryTokens.ink)
             Text(TranscriptedSettingsFallback.message)
-                .foregroundStyle(.secondary)
+                .textRole(.body)
+                .foregroundStyle(LibraryTokens.ink2)
             Button(TranscriptedSettingsFallback.buttonTitle) {
                 TranscriptedSettingsFallback.open(dismiss: { dismiss() }, openSettings: openSettings)
             }
+            .buttonStyle(.transcriptedPrimary)
             .keyboardShortcut(.defaultAction)
             .accessibilityIdentifier(TranscriptedSettingsFallback.buttonAutomationIdentifier)
         }
         .multilineTextAlignment(.center)
         .padding(32)
         .frame(width: 360, height: 180)
+        .background(LibraryTokens.contentBackground)
+        .transcriptedRootTint()
     }
 }

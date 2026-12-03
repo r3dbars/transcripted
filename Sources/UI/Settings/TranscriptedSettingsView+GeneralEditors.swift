@@ -34,7 +34,8 @@ extension TranscriptedSettingsView {
             privacyEditor: { generalReportingEditor },
             permissionsEditor: { generalPermissionsEditor },
             modelEditor: { generalModelSettingsEditor },
-            advanced: {
+            onJump: { settingsScrollTargetID = $0 },
+            additionalSettings: {
                 generalAdvancedSection(
                     showsPermissions: !permissionsNeedAttention,
                     showsModel: !modelNeedsAttention
@@ -58,6 +59,8 @@ extension TranscriptedSettingsView {
             }
             .padding(20)
             .frame(width: 560, height: 480)
+            .background(LibraryTokens.contentBackground)
+            .transcriptedRootTint()
         }
     }
 
@@ -67,6 +70,7 @@ extension TranscriptedSettingsView {
             model: effectiveTranscriptionModel,
             isLocallyInstalled: isLocalModelInstalled(effectiveTranscriptionModel)
         )
+        let showsModelStatus = modelCard.tone != .ready || modelCard.progress != nil
         return VStack(alignment: .leading, spacing: 0) {
             SettingsControlRow(
                 title: "Voice model",
@@ -89,11 +93,11 @@ extension TranscriptedSettingsView {
                 .fixedSize()
             }
 
-            MeetingLanguageSettingRow(model: preferredTranscriptionModel)
+            MeetingLanguageSettingRow(model: preferredTranscriptionModel, showsDivider: showsModelStatus)
 
             // Only surface model-file state when something needs attention or
             // is in flight; a healthy ready state stays quiet.
-            if modelCard.tone != .ready || modelCard.progress != nil {
+            if showsModelStatus {
                 SettingsStatusCard(
                     title: "Voice model files",
                     status: modelCard.status,
@@ -148,7 +152,6 @@ extension TranscriptedSettingsView {
                 // this toggle's Mac-wide switch is still what keeps it off
                 // AirPods (`DictationPersistentInputPreferences.recorderReplacesToggle`).
                 if rows.showsFasterBluetoothDictationToggle {
-                    Divider()
                     generalFasterBluetoothDictationToggle
                 }
             }
@@ -167,8 +170,7 @@ extension TranscriptedSettingsView {
                 title: "Microphone",
                 message: "Used for dictation and meetings. Automatic skips AirPods and uses your Mac's mic, so your AirPods keep sounding good. Pick a mic to always use it."
             ),
-            automationIdentifier: "transcripted.settings.general.microphone",
-            showsDivider: false
+            automationIdentifier: "transcripted.settings.general.microphone"
         ) {
             HStack(spacing: 8) {
                 Picker("Microphone", selection: persistedSettingsBinding(
@@ -234,8 +236,7 @@ extension TranscriptedSettingsView {
                 info: GeneralInfo(
                     title: "Microphone",
                     message: "Used while Faster Bluetooth dictation is on. Automatic picks the best non-Bluetooth microphone."
-                ),
-                showsDivider: false
+                )
             ) {
                 HStack(spacing: 8) {
                     Picker("Microphone", selection: persistedSettingsBinding(
@@ -262,12 +263,11 @@ extension TranscriptedSettingsView {
         }
     }
 
-    /// Per-app Auto Enter, shown as one row, "Auto-send". Its send key and
-    /// the per-app switches sit right under it while it's on; nothing is
-    /// behind a disclosure.
+    /// Per-app Auto Enter. The send key and app list appear while Auto-send is on.
     private var generalAutoSendEditor: some View {
         let apps = mergedAutoSendApps
         let allowedCount = autoEnterAllowedBundleIDs.count
+        let visibleAppLimit = 4
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 GeneralTitleLabel(
@@ -299,7 +299,7 @@ extension TranscriptedSettingsView {
             .padding(.horizontal, 14)
             .frame(minHeight: 44)
             .overlay(alignment: .bottom) {
-                if autoEnterEnabled { Divider() }
+                if autoEnterEnabled { SettingsRowHairline() }
             }
 
             if autoEnterEnabled {
@@ -342,18 +342,31 @@ extension TranscriptedSettingsView {
                         }
                     }
 
-                    ForEach(Array(apps.enumerated()), id: \.element.bundleID) { index, app in
-                        GeneralToggleRow(
-                            title: app.name,
-                            isOn: Binding(
-                                get: { autoEnterAllowedBundleIDs.contains(app.bundleID) },
-                                set: { isAllowed in
-                                    setAutoEnterApp(app.bundleID, isAllowed: isAllowed, page: .general)
-                                }
-                            ),
-                            help: "Allow Transcripted to send \(autoEnterKey.title) after pasting into \(app.name).",
-                            showsDivider: index < apps.count - 1
-                        )
+                    if !apps.isEmpty {
+                        let appRows = VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(apps.enumerated()), id: \.element.bundleID) { index, app in
+                                GeneralToggleRow(
+                                    title: app.name,
+                                    isOn: Binding(
+                                        get: { autoEnterAllowedBundleIDs.contains(app.bundleID) },
+                                        set: { isAllowed in
+                                            setAutoEnterApp(app.bundleID, isAllowed: isAllowed, page: .general)
+                                        }
+                                    ),
+                                    help: "Allow Transcripted to send \(autoEnterKey.title) after pasting into \(app.name).",
+                                    showsDivider: index < apps.count - 1
+                                )
+                            }
+                        }
+                        if apps.count > visibleAppLimit {
+                            ScrollView {
+                                appRows
+                            }
+                            .frame(height: CGFloat(visibleAppLimit) * 44)
+                            .accessibilityLabel(Text("Auto-send apps"))
+                        } else {
+                            appRows
+                        }
                     }
                 }
                 .padding(.leading, 12)
@@ -474,11 +487,13 @@ extension TranscriptedSettingsView {
                 help: crashReportingFootnote,
                 info: GeneralInfo(
                     title: "Crash reports",
-                    message: "Scrubbed crash and error reports. Never transcripts, audio, names, emails or file paths."
+                    message: CrashReporter.isAvailable
+                        ? "Scrubbed crash and error reports. Never transcripts, audio, names, emails or file paths."
+                        : crashReportingFootnote
                 ),
-                automationIdentifier: "transcripted.settings.general.crash-reports"
+                automationIdentifier: "transcripted.settings.general.crash-reports",
+                isEnabled: CrashReporter.isAvailable
             )
-            .disabled(!CrashReporter.isAvailable)
 
             GeneralToggleRow(
                 title: "Usage stats",
@@ -511,12 +526,14 @@ extension TranscriptedSettingsView {
                 help: analyticsFootnote,
                 info: GeneralInfo(
                     title: "Usage stats",
-                    message: "Anonymous counts of which features get used. Never recordings, words, titles, names or email."
+                    message: AnalyticsReporter.isAvailable
+                        ? "Anonymous counts of which features get used. Never recordings, words, titles, names or email."
+                        : analyticsFootnote
                 ),
-                automationIdentifier: "transcripted.settings.general.usage-stats"
+                automationIdentifier: "transcripted.settings.general.usage-stats",
+                showsDivider: false,
+                isEnabled: AnalyticsReporter.isAvailable
             )
-            .disabled(!AnalyticsReporter.isAvailable)
-
         }
     }
 

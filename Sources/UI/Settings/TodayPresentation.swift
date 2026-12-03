@@ -70,14 +70,8 @@ struct TodayRangeSummary: Equatable, Sendable {
     let writingWords: Int
 
     static let empty = TodayRangeSummary(
-        meetings: 0,
-        meetingsWithDurationCount: 0,
-        meetingDurationSeconds: 0,
-        meetingMinutes: 0,
-        dictations: 0,
-        dictationWords: 0,
-        writingEntries: 0,
-        writingWords: 0
+        meetings: 0, meetingsWithDurationCount: 0, meetingDurationSeconds: 0, meetingMinutes: 0,
+        dictations: 0, dictationWords: 0, writingEntries: 0, writingWords: 0
     )
 
     var totalWords: Int { dictationWords + writingWords }
@@ -128,13 +122,7 @@ struct TodayStreakSummary: Equatable, Sendable {
     let activeDaysLast30: Int
     let totalActiveDays: Int
 
-    static let empty = TodayStreakSummary(
-        currentDays: 0,
-        longestDays: 0,
-        activeDaysLast7: 0,
-        activeDaysLast30: 0,
-        totalActiveDays: 0
-    )
+    static let empty = TodayStreakSummary(currentDays: 0, longestDays: 0, activeDaysLast7: 0, activeDaysLast30: 0, totalActiveDays: 0)
 }
 
 /// One stream's share in the Capture Mix breakdown.
@@ -160,12 +148,8 @@ struct TodayStatsOverview: Equatable, Sendable {
     let streak: TodayStreakSummary
 
     static let empty = TodayStatsOverview(
-        today: .empty,
-        last7Days: .empty,
-        last30Days: .empty,
-        allTime: .empty,
-        dailyActivity: [],
-        streak: .empty
+        today: .empty, last7Days: .empty, last30Days: .empty, allTime: .empty,
+        dailyActivity: [], streak: .empty
     )
 
     var hasAnyCapture: Bool { allTime.hasAnyCapture }
@@ -340,34 +324,32 @@ enum TodayStatsBuilder {
             guard total > 0 else { return 0 }
             return Double(count) / Double(total)
         }
+        func streamDetail(_ count: Int, metric: String?, singular: String, plural: String) -> String {
+            guard count > 0 else { return "None" }
+            if let metric { return "\(TodayFormatterCache.decimalString(count)) \u{00B7} \(metric)" }
+            return TodayCopy.count(count, singular: singular, plural: plural)
+        }
+        let meetingMetric = summary.meetingDurationSeconds > 0 ? TodayCopy.duration(seconds: summary.meetingDurationSeconds) : nil
+        let dictationMetric = summary.dictationWords > 0 ? TodayCopy.words(summary.dictationWords) : nil
         var segments: [TodayCaptureMixSegment] = [
             TodayCaptureMixSegment(
-                kind: .meeting,
-                title: "Meetings",
-                count: summary.meetings,
-                detail: summary.meetingMinutes > 0
-                    ? TodayCopy.duration(minutes: summary.meetingMinutes)
-                    : TodayCopy.count(summary.meetings, singular: "meeting", plural: "meetings"),
+                kind: .meeting, title: "Meetings", count: summary.meetings,
+                detail: streamDetail(summary.meetings, metric: meetingMetric, singular: "meeting", plural: "meetings"),
                 share: share(of: summary.meetings)
             ),
             TodayCaptureMixSegment(
-                kind: .dictation,
-                title: "Dictations",
-                count: summary.dictations,
-                detail: TodayCopy.words(summary.dictationWords),
+                kind: .dictation, title: "Dictations", count: summary.dictations,
+                detail: streamDetail(summary.dictations, metric: dictationMetric, singular: "dictation", plural: "dictations"),
                 share: share(of: summary.dictations)
             ),
         ]
         if includeWriting {
-            segments.append(
-                TodayCaptureMixSegment(
-                    kind: .writing,
-                    title: "Writing",
-                    count: summary.writingEntries,
-                    detail: TodayCopy.words(summary.writingWords),
-                    share: share(of: summary.writingEntries)
-                )
-            )
+            let writingMetric = summary.writingWords > 0 ? TodayCopy.words(summary.writingWords) : nil
+            segments.append(TodayCaptureMixSegment(
+                kind: .writing, title: "Writing", count: summary.writingEntries,
+                detail: streamDetail(summary.writingEntries, metric: writingMetric, singular: "entry", plural: "entries"),
+                share: share(of: summary.writingEntries)
+            ))
         }
         return segments
     }
@@ -589,10 +571,50 @@ enum TodayCopy {
         return "\(duration(seconds: avgSeconds)) avg per meeting"
     }
 
-    /// Row meta for a meeting length; nil under a minute or unknown.
-    static func rowDuration(seconds: Int?) -> String? {
-        guard let seconds, seconds >= 60 else { return nil }
-        return "\(Int((Double(seconds) / 60).rounded())) min"
+    /// Hover detail for the "Meetings" KPI card.
+    static func meetingsDetail(for summary: TodayRangeSummary) -> String {
+        guard summary.meetings > 0 else { return "No meetings in range" }
+        guard summary.meetingDurationSeconds > 0 else { return "No durations saved" }
+        let recorded = "\(duration(seconds: summary.meetingDurationSeconds)) recorded"
+        if let avgSeconds = summary.averageMeetingDurationSeconds {
+            return "\(recorded) \u{00B7} \(duration(seconds: avgSeconds)) avg"
+        }
+        return recorded
+    }
+
+    /// Hover detail for the "Dictations" KPI card.
+    static func dictationsDetail(for summary: TodayRangeSummary) -> String {
+        guard summary.dictations > 0 else { return "No dictations in range" }
+        guard summary.dictationWords > 0 else { return "0 words" }
+        let avg = Int((Double(summary.dictationWords) / Double(summary.dictations)).rounded())
+        return avg > 0
+            ? "\(words(summary.dictationWords)) \u{00B7} \(TodayFormatterCache.decimalString(avg)) avg"
+            : words(summary.dictationWords)
+    }
+
+    /// Hover detail for the "Words" KPI card.
+    static func wordsDetail(for summary: TodayRangeSummary) -> String {
+        guard summary.totalWords > 0 else { return "Dictations & writing" }
+        if summary.writingWords > 0 && summary.dictationWords > 0 {
+            return "\(TodayFormatterCache.decimalString(summary.dictationWords)) dictated \u{00B7} \(TodayFormatterCache.decimalString(summary.writingWords)) written"
+        }
+        if summary.writingWords > 0 { return "\(TodayFormatterCache.decimalString(summary.writingWords)) written" }
+        return "\(TodayFormatterCache.decimalString(summary.dictationWords)) dictated"
+    }
+
+    /// Hover detail for the Streak hero number.
+    static func streakStatusDetail(_ streak: TodayStreakSummary, activeToday: Bool) -> String {
+        guard streak.currentDays > 0 else { return "Capture today to start" }
+        if activeToday {
+            return "Active today \u{00B7} \(streak.activeDaysLast7)/\(TodayStatsBuilder.activityDayCount) this week"
+        }
+        return "Capture today to extend"
+    }
+
+    /// Hover detail for the 30-day active row in Streak.
+    static func thirtyDayActivityPercent(_ streak: TodayStreakSummary) -> String {
+        let pct = Int((Double(streak.activeDaysLast30) / Double(TodayStatsBuilder.rollingMonthDayCount) * 100).rounded())
+        return "\(pct)% of last \(TodayStatsBuilder.rollingMonthDayCount) days"
     }
 
     static func count(_ value: Int, singular: String, plural: String) -> String {
@@ -642,26 +664,19 @@ enum TodayCopy {
         return "\(header) \u{00B7} \(parts.joined(separator: ", "))"
     }
 
-    /// Time of day for today's rows, "Yesterday", or a short weekday/date.
-    static func rowWhen(
-        for date: Date,
-        now: Date,
+    /// "Sep 24".
+    static func shortDate(for date: Date, locale: Locale = .current, calendar: Calendar = .current) -> String {
+        TodayFormatterCache.string(from: date, template: "MMMd", locale: locale, calendar: calendar)
+    }
+
+    /// "Today, Sep 24" or "Mon, Sep 21" for the 7-day chart hover readout.
+    static func dayHoverTitle(
+        _ day: TodayActivityDay,
         locale: Locale = .current,
         calendar: Calendar = .current
     ) -> String {
-        let today = calendar.startOfDay(for: now)
-        let day = calendar.startOfDay(for: date)
-        let template: String
-        if day == today {
-            template = "jmm"
-        } else if let yesterday = TodayClockPolicy.startOfDay(addingDays: -1, to: today, calendar: calendar), day == yesterday {
-            return "Yesterday"
-        } else if let daysAgo = calendar.dateComponents([.day], from: day, to: today).day, daysAgo < 7 {
-            template = "EEEE"
-        } else {
-            template = "MMMd"
-        }
-        return TodayFormatterCache.string(from: date, template: template, locale: locale, calendar: calendar)
+        let dateText = shortDate(for: day.day, locale: locale, calendar: calendar)
+        return day.isToday ? "Today, \(dateText)" : "\(weekdayShort(for: day.day, locale: locale, calendar: calendar)), \(dateText)"
     }
 }
 

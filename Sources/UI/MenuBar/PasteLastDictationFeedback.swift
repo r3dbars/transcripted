@@ -94,7 +94,7 @@ final class PasteLastDictationFeedbackPresenter {
         }
         panel.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = Self.enterDuration
+            ctx.duration = AccessibilityDisplayPolicy.motionDuration(Self.enterDuration)
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().alphaValue = 1
         }
@@ -115,7 +115,7 @@ final class PasteLastDictationFeedbackPresenter {
             self.dismissTask = nil
             // Ease the notice out so it does not vanish mid-read.
             NSAnimationContext.runAnimationGroup({ ctx in
-                ctx.duration = Self.exitDuration
+                ctx.duration = AccessibilityDisplayPolicy.motionDuration(Self.exitDuration)
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 panel.animator().alphaValue = 0
             }, completionHandler: { [weak self, weak panel] in
@@ -183,11 +183,15 @@ final class PasteLastDictationFeedbackPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-private final class PasteLastDictationFeedbackView: NSView {
-    static let size = NSSize(width: 292, height: 76)
+final class PasteLastDictationFeedbackView: NSView {
+    private static let padding: CGFloat = 14
+    private static let titleHeight: CGFloat = 18
+    private static let detailHeight: CGFloat = 34
+    private static let textSpacing: CGFloat = 4
+    static let size = NSSize(width: 292, height: padding * 2 + titleHeight + textSpacing + detailHeight)
 
     private let titleLabel = NSTextField(labelWithString: "")
-    private let detailLabel = NSTextField(labelWithString: "")
+    private let detailLabel = NSTextField(wrappingLabelWithString: "")
     private let indicator = NSView(frame: .zero)
     private let tone: PasteLastDictationFeedbackTone
 
@@ -207,21 +211,24 @@ private final class PasteLastDictationFeedbackView: NSView {
 
         titleLabel.stringValue = feedback.title
         titleLabel.font = TextRole.body.nsFont(weight: .semibold)
-        titleLabel.textColor = .labelColor
+        titleLabel.textColor = DesignTokens.NS.ink
         titleLabel.lineBreakMode = .byTruncatingTail
         addSubview(titleLabel)
 
         detailLabel.stringValue = feedback.detail
         detailLabel.font = TextRole.small.nsFont()
-        detailLabel.textColor = .secondaryLabelColor
+        detailLabel.textColor = DesignTokens.NS.ink2
+        detailLabel.cell?.usesSingleLineMode = false
         detailLabel.lineBreakMode = .byWordWrapping
         detailLabel.maximumNumberOfLines = 2
+        detailLabel.cell?.truncatesLastVisibleLine = true
         addSubview(detailLabel)
 
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Paste again")
         setAccessibilityValue(feedback.accessibilityValue)
+        needsLayout = true
     }
 
     @available(*, unavailable)
@@ -230,7 +237,8 @@ private final class PasteLastDictationFeedbackView: NSView {
     /// Layer colors don't follow light and dark on their own; resolve them
     /// against this view's appearance, now and whenever it changes.
     private func applyLayerColors() {
-        layer?.backgroundColor = menuResolvedCGColor(NSColor.windowBackgroundColor.withAlphaComponent(0.96))
+        let opacity: CGFloat = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1 : 0.96
+        layer?.backgroundColor = menuResolvedCGColor(DesignTokens.NS.paper).copy(alpha: opacity)
         layer?.borderColor = menuResolvedCGColor(DesignTokens.NS.hairline)
         indicator.layer?.backgroundColor = indicator.menuResolvedCGColor(indicatorColor(for: tone))
     }
@@ -242,7 +250,7 @@ private final class PasteLastDictationFeedbackView: NSView {
 
     override func layout() {
         super.layout()
-        let pad: CGFloat = 14
+        let pad = Self.padding
         let indicatorSize = NSSize(width: 8, height: 32)
         indicator.frame = NSRect(
             x: pad,
@@ -253,8 +261,10 @@ private final class PasteLastDictationFeedbackView: NSView {
 
         let textX = indicator.frame.maxX + 10
         let textWidth = bounds.width - textX - pad
-        titleLabel.frame = NSRect(x: textX, y: bounds.height - pad - 18, width: textWidth, height: 18)
-        detailLabel.frame = NSRect(x: textX, y: pad, width: textWidth, height: 34)
+        titleLabel.frame = NSRect(
+            x: textX, y: pad + Self.detailHeight + Self.textSpacing, width: textWidth, height: Self.titleHeight
+        )
+        detailLabel.frame = NSRect(x: textX, y: pad, width: textWidth, height: Self.detailHeight)
     }
 
     private func indicatorColor(for tone: PasteLastDictationFeedbackTone) -> NSColor {

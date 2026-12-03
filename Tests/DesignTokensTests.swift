@@ -4,8 +4,9 @@ import Foundation
 func testDesignTokens() {
     runSuite("DesignTokens — six text roles at the agreed sizes") {
         let sizes = TextRole.allCases.map(\.size)
-        assertEqual(sizes, [28, 15, 13, 12, 11, 10.5], "display, heading, body, meta, small, label")
-        assertTrue(TextRole.label.isUppercased && TextRole.label.tracking > 0, "the label role is uppercase and tracked")
+        assertEqual(sizes, [28, 15, 13, 12, 11, 11], "display, heading, body, meta, small, label")
+        assertTrue(TextRole.label.isUppercased, "the label role is uppercase")
+        assertEqual(TextRole.label.tracking, 0.5, "labels use half-point tracking")
         assertTrue(
             TextRole.allCases.filter { $0 != .label }.allSatisfy { !$0.isUppercased && $0.tracking == 0 },
             "only the label role changes case or tracking"
@@ -19,35 +20,17 @@ func testDesignTokens() {
         assertEqual(display.fontName, system.fontName, "display is the system sans, not a serif")
     }
 
-    // Runs before anything registers the bundled fonts: tests and smokes have
-    // no app bundle, so the label role must fall back to a system face.
-    runSuite("DesignTokens — label is a 10.5 pt fixed-pitch face, bundled or fallback") {
-        // When JetBrains Mono is already available (installed on this Mac,
-        // or registered earlier in the process) the fallback can't be seen,
-        // so check what holds either way: the size, fixed pitch, and which
-        // face it is.
-        let registered = BundledFonts.registerForProcess()
+    runSuite("DesignTokens — section labels are the system sans font, 11 pt semibold") {
         let label = TextRole.label.nsFont()
-        assertEqual(label.pointSize, 10.5, "label keeps its size")
-        assertTrue(label.isFixedPitch, "label is always a monospaced face")
-        if registered.isEmpty {
-            assertTrue(label.fontName != BundledFonts.Face.jetBrainsMonoMedium.postScriptName,
-                       "without the bundled font, label falls back to the system monospaced face")
-        } else {
-            assertEqual(label.fontName, BundledFonts.Face.jetBrainsMonoMedium.postScriptName,
-                        "with the font available, label uses it")
-        }
-    }
-
-    runSuite("DesignTokens — bundled fonts register for the process and drive the roles") {
-        let fonts = repoRoot().appendingPathComponent("Resources/Fonts", isDirectory: true)
-        let available = BundledFonts.register(directory: fonts)
-        assertEqual(Set(available), Set(BundledFonts.Face.allCases), "the bundled face registers")
-        assertEqual(TextRole.label.nsFont().fontName, "JetBrainsMono-Medium", "label uses JetBrains Mono Medium")
+        let system = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        assertEqual(label.pointSize, 11, "label uses 11 pt")
+        assertEqual(label.fontName, system.fontName, "label uses the native system sans face")
+        assertFalse(label.isFixedPitch, "label is proportional sans, not monospaced")
+        assertEqual(TextRole.label.defaultWeight, .semibold, "label defaults to semibold")
         assertEqual(
-            Set(BundledFonts.register(directory: fonts)),
-            Set(BundledFonts.Face.allCases),
-            "registering again is harmless"
+            TextRole.label.nsFont(weight: .medium).fontName,
+            NSFont.systemFont(ofSize: 11, weight: .medium).fontName,
+            "weight override applies to label like the other system roles"
         )
     }
 
@@ -57,6 +40,76 @@ func testDesignTokens() {
         assertTrue(MenuTokens.statusReadyNS !== DesignTokens.NS.live, "ready is not green")
         assertEqual(MenuTokens.cardCornerRadius, DesignTokens.Radius.control, "popover cards use the control radius")
         assertEqual(LibraryTokens.radiusRaised, DesignTokens.Radius.surface, "raised cards use the surface radius")
+    }
+
+    runSuite("DesignTokens — normal text meets contrast targets in light and dark appearances") {
+        let appearances: [(NSAppearance.Name, Bool)] = [
+            (.aqua, false),
+            (.darkAqua, false),
+            (.accessibilityHighContrastAqua, true),
+            (.accessibilityHighContrastDarkAqua, true)
+        ]
+        for (name, highContrast) in appearances {
+            guard let appearance = NSAppearance(named: name) else {
+                assertTrue(false, "Could not load \(name.rawValue)")
+                continue
+            }
+
+            DesignTokens.withHighContrastOverride(highContrast) {
+                appearance.performAsCurrentDrawingAppearance {
+                    let paper = TokenSRGB(DesignTokens.NS.paper)
+                    let sidebar = TokenSRGB(DesignTokens.NS.paperSidebar)
+                    let fill = TokenSRGB(DesignTokens.NS.fill).composited(over: paper)
+                    let selectedSidebar = TokenSRGB(DesignTokens.NS.fillStrong).composited(over: sidebar)
+                    let ink = TokenSRGB(DesignTokens.NS.ink)
+                    let ink2 = TokenSRGB(DesignTokens.NS.ink2)
+                    let ink3 = TokenSRGB(DesignTokens.NS.ink3)
+                    let live = TokenSRGB(DesignTokens.NS.live)
+                    let attention = TokenSRGB(DesignTokens.NS.attention)
+
+                    for (surface, background) in [("paper", paper), ("sidebar", sidebar), ("fill", fill)] {
+                        let ink2Contrast = ink2.contrast(on: background)
+                        let ink3Contrast = ink3.contrast(on: background)
+                        let context = "\(name.rawValue) on \(surface)"
+                        assertTrue(ink2Contrast >= 5, "ink2 \(context): \(ink2Contrast):1")
+                        assertTrue(ink3Contrast >= 4.5, "ink3 \(context): \(ink3Contrast):1")
+                        assertTrue(ink.contrast(on: background) > ink2Contrast && ink2Contrast > ink3Contrast, "ink hierarchy \(context)")
+                    }
+
+                    assertTrue(live.contrast(on: paper) >= 4.9, "live on paper in \(name.rawValue)")
+                    assertTrue(live.contrast(on: selectedSidebar) >= 4.5, "live timer on selected sidebar in \(name.rawValue)")
+                    assertTrue(live.contrast(on: fill) >= 4.5, "live on fill in \(name.rawValue)")
+                    assertTrue(attention.contrast(on: paper) >= 4.7, "attention on paper in \(name.rawValue)")
+                    assertTrue(attention.contrast(on: fill) >= 4.7, "attention on fill in \(name.rawValue)")
+                }
+            }
+        }
+    }
+
+    runSuite("DesignTokens — High Contrast keeps the base surfaces and strengthens ink and borders") {
+        let appearancePairs: [(NSAppearance.Name, NSAppearance.Name)] = [
+            (.aqua, .accessibilityHighContrastAqua),
+            (.darkAqua, .accessibilityHighContrastDarkAqua)
+        ]
+        for (standardName, highContrastName) in appearancePairs {
+            let tokens = [DesignTokens.NS.paper, DesignTokens.NS.paperSidebar, DesignTokens.NS.ink,
+                          DesignTokens.NS.ink2, DesignTokens.NS.ink3, DesignTokens.NS.hairline,
+                          DesignTokens.NS.hairlineStrong]
+            guard let standard = DesignTokens.withHighContrastOverride(false, perform: {
+                      resolvedTokens(tokens, in: standardName)
+                  }),
+                  let highContrast = DesignTokens.withHighContrastOverride(true, perform: {
+                      resolvedTokens(tokens, in: highContrastName)
+                  }) else {
+                continue
+            }
+
+            assertEqual(Array(highContrast.prefix(3)), Array(standard.prefix(3)), highContrastName.rawValue)
+            for (normal, boosted) in zip(standard.dropFirst(3), highContrast.dropFirst(3)) {
+                assertTrue(boosted.contrast(on: highContrast[0]) > normal.contrast(on: standard[0]), highContrastName.rawValue)
+            }
+            assertTrue(highContrast[6].contrast(on: highContrast[0]) >= 3, "secondary border in \(highContrastName.rawValue)")
+        }
     }
 
     runSuite("DesignTokens — island prompt buttons take their style from what they do") {
@@ -73,8 +126,53 @@ func testDesignTokens() {
     }
 }
 
-private func repoRoot() -> URL {
-    URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
+private func resolvedTokens(_ tokens: [NSColor], in name: NSAppearance.Name) -> [TokenSRGB]? {
+    guard let appearance = NSAppearance(named: name) else {
+        assertTrue(false, "Could not load \(name.rawValue)")
+        return nil
+    }
+    var resolved: [TokenSRGB] = []
+    appearance.performAsCurrentDrawingAppearance {
+        resolved = tokens.map { TokenSRGB($0) }
+    }
+    return resolved
+}
+
+private struct TokenSRGB: Equatable {
+    let channels: [Double]
+    let alpha: Double
+
+    init(_ color: NSColor) {
+        // Resolve the dynamic color while the test appearance is current.
+        let rgb = color.usingColorSpace(.sRGB)!
+        self.init(
+            channels: [Double(rgb.redComponent), Double(rgb.greenComponent), Double(rgb.blueComponent)],
+            alpha: Double(rgb.alphaComponent)
+        )
+    }
+
+    private init(channels: [Double], alpha: Double) {
+        self.channels = channels
+        self.alpha = alpha
+    }
+
+    func composited(over background: Self) -> Self {
+        let blended = zip(channels, background.channels).map { foreground, background in
+            alpha * foreground + (1 - alpha) * background
+        }
+        return Self(channels: blended, alpha: 1)
+    }
+
+    func contrast(on background: Self) -> Double {
+        let foreground = composited(over: background).luminance
+        let backdrop = background.luminance
+        return (max(foreground, backdrop) + 0.05) / (min(foreground, backdrop) + 0.05)
+    }
+
+    private var luminance: Double {
+        let linear = channels.map { channel in
+            channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+    }
 }

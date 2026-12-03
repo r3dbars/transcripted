@@ -82,4 +82,21 @@ func testMenuBarHeaderLayoutPolicy() {
             "warmup should show its status, progress, and detail"
         )
     }
+
+    runSuite("A failed warmup removes the progress space and keeps room for its detail") {
+        let detailBottom = MenuBarHeaderLayoutPolicy.warmupDetailTop(showsProgress: false)
+            + MenuBarHeaderLayoutPolicy.detailHeight
+        let failedHeight = MenuBarHeaderLayoutPolicy.intrinsicHeight(
+            isReady: false, hasWarning: false, showsProgress: false
+        )
+        assertEqual(failedHeight, detailBottom, "the failure explanation should fit")
+        assertTrue(
+            failedHeight < MenuBarHeaderLayoutPolicy.nonReadyIntrinsicHeight,
+            "a failed warmup should have no empty progress row"
+        )
+        assertTrue(
+            MenuBarHeaderLayoutPolicy.warningTop(isReady: false, showsStatus: true, showsProgress: false) > detailBottom,
+            "the shortcut warning should sit below the failure explanation"
+        )
+    }
 }

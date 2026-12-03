@@ -173,8 +173,8 @@ final class NotchIslandTitleField: NSView {
 
     private func updateLook(animated: Bool) {
         let background: CGFloat = isFocused ? 0.07 : (isHovered ? 0.06 : 0)
-        let border: CGFloat = isFocused ? 0.2 : 0
-        field.setPlaceholder(alpha: isFocused ? 0.32 : (isHovered ? 0.9 : 0.62))
+        let border: CGFloat = isFocused ? 0.45 : 0
+        field.setPlaceholder(alpha: isFocused ? 0.68 : (isHovered ? 0.9 : 0.62))
         let pencilAlpha: CGFloat = isHovered && !isFocused ? 0.7 : 0
         let apply = {
             self.layer?.backgroundColor = NSColor(white: 1, alpha: background).cgColor
@@ -203,14 +203,19 @@ final class NotchIslandTitleField: NSView {
 @MainActor
 final class NotchIslandChipButton: NSButton {
     var onPress: (() -> Void)?
+    private let maximumWidth: CGFloat
     private var hoverArea: NSTrackingArea?
     private var isHovered = false {
         didSet { updateBackground() }
     }
 
-    init(title: String) {
+    init(title: String, maximumWidth: CGFloat) {
+        self.maximumWidth = maximumWidth
         super.init(frame: .zero)
         isBordered = false
+        clipsToBounds = true
+        cell?.usesSingleLineMode = true
+        cell?.lineBreakMode = .byTruncatingTail
         setButtonType(.momentaryChange)
         wantsLayer = true
         layer?.cornerRadius = 13
@@ -232,7 +237,7 @@ final class NotchIslandChipButton: NSButton {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: ceil(super.intrinsicContentSize.width) + 22, height: 26)
+        NSSize(width: min(maximumWidth, ceil(super.intrinsicContentSize.width) + 22), height: 26)
     }
 
     override var acceptsFirstResponder: Bool {
@@ -319,34 +324,34 @@ final class NotchIslandSuggestionButton: NSButton {
 /// The label is drawn by the island itself because system tooltips don't
 /// show reliably over a non-activating panel.
 @MainActor
-final class NotchIslandDiscardControl: NSStackView {
-    private let tip = NSView()
+final class NotchIslandDiscardControl: NSView {
+    private final class Tip: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    private let tip = Tip()
     private let x = NotchIslandHoverButton()
     private var showTask: Task<Void, Never>?
 
     init(onPress: @escaping () -> Void) {
         super.init(frame: .zero)
-        orientation = .horizontal
-        alignment = .centerY
-        spacing = 6
+        translatesAutoresizingMaskIntoConstraints = false
+        clipsToBounds = false
         let label = NotchIslandPalette.label(
             NotchIslandSpeakerReviewPolicy.discardTooltip,
             font: TextRole.small.nsFont(weight: .medium),
             color: NotchIslandPalette.primaryText
         )
-        label.translatesAutoresizingMaskIntoConstraints = false
-        // The label never clips; the quote beside it truncates instead.
-        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let labelSize = label.fittingSize
+        let tipWidth = ceil(labelSize.width) + 16
+        let tipHeight = ceil(labelSize.height) + 8
+        // The bubble overlaps the title area visually and never joins the row layout.
+        tip.frame = NSRect(x: -tipWidth - 6, y: (28 - tipHeight) / 2, width: tipWidth, height: tipHeight)
         tip.wantsLayer = true
         tip.layer?.backgroundColor = NotchIslandPalette.buttonPlain.cgColor
         tip.layer?.cornerRadius = 6
+        label.frame = tip.bounds.insetBy(dx: 8, dy: 4)
         tip.addSubview(label)
-        NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: tip.leadingAnchor, constant: 8),
-            label.trailingAnchor.constraint(equalTo: tip.trailingAnchor, constant: -8),
-            label.topAnchor.constraint(equalTo: tip.topAnchor, constant: 4),
-            label.bottomAnchor.constraint(equalTo: tip.bottomAnchor, constant: -4),
-        ])
         tip.isHidden = true
 
         // The same round-capped ✕ as the print's answer button, so the two
@@ -357,20 +362,26 @@ final class NotchIslandDiscardControl: NSStackView {
         x.wantsLayer = true
         x.layer?.cornerRadius = 14
         x.contentTintColor = NotchIslandPalette.secondaryText
-        x.translatesAutoresizingMaskIntoConstraints = false
-        x.widthAnchor.constraint(equalToConstant: 28).isActive = true
-        x.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        x.frame = NSRect(x: 0, y: 0, width: 28, height: 28)
         x.onPress = onPress
         x.onHover = { [weak self] inside in self?.setHovered(inside) }
         x.setAccessibilityLabel(NotchIslandSpeakerReviewPolicy.discardTitle(discarded: false))
         x.setAccessibilityHelp(NotchIslandSpeakerReviewPolicy.discardHelp)
-        addArrangedSubview(tip)
-        addArrangedSubview(x)
-        setContentHuggingPriority(.required, for: .horizontal)
+        addSubview(x)
+        addSubview(tip)
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 28),
+            heightAnchor.constraint(equalToConstant: 28),
+        ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { setHovered(false) }
+    }
 
     private func setHovered(_ inside: Bool) {
         x.layer?.backgroundColor = inside ? NotchIslandPalette.buttonPlain.cgColor : NSColor.clear.cgColor
@@ -428,4 +439,58 @@ final class NotchIslandHoverButton: NSButton {
 /// the title field, and a press on it should reach the field and start a rename.
 final class NotchIslandPassThroughImageView: NSImageView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+
+/// The island scrolls only the voices. The header and actions live in the enclosing stack.
+final class NotchIslandVoiceScroll: NSScrollView {
+    private final class Document: NSView {
+        override var isFlipped: Bool { true }
+    }
+
+    let rows = NSStackView()
+    private let document = Document()
+    private let rowWidth: CGFloat
+    private lazy var viewportConstraint = heightAnchor.constraint(equalToConstant: 0)
+    var viewportHeight: CGFloat { viewportConstraint.constant }
+
+    init(width: CGFloat, rowSpacing: CGFloat) {
+        rowWidth = width
+        super.init(frame: .zero)
+        rows.orientation = .vertical
+        rows.alignment = .leading
+        rows.spacing = rowSpacing
+        rows.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(rows)
+        documentView = document
+        drawsBackground = false
+        contentView.clipsToBounds = true
+        hasVerticalScroller = true
+        scrollerStyle = .overlay
+        scrollerKnobStyle = .light
+        autohidesScrollers = true
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: width),
+            viewportConstraint,
+            rows.topAnchor.constraint(equalTo: document.topAnchor),
+            rows.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            rows.widthAnchor.constraint(equalToConstant: width),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func fit(within maximumHeight: CGFloat) {
+        let height = ceil(rows.fittingSize.height)
+        viewportConstraint.constant = min(height, max(0, maximumHeight))
+        let size = NSSize(width: rowWidth, height: height)
+        if document.frame.size != size { document.setFrameSize(size) }
+    }
+
+    func reveal(_ row: NSView) {
+        document.layoutSubtreeIfNeeded()
+        row.scrollToVisible(row.bounds)
+    }
 }

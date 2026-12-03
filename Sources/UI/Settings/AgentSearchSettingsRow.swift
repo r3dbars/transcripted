@@ -1,10 +1,9 @@
 // AgentSearchSettingsRow.swift
-// Unified "What your AI can read" section on Settings > Agent:
-// Smart search status + (i) explainer at the top, followed by Meetings,
-// Dictations, and full inline Writing opt-in & capture controls, plus the
-// collapsed bottom disclosure for Files, Skipped, Folders & CLI.
+// Calm "Sources" section on Settings > Agent:
+// Smart search status and controls at the top, followed by
+// Meetings, Dictations, and Writing rows (with Writing's capture controls
+// tucked cleanly into a ⋯ menu), plus the collapsed "Folders & CLI" disclosure.
 
-import AppKit
 import SwiftUI
 
 struct AgentSearchSection: View {
@@ -43,11 +42,11 @@ struct AgentSearchSection: View {
         .accessibilityIdentifier("transcripted.settings.agent.search-model")
     }
 
-    // MARK: - Unified "What your AI can read" card
+    // MARK: - Sources card
 
     private var whatYourAICanReadSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            LibrarySectionLabel(text: "What your AI can read", trailing: viewModel.sourcesSummary)
+            LibrarySectionLabel(text: "Sources", trailing: viewModel.filteredSourcesBadge)
 
             SettingsCard {
                 VStack(spacing: 0) {
@@ -59,9 +58,15 @@ struct AgentSearchSection: View {
 
                     sourceRow(
                         title: "Meetings",
-                        subtitle: SearchSettingsCopy.meetingsSubtitle(
+                        value: SearchSettingsCopy.meetingsSubtitle(
                             enabled: viewModel.sources.meetings,
-                            fileCount: viewModel.meetingFileCount
+                            fileCount: viewModel.meetingFileCount,
+                            hasLoadedSnapshot: viewModel.snapshot != nil
+                        ),
+                        helpText: SearchSettingsCopy.meetingsHelp(
+                            enabled: viewModel.sources.meetings,
+                            fileCount: viewModel.meetingFileCount,
+                            hasLoadedSnapshot: viewModel.snapshot != nil
                         ),
                         dotColor: LibraryTokens.meetingsStream,
                         isOn: Binding(
@@ -74,9 +79,15 @@ struct AgentSearchSection: View {
 
                     sourceRow(
                         title: "Dictations",
-                        subtitle: SearchSettingsCopy.dictationsSubtitle(
+                        value: SearchSettingsCopy.dictationsSubtitle(
                             enabled: viewModel.sources.dictations,
-                            dayCount: viewModel.dictationDayCount
+                            dayCount: viewModel.dictationDayCount,
+                            hasLoadedSnapshot: viewModel.snapshot != nil
+                        ),
+                        helpText: SearchSettingsCopy.dictationsHelp(
+                            enabled: viewModel.sources.dictations,
+                            dayCount: viewModel.dictationDayCount,
+                            hasLoadedSnapshot: viewModel.snapshot != nil
                         ),
                         dotColor: LibraryTokens.dictationStream,
                         isOn: Binding(
@@ -93,7 +104,7 @@ struct AgentSearchSection: View {
         }
     }
 
-    // MARK: - Top banner: Smart search status + (i)
+    // MARK: - Top row: Smart search
 
     @ViewBuilder
     private var smartSearchTopBanner: some View {
@@ -105,8 +116,8 @@ struct AgentSearchSection: View {
                 smartSearchOffRow
             case .downloading(let fraction, let detail):
                 smartSearchProgressRow(
-                    title: "Getting smart search ready…",
-                    subtitle: "\(detail) · exact-word search already works",
+                    detail: detail,
+                    helpText: "Exact-word search already works while downloading.",
                     fraction: fraction,
                     cancelLabel: nil,
                     cancelAccessibilityId: nil,
@@ -116,8 +127,8 @@ struct AgentSearchSection: View {
                 smartSearchWaitingRow
             case .indexing(let fraction, let detail):
                 smartSearchProgressRow(
-                    title: "Getting smart search ready…",
-                    subtitle: detail,
+                    detail: detail,
+                    helpText: "Exact-word search already works while indexing.",
                     fraction: fraction,
                     cancelLabel: "Stop",
                     cancelAccessibilityId: "transcripted.settings.search.cancel-indexing",
@@ -129,28 +140,26 @@ struct AgentSearchSection: View {
                 smartSearchFailedRow(message: message)
             }
         }
-        .background(LibraryTokens.raisedFill.opacity(0.6))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("transcripted.settings.search.smarter-search-card")
     }
 
+    private var smartSearchTitleLabel: some View {
+        HStack(spacing: 5) {
+            Text(SearchSettingsCopy.smartSearchTitle)
+                .font(LibraryTokens.rowTitle)
+                .foregroundStyle(LibraryTokens.ink)
+            smartSearchInfoButton
+        }
+    }
+
     private var smartSearchOffRow: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
-                    Text(SearchSettingsCopy.smartSearchOffTitle)
-                        .font(LibraryTokens.rowTitle)
-                        .foregroundStyle(LibraryTokens.ink)
-                    smartSearchInfoButton
-                }
-                Text(SearchSettingsCopy.smartSearchOffSummary)
-                    .font(LibraryTokens.meta)
-                    .foregroundStyle(LibraryTokens.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
+        HStack(alignment: .center, spacing: 10) {
+            smartSearchTitleLabel
             Spacer(minLength: 10)
-
+            Text("Off")
+                .font(LibraryTokens.meta)
+                .foregroundStyle(LibraryTokens.ink3)
             Button("Turn on") {
                 viewModel.turnOnSmarterSearch()
             }
@@ -158,12 +167,13 @@ struct AgentSearchSection: View {
             .accessibilityIdentifier("transcripted.settings.search.turn-on")
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
+        .help(SearchSettingsCopy.smartSearchOffSummary)
     }
 
     private func smartSearchProgressRow(
-        title: String,
-        subtitle: String,
+        detail: String,
+        helpText: String,
         fraction: Double?,
         cancelLabel: String?,
         cancelAccessibilityId: String?,
@@ -171,25 +181,18 @@ struct AgentSearchSection: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 8) {
-                HStack(spacing: 5) {
-                    Text(title)
-                        .font(LibraryTokens.rowTitle)
-                        .foregroundStyle(LibraryTokens.ink)
-                    smartSearchInfoButton
-                }
+                smartSearchTitleLabel
                 Spacer(minLength: 8)
+                Text(detail)
+                    .font(LibraryTokens.meta)
+                    .monospacedDigit()
+                    .foregroundStyle(LibraryTokens.ink2)
                 if let cancelLabel, let onCancel {
                     Button(cancelLabel, action: onCancel)
                         .buttonStyle(.transcriptedQuiet)
                         .accessibilityIdentifier(cancelAccessibilityId ?? "transcripted.settings.search.cancel-indexing")
                 }
             }
-
-            Text(subtitle)
-                .font(LibraryTokens.meta)
-                .monospacedDigit()
-                .foregroundStyle(LibraryTokens.ink2)
-                .fixedSize(horizontal: false, vertical: true)
 
             if let fraction {
                 ProgressView(value: fraction)
@@ -202,74 +205,52 @@ struct AgentSearchSection: View {
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
+        .help(helpText)
     }
 
     private var smartSearchWaitingRow: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
-                    Text("Smart search is waiting for Wi-Fi")
-                        .font(LibraryTokens.rowTitle)
-                        .foregroundStyle(LibraryTokens.ink)
-                    smartSearchInfoButton
-                }
-                Text("Exact-word search already works")
-                    .font(LibraryTokens.meta)
-                    .foregroundStyle(LibraryTokens.ink2)
-            }
-
+        HStack(alignment: .center, spacing: 10) {
+            smartSearchTitleLabel
             Spacer(minLength: 10)
-
-            Button("Download on this network") {
+            Text("Waiting for Wi-Fi")
+                .font(LibraryTokens.meta)
+                .foregroundStyle(LibraryTokens.ink2)
+            Button("Download now") {
                 viewModel.retrySmarterSearch()
             }
             .buttonStyle(.transcriptedSecondary)
             .accessibilityIdentifier("transcripted.settings.search.download-now")
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
+        .help("Exact-word search already works. Download on this network to turn on Smart search.")
     }
 
     private func smartSearchReadyRow(summary: String) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
-                    Text(SearchSettingsCopy.smartSearchOnTitle)
-                        .font(LibraryTokens.rowTitle)
-                        .foregroundStyle(LibraryTokens.ink)
-                    smartSearchInfoButton
-                }
-                Text(summary)
-                    .font(LibraryTokens.meta)
-                    .monospacedDigit()
-                    .foregroundStyle(LibraryTokens.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
+        HStack(alignment: .center, spacing: 10) {
+            smartSearchTitleLabel
             Spacer(minLength: 10)
+            Text(summary)
+                .font(LibraryTokens.meta)
+                .monospacedDigit()
+                .foregroundStyle(LibraryTokens.ink2)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.vertical, 11)
+        .help("Searches by meaning locally on this Mac. Click Manage for options.")
     }
 
     private func smartSearchFailedRow(message: String) -> some View {
         HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
-                    Text(SearchSettingsCopy.smartSearchTitle)
-                        .font(LibraryTokens.rowTitle)
-                        .foregroundStyle(LibraryTokens.ink)
-                    smartSearchInfoButton
-                }
+            VStack(alignment: .leading, spacing: 2) {
+                smartSearchTitleLabel
                 Text(message)
                     .font(LibraryTokens.meta)
                     .foregroundStyle(LibraryTokens.attention)
                     .fixedSize(horizontal: false, vertical: true)
             }
-
             Spacer(minLength: 10)
-
             Button("Try again") {
                 viewModel.retrySmarterSearch()
             }
@@ -277,19 +258,29 @@ struct AgentSearchSection: View {
             .accessibilityIdentifier("transcripted.settings.search.retry")
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
     }
 
     private var smartSearchInfoButton: some View {
-        Button {
+        let isEnabled = viewModel.modelController.isEnabled
+        return Button {
             showingSmartInfoPopover.toggle()
         } label: {
-            Image(systemName: "info.circle")
-                .font(.system(size: 12, weight: .regular))
-                .foregroundStyle(LibraryTokens.ink3)
+            Group {
+                if isEnabled {
+                    Text("Manage")
+                        .padding(.horizontal, 8)
+                } else {
+                    Image(systemName: "info.circle")
+                }
+            }
+            .font(LibraryTokens.meta)
+            .foregroundStyle(LibraryTokens.ink2)
+            .frame(minWidth: LibraryTokens.minimumHitTarget, minHeight: LibraryTokens.minimumHitTarget)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("About Smart search")
+        .buttonStyle(SettingsHoverButtonStyle(hoverFill: LibraryTokens.rowHover))
+        .help(isEnabled ? "Manage Smart search and its storage" : "About Smart search")
+        .accessibilityLabel(isEnabled ? "Manage Smart search" : "About Smart search")
         .accessibilityIdentifier("transcripted.settings.search.smarter-search-info")
         .popover(isPresented: $showingSmartInfoPopover, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 8) {
@@ -354,13 +345,19 @@ struct AgentSearchSection: View {
             .padding(14)
             .frame(width: 300, alignment: .leading)
         }
+        .onChange(of: showingSmartInfoPopover) { _, isPresented in
+            if !isPresented {
+                viewModel.cancelTurnOffConfirmation()
+            }
+        }
     }
 
     // MARK: - Source rows
 
     private func sourceRow(
         title: String,
-        subtitle: String,
+        value: String,
+        helpText: String,
         dotColor: Color,
         isOn: Binding<Bool>,
         automationId: String,
@@ -369,30 +366,34 @@ struct AgentSearchSection: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Circle()
-                    .fill(dotColor)
+                    .fill(dotColor.opacity(isOn.wrappedValue ? 1 : 0.35))
                     .frame(width: 7, height: 7)
                     .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(LibraryTokens.rowTitle)
-                        .foregroundStyle(LibraryTokens.ink)
-                    Text(subtitle)
-                        .font(LibraryTokens.meta)
-                        .foregroundStyle(LibraryTokens.ink2)
-                }
+                Text(title)
+                    .font(LibraryTokens.rowTitle)
+                    .foregroundStyle(LibraryTokens.ink)
 
                 Spacer(minLength: 10)
+
+                if !value.isEmpty {
+                    Text(value)
+                        .font(LibraryTokens.meta)
+                        .monospacedDigit()
+                        .foregroundStyle(isOn.wrappedValue ? LibraryTokens.ink2 : LibraryTokens.ink3)
+                }
 
                 Toggle(title, isOn: isOn)
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.small)
+                    .disabled(!viewModel.hasLoadedSources)
                     .accessibilityLabel("Include \(title) in AI search")
                     .accessibilityIdentifier(automationId)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.vertical, 11)
+            .help(helpText)
 
             if showsDivider {
                 Divider()
@@ -402,321 +403,114 @@ struct AgentSearchSection: View {
         }
     }
 
-    // MARK: - Unified Writing row (opt-in + full inline controls)
-
-    private var writingSourceRow: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                Circle()
-                    .fill(LibraryTokens.writingStream)
-                    .frame(width: 7, height: 7)
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Writing")
-                        .font(LibraryTokens.rowTitle)
-                        .foregroundStyle(LibraryTokens.ink)
-                    Text(SearchSettingsCopy.writingSubtitle(
-                        searchEnabled: viewModel.sources.writing,
-                        captureEnabled: viewModel.writingCaptureEnabled,
-                        isPaused: viewModel.writingCardModel.isPaused,
-                        pauseResumeTime: viewModel.writingCardModel.pauseResumeTimeText,
-                        dayCount: viewModel.writingDayCount,
-                        hasLoadedSnapshot: viewModel.snapshot != nil
-                    ))
-                    .font(LibraryTokens.meta)
-                    .foregroundStyle(LibraryTokens.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 10)
-
-                Toggle("Writing", isOn: Binding(
-                    get: {
-                        viewModel.sources.writing && (viewModel.writingCaptureEnabled || viewModel.writingDayCount > 0)
-                    },
-                    set: { viewModel.setWritingEnabled($0) }
-                ))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .accessibilityLabel("Include Writing in AI search")
-                .accessibilityIdentifier("transcripted.settings.search.source.writing")
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-
-            if viewModel.confirmingWritingOptIn {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(SearchSettingsCopy.writingConsentMessage)
-                        .font(LibraryTokens.meta)
-                        .foregroundStyle(LibraryTokens.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    HStack(spacing: 8) {
-                        Button("Turn on writing capture") {
-                            viewModel.confirmTurnOnWritingCapture()
-                        }
-                        .buttonStyle(.transcriptedPrimary)
-                        .accessibilityIdentifier("transcripted.settings.search.writing-consent.confirm")
-
-                        Button("Not now") {
-                            viewModel.cancelTurnOnWritingCapture()
-                        }
-                        .buttonStyle(.transcriptedQuiet)
-                        .accessibilityIdentifier("transcripted.settings.search.writing-consent.cancel")
-                    }
-                }
-                .padding(.leading, 31)
-                .padding(.trailing, 14)
-                .padding(.bottom, 12)
-                .padding(.top, 2)
-            }
-
-            if viewModel.writingCaptureEnabled {
-                InlineWritingCaptureControls(
-                    model: viewModel.writingCardModel,
-                    onStopKeepFiles: { viewModel.stopWritingCaptureKeepFiles() },
-                    onStopAndDelete: { viewModel.stopWritingCaptureAndDeleteFiles() },
-                    onOpenFolder: { viewModel.openFoldersDrawer() }
-                )
-            }
-        }
-    }
-}
-
-/// Full inline Writing capture controls mounted ONLY while Writing capture is enabled
-/// (so users who haven't opted into Writing incur zero `/Applications` scans or Carbon probes).
-private struct InlineWritingCaptureControls: View {
-    @ObservedObject var model: WritingCaptureCardModel
-    let onStopKeepFiles: () -> Void
-    let onStopAndDelete: () -> Void
-    let onOpenFolder: () -> Void
-
-    @State private var showPickedApps = false
-    @State private var confirmingStop = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if model.keyboardStatus != .ready {
-                keyboardNotice
-            }
-
-            if model.saveProblem {
-                Label(
-                    "Writing couldn't be saved to this folder. Check that your capture folder is writable.",
-                    systemImage: "exclamationmark.triangle.fill"
-                )
-                .font(LibraryTokens.meta)
-                .foregroundStyle(LibraryTokens.attention)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if model.deleteFailed {
-                Label(
-                    "Some saved writing files couldn't be deleted. Try again or check the writing folder.",
-                    systemImage: "exclamationmark.triangle.fill"
-                )
-                .font(LibraryTokens.meta)
-                .foregroundStyle(LibraryTokens.attention)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-
-            HStack(spacing: 8) {
-                Picker("Apps to capture", selection: Binding(
-                    get: { model.scopeMode },
-                    set: { newMode in
-                        model.setScopeMode(newMode)
-                        showPickedApps = (newMode == .picked)
-                    }
-                )) {
-                    Text("All apps").tag(WritingCaptureCardModel.ScopeMode.all)
-                    Text("Picked apps").tag(WritingCaptureCardModel.ScopeMode.picked)
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .controlSize(.small)
-                .frame(maxWidth: 180)
-                .accessibilityIdentifier("transcripted.settings.agent.writing-capture.scope")
-
-                if model.scopeMode == .picked {
-                    Button(showPickedApps ? "Hide apps" : "Apps (\(model.pickedBundleIdentifiers.count))") {
-                        showPickedApps.toggle()
-                    }
-                    .buttonStyle(.transcriptedQuiet)
-                }
-
-                Spacer(minLength: 4)
-
-                if model.isPaused {
-                    SettingsInlineActionButton(
-                        title: "Resume",
-                        symbolName: "play.fill",
-                        automationIdentifier: "transcripted.settings.agent.writing-capture.resume"
-                    ) {
-                        model.resumeCapture()
-                    }
-                    .disabled(model.isDeleting)
-                } else {
-                    SettingsInlineActionButton(
-                        title: "Pause 1 hour",
-                        symbolName: "pause.fill",
-                        automationIdentifier: "transcripted.settings.agent.writing-capture.pause"
-                    ) {
-                        model.pauseForOneHour()
-                    }
-                    .disabled(model.isDeleting)
-                }
-
-                Button("Folder") {
-                    let url = model.writingFolderURL
-                    let target = FileManager.default.fileExists(atPath: url.path)
-                        ? url
-                        : url.deletingLastPathComponent()
-                    NSWorkspace.shared.activateFileViewerSelecting([target])
-                }
-                .buttonStyle(.transcriptedQuiet)
-                .accessibilityIdentifier("transcripted.settings.agent.writing-capture.open-folder")
-
-                Button("Stop saving…") {
-                    confirmingStop.toggle()
-                }
-                .buttonStyle(.transcriptedQuiet)
-                .disabled(model.isDeleting)
-                .accessibilityIdentifier("transcripted.settings.agent.writing-capture.delete-all")
-            }
-
-            if model.scopeMode == .picked && showPickedApps {
-                pickedAppsList
-            }
-
-            if confirmingStop {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Stop saving what you type? Your existing writing files stay on this Mac, or you can delete them too.")
-                        .font(LibraryTokens.meta)
-                        .foregroundStyle(LibraryTokens.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    HStack(spacing: 8) {
-                        Button("Stop saving, keep files") {
-                            confirmingStop = false
-                            onStopKeepFiles()
-                        }
-                        .buttonStyle(.transcriptedSecondary)
-
-                        SettingsInlineActionButton(
-                            title: model.isDeleting ? "Deleting…" : "Stop & delete saved writing",
-                            tone: .destructive,
-                            automationIdentifier: "transcripted.settings.agent.writing-capture.delete-all.confirm"
-                        ) {
-                            confirmingStop = false
-                            onStopAndDelete()
-                        }
-                        .disabled(model.isDeleting)
-
-                        Button("Cancel") {
-                            confirmingStop = false
-                        }
-                        .buttonStyle(.transcriptedQuiet)
-                    }
-                }
-                .padding(10)
-                .background(
-                    RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
-                        .fill(LibraryTokens.contentBackground)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
-                        .strokeBorder(LibraryTokens.hairline, lineWidth: 1)
-                )
-            }
-        }
-        .padding(.leading, 31)
-        .padding(.trailing, 14)
-        .padding(.bottom, 12)
-        .padding(.top, 2)
-        .onAppear { model.appear() }
-        .onDisappear { model.disappear() }
-    }
+    // MARK: - Unified Writing row (opt-in + menu-driven capture controls)
 
     @ViewBuilder
-    private var keyboardNotice: some View {
-        HStack(spacing: 8) {
-            switch model.keyboardStatus {
-            case .checking:
-                ProgressView().controlSize(.small)
-                Text("Checking keyboard input source…")
-                    .font(LibraryTokens.meta)
-                    .foregroundStyle(LibraryTokens.ink2)
-            case .ready:
-                EmptyView()
-            case .enabledNotSelected:
-                Text("Select Transcripted in Input Sources to start capturing")
-                    .font(LibraryTokens.meta)
-                    .foregroundStyle(LibraryTokens.attention)
-                Spacer(minLength: 6)
-                SettingsInlineActionButton(title: "Select") {
-                    model.openKeyboardSettings()
-                }
-            case .needsUserToAdd:
-                Text("Add Transcripted in Keyboard settings")
-                    .font(LibraryTokens.meta)
-                    .foregroundStyle(LibraryTokens.attention)
-                Spacer(minLength: 6)
-                SettingsInlineActionButton(title: "Open Keyboard Settings") {
-                    model.openKeyboardSettings()
-                }
-            case .needsRelogin:
-                Text("Log out & back in, then add Transcripted in Keyboard settings")
-                    .font(LibraryTokens.meta)
-                    .foregroundStyle(LibraryTokens.attention)
-                Spacer(minLength: 6)
-                SettingsInlineActionButton(title: "Open Keyboard Settings") {
-                    model.openKeyboardSettings()
-                }
-            }
-        }
-        .accessibilityIdentifier("transcripted.settings.agent.writing-capture.keyboard")
-    }
+    private var writingSourceRow: some View {
+        if viewModel.writingCaptureEnabled {
+            WritingCaptureEnabledRow(
+                viewModel: viewModel,
+                model: viewModel.writingCardModel,
+                onStopKeepFiles: { viewModel.stopWritingCaptureKeepFiles() },
+                onStopAndDelete: { viewModel.stopWritingCaptureAndDeleteFiles() }
+            )
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                sourceRow(
+                    title: "Writing",
+                    value: SearchSettingsCopy.writingSubtitle(
+                        searchEnabled: viewModel.sources.writing,
+                        captureEnabled: false,
+                        dayCount: viewModel.writingDayCount,
+                        hasLoadedSnapshot: viewModel.snapshot != nil
+                    ),
+                    helpText: SearchSettingsCopy.writingHelp(
+                        searchEnabled: viewModel.sources.writing,
+                        captureEnabled: false,
+                        dayCount: viewModel.writingDayCount
+                    ),
+                    dotColor: LibraryTokens.writingStream,
+                    isOn: Binding(
+                        get: { viewModel.sources.writing && viewModel.writingDayCount > 0 },
+                        set: { viewModel.setWritingEnabled($0) }
+                    ),
+                    automationId: "transcripted.settings.search.source.writing",
+                    showsDivider: false
+                )
 
-    private var pickedAppsList: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if model.appChoices.isEmpty {
-                Text("Loading installed apps…")
-                    .font(LibraryTokens.meta)
-                    .foregroundStyle(LibraryTokens.ink2)
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(model.appChoices) { app in
-                            let selected = model.pickedBundleIdentifiers.contains(app.bundleIdentifier)
-                            Button {
-                                model.togglePickedApp(app.bundleIdentifier)
-                            } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: selected ? "checkmark.square.fill" : "square")
-                                        .foregroundStyle(selected ? LibraryTokens.ink : LibraryTokens.ink3)
-                                    Text(app.name)
-                                        .font(LibraryTokens.body)
-                                        .foregroundStyle(LibraryTokens.ink)
-                                    Spacer()
-                                }
-                                .contentShape(Rectangle())
+                if viewModel.confirmingWritingOptIn {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(SearchSettingsCopy.writingConsentMessage)
+                            .font(LibraryTokens.meta)
+                            .foregroundStyle(LibraryTokens.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        HStack(spacing: 8) {
+                            Button("Turn on writing capture") {
+                                viewModel.confirmTurnOnWritingCapture()
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.transcriptedPrimary)
+                            .accessibilityIdentifier("transcripted.settings.search.writing-consent.confirm")
+
+                            Button("Not now") {
+                                viewModel.cancelTurnOnWritingCapture()
+                            }
+                            .buttonStyle(.transcriptedQuiet)
+                            .accessibilityIdentifier("transcripted.settings.search.writing-consent.cancel")
                         }
                     }
-                    .padding(8)
+                    .padding(.leading, 31)
+                    .padding(.trailing, 14)
+                    .padding(.bottom, 12)
+                    .padding(.top, 2)
                 }
-                .frame(maxHeight: 160)
-                .background(
-                    RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
-                        .fill(LibraryTokens.contentBackground)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
-                        .strokeBorder(LibraryTokens.hairline, lineWidth: 1)
-                )
+
+                if viewModel.isDeletingWriting {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Deleting saved writing…")
+                            .font(LibraryTokens.meta)
+                            .foregroundStyle(LibraryTokens.ink2)
+                    }
+                    .padding(.leading, 31)
+                    .padding(.trailing, 14)
+                    .padding(.bottom, 12)
+                    .padding(.top, 2)
+                } else if viewModel.writingDeleteFailed {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label(
+                            "Some saved writing files couldn't be deleted. Try again or check the writing folder.",
+                            systemImage: "exclamationmark.triangle.fill"
+                        )
+                        .font(LibraryTokens.meta)
+                        .foregroundStyle(LibraryTokens.attention)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                        HStack(spacing: 8) {
+                            Button("Try again") {
+                                viewModel.stopWritingCaptureAndDeleteFiles()
+                            }
+                            .buttonStyle(.transcriptedSecondary)
+                            .controlSize(.small)
+                            .accessibilityIdentifier("transcripted.settings.agent.writing-capture.delete-retry")
+
+                            Button("Open folder") {
+                                let url = viewModel.writingCardModel.writingFolderURL
+                                let target = FileManager.default.fileExists(atPath: url.path)
+                                    ? url
+                                    : url.deletingLastPathComponent()
+                                NSWorkspace.shared.open(target)
+                            }
+                            .buttonStyle(.transcriptedQuiet)
+                            .controlSize(.small)
+                        }
+                    }
+                    .padding(.leading, 31)
+                    .padding(.trailing, 14)
+                    .padding(.bottom, 12)
+                    .padding(.top, 2)
+                }
             }
         }
     }

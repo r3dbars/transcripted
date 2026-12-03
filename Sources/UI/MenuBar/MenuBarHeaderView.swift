@@ -20,8 +20,7 @@ final class MenuBarHeaderView: NSView {
     private let warningIconView = NSImageView()
     private let warningLabel = NSTextField(wrappingLabelWithString: "")
     // Clear button over the warning row, so the warning is clickable (and
-    // one VoiceOver element) when it has a fix to open. It is not in the
-    // popover's Tab loop, which FocusOrderContract keeps to the action rows.
+    // one VoiceOver element) when it has a fix to open.
     private let warningButton = MenuBarWarningButton(frame: .zero)
     // The warning's hover and press fill, behind its icon and text. A plain
     // view the header owns, so the fill never depends on how AppKit draws
@@ -66,6 +65,7 @@ final class MenuBarHeaderView: NSView {
 
         statusLabel.font = MenuTokens.Font.headerStatus
         statusLabel.textColor = MenuTokens.textSecondaryNS
+        statusLabel.lineBreakMode = .byTruncatingTail
         addSubview(statusLabel)
 
         progressBar.style = .bar
@@ -85,6 +85,7 @@ final class MenuBarHeaderView: NSView {
             warningIconView.image = image
             warningIconView.contentTintColor = MenuTokens.statusOrangeNS
         }
+        warningIconView.setAccessibilityElement(false)
         addSubview(warningIconView)
 
         warningLabel.font = MenuTokens.Font.headerDetail
@@ -97,7 +98,6 @@ final class MenuBarHeaderView: NSView {
         warningButton.target = self
         warningButton.action = #selector(handleWarningClicked)
         warningButton.isHidden = true
-        warningButton.refusesFirstResponder = true
         warningButton.onInteractionChange = { [weak self] animated in
             self?.applyWarningFill(animated: animated)
         }
@@ -161,13 +161,15 @@ final class MenuBarHeaderView: NSView {
             statusLabel.frame = NSRect(x: dotSize + 8, y: labelY, width: bounds.width - dotSize - 8, height: labelHeight)
         }
 
-        progressBar.isHidden = isReady
+        progressBar.isHidden = !showsWarmupProgress
         detailLabel.isHidden = isReady
         if !isReady {
-            progressBar.frame = NSRect(x: 0, y: MenuBarHeaderLayoutPolicy.progressTop, width: bounds.width, height: 8)
+            if showsWarmupProgress {
+                progressBar.frame = NSRect(x: 0, y: MenuBarHeaderLayoutPolicy.progressTop, width: bounds.width, height: 8)
+            }
             detailLabel.frame = NSRect(
                 x: 0,
-                y: MenuBarHeaderLayoutPolicy.detailTop,
+                y: MenuBarHeaderLayoutPolicy.warmupDetailTop(showsProgress: showsWarmupProgress),
                 width: bounds.width,
                 height: MenuBarHeaderLayoutPolicy.detailHeight
             )
@@ -175,11 +177,12 @@ final class MenuBarHeaderView: NSView {
 
         warningIconView.isHidden = !hasWarning
         warningLabel.isHidden = !hasWarning
-        warningButton.isHidden = !(hasWarning && currentWarningAction != nil)
-        // The button carries the same text, so VoiceOver reads it once.
-        warningLabel.setAccessibilityElement(warningButton.isHidden)
         if hasWarning {
-            let warningY = MenuBarHeaderLayoutPolicy.warningTop(isReady: isReady, showsStatus: showsStatus)
+            let warningY = MenuBarHeaderLayoutPolicy.warningTop(
+                isReady: isReady,
+                showsStatus: showsStatus,
+                showsProgress: showsWarmupProgress
+            )
             let warningHeight = warningTextHeight(forWidth: bounds.width)
             warningIconView.frame = NSRect(x: 0, y: warningY + 1, width: 12, height: 12)
             // The label's first line is ~13.5 pt tall at the small role; the
@@ -223,7 +226,9 @@ final class MenuBarHeaderView: NSView {
             isMeetingRecording: isMeetingRecording,
             warmupSubtitle: warmupStatus.subtitle,
             transcribingStatus: transcribingStatus,
-            capturePhase: capturePhase
+            capturePhase: capturePhase,
+            dictationStatus: warmupStatus.dictationStatus,
+            meetingsStatus: warmupStatus.meetingsStatus
         )
         currentStatusTone = status.tone
         statusLabel.stringValue = status.text
@@ -232,6 +237,9 @@ final class MenuBarHeaderView: NSView {
         detailLabel.stringValue = isReady ? "" : warmupStatus.detail
         detailLabel.toolTip = detailLabel.stringValue.isEmpty ? nil : detailLabel.stringValue
         warningLabel.stringValue = shortcutWarning?.text ?? ""
+        warningButton.isHidden = warningLabel.stringValue.isEmpty || currentWarningAction == nil
+        // The button carries the same text, so VoiceOver reads it once.
+        warningLabel.setAccessibilityElement(warningButton.isHidden)
         warningButton.setAccessibilityLabel(shortcutWarning?.text)
         warningButton.toolTip = shortcutWarning?.action == nil ? nil : shortcutWarning?.text
 
@@ -249,6 +257,8 @@ final class MenuBarHeaderView: NSView {
             color = MenuTokens.statusReadyNS
         case .working:
             color = MenuTokens.statusLiveNS
+        case .caution:
+            color = MenuTokens.statusOrangeNS
         }
         statusDot.layer?.backgroundColor = menuResolvedCGColor(color)
     }
@@ -264,14 +274,14 @@ final class MenuBarHeaderView: NSView {
     func intrinsicHeight(forWidth width: CGFloat) -> CGFloat {
         let isReady = currentWarmupStatus.isReadyForMenuHeader
         let hasWarning = currentHotkeyError?.isEmpty == false
-        // A ready header shows its one-line status row for recording and
-        // for a transcript being made (the working tone only occurs while
-        // ready when transcribing); a plain "Ready" header stays hidden.
+        // When models are ready, the status line only takes space for work
+        // with no status already shown by the primary buttons.
         return MenuBarHeaderLayoutPolicy.intrinsicHeight(
             isReady: isReady,
             hasWarning: hasWarning,
             isRecording: isReady && showsStatusRow,
-            warningTextHeight: warningTextHeight(forWidth: width)
+            warningTextHeight: warningTextHeight(forWidth: width),
+            showsProgress: showsWarmupProgress
         )
     }
 
@@ -288,11 +298,19 @@ final class MenuBarHeaderView: NSView {
         return MenuBarHeaderLayoutPolicy.warningTextHeight(measured: measured)
     }
 
-    /// A steady recording has no status line: the Stop button with its green
-    /// mark and timer already says so. Saving has none either: the button reads
-    /// "Saving…", and saying it twice was noise.
+    var keyboardFocusableWarning: NSView? {
+        warningButton.isHidden ? nil : warningButton
+    }
+
+    private var showsWarmupProgress: Bool {
+        !currentWarmupStatus.isReadyForMenuHeader && currentStatusTone != .caution
+    }
+
+    /// A ready header lets the meeting button carry the capture state.
     private var showsStatusRow: Bool {
+        if currentStatusTone == .caution { return true }
         guard currentStatusTone != .recording, currentCapturePhase != .saving else { return false }
+        if currentCapturePhase == .starting, currentWarmupStatus.isReadyForMenuHeader { return false }
         return !currentWarmupStatus.isReadyForMenuHeader || currentStatusTone != .ready
     }
 

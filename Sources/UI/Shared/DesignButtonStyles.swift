@@ -22,13 +22,15 @@ struct TranscriptedButtonStyle: ButtonStyle {
     }
 
     var kind: Kind
+    var minimumHeight: CGFloat? = nil
 
     func makeBody(configuration: Configuration) -> some View {
-        StyledLabel(kind: kind, configuration: configuration)
+        StyledLabel(kind: kind, minimumHeight: minimumHeight, configuration: configuration)
     }
 
     private struct StyledLabel: View {
         let kind: Kind
+        let minimumHeight: CGFloat?
         let configuration: Configuration
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.controlSize) private var controlSize
@@ -42,15 +44,15 @@ struct TranscriptedButtonStyle: ButtonStyle {
                 .lineLimit(1)
                 .foregroundStyle(foreground)
                 .padding(.horizontal, horizontalPadding)
-                .frame(minHeight: height)
+                .frame(minHeight: max(height, minimumHeight ?? 0))
                 .background(shape.fill(background))
                 .overlay(shape.strokeBorder(border, lineWidth: 1))
                 .contentShape(shape)
                 .opacity(configuration.isPressed ? 0.78 : 1)
                 .scaleEffect(pressScale)
-                .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: configuration.isPressed)
                 .onHover { isHovering = $0 }
-                .animation(.easeOut(duration: 0.12), value: isHovering)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovering)
         }
 
         /// Filled and bordered buttons sink a little on press; quiet text

@@ -19,7 +19,14 @@ struct SearchFilesSection: View {
                         Divider()
                             .foregroundStyle(LibraryTokens.hairline)
 
-                        if viewModel.isLoadingSnapshot && viewModel.snapshot == nil {
+                        if let message = viewModel.snapshotLoadErrorMessage {
+                            snapshotLoadErrorRow(message)
+                            if viewModel.selectedFileTab == .folders {
+                                Divider()
+                                    .foregroundStyle(LibraryTokens.hairline)
+                                foldersList
+                            }
+                        } else if viewModel.isLoadingSnapshot && viewModel.snapshot == nil {
                             HStack(spacing: 8) {
                                 ProgressView()
                                     .controlSize(.small)
@@ -44,15 +51,12 @@ struct SearchFilesSection: View {
                     }
                 }
 
-                HStack(spacing: 6) {
-                    Text("Need Terminal automation?")
+                Link(destination: AgentConnectionGuide.cliDocumentationURL) {
+                    Label("Transcribe files from Terminal", systemImage: "terminal")
                         .font(LibraryTokens.meta)
-                        .foregroundStyle(LibraryTokens.ink3)
-                    Link("Transcribe files from Terminal", destination: AgentConnectionGuide.cliDocumentationURL)
-                        .font(LibraryTokens.meta)
-                        .help("Import files from Terminal or automate a folder")
-                        .accessibilityIdentifier("transcripted.settings.agent.cli-docs")
                 }
+                .help("Import files from Terminal or automate a folder")
+                .accessibilityIdentifier("transcripted.settings.agent.cli-docs")
                 .padding(.top, 2)
             }
         }
@@ -71,48 +75,69 @@ struct SearchFilesSection: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(LibraryTokens.ink3)
                     .frame(width: 10)
-                Text(disclosureSummary)
+                Text("Folders & CLI")
                     .font(LibraryTokens.meta)
-                    .monospacedDigit()
                     .foregroundStyle(LibraryTokens.ink2)
             }
+            .padding(.horizontal, 8)
+            .frame(minHeight: LibraryTokens.minimumHitTarget)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SettingsHoverButtonStyle(hoverFill: LibraryTokens.rowHover))
+        .accessibilityValue(viewModel.detailsExpanded ? "Expanded" : "Collapsed")
+        .help(disclosureTooltip)
         .accessibilityIdentifier("transcripted.settings.search.folders-toggle")
     }
 
-    private var disclosureSummary: String {
+    private var disclosureTooltip: String {
+        guard viewModel.snapshot != nil, viewModel.snapshotLoadErrorMessage == nil else {
+            return "Browse searchable files, capture folders, and Terminal CLI"
+        }
         let searchable = viewModel.totalSearchableFileCount
         let skipped = viewModel.filteredSkippedFiles.count
         let searchableWord = searchable == 1 ? "searchable file" : "searchable files"
-        if viewModel.snapshot == nil {
-            return "Files, folders & CLI"
-        }
         if skipped > 0 {
-            return "\(searchable) \(searchableWord) · \(skipped) skipped · Folders & CLI"
+            return "\(searchable) \(searchableWord) · \(skipped) skipped"
         }
-        return "\(searchable) \(searchableWord) · Folders & CLI"
+        return "\(searchable) \(searchableWord)"
+    }
+
+    private func snapshotLoadErrorRow(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Label(message, systemImage: "exclamationmark.triangle")
+                .font(LibraryTokens.meta)
+                .foregroundStyle(LibraryTokens.attention)
+            Spacer(minLength: 8)
+            Button(viewModel.isLoadingSnapshot ? "Trying again…" : "Try again") {
+                viewModel.reloadSnapshot()
+            }
+            .buttonStyle(.transcriptedQuiet)
+            .disabled(viewModel.isLoadingSnapshot)
+            .accessibilityIdentifier("transcripted.settings.search.inspect-retry")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
     }
 
     // MARK: - Tab header
 
     private var tabHeader: some View {
-        HStack(alignment: .center, spacing: 6) {
+        let hasIndex = viewModel.snapshot != nil && viewModel.snapshotLoadErrorMessage == nil
+        return HStack(alignment: .center, spacing: 6) {
             HStack(spacing: 4) {
                 tabButton(
                     tab: .searchable,
                     title: "Searchable",
-                    count: viewModel.filteredSearchableFiles.count
+                    count: hasIndex ? viewModel.filteredSearchableFiles.count : nil
                 )
                 tabButton(
                     tab: .skipped,
                     title: "Skipped",
-                    count: viewModel.filteredSkippedFiles.count
+                    count: hasIndex ? viewModel.filteredSkippedFiles.count : nil
                 )
                 tabButton(
                     tab: .folders,
                     title: "Folders",
-                    count: max(viewModel.folders.count, 3)
+                    count: viewModel.folders.isEmpty ? nil : viewModel.folders.count
                 )
             }
 
@@ -125,7 +150,7 @@ struct SearchFilesSection: View {
                     .font(LibraryTokens.meta)
             }
             .buttonStyle(.transcriptedQuiet)
-            .disabled(viewModel.isIndexing || viewModel.isLoadingSnapshot)
+            .disabled(!hasIndex || viewModel.isIndexing || viewModel.isLoadingSnapshot)
             .help(viewModel.isIndexing ? "Updating…" : "Check for new files")
             .accessibilityLabel(viewModel.isIndexing ? "Updating files" : "Check for new files")
             .accessibilityIdentifier("transcripted.settings.search.refresh")
@@ -134,19 +159,21 @@ struct SearchFilesSection: View {
         .padding(.vertical, 8)
     }
 
-    private func tabButton(tab: SearchSettingsViewModel.FileListTab, title: String, count: Int) -> some View {
+    private func tabButton(tab: SearchSettingsViewModel.FileListTab, title: String, count: Int?) -> some View {
         let selected = viewModel.selectedFileTab == tab
         return Button {
             viewModel.selectFileTab(tab)
         } label: {
             HStack(spacing: 4) {
                 Text(title)
-                    .font(LibraryTokens.meta.weight(selected ? .semibold : .regular))
+                    .font(LibraryTokens.meta.weight(.medium))
                     .foregroundStyle(selected ? LibraryTokens.ink : LibraryTokens.ink2)
-                Text("(\(count))")
-                    .font(LibraryTokens.meta)
-                    .monospacedDigit()
-                    .foregroundStyle(LibraryTokens.ink3)
+                if let count {
+                    Text("(\(count))")
+                        .font(LibraryTokens.meta)
+                        .monospacedDigit()
+                        .foregroundStyle(LibraryTokens.ink3)
+                }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
@@ -266,9 +293,9 @@ struct SearchFilesSection: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .contentShape(Rectangle())
+                .frame(minHeight: LibraryTokens.minimumHitTarget)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(SettingsHoverButtonStyle(hoverFill: LibraryTokens.rowHover))
             .accessibilityLabel(status.map { "\(file.title), \(file.detail), \($0)" } ?? "\(file.title), \(file.detail)")
             .contextMenu {
                 Button("Open Markdown") {
@@ -337,9 +364,9 @@ struct SearchFilesSection: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .contentShape(Rectangle())
+                .frame(minHeight: LibraryTokens.minimumHitTarget)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(SettingsHoverButtonStyle(hoverFill: LibraryTokens.rowHover))
             .accessibilityLabel("\(file.displayName), skipped: \(file.reason)")
             .contextMenu {
                 Button("Show in Finder") {
@@ -358,32 +385,8 @@ struct SearchFilesSection: View {
     // MARK: - Folders tab
 
     private var foldersList: some View {
-        let displayFolders: [SearchIndexFolder] = {
-            if !viewModel.folders.isEmpty { return viewModel.folders }
-            return [
-                SearchIndexFolder(
-                    kind: "meeting", label: "Meetings",
-                    path: AgentConnectionGuide.meetingsFolder.path,
-                    exists: FileManager.default.fileExists(atPath: AgentConnectionGuide.meetingsFolder.path),
-                    isLegacy: false, searchableCount: 0, skippedCount: 0
-                ),
-                SearchIndexFolder(
-                    kind: "dictation", label: "Dictations",
-                    path: AgentConnectionGuide.dictationsFolder.path,
-                    exists: FileManager.default.fileExists(atPath: AgentConnectionGuide.dictationsFolder.path),
-                    isLegacy: false, searchableCount: 0, skippedCount: 0
-                ),
-                SearchIndexFolder(
-                    kind: "writing", label: "Writing",
-                    path: AgentConnectionGuide.writingFolder.path,
-                    exists: FileManager.default.fileExists(atPath: AgentConnectionGuide.writingFolder.path),
-                    isLegacy: false, searchableCount: 0, skippedCount: 0
-                ),
-            ]
-        }()
-
-        return VStack(spacing: 0) {
-            ForEach(displayFolders) { folder in
+        VStack(spacing: 0) {
+            ForEach(viewModel.folders) { folder in
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(folder.label)

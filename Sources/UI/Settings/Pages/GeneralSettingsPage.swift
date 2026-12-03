@@ -3,12 +3,6 @@ import SwiftUI
 /// The combined settings page. Runtime state and side effects stay in
 /// `TranscriptedSettingsView`; this view only lays out bindings and injected
 /// editor content.
-///
-/// Four visible groups hold the settings most people change: Dictation,
-/// Meetings, Library and Privacy. Everything else sits in one disclosure,
-/// Advanced, which remembers whether it was open. Nothing else on the page is
-/// hidden. Permissions and the voice model move up top whenever they need
-/// attention, so a missing permission is never one click down.
 struct GeneralSettingsPage<
     DictationKeyEditor: View,
     MicrophoneEditor: View,
@@ -18,7 +12,7 @@ struct GeneralSettingsPage<
     PrivacyEditor: View,
     PermissionsEditor: View,
     ModelEditor: View,
-    Advanced: View
+    AdditionalSettings: View
 >: View {
     @Binding var dictationCleanupEnabled: Bool
     @Binding var dictationSmartCleanupEnabled: Bool
@@ -37,13 +31,25 @@ struct GeneralSettingsPage<
     let privacyEditor: () -> PrivacyEditor
     let permissionsEditor: () -> PermissionsEditor
     let modelEditor: () -> ModelEditor
-    let advanced: () -> Advanced
+    let onJump: (String) -> Void
+    let additionalSettings: () -> AdditionalSettings
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             // Title only: the window's titlebar is hidden, so this heading is
             // the only thing naming the page.
             SettingsPageIntro(title: "Settings")
+
+            HStack(spacing: 6) {
+                ForEach(SettingsSectionJump.allCases, id: \.self) { section in
+                    Button(section.rawValue) {
+                        onJump(section.anchor)
+                    }
+                    .buttonStyle(.transcriptedQuiet)
+                    .controlSize(.small)
+                    .accessibilityHint(Text("Jump to \(section.rawValue) settings"))
+                }
+            }
 
             if showsPermissionsUpTop {
                 SettingsGroup(title: "Permissions", identifier: "transcripted.settings.section.permissions") {
@@ -65,7 +71,6 @@ struct GeneralSettingsPage<
                 // The section id stays the old one so smokes and anchors keep it.
                 VStack(alignment: .leading, spacing: 0) {
                     microphoneEditor()
-                    Divider()
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("transcripted.settings.section.bluetooth-microphone")
@@ -128,20 +133,33 @@ struct GeneralSettingsPage<
             }
             .padding(.top, 16)
 
-            SettingsAdvancedDisclosure(
-                summary: "Sounds, call recording, mic processing, voice model, corrections, login and Dock, permissions, updates and feedback."
-            ) {
-                advanced()
-            }
-            .padding(.top, 20)
+            additionalSettings()
+                .padding(.top, 16)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("transcripted.settings.page.general")
     }
 }
 
-/// What Settings › Advanced holds, grouped. Every row here used to sit on the
-/// flat page; none of them changed what it does.
+private enum SettingsSectionJump: String, CaseIterable {
+    case dictation = "Dictation"
+    case meetings = "Meetings"
+    case storage = "Storage"
+    case privacy = "Privacy"
+    case about = "About"
+
+    var anchor: String {
+        switch self {
+        case .dictation: "transcripted.settings.section.dictation"
+        case .meetings: "transcripted.settings.section.meetings"
+        case .storage: "transcripted.settings.section.storage"
+        case .privacy: "transcripted.settings.section.privacy"
+        case .about: "transcripted.settings.jump.about"
+        }
+    }
+}
+
+/// Transcription, app, permissions, About, and optional advanced controls.
 struct AdvancedSettingsSection<
     KeyboardShortcutsEditor: View,
     MicProcessingEditor: View,
@@ -162,8 +180,7 @@ struct AdvancedSettingsSection<
     @Binding var showTranscriptedInDock: Bool
 
     let correctionsStatusLine: String
-    /// Permissions and the voice model show here only while they're healthy;
-    /// otherwise the page shows them at the top.
+    /// Permissions and the voice model move to the top when they need attention.
     let showsPermissions: Bool
     let showsModel: Bool
 
@@ -179,8 +196,54 @@ struct AdvancedSettingsSection<
     let supportFilesEditor: () -> SupportFilesEditor
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SettingsGroup(title: "Dictation", identifier: "transcripted.settings.section.advanced-dictation") {
+        VStack(alignment: .leading, spacing: 24) {
+            if showsModel {
+                SettingsGroup(title: "Dictionary & models", identifier: "transcripted.settings.section.transcription") {
+                    modelEditor()
+                    SettingsRowHairline()
+                    transcriptionExtras
+                }
+            } else {
+                SettingsGroup(title: "Dictionary", identifier: "transcripted.settings.section.transcription-extras") {
+                    transcriptionExtras
+                }
+            }
+
+            SettingsGroup(title: "System", identifier: "transcripted.settings.section.app") {
+                launchAtLoginRows
+
+                GeneralToggleRow(
+                    title: "Show in Dock",
+                    isOn: $showTranscriptedInDock,
+                    help: showTranscriptedInDock ? "Visible in the Dock." : "Menu bar only while idle.",
+                    info: GeneralInfo(
+                        title: "Show in Dock",
+                        message: "Off keeps Transcripted in the menu bar while idle."
+                    ),
+                    automationIdentifier: "transcripted.settings.general.show-in-dock"
+                )
+
+                supportFilesEditor()
+            }
+
+            if showsPermissions {
+                SettingsGroup(title: "Permissions", identifier: "transcripted.settings.section.permissions") {
+                    permissionsEditor()
+                }
+            }
+
+            aboutEditor()
+                .id(SettingsSectionJump.about.anchor)
+
+            SettingsAdvancedDisclosure(summary: "Sound and recording options") {
+                advancedOptions
+            }
+        }
+    }
+
+    private var advancedOptions: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            SettingsGroup(title: "Dictation behavior", identifier: "transcripted.settings.section.advanced-dictation") {
                 GeneralToggleRow(
                     title: "Sounds",
                     isOn: $uiSoundsEnabled,
@@ -203,12 +266,12 @@ struct AdvancedSettingsSection<
                     automationIdentifier: "transcripted.settings.general.dictation-muffle"
                 )
 
-                NotchIslandScreenSharingRow()
-
                 keyboardShortcutsEditor()
+
+                NotchIslandScreenSharingRow(showsDivider: false)
             }
 
-            SettingsGroup(title: "Meetings", identifier: "transcripted.settings.section.advanced-meetings") {
+            SettingsGroup(title: "Meeting recording options", identifier: "transcripted.settings.section.advanced-meetings") {
                 MeetingMicMuteControlRow()
 
                 LiveMeetingWordsRow()
@@ -221,48 +284,6 @@ struct AdvancedSettingsSection<
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("transcripted.settings.section.speakers")
             }
-            .padding(.top, 8)
-
-            if showsModel {
-                SettingsGroup(title: "Transcription", identifier: "transcripted.settings.section.transcription") {
-                    modelEditor()
-                    transcriptionExtras
-                }
-                .padding(.top, 8)
-            } else {
-                SettingsGroup(title: "Transcription", identifier: "transcripted.settings.section.transcription-extras") {
-                    transcriptionExtras
-                }
-                .padding(.top, 8)
-            }
-
-            SettingsGroup(title: "App", identifier: "transcripted.settings.section.app") {
-                launchAtLoginRows
-
-                GeneralToggleRow(
-                    title: "Show in Dock",
-                    isOn: $showTranscriptedInDock,
-                    help: showTranscriptedInDock ? "Visible in the Dock." : "Menu bar only while idle.",
-                    info: GeneralInfo(
-                        title: "Show in Dock",
-                        message: "Off keeps Transcripted in the menu bar while idle."
-                    ),
-                    automationIdentifier: "transcripted.settings.general.show-in-dock"
-                )
-
-                supportFilesEditor()
-            }
-            .padding(.top, 8)
-
-            if showsPermissions {
-                SettingsGroup(title: "Permissions", identifier: "transcripted.settings.section.permissions") {
-                    permissionsEditor()
-                }
-                .padding(.top, 8)
-            }
-
-            aboutEditor()
-                .padding(.top, 8)
         }
     }
 
@@ -336,7 +357,7 @@ struct AdvancedSettingsSection<
             .padding(.horizontal, 14)
             .padding(.bottom, 10)
             .overlay(alignment: .bottom) {
-                Divider()
+                SettingsRowHairline()
             }
         }
     }

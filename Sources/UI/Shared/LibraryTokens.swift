@@ -59,18 +59,18 @@ enum LibraryTokens {
     /// Card and sheet headings.
     static var heading: Font { TextRole.heading.font() }
     /// Row titles.
-    static let rowTitle = Font.system(size: 13, weight: .medium)
+    static let rowTitle = TextRole.body.font(weight: .medium)
     /// Reading text: transcript, summaries, settings rows.
-    static let body = Font.system(size: 13)
+    static let body = TextRole.body.font()
     /// Meta text: durations, counts, the header sentence.
-    static let meta = Font.system(size: 12)
+    static let meta = TextRole.meta.font()
     /// Meta numbers that change in place (live timers, playback clocks,
     /// sizes, percents): the meta size with tabular digits, so the text
     /// keeps its width as digits change.
     static let metaNumeric = TextRole.meta.font().monospacedDigit()
     /// Footnotes and captions.
-    static let small = Font.system(size: 11)
-    /// Whisper labels (TRANSCRIPT, NEEDS A NAME): the mono label. Apply
+    static let small = TextRole.small.font()
+    /// Whisper labels (TRANSCRIPT, NEEDS A NAME): SF 11 semibold. Apply
     /// `labelTracking` and uppercase, or use `.textRole(.label)`.
     static var label: Font { TextRole.label.font() }
     static let labelTracking: CGFloat = TextRole.label.tracking

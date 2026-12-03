@@ -1,37 +1,6 @@
 // NotchIslandSpeakerReviewView.swift
-// "Who spoke?" inside the notch island (Prints.dc.html), in place of the
-// speaker review window. It opens by itself after every saved meeting with a
-// remote voice. Each voice is a row with the person's voice print on the left
-// (play in its middle; one ring lit per confirmed meeting, in the person's
-// color; a full print glows):
-//
-//   - voices Transcripted named on its own show just the name; hovering one
-//     offers "Not Taylor?", which turns the title into a name field
-//   - when every voice was recognized nothing is asked: the island lists who
-//     was on the call and closes itself (Done, or its ring running out)
-//   - a likely match reads "Marcus Reed?" with a round ✕ and ✓; ✓ plays the
-//     match animation and earns the next ring, Undo takes it back
-//   - ✕, or a voice with no guess, makes the title itself the name field
-//     ("Who's this?"); with the keyboard the calendar invitees fade in under
-//     it as one-tap names (an arrow shows more than three), and typing offers
-//     people already saved in Speakers
-//   - a calendar 1:1 with one unnamed remote voice fills that voice's field
-//     with the other invitee; it saves on Done like a typed name
-//   - local mic voices are you: one quiet "On your mic · You" line, with
-//     "Not just me?" to name each one (+Mic); an open name field offers
-//     "Not a person" for a voice that isn't one
-//
-// The footer lists, with glowing dots, the people named automatically on this
-// call, then Later and Done. Done saves the answers through the same
-// `SpeakerReviewUpdate`s the review window builds, then shows "Everyone's
-// named" with Open. Later (or its 20 s ring running out) saves whatever was
-// answered and leaves the rest for Speakers. A name typed but not submitted
-// counts on both. The ring only runs while the review is on screen. The rules
-// live in NotchIslandSpeakerReviewPolicy; rows are NotchIslandVoiceRowView.
-//
-// Settings › Speakers draws the same review as a card, one meeting at a time
-// (`Chrome.page`, +Page): no ring, a quote under each voice, Skip and Done;
-// the page shows what happens after Done.
+// The island's post-meeting speaker review and the shared Speakers page card.
+// The presentation and save rules live in NotchIslandSpeakerReviewPolicy.
 
 import AppKit
 import TranscriptedCore
@@ -98,6 +67,19 @@ final class NotchIslandSpeakerReviewView: NSView {
     var onLayoutChange: (() -> Void)?
     /// A name box wants the keyboard.
     var onWantsKeyboard: (() -> Void)?
+    var onEndedKeyboardEditing: (() -> Void)?
+    var hasOpenNameField: Bool {
+        !isFinished && !confirmingDeletion && displayedRows.contains {
+            $0.isEditing && $0.lock == nil && $0.isDescendant(of: self)
+        }
+    }
+    var hasFocusedNameField: Bool {
+        displayedRows.contains {
+            guard let editor = $0.nameField.currentEditor() else { return false }
+            return editor === window?.firstResponder
+        }
+    }
+
     /// Done: `updates` to save and how many voices are still unnamed.
     var onDone: ((_ updates: [SpeakerReviewUpdate], _ leftForLater: Int) -> Void)?
     /// Later, or the ring ran out: save what was answered, leave the rest.
@@ -118,6 +100,7 @@ final class NotchIslandSpeakerReviewView: NSView {
     let input: Input
     let knownPeople: [SpeakerNameChoice]
     private let stack = NSStackView()
+    private lazy var voiceScroll = NotchIslandVoiceScroll(width: width, rowSpacing: stack.spacing)
     /// The footer's dots and "N people named automatically", refreshed in place.
     let footerSummary = NSStackView()
     /// The dots on screen, by who they stand for, in footer order.
@@ -272,7 +255,12 @@ final class NotchIslandSpeakerReviewView: NSView {
             entry: entry, knownPeople: knownPeople, recognized: recognized, width: width,
             clip: input.clips[entry.id] ?? .file(entry.clipURL), showsQuote: isPage
         )
-        row.onChange = { [weak self] in self?.rowChanged() }
+        row.onChange = { [weak self, weak row] in
+            self?.rowChanged()
+            guard let row, row.titleField.isFocused else { return }
+            self?.revealNameField(in: row)
+        }
+        row.onEndedKeyboardEditing = { [weak self] in self?.onEndedKeyboardEditing?() }
         row.onInteract = { [weak self] in self?.stopLaterCountdown() }
         row.onWantsKeyboard = { [weak self] in self?.onWantsKeyboard?() }
         row.onSubmit = { [weak self, weak row] in self?.focusNextOpenRow(after: row) }
@@ -319,8 +307,10 @@ final class NotchIslandSpeakerReviewView: NSView {
     /// voice's name box is filled in with the other invitee, the same rule
     /// the review window used; it is still only saved on Done.
     func setInvitees(_ names: [String], remoteVoicesInMeeting: Int?, invitedPeople: Int? = nil) {
+        let namesChanged = invitees != names
         invitees = names
         if let invitedPeople { self.invitedPeople = invitedPeople }
+        defer { if namesChanged { onLayoutChange?() } }
         refreshInvitees()
         guard !didOfferOneOnOnePrefill, !isFinished else { return }
         didOfferOneOnOnePrefill = true
@@ -336,7 +326,7 @@ final class NotchIslandSpeakerReviewView: NSView {
               ),
               row.prefill(name) else { return }
         refreshInvitees()
-        onLayoutChange?()
+        if !namesChanged { onLayoutChange?() }
     }
 
     /// The island is (or stopped) showing this review. The Later ring only
@@ -368,11 +358,23 @@ final class NotchIslandSpeakerReviewView: NSView {
         closeAtHardCapIfDue()
     }
 
+    func fitVoiceViewport(within maximumHeight: CGFloat) {
+        guard !isPage, voiceScroll.superview === stack else { return }
+        let fixedHeight = ceil(stack.fittingSize.height - voiceScroll.viewportHeight)
+        voiceScroll.fit(within: maximumHeight - fixedHeight)
+    }
+
+    private func revealNameField(in row: NotchIslandVoiceRowView) {
+        guard !isPage, voiceScroll.superview === stack else { return }
+        voiceScroll.reveal(row)
+    }
+
     // MARK: Building
 
     private func rebuild() {
         hidePrintTip()
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        if !isPage { voiceScroll.rows.arrangedSubviews.forEach { $0.removeFromSuperview() } }
         if isFinished { return }
         if confirmingDeletion {
             buildDeleteConfirmation()
@@ -383,15 +385,16 @@ final class NotchIslandSpeakerReviewView: NSView {
         stack.addArrangedSubview(header)
         stack.setCustomSpacing(14, after: header)
 
+        let voiceList = isPage ? stack : voiceScroll.rows
         var lastRow: NSView = header
         for row in recognizedRows {
-            stack.addArrangedSubview(row)
+            voiceList.addArrangedSubview(row)
             lastRow = row
         }
         // The page names who was recognized only in the footer's dots.
         for name in plainRecognizedNames where !isPage {
             let row = recognizedRow(name)
-            stack.addArrangedSubview(row)
+            voiceList.addArrangedSubview(row)
             lastRow = row
         }
         let firstMicRow = rows.first(where: { $0.isMic })
@@ -400,13 +403,17 @@ final class NotchIslandSpeakerReviewView: NSView {
                 // The mic's voices are you: one quiet line, or (after "Not
                 // just me?") a small header over each voice (+Mic).
                 let micLine = micSectionHeader()
-                stack.addArrangedSubview(micLine)
-                stack.setCustomSpacing(0, after: micLine)
+                voiceList.addArrangedSubview(micLine)
+                voiceList.setCustomSpacing(0, after: micLine)
                 lastRow = micLine
             }
             if row.isMic, keepMicAsYou { continue }
-            stack.addArrangedSubview(row)
+            voiceList.addArrangedSubview(row)
             lastRow = row
+        }
+        if !isPage, !voiceList.arrangedSubviews.isEmpty {
+            stack.addArrangedSubview(voiceScroll)
+            lastRow = voiceScroll
         }
         refreshInvitees()
 

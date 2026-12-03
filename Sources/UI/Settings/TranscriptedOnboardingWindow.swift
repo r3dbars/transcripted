@@ -13,6 +13,9 @@ enum TranscriptedOnboardingWindow {
         window.title = "Welcome to Transcripted"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
+        window.backgroundColor = DesignTokens.NS.paper
+        window.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        window.standardWindowButton(.zoomButton)?.isHidden = true
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         // Window tabbing pulls in AppKit's Sidecar "Move to iPad" menu items

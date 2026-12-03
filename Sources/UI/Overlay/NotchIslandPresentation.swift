@@ -407,14 +407,17 @@ struct NotchIslandLayout: Equatable {
 @MainActor
 protocol NotchIslandCallPromptPresenting: AnyObject {
     var callActionHandler: ((NotchIslandAction) -> Void)? { get set }
-    /// The pointer entered or left the island while the call prompt is up,
-    /// so the prompt's own timeout can pause with the ring around Not now.
+    var isPointerOverIsland: Bool { get }
     var callHoverHandler: ((Bool) -> Void)? { get set }
     /// The call prompt went on or off screen (it waits behind a dictation),
     /// so its timeout only runs while someone can see it.
     var callVisibilityHandler: ((Bool) -> Void)? { get set }
     func updateCallPrompt(_ content: NotchIslandCallPromptContent?)
     func updateCallPromptSeconds(_ secondsLeft: Int)
+}
+
+extension NotchIslandCallPromptPresenting {
+    var isPointerOverIsland: Bool { false }
 }
 
 // MARK: - The rules
@@ -472,15 +475,12 @@ enum NotchIslandPresentation {
         meeting?.prompt != nil && dictation == nil
     }
 
-    /// The island keeps the keyboard only while "Who was on this call?" is
-    /// asking for names and is on screen. Once naming ends, the review is
-    /// replaced, or something else covers it, the keyboard goes back to the
-    /// app the person was typing in.
     static func speakerReviewKeepsKeyboard(
         _ speakerReview: NotchIslandSpeakerReviewContent?,
-        onScreen: Bool
+        onScreen: Bool,
+        hasOpenNameField: Bool
     ) -> Bool {
-        speakerReview?.stage == .naming && onScreen
+        speakerReview?.stage == .naming && onScreen && hasOpenNameField
     }
 
     /// Composes the island from whatever is active. Dictation owns the right

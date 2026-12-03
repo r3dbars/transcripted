@@ -34,8 +34,13 @@ struct QuietHomeHeader: View {
                 Text("Meetings")
                     .font(LibraryTokens.title)
                 Spacer()
-                QuietHeaderSearchField(
+                HeaderSearchControl(
                     query: $searchQuery,
+                    placeholder: "Search meetings",
+                    helpText: "Search meetings (\u{2318}F)",
+                    clearAccessibilityLabel: "Clear meeting filter",
+                    toggleAutomationIdentifier: "transcripted.home.find.toggle",
+                    fieldAutomationIdentifier: "transcripted.home.meeting-search.field",
                     focusRequestToken: searchFocusToken,
                     onFocusChange: onSearchFocusChange
                 )
@@ -63,113 +68,6 @@ struct QuietHomeHeader: View {
                 .accessibilityIdentifier("transcripted.home.attention.link")
             }
         }
-    }
-}
-
-/// Search, folded: a magnifier at rest. Clicking it or ⌘F opens the field
-/// in place; an empty field folds back on Esc or when it loses focus. It
-/// matches title, the on-device line and summary, date words and named
-/// speakers (`HomeMeetingListFilter`), never transcript bodies.
-struct QuietHeaderSearchField: View {
-    @Binding var query: String
-    /// Focus moves here when this changes while the page is showing (⌘F),
-    /// never just because the page appears again with an old request.
-    var focusRequestToken: Int = 0
-    var onFocusChange: (Bool) -> Void = { _ in }
-
-    @FocusState private var isFocused: Bool
-    @State private var isExpanded = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var isOpen: Bool { isExpanded || isFocused || !query.isEmpty }
-
-    var body: some View {
-        Group {
-            if isOpen {
-                field
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .trailing)))
-            } else {
-                QuietHeaderIconButton(
-                    systemName: "magnifyingglass",
-                    help: "Search meetings (\u{2318}F)",
-                    automationIdentifier: "transcripted.home.find.toggle"
-                ) {
-                    open()
-                }
-                .transition(.opacity)
-            }
-        }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isOpen)
-        .onChange(of: focusRequestToken) { _, _ in
-            open()
-        }
-    }
-
-    private var field: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(LibraryTokens.ink3)
-                .accessibilityHidden(true)
-            TextField("Search meetings", text: $query, prompt: Text("Search meetings").foregroundStyle(LibraryTokens.ink3))
-                .textFieldStyle(.plain)
-                .font(LibraryTokens.meta)
-                .focused($isFocused)
-                .onExitCommand {
-                    query = ""
-                    close()
-                }
-                .onChange(of: isFocused) { _, focused in
-                    onFocusChange(focused)
-                    // An empty field folds back once the reader moves on.
-                    if !focused, query.isEmpty { isExpanded = false }
-                }
-                .accessibilityLabel(Text("Search meetings"))
-                .accessibilityIdentifier("transcripted.home.meeting-search.field")
-            Button {
-                query = ""
-                close()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(LibraryTokens.ink3)
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            // A 24 pt target drawn in the old 16 pt slot.
-            .padding(-4)
-            .help("Close search")
-            .accessibilityLabel(Text("Clear meeting filter"))
-        }
-        .padding(.horizontal, 8)
-        .frame(width: 205, height: HomeHitTarget.compactVisibleSize + 4)
-        .background(
-            RoundedRectangle(cornerRadius: LibraryTokens.radiusControl + 1, style: .continuous)
-                .fill(DesignTokens.fill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: LibraryTokens.radiusControl + 1, style: .continuous)
-                .strokeBorder(DesignTokens.hairlineStrong, lineWidth: 1)
-        )
-        .contentShape(Rectangle())
-        .onTapGesture { isFocused = true }
-        // The find affordance the QA smoke looks for, open or folded.
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("transcripted.home.find.toggle")
-    }
-
-    private func open() {
-        isExpanded = true
-        // Focus once the field exists.
-        Task { @MainActor in
-            isFocused = true
-        }
-    }
-
-    private func close() {
-        isFocused = false
-        isExpanded = false
     }
 }
 

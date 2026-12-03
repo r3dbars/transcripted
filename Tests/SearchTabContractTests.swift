@@ -54,25 +54,46 @@ func testSearchTabContract() async {
             "All 3 sources"
         )
         assertEqual(
+            SearchSettingsCopy.meetingsSubtitle(enabled: true, fileCount: 107),
+            "107"
+        )
+        assertEqual(
+            SearchSettingsCopy.meetingsSubtitle(enabled: false, fileCount: 107),
+            "Off"
+        )
+        assertEqual(
+            SearchSettingsCopy.dictationsSubtitle(enabled: true, dayCount: 69),
+            "69 days"
+        )
+        assertEqual(
+            SearchSettingsCopy.writingSubtitle(searchEnabled: true, captureEnabled: false, dayCount: 0, hasLoadedSnapshot: false),
+            "",
+            "writing subtitle stays blank while loading instead of flashing On next to an OFF switch"
+        )
+        assertEqual(
             SearchSettingsCopy.writingSubtitle(searchEnabled: true, captureEnabled: false, dayCount: 0),
-            "Off · opt in to save & search what you write"
+            "Off"
         )
         assertEqual(
             SearchSettingsCopy.writingSubtitle(searchEnabled: false, captureEnabled: true, dayCount: 2),
-            "Hidden from AI · still saving what you type"
+            "Hidden · capturing"
         )
         assertEqual(
             SearchSettingsCopy.writingSubtitle(searchEnabled: true, captureEnabled: true, dayCount: 2),
-            "2 days · saving what you type"
+            "2 days"
+        )
+        assertEqual(
+            SearchSettingsCopy.writingSubtitle(searchEnabled: true, captureEnabled: true, dayCount: 2, pickedAppCount: 3),
+            "2 days · 3 apps"
         )
         assertEqual(
             SearchSettingsCopy.readySummary(searchableCount: 10, embeddedFiles: 4, isIndexing: false, indexDone: nil, indexTotal: nil),
-            "4 of 10 files searchable by meaning · runs on this Mac",
+            "On · 4/10",
             "ready summary reports actual embedded count rather than inflating to total searchable count"
         )
         assertEqual(
             SearchSettingsCopy.readySummary(searchableCount: 10, embeddedFiles: 10, isIndexing: false, indexDone: nil, indexTotal: nil),
-            "10 files searchable by meaning · runs on this Mac"
+            "On · 10 files"
         )
         let sampleFile = SearchIndexFile(
             id: "/tmp/a.md", filename: "a", title: "A", kind: "meeting",

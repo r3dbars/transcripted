@@ -1,7 +1,7 @@
 // SpeakerPeoplePersonRow.swift
 // One saved person in Settings › Speakers: their voice print (play in the
 // center plays their saved clip), name, meetings and the day last heard, and how far
-// they are from being named on their own ("4 of 5"). Hover shows ••• with
+// they are from being named on their own ("4 of 5"). The ••• menu offers
 // rename, merge, undo merge and delete; a click opens the rename field in
 // place; a likely duplicate says who ("Same as Marcus?") and opens the merge
 // confirm. Sections and copy: SpeakerPeoplePrintSections.swift and
@@ -20,7 +20,7 @@ struct SpeakerPersonRow: View {
     /// "one person open at a time", per spec.
     @Binding var expandedPersonID: UUID?
 
-    @State private var nameDraft: String = ""
+    @State private var nameDraft: String?
     @State private var renameErrorMessage: String?
     @State private var isSavingRename = false
     @State private var showDeleteConfirmation = false
@@ -34,10 +34,7 @@ struct SpeakerPersonRow: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private var isExpandedRow: Bool { expandedPersonID == profile.id }
-
-    /// ••• shows on hover and while the person is open, so a keyboard or
-    /// VoiceOver user who opens a row can reach Merge into and Delete.
-    private var showsRowActions: Bool { isHovering || isExpandedRow }
+    private var typedName: String { nameDraft ?? profile.displayName ?? "" }
 
     /// Print size in Settings, from the approved mockup.
     static let printDiameter: CGFloat = 36
@@ -76,10 +73,14 @@ struct SpeakerPersonRow: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
-                        Text(displayName)
-                            .font(TextRole.body.font(weight: .semibold))
-                            .foregroundStyle(profile.displayName == nil ? LibraryTokens.ink2 : Color.primary)
-                            .lineLimit(1)
+                        Button(action: toggleExpansion) {
+                            Text(displayName)
+                                .font(TextRole.body.font(weight: .semibold))
+                                .foregroundStyle(profile.displayName == nil ? LibraryTokens.ink2 : Color.primary)
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint(isExpandedRow ? "Close name editor" : "Open name editor")
 
                         if let duplicate = likelyDuplicate {
                             // Says who, and one click asks to merge them.
@@ -87,11 +88,14 @@ struct SpeakerPersonRow: View {
                                 pendingMergeTarget = duplicate
                                 showMergeConfirmation = true
                             } label: {
-                                SpeakerStatusBadge(title: SpeakerVoiceRowMenuPolicy.sameAsTitle(for: duplicate.displayName))
-                                    .underline(pattern: .dot)
-                                    // A 24 pt tall target that doesn't make the name line taller.
-                                    .frame(minHeight: 24)
-                                    .contentShape(Rectangle())
+                                SpeakerStatusBadge(
+                                    title: SpeakerVoiceRowMenuPolicy.sameAsTitle(for: duplicate.displayName),
+                                    color: LibraryTokens.ink2
+                                )
+                                .underline(pattern: .dot)
+                                // A 24 pt tall target that doesn't make the name line taller.
+                                .frame(minHeight: 24)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .padding(.vertical, -4)
@@ -138,13 +142,7 @@ struct SpeakerPersonRow: View {
                         .accessibilityIdentifier("transcripted.speakers.person.name")
                 }
 
-                // Always present so the row keeps one constant height; hover
-                // only fades ••• in and tints the background, no size change,
-                // matching the Meetings/Dictations rows.
                 rowMenu
-                    .opacity(showsRowActions ? 1 : 0)
-                    .allowsHitTesting(showsRowActions)
-                    .accessibilityHidden(!showsRowActions)
             }
             .padding(.vertical, 10)
             .padding(.horizontal, 12)
@@ -172,6 +170,12 @@ struct SpeakerPersonRow: View {
 
             if isExpandedRow {
                 expansionCard
+            }
+        }
+        .onChange(of: isExpandedRow) { _, expanded in
+            if !expanded, !isSavingRename {
+                nameDraft = nil
+                renameErrorMessage = nil
             }
         }
         .alert(deleteConfirmationTitle, isPresented: $showDeleteConfirmation) {
@@ -221,7 +225,15 @@ struct SpeakerPersonRow: View {
     }
 
     private func toggleExpansion() {
+        guard !isSavingRename else { return }
         expandedPersonID = isExpandedRow ? nil : profile.id
+    }
+
+    private func cancelRename() {
+        guard !isSavingRename, isExpandedRow else { return }
+        nameDraft = nil
+        renameErrorMessage = nil
+        expandedPersonID = nil
     }
 
     private var rowMenu: some View {
@@ -301,7 +313,19 @@ struct SpeakerPersonRow: View {
     /// people still learning as one-click names.
     private var expansionCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            expansionNameField
+            HStack(alignment: .top, spacing: 8) {
+                expansionNameField
+                Button("Save", action: commitRename)
+                    .buttonStyle(.transcriptedPrimary)
+                    .disabled(!SpeakerEveryoneRenamePolicy.acceptsSubmit(typed: typedName, saveInFlight: isSavingRename))
+                    .padding(.top, 2)
+                Button("Cancel", action: cancelRename)
+                    .buttonStyle(.transcriptedQuiet)
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(isSavingRename)
+                    .padding(.top, 2)
+            }
+            .controlSize(.small)
             if !joinChips.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Or one of these. It counts as a yes for them.")
@@ -323,38 +347,22 @@ struct SpeakerPersonRow: View {
         }
         .padding(.leading, Self.printDiameter + 14)
         .padding(.vertical, 4)
-        .contentShape(Rectangle())
-        // Swallow taps inside the card so the section's background tap
-        // catcher (click-away collapse) doesn't fire for clicks on the
-        // card's own non-interactive areas — same trick as
-        // `QuietMeetingExpansion`.
-        .onTapGesture {}
-        .overlay(alignment: .topTrailing) {
-            // Zero-size hidden control so Esc collapses the expansion,
-            // matching `QuietMeetingExpansion`'s same trick on Home.
-            Button(action: { expandedPersonID = nil }) { EmptyView() }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.cancelAction)
-                .frame(width: 0, height: 0)
-                .opacity(0)
-                .accessibilityHidden(true)
-        }
         .padding(.bottom, 8)
-        .onAppear {
-            nameDraft = profile.displayName ?? ""
-            renameErrorMessage = nil
-        }
-        .onChange(of: nameDraft) { _, _ in renameErrorMessage = nil }
         .accessibilityIdentifier("transcripted.speakers.person.expansion")
     }
 
     private var expansionNameField: some View {
         SpeakerNameAutocompleteField(
-            text: $nameDraft,
+            text: Binding(get: { typedName }, set: { draft in
+                nameDraft = draft
+                renameErrorMessage = nil
+            }),
             placeholder: "Who\u{2019}s this?",
             options: nameSuggestions,
             accessibilityIdentifier: "transcripted.speakers.person.expansion.name",
-            onSubmit: commitRename
+            autoFocus: true,
+            onSubmit: commitRename,
+            onCancel: cancelRename
         )
         .frame(minWidth: 180, maxWidth: 280)
     }
@@ -383,7 +391,8 @@ struct SpeakerPersonRow: View {
         model.joinSavedPerson(profile, into: person) { didSave in
             isSavingRename = false
             if didSave {
-                expandedPersonID = nil
+                nameDraft = nil
+                if isExpandedRow { expandedPersonID = nil }
             } else {
                 renameErrorMessage = "Couldn't save — the meeting file may have moved."
             }
@@ -391,8 +400,8 @@ struct SpeakerPersonRow: View {
     }
 
     private func commitRename() {
-        guard SpeakerEveryoneRenamePolicy.acceptsSubmit(typed: nameDraft, saveInFlight: isSavingRename) else { return }
-        let submittedDraft = nameDraft
+        guard SpeakerEveryoneRenamePolicy.acceptsSubmit(typed: typedName, saveInFlight: isSavingRename) else { return }
+        let submittedDraft = typedName
         let trimmed = submittedDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         isSavingRename = true
         renameErrorMessage = nil
@@ -401,10 +410,12 @@ struct SpeakerPersonRow: View {
         model.renameFromEveryone(profile, to: trimmed) { [id = profile.id] didSave in
             if didSave, hadName { SpeakerLibraryEditTelemetry.track(.renamePerson, surface: .speakersPage, wasAutoLabeled: nil) }
             isSavingRename = false
-            let box = SpeakerEveryoneRenamePolicy.nameBox(afterSave: didSave, typed: nameDraft, submitted: submittedDraft)
+            let box = SpeakerEveryoneRenamePolicy.nameBox(afterSave: didSave, typed: typedName, submitted: submittedDraft)
             renameErrorMessage = box.errorMessage
-            nameDraft = box.draft
-            if !box.isOpen, expandedPersonID == id { expandedPersonID = nil } // only this card
+            if !box.isOpen {
+                nameDraft = nil
+                if expandedPersonID == id { expandedPersonID = nil }
+            }
         }
     }
 
@@ -490,11 +501,12 @@ struct SpeakerPersonRow: View {
 /// Plain ink text, no filled capsule: hierarchy comes from ink level, not a box.
 private struct SpeakerStatusBadge: View {
     let title: String
+    var color = LibraryTokens.ink3
 
     var body: some View {
         Text(title)
             .font(LibraryTokens.meta.weight(.medium))
-            .foregroundStyle(LibraryTokens.ink3)
+            .foregroundStyle(color)
             .lineLimit(1)
     }
 }

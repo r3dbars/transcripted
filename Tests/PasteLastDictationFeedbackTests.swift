@@ -1,3 +1,6 @@
+import AppKit
+
+@MainActor
 func testPasteLastDictationFeedback() {
     runSuite("PasteLastDictationFeedback maps pasted outcome to short success copy") {
         let feedback = PasteLastDictationFeedback.presentation(for: .pasted)
@@ -50,5 +53,28 @@ func testPasteLastDictationFeedback() {
             feedback.dismissDelayNanoseconds >= 3_500_000_000,
             "recovery feedback should stay visible long enough to scan"
         )
+    }
+
+    runSuite("Paste feedback fits two detail lines below the title") {
+        _ = NSApplication.shared
+        let feedback = PasteLastDictationFeedback.presentation(
+            for: .copied("Couldn't paste automatically. Your text is on the clipboard. Press ⌘V.", reason: .pasteEventCreationFailed)
+        )
+        let view = PasteLastDictationFeedbackView(feedback: feedback)
+        view.layoutSubtreeIfNeeded()
+
+        let labels = view.subviews.compactMap { $0 as? NSTextField }
+        guard let title = labels.first(where: { $0.stringValue == feedback.title }),
+              let detail = labels.first(where: { $0.stringValue == feedback.detail }) else {
+            assertTrue(false, "the toast should contain both title and detail")
+            return
+        }
+        assertEqual(detail.cell?.usesSingleLineMode, false, "the detail should allow wrapping in the AppKit cell")
+        assertEqual(detail.maximumNumberOfLines, 2, "the detail should allow two lines")
+        assertTrue(detail.frame.maxY < title.frame.minY, "the detail should have space below the title")
+        assertTrue(view.bounds.contains(detail.frame), "the detail should fit inside the toast")
+        let measured = detail.cell?.cellSize(forBounds: detail.frame).height ?? 0
+        assertTrue(measured > 17 && measured <= detail.frame.height, "the wrapped detail should fit completely")
+        assertEqual(view.accessibilityValue() as? String, feedback.accessibilityValue, "VoiceOver should read the full feedback")
     }
 }

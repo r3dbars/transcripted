@@ -15,7 +15,10 @@ extension NotchIslandVoiceRowView {
             self?.onInteract?()
             self?.onWantsKeyboard?()
         }
-        titleField.onFocusChange = { [weak self] _ in self?.focusChanged() }
+        titleField.onFocusChange = { [weak self] focused in
+            self?.focusChanged()
+            if !focused { self?.onEndedKeyboardEditing?() }
+        }
     }
 
     /// The chips fade in while the field has the keyboard and nothing is
@@ -252,11 +255,12 @@ extension NotchIslandVoiceRowView {
             refreshSuggestions()
             return true
         case #selector(NSResponder.cancelOperation(_:)):
+            endEditingIfNeeded()
             nameField.stringValue = ""
             highlightedRow = nil
             clearPrefillNote()
             refreshSuggestions()
-            window?.makeFirstResponder(nil)
+            onEndedKeyboardEditing?()
             return true
         default:
             return false

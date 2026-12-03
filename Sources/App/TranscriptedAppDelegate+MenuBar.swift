@@ -186,6 +186,8 @@ extension TranscriptedAppDelegate {
         entrypoint: String = "status_item"
     ) {
         _ = resolvedSourceApp()
+        menuPanelController.presentedPopover = popover
+        menuPanelController.loadViewIfNeeded()
         menuPanelController.refresh()
         popover.contentViewController = menuPanelController
         popover.contentSize = menuPanelController.preferredContentSize

@@ -11,7 +11,7 @@ enum SearchSettingsCopy {
     static let smartSearchInfoDetails = "Powered locally by Google EmbeddingGemma 2 (310 MB, Apache 2.0). Automatically indexes new captures in the background and sleeps when idle. Everything stays on this Mac."
     static let turnOffConfirmSubtitle = "Remove the 310 MB download? Search goes back to exact words."
 
-    static let preconnectReassurance = "Once connected, your AI can search your meetings and dictations locally on this Mac — including by meaning, not just exact words. Nothing leaves your computer."
+    static let preconnectReassurance = "Connect a tool to search your meetings and dictations locally on this Mac. Nothing leaves your computer."
 
     static let writingConsentMessage = "Saves what you type as local Markdown so your AI can search it alongside meetings and dictations. Password managers and secure fields are never captured, and secrets are scrubbed before saving."
 
@@ -27,14 +27,32 @@ enum SearchSettingsCopy {
         }
     }
 
-    static func meetingsSubtitle(enabled: Bool, fileCount: Int) -> String {
-        guard enabled else { return "Off · hidden from AI" }
-        return fileCount == 1 ? "1 meeting" : "\(fileCount) meetings"
+    static func meetingsSubtitle(enabled: Bool, fileCount: Int, hasLoadedSnapshot: Bool = true) -> String {
+        guard enabled else { return "Off" }
+        guard hasLoadedSnapshot else { return "" }
+        return "\(fileCount)"
     }
 
-    static func dictationsSubtitle(enabled: Bool, dayCount: Int) -> String {
-        guard enabled else { return "Off · hidden from AI" }
+    static func meetingsHelp(enabled: Bool, fileCount: Int, hasLoadedSnapshot: Bool = true) -> String {
+        guard enabled else { return "Hidden from your AI" }
+        guard hasLoadedSnapshot else { return "Meetings searchable by your AI" }
+        return fileCount == 1
+            ? "1 meeting searchable by your AI"
+            : "\(fileCount) meetings searchable by your AI"
+    }
+
+    static func dictationsSubtitle(enabled: Bool, dayCount: Int, hasLoadedSnapshot: Bool = true) -> String {
+        guard enabled else { return "Off" }
+        guard hasLoadedSnapshot else { return "" }
         return dayCount == 1 ? "1 day" : "\(dayCount) days"
+    }
+
+    static func dictationsHelp(enabled: Bool, dayCount: Int, hasLoadedSnapshot: Bool = true) -> String {
+        guard enabled else { return "Hidden from your AI" }
+        guard hasLoadedSnapshot else { return "Dictations searchable by your AI" }
+        return dayCount == 1
+            ? "1 dictation day searchable by your AI"
+            : "\(dayCount) dictation days searchable by your AI"
     }
 
     static func writingSubtitle(
@@ -43,34 +61,70 @@ enum SearchSettingsCopy {
         isPaused: Bool = false,
         pauseResumeTime: String? = nil,
         dayCount: Int,
+        pickedAppCount: Int? = nil,
         hasLoadedSnapshot: Bool = true
     ) -> String {
         if !captureEnabled {
             if !hasLoadedSnapshot {
-                return searchEnabled ? "On" : "Off"
+                return ""
             }
-            if dayCount == 0 {
-                return "Off · opt in to save & search what you write"
+            if dayCount == 0 || !searchEnabled {
+                return "Off"
             }
-            guard searchEnabled else { return "Off · hidden from AI" }
-            return dayCount == 1 ? "1 saved day · capture off" : "\(dayCount) saved days · capture off"
+            return dayCount == 1 ? "1 day · capture off" : "\(dayCount) days · capture off"
         }
         guard searchEnabled else {
-            return "Hidden from AI · still saving what you type"
-        }
-        if isPaused {
-            let until = pauseResumeTime.map { " until \($0)" } ?? ""
-            return dayCount > 0 ? "\(dayCount == 1 ? "1 day" : "\(dayCount) days") · paused\(until)" : "Paused\(until)"
+            return "Hidden · capturing"
         }
         let days = dayCount == 1 ? "1 day" : "\(dayCount) days"
-        return dayCount > 0 ? "\(days) · saving what you type" : "On · saving what you type"
+        if isPaused {
+            return dayCount > 0 ? "\(days) · paused" : "Paused"
+        }
+        let base = dayCount > 0 ? days : "On"
+        if let pickedAppCount {
+            let apps = pickedAppCount == 1 ? "1 app" : "\(pickedAppCount) apps"
+            return "\(base) · \(apps)"
+        }
+        return base
+    }
+
+    static func writingHelp(
+        searchEnabled: Bool,
+        captureEnabled: Bool,
+        isPaused: Bool = false,
+        pauseResumeTime: String? = nil,
+        dayCount: Int,
+        pickedAppCount: Int? = nil
+    ) -> String {
+        if !captureEnabled {
+            if dayCount == 0 {
+                return "Opt in to save and search what you write on this Mac"
+            }
+            return searchEnabled
+                ? "Saved writing is searchable by your AI; new typing capture is off"
+                : "Hidden from your AI"
+        }
+        guard searchEnabled else {
+            return "Hidden from your AI · still saving what you type"
+        }
+        if isPaused {
+            if let pauseResumeTime {
+                return "Paused until \(pauseResumeTime)"
+            }
+            return "Writing capture is paused"
+        }
+        if let pickedAppCount {
+            let apps = pickedAppCount == 1 ? "1 picked app" : "\(pickedAppCount) picked apps"
+            return "Saving what you type in \(apps) on this Mac"
+        }
+        return "Saving what you type locally on this Mac"
     }
 
     static func indexingSubtitle(done: Int?, total: Int?) -> String {
         if let done, let total, total > 0 {
-            return "Getting your notes ready · \(done) of \(total) · exact-word search already works"
+            return "Indexing \(done)/\(total)…"
         }
-        return "Getting your notes ready · exact-word search already works"
+        return "Indexing…"
     }
 
     static func readySummary(searchableCount: Int, embeddedFiles: Int, isIndexing: Bool, indexDone: Int?, indexTotal: Int?) -> String {
@@ -78,13 +132,13 @@ enum SearchSettingsCopy {
             return indexingSubtitle(done: indexDone, total: indexTotal)
         }
         if searchableCount == 0 {
-            return "Ready for new notes · runs on this Mac"
+            return "On"
         }
         if embeddedFiles >= searchableCount {
             let noun = searchableCount == 1 ? "file" : "files"
-            return "\(searchableCount) \(noun) searchable by meaning · runs on this Mac"
+            return "On · \(searchableCount) \(noun)"
         }
-        return "\(embeddedFiles) of \(searchableCount) files searchable by meaning · runs on this Mac"
+        return "On · \(embeddedFiles)/\(searchableCount)"
     }
 
     /// Plain-English per-file status shown ONLY when Smart search is on.

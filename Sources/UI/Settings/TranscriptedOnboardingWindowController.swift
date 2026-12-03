@@ -20,7 +20,6 @@ final class TranscriptedOnboardingWindowController: NSWindowController {
         let window = TranscriptedOnboardingWindow.make(preferredSize: PermissionsOnboardingView.preferredSize)
         window.contentViewController = hostingController
         window.center()
-        window.standardWindowButton(.miniaturizeButton)?.isHidden = true
 
         super.init(window: window)
     }

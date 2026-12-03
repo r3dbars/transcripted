@@ -25,6 +25,27 @@ func testOnboardingPracticePresentation() {
         )
     }
 
+    runSuite("Onboarding counts eligible practice takes before microphone access") {
+        let configurations: [(behavior: DictationKeyBehavior, keyEnabled: Bool, total: Int)] = [
+            (.holdOrTap, true, 4),
+            (.holdOnly, true, 3),
+            (.tapToToggle, true, 3),
+            (.holdOrTap, false, 2),
+        ]
+
+        for configuration in configurations {
+            var navigation = OnboardingNavigation(
+                step: .microphone,
+                dictationKeyEnabled: configuration.keyEnabled,
+                keyBehavior: configuration.behavior
+            )
+            let expected = "Step 1 of \(configuration.total)"
+            assertEqual(navigation.progressLabel, expected, "the first count includes eligible practice")
+            navigation.microphoneGranted = true
+            assertEqual(navigation.progressLabel, expected, "granting the microphone keeps the count stable")
+        }
+    }
+
     runSuite("Practice waits for paste access, the key and the voice model") {
         assertEqual(phase(accessibility: false), .needsPasteAccess, "the key can't work without paste access")
         assertEqual(phase(keyEnabled: false), .keyOff, "a turned-off key says so")

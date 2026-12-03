@@ -4,13 +4,11 @@ import TranscriptedCore
 /// Everything the Stats page shows, built off-main from local capture files.
 struct TodaySnapshot: Sendable {
     let overview: TodayStatsOverview
-    /// Most recent meetings for the quick-jump list on Stats.
-    let recentMeetings: [TodayRecentItem]
     /// Latest captures across kinds; the shell's return signal reads them.
     let recent: [TodayRecentItem]
     let builtAt: Date
 
-    static let empty = TodaySnapshot(overview: .empty, recentMeetings: [], recent: [], builtAt: .distantPast)
+    static let empty = TodaySnapshot(overview: .empty, recent: [], builtAt: .distantPast)
 }
 
 /// Loads the Stats snapshot off the main thread. Sources are the same local
@@ -41,8 +39,6 @@ final class TodayViewModel: ObservableObject {
 
     /// How many latest captures the snapshot keeps for the return signal.
     nonisolated static let recentLimit = TodayRecentActivity.pageSize
-    /// How many recent meetings the Stats quick-jump list shows.
-    nonisolated static let recentMeetingsLimit = 5
     /// App activation, saves and window opens can each ask for a refresh; a
     /// whole-library scan runs at most this often, with one trailing run so the
     /// last change still shows.
@@ -147,14 +143,12 @@ final class TodayViewModel: ObservableObject {
         isRefreshing = true
         let generation = refreshGeneration.begin()
         let limit = Self.recentLimit
-        let meetingsLimit = Self.recentMeetingsLimit
         let previous = previousMeetingIndex
         refreshTask = Task { @MainActor in
             let work = Task.detached(priority: .utility) {
                 Self.loadSnapshot(
                     now: Date(),
                     recentLimit: limit,
-                    recentMeetingsLimit: meetingsLimit,
                     previousMeetingIndex: previous
                 )
             }
@@ -181,7 +175,6 @@ final class TodayViewModel: ObservableObject {
     nonisolated private static func loadSnapshot(
         now: Date,
         recentLimit: Int,
-        recentMeetingsLimit: Int,
         previousMeetingIndex: [String: RecentMeetingIndexEntry]
     ) -> (snapshot: TodaySnapshot, meetingIndex: [String: RecentMeetingIndexEntry])? {
         let calendar = Calendar.current
@@ -213,7 +206,7 @@ final class TodayViewModel: ObservableObject {
             calendar: calendar
         )
 
-        func meetingItem(_ item: RecentMeetingItem) -> TodayRecentItem {
+        let recentMeetingsForReturn = meetings.prefix(recentLimit).map { item in
             TodayRecentItem(
                 kind: .meeting,
                 id: "meeting-\(item.id)",
@@ -223,8 +216,6 @@ final class TodayViewModel: ObservableObject {
                 transcriptURL: item.transcriptURL
             )
         }
-        let recentMeetings = Array(meetings.prefix(recentMeetingsLimit).map(meetingItem))
-        let recentMeetingsForReturn = Array(meetings.prefix(recentLimit).map(meetingItem))
 
         let savedDictations = DictationTranscriptStore.recentSavedDictations(limit: recentLimit)
         let recentDictations = savedDictations.map { entry in
@@ -266,7 +257,6 @@ final class TodayViewModel: ObservableObject {
 
         let snapshot = TodaySnapshot(
             overview: overview,
-            recentMeetings: recentMeetings,
             recent: merged,
             builtAt: now
         )
