@@ -98,6 +98,13 @@ private struct SettingsSidebarRowButtonStyle: ButtonStyle {
 /// Feedback rows under them: a quiet fill for selection, a fainter one on
 /// hover, no strokes, glows, or shadows.
 struct SettingsSidebarRowLabel<Trailing: View>: View {
+    /// Fixed icon slot so narrow (`mic.fill`) and wide
+    /// (`bubble.left.and.bubble.right.fill`) symbols stay in one visual rhythm
+    /// and every row title starts on the same vertical line.
+    static var iconSlotWidth: CGFloat { 16 }
+    static var iconMaxHeight: CGFloat { 14 }
+    static var iconSlotHeight: CGFloat { 15 }
+
     let title: String
     let systemImage: String
     let isSelected: Bool
@@ -108,9 +115,20 @@ struct SettingsSidebarRowLabel<Trailing: View>: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Label(title, systemImage: systemImage)
-                .font(TextRole.body.font(weight: isSelected ? .semibold : .regular))
-                .foregroundStyle(isSelected ? LibraryTokens.ink : LibraryTokens.ink2)
+            HStack(spacing: 8) {
+                Image(systemName: systemImage)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .font(TextRole.body.font(weight: .medium))
+                    .frame(maxWidth: Self.iconSlotWidth, maxHeight: Self.iconMaxHeight)
+                    .frame(width: Self.iconSlotWidth, height: Self.iconSlotHeight, alignment: .center)
+                    .accessibilityHidden(true)
+
+                Text(title)
+                    .font(TextRole.body.font(weight: isSelected ? .semibold : .regular))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(isSelected ? LibraryTokens.ink : LibraryTokens.ink2)
 
             Spacer(minLength: 0)
 
