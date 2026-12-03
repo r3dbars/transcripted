@@ -82,6 +82,10 @@ enum WhisperVoicedSpeechGate {
     private static func longestVoicedRun(_ samples: ArraySlice<Float>, stopAt: Int) -> Int {
         guard samples.count >= frameSamples + maximumLag + 1, stopAt > 0 else { return 0 }
 
+        // Exact digital silence leaves every filter and frame at zero. A
+        // nonzero final sample rules it out without a second pass over speech.
+        if samples.last == 0 && !samples.contains(where: { $0 != 0 }) { return 0 }
+
         // Band-pass to 120 Hz-1 kHz. The high-pass (run twice for a steep
         // edge) drops room rumble and DC, which otherwise line up into a
         // fake long pitch period. A low voice's fundamental goes with it, but
