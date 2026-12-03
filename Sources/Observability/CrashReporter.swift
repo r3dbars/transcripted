@@ -321,7 +321,7 @@ final class CrashReporter: @unchecked Sendable {
         sanitize(stacktrace: event.stacktrace)
         if let debugMeta = event.debugMeta {
             for debugImage in debugMeta {
-                debugImage.codeFile = nil
+                debugImage.codeFile = SentryPayloadSanitizer.nativeImageCodeFile(debugImage.codeFile)
             }
         }
 

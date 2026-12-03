@@ -3,6 +3,23 @@ import Foundation
 func testSentryPayloadSanitizer() {
     let corpus = loadJSONFixture("Tests/Fixtures/ObservabilitySanitizerCorpus.json", as: ObservabilitySanitizerCorpus.self)
 
+    runSuite("Native images retain symbolication names without exposing private paths") {
+        assertEqual(SentryPayloadSanitizer.nativeImageCodeFile(
+            "/Users/fixture/QA Builds/Transcripted.app/Contents/MacOS/Transcripted"
+        ), "Transcripted", "the image name survives an arbitrary app install path")
+        assertEqual(SentryPayloadSanitizer.nativeImageCodeFile(
+            "/Applications/Transcripted.app/Contents/Frameworks/Sentry.framework/Versions/A/Sentry"
+        ), "Sentry", "a bundled framework keeps its known binary name")
+        assertEqual(SentryPayloadSanitizer.nativeImageCodeFile("/usr/lib/system/libsystem_kernel.dylib"),
+                    "libsystem_kernel.dylib", "a platform library keeps its binary name")
+        assertEqual(SentryPayloadSanitizer.nativeImageCodeFile("/Users/fixture/PrivatePlugIn.dylib"),
+                    "redacted-image", "an unknown image basename may be private")
+        assertEqual(SentryPayloadSanitizer.nativeImageCodeFile("/System/Library/../../PrivatePlugIn.dylib"),
+                    "redacted-image", "path traversal cannot claim a platform image")
+        assertEqual(SentryPayloadSanitizer.nativeImageCodeFile(nil),
+                    "redacted-image", "the required field remains present without an image path")
+    }
+
     runSuite("SentryPayloadSanitizer.sanitizeText redacts paths and secrets") {
         let input = "Saved to /Users/redbars/Private/notes.md with token sk-ant-secret and header Bearer abc123"
         let sanitized = SentryPayloadSanitizer.sanitizeText(input)
