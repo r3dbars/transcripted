@@ -101,6 +101,24 @@ enum FocusedTextPasteConfirmationPolicy {
         pastedText: String,
         replacedSelectionLength: Int = 0
     ) -> Bool {
+        didObservePaste(
+            initialValue: initialValue,
+            currentValue: currentValue,
+            pastedText: pastedText,
+            replacedSelectionLength: replacedSelectionLength,
+            normalizedInitialProvider: nil,
+            normalizedPasteProvider: nil
+        )
+    }
+
+    static func didObservePaste(
+        initialValue: String?,
+        currentValue: String?,
+        pastedText: String,
+        replacedSelectionLength: Int = 0,
+        normalizedInitialProvider: (() -> String)?,
+        normalizedPasteProvider: (() -> String)?
+    ) -> Bool {
         guard let initialValue,
               let currentValue,
               currentValue != initialValue,
@@ -108,19 +126,39 @@ enum FocusedTextPasteConfirmationPolicy {
             return false
         }
 
-        let normalizedInitial = normalizedForConfirmation(initialValue)
-        let normalizedCurrent = normalizedForConfirmation(currentValue)
-        let normalizedPaste = normalizedForConfirmation(pastedText)
-        if !normalizedPaste.isEmpty,
-           !normalizedInitial.contains(normalizedPaste),
-           normalizedCurrent.contains(normalizedPaste) {
+        let pastedUTF16 = pastedText.utf16.count
+        let expectedLengthChange = pastedUTF16 - max(0, replacedSelectionLength)
+        let observedLengthChange = currentValue.utf16.count - initialValue.utf16.count
+        let tolerance = max(2, pastedUTF16 / 20)
+        if abs(observedLengthChange - expectedLengthChange) <= tolerance {
             return true
         }
 
-        let expectedLengthChange = pastedText.utf16.count - max(0, replacedSelectionLength)
-        let observedLengthChange = currentValue.utf16.count - initialValue.utf16.count
-        let tolerance = max(2, pastedText.utf16.count / 20)
-        return abs(observedLengthChange - expectedLengthChange) <= tolerance
+        let normalizedPaste = normalizedPasteProvider?() ?? normalizedForConfirmation(pastedText)
+        guard !normalizedPaste.isEmpty else {
+            return false
+        }
+
+        if currentValue.utf8.count > 2048,
+           initialValue.utf8.count > 2048,
+           let windowContainsPaste = currentDiffWindowContainsNormalizedPaste(
+               initialValue: initialValue,
+               currentValue: currentValue,
+               normalizedPaste: normalizedPaste
+           ) {
+            guard windowContainsPaste else {
+                return false
+            }
+            let normalizedInitial = normalizedInitialProvider?() ?? normalizedForConfirmation(initialValue)
+            return !normalizedInitial.contains(normalizedPaste)
+        }
+
+        let normalizedCurrent = normalizedForConfirmation(currentValue)
+        guard normalizedCurrent.contains(normalizedPaste) else {
+            return false
+        }
+        let normalizedInitial = normalizedInitialProvider?() ?? normalizedForConfirmation(initialValue)
+        return !normalizedInitial.contains(normalizedPaste)
     }
 
     static func didObserveSelectionPaste(
@@ -203,16 +241,237 @@ enum FocusedTextPasteConfirmationPolicy {
         return overflowed ? .max : delay
     }
 
-    private static func normalizedForConfirmation(_ text: String) -> String {
-        text.precomposedStringWithCompatibilityMapping
-            .replacingOccurrences(of: "\u{2018}", with: "'")
-            .replacingOccurrences(of: "\u{2019}", with: "'")
-            .replacingOccurrences(of: "\u{201C}", with: "\"")
-            .replacingOccurrences(of: "\u{201D}", with: "\"")
-            .replacingOccurrences(of: "\u{00A0}", with: " ")
-            .components(separatedBy: .whitespacesAndNewlines)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
+    static func normalizedForConfirmation(_ text: String) -> String {
+        normalizedForConfirmation(text[...])
+    }
+
+    private static func normalizedForConfirmation(_ slice: Substring) -> String {
+        let utf8 = slice.utf8
+        guard !utf8.isEmpty else { return "" }
+
+        let fastASCII: String? = utf8.withContiguousStorageIfAvailable { buf -> String? in
+            for i in 0..<buf.count {
+                if buf[i] >= 0x80 { return nil }
+            }
+            var output: [UInt8] = []
+            output.reserveCapacity(buf.count)
+            var inWhitespace = true
+            for i in 0..<buf.count {
+                let byte = buf[i]
+                if byte == 0x20 || (byte >= 0x09 && byte <= 0x0D) {
+                    inWhitespace = true
+                } else {
+                    if inWhitespace && !output.isEmpty {
+                        output.append(0x20)
+                    }
+                    inWhitespace = false
+                    output.append(byte)
+                }
+            }
+            return String(decoding: output, as: UTF8.self)
+        } ?? nil
+        if let fastASCII {
+            return fastASCII
+        }
+
+        var isASCII = true
+        for byte in utf8 where byte >= 0x80 {
+            isASCII = false
+            break
+        }
+
+        if isASCII {
+            var output: [UInt8] = []
+            output.reserveCapacity(utf8.count)
+            var inWhitespace = true
+            for byte in utf8 {
+                if byte == 0x20 || (byte >= 0x09 && byte <= 0x0D) {
+                    inWhitespace = true
+                } else {
+                    if inWhitespace && !output.isEmpty {
+                        output.append(0x20)
+                    }
+                    inWhitespace = false
+                    output.append(byte)
+                }
+            }
+            return String(decoding: output, as: UTF8.self)
+        }
+
+        let compatibility = String(slice).precomposedStringWithCompatibilityMapping
+        var result = ""
+        result.reserveCapacity(compatibility.utf8.count)
+        let whitespaceSet = CharacterSet.whitespacesAndNewlines
+        var inWhitespace = true
+        for scalar in compatibility.unicodeScalars {
+            let mapped: UnicodeScalar
+            switch scalar.value {
+            case 0x2018, 0x2019:
+                mapped = "'"
+            case 0x201C, 0x201D:
+                mapped = "\""
+            case 0x00A0:
+                mapped = " "
+            default:
+                mapped = scalar
+            }
+            let isWhitespace: Bool
+            if mapped.value < 0x80 {
+                isWhitespace = mapped.value == 0x20 || (mapped.value >= 0x09 && mapped.value <= 0x0D)
+            } else {
+                isWhitespace = whitespaceSet.contains(mapped)
+            }
+            if isWhitespace {
+                if !inWhitespace {
+                    inWhitespace = true
+                }
+            } else {
+                if inWhitespace && !result.isEmpty {
+                    result.unicodeScalars.append(" ")
+                }
+                inWhitespace = false
+                result.unicodeScalars.append(mapped)
+            }
+        }
+        return result
+    }
+
+    /// Checks whether a whitespace-delimited window around the changed region of
+    /// `currentValue` contains `normalizedPaste`. Returns `nil` when the window
+    /// spans the entire document so the caller runs the standard full-string check.
+    private static func currentDiffWindowContainsNormalizedPaste(
+        initialValue: String,
+        currentValue: String,
+        normalizedPaste: String
+    ) -> Bool? {
+        let initUTF8 = initialValue.utf8
+        let currUTF8 = currentValue.utf8
+        let cEnd = currUTF8.endIndex
+        let diffBounds: (diffStart: String.Index, diffEnd: String.Index)
+
+        if let offsets: (Int, Int) = initUTF8.withContiguousStorageIfAvailable({ iBuf in
+            currUTF8.withContiguousStorageIfAvailable { cBuf -> (Int, Int) in
+                let minCount = min(iBuf.count, cBuf.count)
+                var prefix = 0
+                if let iBase = iBuf.baseAddress, let cBase = cBuf.baseAddress {
+                    let iRaw = UnsafeRawPointer(iBase)
+                    let cRaw = UnsafeRawPointer(cBase)
+                    let wordCount = minCount / 8
+                    var w = 0
+                    while w < wordCount {
+                        let iv = iRaw.loadUnaligned(fromByteOffset: w * 8, as: UInt64.self)
+                        let cv = cRaw.loadUnaligned(fromByteOffset: w * 8, as: UInt64.self)
+                        if iv != cv { break }
+                        w += 1
+                    }
+                    prefix = w * 8
+                }
+                while prefix < minCount && iBuf[prefix] == cBuf[prefix] {
+                    prefix += 1
+                }
+                var iEndIdx = iBuf.count
+                var cEndIdx = cBuf.count
+                while iEndIdx > prefix && cEndIdx > prefix && iBuf[iEndIdx - 1] == cBuf[cEndIdx - 1] {
+                    iEndIdx -= 1
+                    cEndIdx -= 1
+                }
+                if prefix < cBuf.count {
+                    while prefix > 0 && (cBuf[prefix] & 0xC0) == 0x80 {
+                        prefix -= 1
+                    }
+                }
+                while cEndIdx < cBuf.count && (cBuf[cEndIdx] & 0xC0) == 0x80 {
+                    cEndIdx += 1
+                }
+                return (prefix, cEndIdx)
+            }
+        }) ?? nil {
+            diffBounds = (
+                currUTF8.index(currUTF8.startIndex, offsetBy: offsets.0),
+                currUTF8.index(currUTF8.startIndex, offsetBy: offsets.1)
+            )
+        } else {
+            var iPrefix = initUTF8.startIndex
+            var cPrefix = currUTF8.startIndex
+            let iEnd = initUTF8.endIndex
+            while iPrefix < iEnd && cPrefix < cEnd && initUTF8[iPrefix] == currUTF8[cPrefix] {
+                iPrefix = initUTF8.index(after: iPrefix)
+                cPrefix = currUTF8.index(after: cPrefix)
+            }
+            var iSuffix = iEnd
+            var cSuffix = cEnd
+            while iSuffix > iPrefix && cSuffix > cPrefix {
+                let prevI = initUTF8.index(before: iSuffix)
+                let prevC = currUTF8.index(before: cSuffix)
+                if initUTF8[prevI] != currUTF8[prevC] { break }
+                iSuffix = prevI
+                cSuffix = prevC
+            }
+            var ds = cPrefix
+            if ds < cEnd {
+                while ds > currUTF8.startIndex && (currUTF8[ds] & 0xC0) == 0x80 {
+                    ds = currUTF8.index(before: ds)
+                }
+            }
+            var de = cSuffix
+            while de < cEnd && (currUTF8[de] & 0xC0) == 0x80 {
+                de = currUTF8.index(after: de)
+            }
+            diffBounds = (ds, de)
+        }
+        let diffStart = diffBounds.diffStart
+        let diffEnd = diffBounds.diffEnd
+
+        let neededMarginBytes = normalizedPaste.utf8.count + 2
+        var windowStart = diffStart
+        var leftStep = max(neededMarginBytes * 2 + 64, 128)
+        while windowStart > currUTF8.startIndex {
+            var remaining = leftStep
+            while windowStart > currUTF8.startIndex && remaining > 0 {
+                windowStart = currUTF8.index(before: windowStart)
+                remaining -= 1
+            }
+            while windowStart > currUTF8.startIndex {
+                let prev = currUTF8.index(before: windowStart)
+                let b = currUTF8[prev]
+                if b == 0x20 || (b >= 0x09 && b <= 0x0D) {
+                    break
+                }
+                windowStart = prev
+            }
+            if windowStart == currUTF8.startIndex
+                || normalizedForConfirmation(currentValue[windowStart..<diffStart]).utf8.count >= neededMarginBytes {
+                break
+            }
+            leftStep *= 2
+        }
+
+        var windowEnd = diffEnd
+        var rightStep = max(neededMarginBytes * 2 + 64, 128)
+        while windowEnd < cEnd {
+            var remaining = rightStep
+            while windowEnd < cEnd && remaining > 0 {
+                windowEnd = currUTF8.index(after: windowEnd)
+                remaining -= 1
+            }
+            while windowEnd < cEnd {
+                let b = currUTF8[windowEnd]
+                if b == 0x20 || (b >= 0x09 && b <= 0x0D) {
+                    break
+                }
+                windowEnd = currUTF8.index(after: windowEnd)
+            }
+            if windowEnd == cEnd
+                || normalizedForConfirmation(currentValue[diffEnd..<windowEnd]).utf8.count >= neededMarginBytes {
+                break
+            }
+            rightStep *= 2
+        }
+
+        guard windowStart > currUTF8.startIndex || windowEnd < cEnd else {
+            return nil
+        }
+        return normalizedForConfirmation(currentValue[windowStart..<windowEnd]).contains(normalizedPaste)
     }
 }
 
@@ -307,12 +566,49 @@ private final class FocusedTextChangeObserver {
     }
 }
 
+private final class ConfirmationNormalizationCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var normalizedInitial: String?
+    private var lastPastedText: String?
+    private var normalizedPaste: String?
+
+    func normalizedInitialValue(_ initial: String) -> String {
+        lock.lock()
+        if let cached = normalizedInitial {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        let normalized = FocusedTextPasteConfirmationPolicy.normalizedForConfirmation(initial)
+        lock.lock()
+        normalizedInitial = normalized
+        lock.unlock()
+        return normalized
+    }
+
+    func normalizedPasteValue(_ text: String) -> String {
+        lock.lock()
+        if lastPastedText == text, let cached = normalizedPaste {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        let normalized = FocusedTextPasteConfirmationPolicy.normalizedForConfirmation(text)
+        lock.lock()
+        lastPastedText = text
+        normalizedPaste = normalized
+        lock.unlock()
+        return normalized
+    }
+}
+
 struct FocusedTextPasteConfirmation {
     private let focusedElement: AXUIElement
     private let initialValue: String?
     private let replacedSelectionLength: Int
     private let initialSelectionRange: FocusedTextPasteConfirmationPolicy.SelectionRange?
     private let changeObserver: FocusedTextChangeObserver?
+    private let normalizationCache = ConfirmationNormalizationCache()
     let focusIsClearlyNotTextEntry: Bool
 
     var canObservePaste: Bool {
@@ -370,7 +666,13 @@ struct FocusedTextPasteConfirmation {
             initialValue: initialValue,
             currentValue: Self.stringAttribute(kAXValueAttribute as CFString, from: focusedElement),
             pastedText: text,
-            replacedSelectionLength: replacedSelectionLength
+            replacedSelectionLength: replacedSelectionLength,
+            normalizedInitialProvider: initialValue.map { initial in
+                { normalizationCache.normalizedInitialValue(initial) }
+            },
+            normalizedPasteProvider: {
+                normalizationCache.normalizedPasteValue(text)
+            }
         ) {
             return "text_value"
         }

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 struct ModelCacheSnapshot: Equatable {
@@ -160,6 +161,16 @@ enum ModelCacheInventory {
         ".transcripted/whisper-large-v3-v20240930_626MB.json",
     ]
 
+    private static let sizeResourceKeys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
+    private static let sizeResourceKeySet: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
+    private static let byteCountFormatterLock = NSLock()
+    private static let byteCountFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        formatter.allowedUnits = [.useKB, .useMB, .useGB]
+        return formatter
+    }()
+
     static func snapshot(
         fileManager: FileManager = .default,
         fluidAudioModelsDirectory: URL = defaultFluidAudioModelsDirectory(),
@@ -170,33 +181,33 @@ enum ModelCacheInventory {
         agentSearchModelsDirectory: URL = defaultAgentSearchModelsDirectory(),
         userDefaults: UserDefaults = .standard
     ) -> ModelCacheSnapshot {
-        let staleEntries = staleFluidAudioModelDirectories(userDefaults: userDefaults)
-            .sorted()
-            .map { name in
-                (name, fluidAudioModelsDirectory.appendingPathComponent(name, isDirectory: true))
-            }
-            .map { name, url in
-                (name, directorySize(at: url, fileManager: fileManager))
-            }
-            .filter { _, bytes in bytes > 0 }
-
-        let staleWhisperEntries = knownStaleWhisperModelRelativePaths
-            .map { relativePath in
-                (relativePath, whisperModelsDirectory.appendingPathComponent(relativePath))
-            }
-            .map { relativePath, url in
-                (relativePath, directorySize(at: url, fileManager: fileManager))
-            }
-            .filter { _, bytes in bytes > 0 }
+        let fluid = measureDirectoryWithTrackedPaths(
+            at: fluidAudioModelsDirectory,
+            relativePaths: staleFluidAudioModelDirectories(userDefaults: userDefaults).sorted(),
+            useLastPathComponent: false,
+            fileManager: fileManager
+        )
+        let whisper = measureDirectoryWithTrackedPaths(
+            at: whisperModelsDirectory,
+            relativePaths: knownStaleWhisperModelRelativePaths,
+            useLastPathComponent: true,
+            fileManager: fileManager
+        )
+        let transcriptedCacheBytes = measureTranscriptedCache(
+            at: transcriptedCacheDirectory,
+            whisperModelsDirectory: whisperModelsDirectory,
+            whisperBytes: whisper.totalBytes,
+            fileManager: fileManager
+        )
 
         return ModelCacheSnapshot(
-            fluidAudioModelsBytes: directorySize(at: fluidAudioModelsDirectory, fileManager: fileManager),
-            transcriptedCacheBytes: directorySize(at: transcriptedCacheDirectory, fileManager: fileManager),
-            whisperModelsBytes: directorySize(at: whisperModelsDirectory, fileManager: fileManager),
-            staleFluidAudioModelBytes: staleEntries.reduce(0) { $0 + $1.1 },
-            staleFluidAudioModelNames: staleEntries.map(\.0),
-            staleWhisperModelBytes: staleWhisperEntries.reduce(0) { $0 + $1.1 },
-            staleWhisperModelNames: staleWhisperEntries.map { URL(fileURLWithPath: $0.0).lastPathComponent },
+            fluidAudioModelsBytes: fluid.totalBytes,
+            transcriptedCacheBytes: transcriptedCacheBytes,
+            whisperModelsBytes: whisper.totalBytes,
+            staleFluidAudioModelBytes: fluid.trackedBytes,
+            staleFluidAudioModelNames: fluid.trackedNames,
+            staleWhisperModelBytes: whisper.trackedBytes,
+            staleWhisperModelNames: whisper.trackedNames,
             meetingTitlesModelBytes: directorySize(at: meetingTitlesModelsDirectory, fileManager: fileManager),
             writingModelBytes: directorySize(at: writingModelsDirectory, fileManager: fileManager),
             agentSearchModelBytes: directorySize(at: agentSearchModelsDirectory, fileManager: fileManager)
@@ -204,10 +215,125 @@ enum ModelCacheInventory {
     }
 
     static func formattedByteCount(_ bytes: Int64) -> String {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        formatter.allowedUnits = [.useKB, .useMB, .useGB]
-        return formatter.string(fromByteCount: bytes)
+        byteCountFormatterLock.lock()
+        defer { byteCountFormatterLock.unlock() }
+        return byteCountFormatter.string(fromByteCount: bytes)
+    }
+
+    private static func canonicalPath(of url: URL) -> String {
+        (try? url.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath)
+            ?? url.standardizedFileURL.resolvingSymlinksInPath().path
+    }
+
+    private static func walkRegularFiles(
+        rootPath: String,
+        fileManager: FileManager,
+        skipDirectoryPath: String? = nil,
+        onSkippedDirectory: (() -> Void)? = nil,
+        visit: (_ path: UnsafePointer<CChar>, _ pathLen: Int, _ size: Int64) -> Void
+    ) {
+        if fileManager === FileManager.default {
+            var cPath = Array(rootPath.utf8CString)
+            let skipBytes = skipDirectoryPath.map { Array($0.utf8) }
+            cPath.withUnsafeMutableBufferPointer { buf in
+                var paths: [UnsafeMutablePointer<CChar>?] = [buf.baseAddress, nil]
+                guard let tree = fts_open(&paths, FTS_PHYSICAL | FTS_NOCHDIR, nil) else { return }
+                defer { fts_close(tree) }
+                while let entry = fts_read(tree) {
+                    let info = Int32(entry.pointee.fts_info)
+                    if info == FTS_F {
+                        visit(entry.pointee.fts_path, Int(entry.pointee.fts_pathlen), Int64(entry.pointee.fts_statp.pointee.st_size))
+                    } else if info == FTS_D, let skipBytes, Int(entry.pointee.fts_pathlen) == skipBytes.count,
+                              memcmp(entry.pointee.fts_path, skipBytes, skipBytes.count) == 0 {
+                        fts_set(tree, entry, FTS_SKIP)
+                        onSkippedDirectory?()
+                    }
+                }
+            }
+            return
+        }
+        guard let enumerator = fileManager.enumerator(
+            at: URL(fileURLWithPath: rootPath, isDirectory: true),
+            includingPropertiesForKeys: sizeResourceKeys,
+            options: []
+        ) else { return }
+        for case let fileURL as URL in enumerator {
+            if let skipDirectoryPath, fileURL.path == skipDirectoryPath {
+                enumerator.skipDescendants()
+                onSkippedDirectory?()
+                continue
+            }
+            let values = try? fileURL.resourceValues(forKeys: sizeResourceKeySet)
+            guard values?.isRegularFile == true else { continue }
+            let size = Int64(values?.fileSize ?? 0)
+            fileURL.path.withCString { ptr in visit(ptr, strlen(ptr), size) }
+        }
+    }
+
+    private static func measureDirectoryWithTrackedPaths(
+        at url: URL,
+        relativePaths: [String],
+        useLastPathComponent: Bool,
+        fileManager: FileManager
+    ) -> (totalBytes: Int64, trackedBytes: Int64, trackedNames: [String]) {
+        var isDirectory: ObjCBool = false
+        guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return (0, 0, []) }
+        guard isDirectory.boolValue else { return (fileSize(at: url), 0, []) }
+
+        let rootPath = canonicalPath(of: url)
+        let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        let matchBytes = relativePaths.map { rel -> (exact: [UInt8], dir: [UInt8]) in
+            let exact = rootPrefix + rel
+            return (Array(exact.utf8), Array((exact + "/").utf8))
+        }
+        var trackedTotals = [Int64](repeating: 0, count: matchBytes.count)
+        var totalBytes: Int64 = 0
+        walkRegularFiles(rootPath: rootPath, fileManager: fileManager) { pathPtr, pathLen, size in
+            totalBytes += size
+            for index in matchBytes.indices {
+                let m = matchBytes[index]
+                if (pathLen == m.exact.count && memcmp(pathPtr, m.exact, m.exact.count) == 0)
+                    || (pathLen >= m.dir.count && memcmp(pathPtr, m.dir, m.dir.count) == 0) {
+                    trackedTotals[index] += size
+                    break
+                }
+            }
+        }
+        var trackedBytes: Int64 = 0
+        var trackedNames: [String] = []
+        for index in relativePaths.indices where trackedTotals[index] > 0 {
+            trackedBytes += trackedTotals[index]
+            let rel = relativePaths[index]
+            trackedNames.append(useLastPathComponent ? URL(fileURLWithPath: rel).lastPathComponent : rel)
+        }
+        return (totalBytes, trackedBytes, trackedNames)
+    }
+
+    private static func measureTranscriptedCache(
+        at cacheDirectory: URL, whisperModelsDirectory: URL, whisperBytes: Int64, fileManager: FileManager
+    ) -> Int64 {
+        var isDirectory: ObjCBool = false
+        guard fileManager.fileExists(atPath: cacheDirectory.path, isDirectory: &isDirectory) else { return 0 }
+        guard isDirectory.boolValue else { return fileSize(at: cacheDirectory) }
+
+        let cacheRoot = cacheDirectory.standardizedFileURL
+        let whisperRoot = whisperModelsDirectory.standardizedFileURL
+        if whisperRoot.path == cacheRoot.path { return whisperBytes }
+        let cachePrefix = cacheRoot.path.hasSuffix("/") ? cacheRoot.path : cacheRoot.path + "/"
+        let relativeWhisper = whisperRoot.path.hasPrefix(cachePrefix) ? String(whisperRoot.path.dropFirst(cachePrefix.count)) : ""
+        guard !relativeWhisper.isEmpty,
+              fileManager.fileExists(atPath: whisperRoot.path),
+              !containsSymbolicLinkAlongRelativePath(relativeWhisper, from: cacheRoot, fileManager: fileManager) else {
+            return directorySize(at: cacheDirectory, fileManager: fileManager)
+        }
+        var total: Int64 = 0
+        walkRegularFiles(
+            rootPath: canonicalPath(of: cacheRoot),
+            fileManager: fileManager,
+            skipDirectoryPath: canonicalPath(of: whisperRoot),
+            onSkippedDirectory: { total += whisperBytes }
+        ) { _, _, size in total += size }
+        return total
     }
 
     static func activeParakeetModelDirectory(
@@ -543,33 +669,17 @@ enum ModelCacheInventory {
 
     static func directorySize(at url: URL, fileManager: FileManager = .default) -> Int64 {
         var isDirectory: ObjCBool = false
-        guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
-            return 0
-        }
-
-        if !isDirectory.boolValue {
-            return fileSize(at: url)
-        }
-
-        guard let enumerator = fileManager.enumerator(
-            at: url,
-            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
-            options: []
-        ) else {
-            return 0
-        }
-
+        guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return 0 }
+        guard isDirectory.boolValue else { return fileSize(at: url) }
         var total: Int64 = 0
-        for case let fileURL as URL in enumerator {
-            let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-            guard values?.isRegularFile == true else { continue }
-            total += Int64(values?.fileSize ?? 0)
+        walkRegularFiles(rootPath: canonicalPath(of: url), fileManager: fileManager) { _, _, size in
+            total += size
         }
         return total
     }
 
     private static func fileSize(at url: URL) -> Int64 {
-        let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        let values = try? url.resourceValues(forKeys: sizeResourceKeySet)
         guard values?.isRegularFile == true else { return 0 }
         return Int64(values?.fileSize ?? 0)
     }

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// The inline rules (layer 3 in `WritingSecretScrubber`'s doc), the shared
@@ -9,50 +10,197 @@ extension WritingSecretScrubber {
 
     private struct Candidate {
         let range: Range<String.Index>
+        let length: Int
         let kind: Kind
         let priority: Int
     }
 
+    private static let placeholderTrimChars = CharacterSet(charactersIn: "?!,)")
+    private static let bareKeyTrimChars = CharacterSet(charactersIn: "?!")
+
+    static func trimASCIIWhitespaces(_ text: String) -> String {
+        let utf8 = text.utf8
+        guard !utf8.isEmpty else { return text }
+        let fast: (Int, Int)? = utf8.withContiguousStorageIfAvailable { buf -> (Int, Int)? in
+            for i in 0..<buf.count where buf[i] >= 0x80 { return nil }
+            var s = 0
+            var e = buf.count
+            while s < e && (buf[s] == 0x20 || buf[s] == 0x09) { s += 1 }
+            while e > s && (buf[e - 1] == 0x20 || buf[e - 1] == 0x09) { e -= 1 }
+            return (s, e)
+        } ?? nil
+        guard let (s, e) = fast else { return text.trimmingCharacters(in: .whitespaces) }
+        if s == 0 && e == utf8.count { return text }
+        return String(text[utf8.index(utf8.startIndex, offsetBy: s)..<utf8.index(utf8.startIndex, offsetBy: e)])
+    }
+
+    static func mayContainCodeList(_ line: String) -> Bool {
+        line.utf8.withContiguousStorageIfAvailable { buf -> Bool in
+            let n = buf.count
+            guard n >= 5 else { return false }
+            for i in 0..<n where buf[i] >= 0x80 { return true }
+            let limit = n - 5
+            var i = 0
+            while i <= limit {
+                if (buf[i] | 0x20) == 0x63 && (buf[i + 1] | 0x20) == 0x6F && (buf[i + 2] | 0x20) == 0x64
+                    && (buf[i + 3] | 0x20) == 0x65 && (buf[i + 4] | 0x20) == 0x73 {
+                    return true
+                }
+                i += 1
+            }
+            return false
+        } ?? true
+    }
+
+    @inline(__always)
+    private static func bytesContain(_ base: UnsafePointer<UInt8>, _ count: Int, _ needle: StaticString) -> Bool {
+        count >= needle.utf8CodeUnitCount && memmem(base, count, needle.utf8Start, needle.utf8CodeUnitCount) != nil
+    }
+
+    static func lineMatchesAnyTokenFormat(_ line: String) -> Bool {
+        let rawBytes = Array(line.utf8)
+        return rawBytes.withUnsafeBufferPointer { buf in
+            guard let base = buf.baseAddress else { return false }
+            let n = buf.count
+            return tokenFormatRules.contains { rule in
+                let hit = bytesContain(base, n, rule.needle)
+                    || (rule.altNeedle.map { bytesContain(base, n, $0) } ?? false)
+                return hit && firstMatch(line, rule.pattern) != nil
+            }
+        }
+    }
+
     static func applyInlineRules(_ text: String) -> String {
+        let fullRange = NSRange(location: 0, length: (text as NSString).length)
+        var rawCopy: [UInt8]?
+        let rawCount: Int
+        if let count = text.utf8.withContiguousStorageIfAvailable({ $0.count }) {
+            rawCount = count
+        } else {
+            let arr = Array(text.utf8)
+            rawCopy = arr
+            rawCount = arr.count
+        }
+        // Build one ASCII lowercase byte copy for SIMD memmem keyword pre-filters.
+        // If any byte >= 0x80 is present, lowerASCII stays nil and case-insensitive
+        // rules run unconditionally to preserve full Unicode case-folding equivalence.
+        var lowerASCII: [UInt8]? = nil
+        func withRawBytes<T>(_ body: (UnsafePointer<UInt8>?, Int) -> T) -> T {
+            if let rawCopy {
+                return rawCopy.withUnsafeBufferPointer { body($0.baseAddress, $0.count) }
+            }
+            return text.utf8.withContiguousStorageIfAvailable { body($0.baseAddress, $0.count) }!
+        }
+        withRawBytes { base, n in
+            guard let base else { return }
+            var ascii = true
+            var lower = [UInt8](repeating: 0, count: n)
+            for i in 0..<n {
+                let b = base[i]
+                if b >= 0x80 { ascii = false; break }
+                lower[i] = (b >= 0x41 && b <= 0x5A) ? (b &+ 32) : b
+            }
+            if ascii { lowerASCII = lower }
+        }
+        func rawHas(_ needle: StaticString) -> Bool {
+            withRawBytes { base, n in
+                guard let base else { return false }
+                return bytesContain(base, n, needle)
+            }
+        }
+        func rawHasByte(_ byte: UInt8) -> Bool {
+            withRawBytes { base, n in
+                guard let base else { return false }
+                return memchr(base, Int32(byte), n) != nil
+            }
+        }
+        func lowerHas(_ needle: StaticString) -> Bool {
+            guard let lowerASCII else { return true }
+            return lowerASCII.withUnsafeBufferPointer { buf in
+                guard let base = buf.baseAddress else { return false }
+                return bytesContain(base, buf.count, needle)
+            }
+        }
+
         var candidates: [Candidate] = []
         var priority = 0
-        func add(_ pattern: NSRegularExpression, group: Int, kind: Kind, keep: (String, NSTextCheckingResult) -> Bool = { _, _ in true }) {
+        func add(
+            _ pattern: NSRegularExpression,
+            group: Int,
+            kind: Kind,
+            when condition: Bool = true,
+            keep: (String, NSTextCheckingResult) -> Bool = { _, _ in true }
+        ) {
             priority += 1
+            guard condition else { return }
             let rulePriority = priority
-            enumerateMatches(text, pattern) { match in
-                guard let range = valueRange(match, group: group, in: text) else { return }
+            pattern.enumerateMatches(in: text, range: fullRange) { match, _, _ in
+                guard let match, let range = valueRange(match, group: group, in: text) else { return }
                 let value = String(text[range])
                 // A value has at least one letter or digit: not `, ` between backticks.
                 guard !value.hasPrefix(tokenOpen), value.contains(where: { $0.isLetter || $0.isNumber }),
                       keep(value, match) else { return }
-                candidates.append(Candidate(range: range, kind: kind, priority: rulePriority))
+                candidates.append(Candidate(
+                    range: range,
+                    length: text.distance(from: range.lowerBound, to: range.upperBound),
+                    kind: kind,
+                    priority: rulePriority
+                ))
             }
         }
 
-        for pattern in tokenFormatPatterns { add(pattern, group: 0, kind: .apiKey) }
+        for rule in tokenFormatRules {
+            let hit = rawHas(rule.needle) || (rule.altNeedle.map(rawHas) ?? false)
+            add(rule.pattern, group: 0, kind: .apiKey, when: hit)
+        }
+        let mayContainCard = hasAtLeast13ASCIIDigits(text)
         for pattern in cardPatterns {
-            add(pattern, group: 0, kind: .card) { value, _ in isCardNumber(value) }
-            // `4111 1111 1111 1111 12/28 123`: the expiry and CVV typed
-            // right after the number go with it.
-            enumerateMatches(text, pattern) { match in
-                guard let card = Range(match.range, in: text), isCardNumber(String(text[card])),
-                      let tail = firstMatch(String(text[card.upperBound...]), cardTailPattern) else { return }
-                let rest = String(text[card.upperBound...])
+            priority += 1
+            let rulePriority = priority
+            guard mayContainCard else { continue }
+            // Single pass: match card number and any immediate expiry/CVV tail
+            // (`4111 1111 1111 1111 12/28 123`).
+            pattern.enumerateMatches(in: text, range: fullRange) { match, _, _ in
+                guard let match else { return }
+                if let range = valueRange(match, group: 0, in: text) {
+                    let value = String(text[range])
+                    if !value.hasPrefix(tokenOpen),
+                       value.contains(where: { $0.isLetter || $0.isNumber }),
+                       isCardNumber(value) {
+                        candidates.append(Candidate(
+                            range: range,
+                            length: text.distance(from: range.lowerBound, to: range.upperBound),
+                            kind: .card,
+                            priority: rulePriority
+                        ))
+                    }
+                }
+                guard let card = Range(match.range, in: text), isCardNumber(String(text[card])) else { return }
+                let tailEnd = text[card.upperBound...].firstIndex(of: "\n") ?? text.endIndex
+                let rest = String(text[card.upperBound..<tailEnd])
+                guard !rest.isEmpty, let tail = firstMatch(rest, cardTailPattern) else { return }
                 for (group, kind) in [(1, Kind.card), (2, Kind.code)] {
                     guard let local = Range(tail.range(at: group), in: rest) else { continue }
+                    let dist = rest.distance(from: local.lowerBound, to: local.upperBound)
                     let start = text.index(card.upperBound, offsetBy: rest.distance(from: rest.startIndex, to: local.lowerBound))
-                    let end = text.index(start, offsetBy: rest.distance(from: local.lowerBound, to: local.upperBound))
-                    candidates.append(Candidate(range: start..<end, kind: kind, priority: 0))
+                    let end = text.index(start, offsetBy: dist)
+                    candidates.append(Candidate(range: start..<end, length: dist, kind: kind, priority: 0))
                 }
             }
         }
-        add(genericTokenPattern, group: 0, kind: .apiKey) { value, match in
+        let hasColonOrEquals = rawHasByte(0x3A) || rawHasByte(0x3D)
+        let hasPass = lowerHas("pass")
+        let hasPassOrPW = hasPass || lowerHas("pw")
+        let hasPin = lowerHas("pin")
+        let hasCode = lowerHas("code")
+
+        add(genericTokenPattern, group: 0, kind: .apiKey, when: rawCount >= 32) { value, match in
             isRandomToken(value) && !isInsideURL(match.range, in: text)
         }
-        add(urlCredentialPattern, group: 1, kind: .password)
-        add(passwordLabelPattern, group: 2, kind: .password) { value, _ in isLikelySecretValue(value) }
-        add(passwordIsPattern, group: 2, kind: .password) { value, _ in isLikelySecretValue(value) }
-        add(passLabelPattern, group: 1, kind: .password) { value, _ in
+        add(urlCredentialPattern, group: 1, kind: .password, when: rawHasByte(0x40) && rawHas("://"))
+        add(passwordLabelPattern, group: 2, kind: .password, when: hasColonOrEquals && hasPassOrPW) { value, _ in isLikelySecretValue(value) }
+        add(passwordIsPattern, group: 2, kind: .password, when: hasPassOrPW) { value, _ in isLikelySecretValue(value) }
+        add(passLabelPattern, group: 1, kind: .password, when: hasColonOrEquals && hasPass) { value, _ in
             // `pass` is also a word ("cleanup pass: delete dead code") and a
             // name in code (`case .pass:`, `pass = 0`): only a value that
             // mixes letters with digits or a symbol counts.
@@ -60,28 +208,40 @@ extension WritingSecretScrubber {
                 && value.contains { $0.isNumber || strongSymbols.contains($0) }
                 && !isPlaceholderOrCode(value)
         }
-        add(pinPattern, group: 1, kind: .code) { _, match in !isCountedNumber(match, group: 1, in: text) }
-        add(barePinPattern, group: 2, kind: .code) { _, match in
+        add(pinPattern, group: 1, kind: .code, when: hasPin) { _, match in !isCountedNumber(match, group: 1, in: text) }
+        add(barePinPattern, group: 2, kind: .code, when: hasPin) { _, match in
             // `PIN 4821`, a number that ends the line (`pin 4821`), or a pin
             // someone has (`my pin 4821 for the gate`); not pin the verb:
             // "pin 2025 roadmap to the channel".
+            guard let fullMatch = Range(match.range, in: text) else { return false }
             let label = substring(match, group: 1, in: text) ?? ""
-            let after = (text as NSString).substring(from: match.range.location + match.range.length)
-            let restOfLine = after.prefix { $0 != "\n" }
+            let restOfLine = text[fullMatch.upperBound...].prefix { $0 != "\n" }
             let endsLine = restOfLine.allSatisfy { !$0.isLetter && !$0.isNumber }
-            let before = (text as NSString).substring(to: match.range.location)
-            let wordBefore = before.split(whereSeparator: \.isWhitespace).last.map { $0.lowercased() } ?? ""
-            let owned = pinOwnerWords.contains(wordBefore) && before.last?.isWhitespace == true
+            let owned: Bool
+            if fullMatch.lowerBound > text.startIndex,
+               text[text.index(before: fullMatch.lowerBound)].isWhitespace {
+                var end = fullMatch.lowerBound
+                while end > text.startIndex && text[text.index(before: end)].isWhitespace {
+                    end = text.index(before: end)
+                }
+                var start = end
+                while start > text.startIndex && !text[text.index(before: start)].isWhitespace {
+                    start = text.index(before: start)
+                }
+                owned = pinOwnerWords.contains(text[start..<end].lowercased())
+            } else {
+                owned = false
+            }
             return (label == "PIN" || endsLine || owned) && !isCountedNumber(match, group: 2, in: text)
         }
-        add(codeLabelPattern, group: 1, kind: .code) { value, _ in value.contains(where: isDigit) }
-        add(otpLabelPattern, group: 1, kind: .code) { value, _ in value.contains(where: isDigit) }
-        add(bareCodePattern, group: 2, kind: .code) { _, match in
+        add(codeLabelPattern, group: 1, kind: .code, when: hasCode) { value, _ in value.contains(where: isDigit) }
+        add(otpLabelPattern, group: 1, kind: .code, when: lowerHas("otp")) { value, _ in value.contains(where: isDigit) }
+        add(bareCodePattern, group: 2, kind: .code, when: hasCode) { _, match in
             let before = substring(match, group: 1, in: text)?.lowercased() ?? ""
             return !notSecretCodeWords.contains(before) && !isCountedNumber(match, group: 2, in: text)
         }
-        add(cvvLabelPattern, group: 1, kind: .code)
-        add(cscLabelPattern, group: 2, kind: .code) { _, match in
+        add(cvvLabelPattern, group: 1, kind: .code, when: lowerHas("cvv") || lowerHas("cvc"))
+        add(cscLabelPattern, group: 2, kind: .code, when: lowerHas("csc") || lowerHas("cid")) { _, match in
             // `CSC 101` and `CID 2040` are course and case numbers: only
             // with a separator (`CSC: 123`) or a card on the line.
             let separator = substring(match, group: 1, in: text) ?? ""
@@ -89,24 +249,24 @@ extension WritingSecretScrubber {
             return separator.contains(":") || separator.contains("=")
                 || lineHoldsCard(line) || firstMatch(line, cardOnlyWordPattern) != nil
         }
-        add(expiryLabelPattern, group: 1, kind: .card) { _, match in
+        add(expiryLabelPattern, group: 1, kind: .card, when: rawHasByte(0x2F) && lowerHas("exp")) { _, match in
             // "The offer expires 12/31" isn't a card's expiry.
             let line = lineContaining(match.range, in: text)
             return lineHoldsCard(line) || firstMatch(line, cardWordPattern) != nil
         }
-        add(mysqlAttachedPattern, group: 1, kind: .password)
-        add(sshpassPattern, group: 1, kind: .password)
-        add(redisPattern, group: 1, kind: .password)
-        add(curlUserPattern, group: 1, kind: .password)
-        add(secretFlagPattern, group: 1, kind: .secret) { value, _ in
+        add(mysqlAttachedPattern, group: 1, kind: .password, when: rawHas("-p") && (rawHas("mysql") || rawHas("mariadb")))
+        add(sshpassPattern, group: 1, kind: .password, when: rawHas("sshpass"))
+        add(redisPattern, group: 1, kind: .password, when: rawHas("redis-cli"))
+        add(curlUserPattern, group: 1, kind: .password, when: rawHas("curl"))
+        add(secretFlagPattern, group: 1, kind: .secret, when: rawHas("--")) { value, _ in
             !value.hasPrefix("-") && !isPlaceholderOrCode(value) && !matchesWhole(value, placeholderNamePattern)
         }
-        add(bearerPattern, group: 1, kind: .secret) { value, _ in
+        add(bearerPattern, group: 1, kind: .secret, when: lowerHas("bearer")) { value, _ in
             // Credentials, not hyphenated words: `bearer token-based` stays.
             !matchesWhole(value.lowercased(), placeholderNamePattern)
                 && (value.contains { $0.isNumber || "+/=".contains($0) } || hasInnerUppercase(value))
         }
-        add(basicPattern, group: 1, kind: .secret) { value, match in
+        add(basicPattern, group: 1, kind: .secret, when: lowerHas("basic")) { value, match in
             // `basic` is an everyday word ("basic JavaScript", "basic
             // end-to-end tests"): a Basic credential is a long base64 run,
             // or sits on a line that talks about auth.
@@ -117,7 +277,7 @@ extension WritingSecretScrubber {
             }
             return value.count >= 16 && value.contains { $0.isNumber || "+/=".contains($0) }
         }
-        add(secretKeyPattern, group: 3, kind: .secret) { value, match in
+        add(secretKeyPattern, group: 3, kind: .secret, when: hasColonOrEquals) { value, match in
             let key = substring(match, group: 1, in: text) ?? ""
             let separator = substring(match, group: 2, in: text) ?? ""
             // `${API_TOKEN:-}` and `${PASS:=x}` are shell defaults, not values.
@@ -136,26 +296,28 @@ extension WritingSecretScrubber {
             }
             // A bare key in code or prose needs a digit or a symbol inside,
             // so `token: pasteToken` and `observerToken: Token?` stay.
-            let body = value.trimmingCharacters(in: CharacterSet(charactersIn: "?!"))
+            let body = value.trimmingCharacters(in: bareKeyTrimChars)
             return body.count >= 4 && body.contains { $0.isNumber || strongSymbols.contains($0) }
         }
 
         guard !candidates.isEmpty else { return text }
         candidates.sort { lhs, rhs in
             if lhs.range.lowerBound != rhs.range.lowerBound { return lhs.range.lowerBound < rhs.range.lowerBound }
-            let lhsLength = text.distance(from: lhs.range.lowerBound, to: lhs.range.upperBound)
-            let rhsLength = text.distance(from: rhs.range.lowerBound, to: rhs.range.upperBound)
-            if lhsLength != rhsLength { return lhsLength > rhsLength }
+            if lhs.length != rhs.length { return lhs.length > rhs.length }
             return lhs.priority < rhs.priority
         }
         var output = ""
+        output.reserveCapacity(text.utf8.count)
         var cursor = text.startIndex
         for candidate in candidates where candidate.range.upperBound > cursor {
             // One that starts inside the last token runs that token on to its own end.
-            if candidate.range.lowerBound >= cursor { output += text[cursor..<candidate.range.lowerBound] + token(for: candidate.kind) }
+            if candidate.range.lowerBound >= cursor {
+                output.append(contentsOf: text[cursor..<candidate.range.lowerBound])
+                output.append(contentsOf: token(for: candidate.kind))
+            }
             cursor = candidate.range.upperBound
         }
-        output += text[cursor...]
+        output.append(contentsOf: text[cursor...])
         return output
     }
 
@@ -166,11 +328,13 @@ extension WritingSecretScrubber {
               let raw = Range(match.range(at: group), in: text) else { return nil }
         var lower = raw.lowerBound
         var upper = raw.upperBound
-        let quotes: Set<Character> = ["\"", "'", "`"]
-        if lower < upper, quotes.contains(text[lower]) { lower = text.index(after: lower) }
+        @inline(__always) func isQuote(_ ch: Character) -> Bool {
+            ch == "\"" || ch == "'" || ch == "`"
+        }
+        if lower < upper, isQuote(text[lower]) { lower = text.index(after: lower) }
         // `(hunter22)`, `[hunter22]`: the brackets aren't the value.
-        if lower < upper, "([".contains(text[lower]),
-           let closing = text[lower..<upper].lastIndex(where: { ")]".contains($0) }) {
+        if lower < upper, (text[lower] == "(" || text[lower] == "["),
+           let closing = text[lower..<upper].lastIndex(where: { $0 == ")" || $0 == "]" }) {
             lower = text.index(after: lower)
             upper = closing
         }
@@ -178,7 +342,7 @@ extension WritingSecretScrubber {
             let last = text[text.index(before: upper)]
             // `!` and `?` stay: passwords end in them more often than
             // sentences put one right after a password.
-            if quotes.contains(last) || ".,;)".contains(last) {
+            if isQuote(last) || last == "." || last == "," || last == ";" || last == ")" {
                 upper = text.index(before: upper)
             } else {
                 break
@@ -222,7 +386,7 @@ extension WritingSecretScrubber {
 
     static func isPlaceholderOrCode(_ value: String) -> Bool {
         let lower = value.lowercased()
-        if codeValueWords.contains(lower.trimmingCharacters(in: CharacterSet(charactersIn: "?!,)"))) { return true }
+        if codeValueWords.contains(lower.trimmingCharacters(in: placeholderTrimChars)) { return true }
         if let first = value.first, "<{[(%".contains(first) { return true }
         // `$VAR`, `${VAR}`, `$(cmd)`, `$password`: a variable, not the value.
         // `$unshine1` is a value.
@@ -381,21 +545,23 @@ extension WritingSecretScrubber {
 
     /// Token formats with a fixed prefix, on top of `SecretRules`' AWS,
     /// OpenAI-style `sk-` and GitHub `gh?_` shapes.
-    static let tokenFormatPatterns: [NSRegularExpression] = [
-        regex(#"(?<![A-Za-z0-9])xox[abeprs]-[A-Za-z0-9-]{10,}"#),
-        regex(#"(?<![A-Za-z0-9])xapp-[A-Za-z0-9-]{10,}"#),
-        regex(#"(?<![A-Za-z0-9])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}"#),
-        regex(#"(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])"#),
-        regex(#"(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{22,}"#),
-        regex(#"(?<![A-Za-z0-9])glpat-[A-Za-z0-9_-]{20,}"#),
-        regex(#"(?<![A-Za-z0-9])npm_[A-Za-z0-9]{36}(?![A-Za-z0-9])"#),
-        regex(#"(?<![A-Za-z0-9])hf_[A-Za-z0-9]{34,}"#),
-        regex(#"(?<![A-Za-z0-9])SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])"#),
-        regex(#"(?<![0-9])\d{8,10}:AA[A-Za-z0-9_-]{33}(?![A-Za-z0-9_-])"#),
-        regex(#"(?<![A-Za-z0-9])SK[0-9a-fA-F]{32}(?![A-Za-z0-9])"#),
-        regex(#"hooks\.slack\.com/(?:services|workflows|triggers)/[A-Za-z0-9/_-]{20,}"#),
-        regex(#"discord(?:app)?\.com/api/webhooks/\d+/[A-Za-z0-9_-]{20,}"#),
+    static let tokenFormatRules: [(needle: StaticString, altNeedle: StaticString?, pattern: NSRegularExpression)] = [
+        ("xox", nil, regex(#"(?<![A-Za-z0-9])xox[abeprs]-[A-Za-z0-9-]{10,}"#)),
+        ("xapp-", nil, regex(#"(?<![A-Za-z0-9])xapp-[A-Za-z0-9-]{10,}"#)),
+        ("_live_", "_test_", regex(#"(?<![A-Za-z0-9])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}"#)),
+        ("AIza", nil, regex(#"(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])"#)),
+        ("github_pat_", nil, regex(#"(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{22,}"#)),
+        ("glpat-", nil, regex(#"(?<![A-Za-z0-9])glpat-[A-Za-z0-9_-]{20,}"#)),
+        ("npm_", nil, regex(#"(?<![A-Za-z0-9])npm_[A-Za-z0-9]{36}(?![A-Za-z0-9])"#)),
+        ("hf_", nil, regex(#"(?<![A-Za-z0-9])hf_[A-Za-z0-9]{34,}"#)),
+        ("SG.", nil, regex(#"(?<![A-Za-z0-9])SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])"#)),
+        (":AA", nil, regex(#"(?<![0-9])\d{8,10}:AA[A-Za-z0-9_-]{33}(?![A-Za-z0-9_-])"#)),
+        ("SK", nil, regex(#"(?<![A-Za-z0-9])SK[0-9a-fA-F]{32}(?![A-Za-z0-9])"#)),
+        ("hooks.slack.com/", nil, regex(#"hooks\.slack\.com/(?:services|workflows|triggers)/[A-Za-z0-9/_-]{20,}"#)),
+        ("/api/webhooks/", nil, regex(#"discord(?:app)?\.com/api/webhooks/\d+/[A-Za-z0-9_-]{20,}"#)),
     ]
+
+    static let tokenFormatPatterns: [NSRegularExpression] = tokenFormatRules.map(\.pattern)
 
     /// `scheme://user:PASS@host`.
     private static let urlCredentialPattern = regex(#"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s:/@]+:([^\s@/]+)@"#)

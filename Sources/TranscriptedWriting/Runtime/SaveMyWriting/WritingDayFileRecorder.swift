@@ -91,12 +91,14 @@ final class WritingDayFileRecorder: @unchecked Sendable {
     private let didWrite: @Sendable (URL) -> Void
     private let writeFailed: @Sendable () -> Void
     private let writeProblemStarted: @Sendable (WritingDayFileStore.StoreError) -> Void
+    private let idleSweepNeededChanged: @Sendable (Bool) -> Void
     private var composer: WritingEntryComposer
     private var rememberedEventIDs: Set<String> = []
     private var rememberedEventOrder: [String] = []
     private var pending = WritingPendingEntryStore.Snapshot()
     private var pendingLoaded = false
     private var accepting = true
+    private var lastReportedIdleSweepNeeded: Bool?
     /// Its own lock, not the queue: the Writing tab reads it from the main
     /// thread and must not wait behind a slow write.
     private let failureLock = NSLock()
@@ -162,7 +164,8 @@ final class WritingDayFileRecorder: @unchecked Sendable {
         },
         didWrite: @escaping @Sendable (URL) -> Void = { _ in },
         writeFailed: @escaping @Sendable () -> Void = {},
-        writeProblemStarted: @escaping @Sendable (WritingDayFileStore.StoreError) -> Void = { _ in }
+        writeProblemStarted: @escaping @Sendable (WritingDayFileStore.StoreError) -> Void = { _ in },
+        idleSweepNeededChanged: @escaping @Sendable (Bool) -> Void = { _ in }
     ) {
         self.directory = directory
         self.pendingDirectory = pendingDirectory
@@ -175,6 +178,7 @@ final class WritingDayFileRecorder: @unchecked Sendable {
         self.didWrite = didWrite
         self.writeFailed = writeFailed
         self.writeProblemStarted = writeProblemStarted
+        self.idleSweepNeededChanged = idleSweepNeededChanged
         composer = WritingEntryComposer { milliseconds in
             WritingDayFileFormatter.entryID(
                 forMilliseconds: milliseconds,
@@ -198,6 +202,7 @@ final class WritingDayFileRecorder: @unchecked Sendable {
     /// Writes the open entry once it has been idle for 2 minutes.
     func closeIdleEntries() {
         queue.sync {
+            defer { updateIdleSweepNeeded() }
             guard preparePending() else { return }
             var next = composer
             if admit(next.closeIdle(now: now())) {
@@ -211,6 +216,7 @@ final class WritingDayFileRecorder: @unchecked Sendable {
     @discardableResult
     func flush(sealForTermination: Bool = false) -> Bool {
         queue.sync {
+            defer { updateIdleSweepNeeded() }
             if !accepting { return true }
             guard preparePending() else { return false }
             publishPending()
@@ -229,7 +235,10 @@ final class WritingDayFileRecorder: @unchecked Sendable {
     /// Quit goes on without a durable flush. Later batches are refused, so the
     /// keyboard keeps them; nothing waits on a library that may be stuck.
     func sealWithoutFlush() {
-        queue.async { self.accepting = false }
+        queue.async {
+            self.accepting = false
+            self.updateIdleSweepNeeded()
+        }
     }
 
     /// Delete all writing: drops the open entry and anything unwritten, then
@@ -237,6 +246,7 @@ final class WritingDayFileRecorder: @unchecked Sendable {
     @discardableResult
     func deleteAll() -> Bool {
         queue.sync {
+            defer { updateIdleSweepNeeded() }
             composer.discardOpenEntry()
             pending = .init()
             pendingLoaded = false
@@ -274,6 +284,7 @@ final class WritingDayFileRecorder: @unchecked Sendable {
     }
 
     private func ingestOnQueue(_ events: [PersonalHistoryEvent]) -> Bool {
+        defer { updateIdleSweepNeeded() }
         guard accepting else { return false }
         let gate = gate()
         guard gate.enabled else {
@@ -387,6 +398,7 @@ final class WritingDayFileRecorder: @unchecked Sendable {
     @discardableResult
     func reconcilePrivacy() -> Bool {
         queue.sync {
+            defer { updateIdleSweepNeeded() }
             if !gate().enabled { composer.discardOpenEntry(); return discardPendingForPrivacy() }
             return preparePending()
         }
@@ -397,9 +409,17 @@ final class WritingDayFileRecorder: @unchecked Sendable {
     func enqueuePrivacyReconciliation() {
         let captured = gate()
         queue.async { [self] in
+            defer { updateIdleSweepNeeded() }
             if !captured.enabled { composer.discardOpenEntry(); _ = discardPendingForPrivacy() }
             else { _ = preparePending(for: captured) }
         }
+    }
+
+    private func updateIdleSweepNeeded() {
+        let needed = accepting && (!pendingLoaded || composer.hasOpenEntry || !pending.entries.isEmpty)
+        guard needed != lastReportedIdleSweepNeeded else { return }
+        lastReportedIdleSweepNeeded = needed
+        idleSweepNeededChanged(needed)
     }
 
     private func discardPendingForPrivacy() -> Bool {

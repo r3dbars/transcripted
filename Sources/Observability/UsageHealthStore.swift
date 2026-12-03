@@ -8,13 +8,31 @@ final class UsageHealthStore: @unchecked Sendable {
     static let storageKey = "observability-usage-health-v1"
     static let digestReceiptKey = "observability-usage-digest-days-v1"
     static let durationBuckets = ["lt_10s", "10_29s", "30_119s", "2_9m", "10_29m", "30m_plus"]
+    private static let durationBucketSet = Set(durationBuckets)
+    private static let relevantEvents: Set<String> = [
+        "meeting_recording_started", "meeting_transcript_saved", "meeting_recording_stopped",
+        "dictation_completed", "meeting_capture_health_snapshot", "reliability_failure_observed",
+        "meeting_capture_stopped_under_controller",
+    ]
+    private static let failedOutcomes: Set<String> = ["no_audio", "timed_out", "stop_timed_out", "failed"]
+    private static let degradedQualities: Set<String> = ["degraded", "fair"]
+    private static let goodQualities: Set<String> = ["excellent", "good"]
+    private static let daysPrefix = Data("{\"days\":[".utf8)
+    private static let failuresSeparator = Data("],\"failures\":".utf8)
+    private static let closingBrace = Data("}".utf8)
+    private static let commaByte = UInt8(ascii: ",")
+
     private struct State: Codable {
         var days: [UsageDay] = []
         var failures: [UsageFailure] = []
     }
     private let lock = NSLock()
     private let defaults: UserDefaults
+    private let encoder = JSONEncoder()
     private var state: State
+    private var seenOutcomeSets: [String: Set<String>] = [:]
+    private var cachedDayJSON: [String: Data] = [:]
+    private var cachedFailuresJSON: Data?
 
     init(userDefaults: UserDefaults = .standard) {
         defaults = userDefaults
@@ -26,6 +44,9 @@ final class UsageHealthStore: @unchecked Sendable {
         lock.lock()
         let hadData = !state.days.isEmpty || !state.failures.isEmpty || defaults.data(forKey: Self.storageKey) != nil
         state = State()
+        seenOutcomeSets.removeAll()
+        cachedDayJSON.removeAll()
+        cachedFailuresJSON = nil
         lock.unlock()
         guard hadData else { return }
         // UserDefaults notifications can re-enter observers synchronously. Never
@@ -36,65 +57,82 @@ final class UsageHealthStore: @unchecked Sendable {
 
     func record(event: String, properties: [String: String], durationSeconds: Double? = nil,
                 now: Date = Date(), calendar: Calendar = .current) {
-        let relevant = ["meeting_recording_started", "meeting_transcript_saved", "meeting_recording_stopped",
-                        "dictation_completed", "meeting_capture_health_snapshot", "reliability_failure_observed",
-                        "meeting_capture_stopped_under_controller"].contains(event)
-            || event.hasSuffix("_failed")
-        guard relevant else { return }
+        guard Self.relevantEvents.contains(event) || event.hasSuffix("_failed") else { return }
+        var didMutate = false
         lock.lock()
         defer {
             lock.unlock()
-            NotificationCenter.default.post(name: Self.didChange, object: nil)
+            if didMutate {
+                NotificationCenter.default.post(name: Self.didChange, object: nil)
+            }
         }
         guard AnalyticsPreferences.isEnabled(userDefaults: defaults) else { return }
         prune(now: now, calendar: calendar)
         let key = Self.dayKey(now, calendar: calendar)
-        if !state.days.contains(where: { $0.day == key }) {
+        let index: Int
+        if let existingIndex = state.days.firstIndex(where: { $0.day == key }) {
+            index = existingIndex
+        } else {
             state.days.append(UsageDay(day: key, startedAt: calendar.startOfDay(for: now)))
+            index = state.days.count - 1
+            seenOutcomeSets[key] = []
         }
-        let index = state.days.firstIndex(where: { $0.day == key })!
-        var day = state.days[index]
         let isFailure = event.hasSuffix("_failed") || event == "reliability_failure_observed"
             || event == "meeting_capture_stopped_under_controller"
         let kind = TelemetryContext.category(properties["failure_kind"]) ?? "unknown"
         let correlation = TelemetryContext.uuid(properties["correlation_id"]) ?? UUID().uuidString
         let outcomeKey = correlation + ":" + (isFailure ? "failure:" + kind : event)
-        guard !day.seenOutcomes.contains(outcomeKey) else { return }
-        day.seenOutcomes.append(outcomeKey)
-        day.seenOutcomes = Array(day.seenOutcomes.suffix(2_000))
+
+        if seenOutcomeSets[key] == nil {
+            seenOutcomeSets[key] = Set(state.days[index].seenOutcomes)
+        }
+        guard seenOutcomeSets[key]!.insert(outcomeKey).inserted else { return }
+
+        state.days[index].seenOutcomes.append(outcomeKey)
+        let overflow = state.days[index].seenOutcomes.count - 2_000
+        if overflow > 0 {
+            for evicted in state.days[index].seenOutcomes.prefix(overflow) {
+                seenOutcomeSets[key]?.remove(evicted)
+            }
+            state.days[index].seenOutcomes.removeFirst(overflow)
+        }
         switch event {
-        case "meeting_recording_started": day.meetingsStarted += 1
-        case "meeting_transcript_saved": day.meetingsCompleted += 1
+        case "meeting_recording_started": state.days[index].meetingsStarted += 1
+        case "meeting_transcript_saved": state.days[index].meetingsCompleted += 1
         case "meeting_recording_stopped":
             if let seconds = durationSeconds, seconds.isFinite, seconds > 0 {
-                day.meetingMinutes += Int(min(seconds / 60, 24 * 60).rounded())
+                state.days[index].meetingMinutes += Int(min(seconds / 60, 24 * 60).rounded())
             }
         case "dictation_completed":
-            day.dictationsCompleted += 1
-            if let bucket = properties["duration_bucket"], Self.durationBuckets.contains(bucket) {
-                day.dictationDurationCounts[bucket, default: 0] += 1
+            state.days[index].dictationsCompleted += 1
+            if let bucket = properties["duration_bucket"], Self.durationBucketSet.contains(bucket) {
+                state.days[index].dictationDurationCounts[bucket, default: 0] += 1
             }
         case "meeting_capture_health_snapshot":
             let outcome = properties["capture_outcome"] ?? "unknown"
             if outcome != "cancelled" {
                 let quality: String
-                if ["no_audio", "timed_out", "stop_timed_out", "failed"].contains(outcome) { quality = "failed" }
-                else if ["degraded", "fair"].contains(properties["capture_quality"] ?? "") { quality = "degraded" }
+                if Self.failedOutcomes.contains(outcome) { quality = "failed" }
+                else if Self.degradedQualities.contains(properties["capture_quality"] ?? "") { quality = "degraded" }
                 else if outcome == "system_audio_unverified" { quality = "unknown" }
-                else if ["excellent", "good"].contains(properties["capture_quality"] ?? "") { quality = "good" }
+                else if Self.goodQualities.contains(properties["capture_quality"] ?? "") { quality = "good" }
                 else { quality = "unknown" }
-                day.captureQualityCounts[quality, default: 0] += 1
+                state.days[index].captureQualityCounts[quality, default: 0] += 1
             }
         default: break
         }
         if isFailure {
-            day.failuresByKind[kind, default: 0] += 1
+            state.days[index].failuresByKind[kind, default: 0] += 1
             state.failures.append(UsageFailure(id: outcomeKey, kind: kind,
                 stage: TelemetryContext.category(properties["failure_stage"]) ?? "unknown", time: now,
                 version: TelemetryContext.category(properties["app_version"]) ?? "unknown"))
-            state.failures = Array(state.failures.suffix(3))
+            if state.failures.count > 3 {
+                state.failures.removeFirst(state.failures.count - 3)
+            }
+            cachedFailuresJSON = nil
         }
-        state.days[index] = day
+        cachedDayJSON[key] = nil
+        didMutate = true
         persist()
     }
 
@@ -147,6 +185,7 @@ final class UsageHealthStore: @unchecked Sendable {
         guard AnalyticsPreferences.isEnabled(userDefaults: defaults),
               let index = state.days.firstIndex(where: { $0.digestID == id }) else { return }
         state.days[index].digestEnqueued = true
+        cachedDayJSON[state.days[index].day] = nil
         // Retain only day receipts across opt-out. No counts, identity or activity
         // remain; these prevent a second partial digest after re-enabling that day.
         var receipts = Set(defaults.stringArray(forKey: Self.digestReceiptKey) ?? [])
@@ -180,16 +219,102 @@ final class UsageHealthStore: @unchecked Sendable {
 
     static func dayKey(_ date: Date, calendar: Calendar) -> String {
         let components = calendar.dateComponents([.year, .month, .day], from: date)
-        return String(format: "%04d-%02d-%02d", components.year!, components.month!, components.day!)
+        let year = components.year!
+        let month = components.month!
+        let day = components.day!
+        if year >= 0, year <= 9999, month >= 0, month <= 99, day >= 0, day <= 99 {
+            let zero = UInt8(ascii: "0")
+            let dash = UInt8(ascii: "-")
+            let bytes: [UInt8] = [
+                zero &+ UInt8(year / 1000),
+                zero &+ UInt8((year / 100) % 10),
+                zero &+ UInt8((year / 10) % 10),
+                zero &+ UInt8(year % 10),
+                dash,
+                zero &+ UInt8(month / 10),
+                zero &+ UInt8(month % 10),
+                dash,
+                zero &+ UInt8(day / 10),
+                zero &+ UInt8(day % 10),
+            ]
+            return String(decoding: bytes, as: UTF8.self)
+        }
+        return String(format: "%04d-%02d-%02d", year, month, day)
     }
 
     private func prune(now: Date, calendar: Calendar) {
+        guard !state.days.isEmpty else { return }
         let oldest = calendar.date(byAdding: .day, value: -14, to: now) ?? now
-        state.days.removeAll { $0.startedAt < oldest }
-        state.days = Array(state.days.sorted { $0.startedAt < $1.startedAt }.suffix(14))
+        var hasOld = false
+        var isSorted = true
+        for i in state.days.indices {
+            if state.days[i].startedAt < oldest {
+                hasOld = true
+            }
+            if i > 0 && state.days[i].startedAt < state.days[i - 1].startedAt {
+                isSorted = false
+            }
+        }
+        guard hasOld || !isSorted || state.days.count > 14 else { return }
+        if hasOld {
+            state.days.removeAll { day in
+                let stale = day.startedAt < oldest
+                if stale {
+                    seenOutcomeSets.removeValue(forKey: day.day)
+                    cachedDayJSON.removeValue(forKey: day.day)
+                }
+                return stale
+            }
+        }
+        if !isSorted {
+            state.days.sort { $0.startedAt < $1.startedAt }
+        }
+        if state.days.count > 14 {
+            let overflow = state.days.count - 14
+            for evicted in state.days.prefix(overflow) {
+                seenOutcomeSets.removeValue(forKey: evicted.day)
+                cachedDayJSON.removeValue(forKey: evicted.day)
+            }
+            state.days.removeFirst(overflow)
+        }
     }
 
     private func persist() {
-        if let data = try? JSONEncoder().encode(state) { defaults.set(data, forKey: Self.storageKey) }
+        var encodedDays: [Data] = []
+        encodedDays.reserveCapacity(state.days.count)
+        var totalSize = Self.daysPrefix.count + Self.failuresSeparator.count + Self.closingBrace.count
+        for day in state.days {
+            let chunk: Data
+            if let cached = cachedDayJSON[day.day] {
+                chunk = cached
+            } else {
+                guard let fresh = try? encoder.encode(day) else { return }
+                cachedDayJSON[day.day] = fresh
+                chunk = fresh
+            }
+            encodedDays.append(chunk)
+            totalSize += chunk.count + 1
+        }
+        let failuresChunk: Data
+        if let cached = cachedFailuresJSON {
+            failuresChunk = cached
+        } else {
+            guard let fresh = try? encoder.encode(state.failures) else { return }
+            cachedFailuresJSON = fresh
+            failuresChunk = fresh
+        }
+        totalSize += failuresChunk.count
+
+        var payload = Data()
+        payload.reserveCapacity(totalSize)
+        payload.append(Self.daysPrefix)
+        for (index, chunk) in encodedDays.enumerated() {
+            if index > 0 { payload.append(Self.commaByte) }
+            payload.append(chunk)
+        }
+        payload.append(Self.failuresSeparator)
+        payload.append(failuresChunk)
+        payload.append(Self.closingBrace)
+        defaults.set(payload, forKey: Self.storageKey)
     }
 }

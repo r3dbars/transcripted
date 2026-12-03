@@ -55,11 +55,53 @@ private func currentPasteShortcutKeyCode() -> CGKeyCode {
     return pasteShortcutKeyCode(in: inputSource) ?? CGKeyCode(kVK_ANSI_V)
 }
 
+private final class PasteShortcutKeyCodeCache: @unchecked Sendable {
+    struct Key: Hashable {
+        let inputSourceID: String
+        let keyboardType: UInt32
+    }
+
+    static let shared = PasteShortcutKeyCodeCache()
+
+    private let lock = NSLock()
+    private var entries: [Key: CGKeyCode?] = [:]
+
+    func cachedKeyCode(for key: Key) -> (hit: Bool, value: CGKeyCode?) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let value = entries[key] else { return (false, nil) }
+        return (true, value)
+    }
+
+    func store(_ value: CGKeyCode?, for key: Key) {
+        lock.lock()
+        entries[key] = value
+        lock.unlock()
+    }
+}
+
 /// The keycode that types "v" in this layout. The paste is posted with Command held, so look
 /// in the layout's Command table first: "Dvorak - QWERTY Cmd" swaps to QWERTY under Command,
 /// and its unmodified "v" key would arrive as Cmd+. instead. Layouts without a Latin "v"
 /// under Command fall back to the unmodified table.
 func pasteShortcutKeyCode(in inputSource: TISInputSource) -> CGKeyCode? {
+    let keyboardType = UInt32(LMGetKbdType())
+    let cacheKey: PasteShortcutKeyCodeCache.Key? = TISGetInputSourceProperty(
+        inputSource,
+        kTISPropertyInputSourceID
+    ).map { rawID in
+        PasteShortcutKeyCodeCache.Key(
+            inputSourceID: unsafeBitCast(rawID, to: CFString.self) as String,
+            keyboardType: keyboardType
+        )
+    }
+    if let cacheKey {
+        let cached = PasteShortcutKeyCodeCache.shared.cachedKeyCode(for: cacheKey)
+        if cached.hit {
+            return cached.value
+        }
+    }
+
     guard let layoutProperty = TISGetInputSourceProperty(inputSource, kTISPropertyUnicodeKeyLayoutData) else {
         return nil
     }
@@ -68,34 +110,48 @@ func pasteShortcutKeyCode(in inputSource: TISInputSource) -> CGKeyCode? {
     guard let layoutBytes = CFDataGetBytePtr(layoutData) else { return nil }
     let keyboardLayout = UnsafeRawPointer(layoutBytes).assumingMemoryBound(to: UCKeyboardLayout.self)
     let commandKeyState = UInt32((cmdKey >> 8) & 0xFF)
-    return keyCode(producing: "v", in: keyboardLayout, modifierKeyState: commandKeyState)
-        ?? keyCode(producing: "v", in: keyboardLayout, modifierKeyState: 0)
+    let resolved = keyCodeProducingV(in: keyboardLayout, modifierKeyState: commandKeyState, keyboardType: keyboardType)
+        ?? keyCodeProducingV(in: keyboardLayout, modifierKeyState: 0, keyboardType: keyboardType)
+    if let cacheKey {
+        PasteShortcutKeyCodeCache.shared.store(resolved, for: cacheKey)
+    }
+    return resolved
 }
 
-private func keyCode(
-    producing target: String,
+private func keyCodeProducingV(
     in keyboardLayout: UnsafePointer<UCKeyboardLayout>,
-    modifierKeyState: UInt32
+    modifierKeyState: UInt32,
+    keyboardType: UInt32
 ) -> CGKeyCode? {
-    for keyCode in UInt16(0)..<UInt16(128) {
+    func matchesV(_ keyCode: UInt16) -> Bool {
         var deadKeyState: UInt32 = 0
         var actualLength = 0
-        var characters = [UniChar](repeating: 0, count: 4)
-        let status = UCKeyTranslate(
-            keyboardLayout,
-            keyCode,
-            UInt16(kUCKeyActionDown),
-            modifierKeyState,
-            UInt32(LMGetKbdType()),
-            OptionBits(kUCKeyTranslateNoDeadKeysBit),
-            &deadKeyState,
-            characters.count,
-            &actualLength,
-            &characters
-        )
-        guard status == noErr, actualLength > 0 else { continue }
-        let produced = String(utf16CodeUnits: characters, count: actualLength).lowercased()
-        if produced == target {
+        var chars: (UniChar, UniChar, UniChar, UniChar) = (0, 0, 0, 0)
+        let status = withUnsafeMutablePointer(to: &chars) { ptr in
+            ptr.withMemoryRebound(to: UniChar.self, capacity: 4) { buf in
+                UCKeyTranslate(
+                    keyboardLayout,
+                    keyCode,
+                    UInt16(kUCKeyActionDown),
+                    modifierKeyState,
+                    keyboardType,
+                    OptionBits(kUCKeyTranslateNoDeadKeysBit),
+                    &deadKeyState,
+                    4,
+                    &actualLength,
+                    buf
+                )
+            }
+        }
+        return status == noErr && actualLength == 1 && (chars.0 == 0x76 || chars.0 == 0x56)
+    }
+
+    let ansiV = UInt16(kVK_ANSI_V)
+    if matchesV(ansiV) {
+        return CGKeyCode(ansiV)
+    }
+    for keyCode in UInt16(0)..<UInt16(128) where keyCode != ansiV {
+        if matchesV(keyCode) {
             return CGKeyCode(keyCode)
         }
     }

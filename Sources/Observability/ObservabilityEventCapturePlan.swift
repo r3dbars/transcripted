@@ -51,10 +51,16 @@ struct ObservabilityEventCapturePlan {
             mergedContext["build_version"] = infoDictionary?["CFBundleVersion"] as? String ?? "unknown"
         }
         if mergedContext["build_channel"] == nil {
-            mergedContext["build_channel"] = AnalyticsRuntimeConfiguration.buildChannel(infoDictionary: infoDictionary)
+            mergedContext["build_channel"] = AnalyticsRuntimeConfiguration.buildChannel(
+                environment: AnalyticsRuntimeConfiguration.processBuildMetadataEnvironment,
+                infoDictionary: infoDictionary
+            )
         }
         if mergedContext["build_revision"] == nil {
-            mergedContext["build_revision"] = AnalyticsRuntimeConfiguration.buildRevision(infoDictionary: infoDictionary)
+            mergedContext["build_revision"] = AnalyticsRuntimeConfiguration.buildRevision(
+                environment: AnalyticsRuntimeConfiguration.processBuildMetadataEnvironment,
+                infoDictionary: infoDictionary
+            )
         }
 
         mergedContext = TelemetryContext.enrich(
