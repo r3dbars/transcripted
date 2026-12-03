@@ -496,7 +496,11 @@ struct AgentSearchSection: View {
                             .accessibilityIdentifier("transcripted.settings.agent.writing-capture.delete-retry")
 
                             Button("Open folder") {
-                                viewModel.writingCardModel.openWritingFolder()
+                                let url = viewModel.writingCardModel.writingFolderURL
+                                let target = FileManager.default.fileExists(atPath: url.path)
+                                    ? url
+                                    : url.deletingLastPathComponent()
+                                NSWorkspace.shared.open(target)
                             }
                             .buttonStyle(.transcriptedQuiet)
                             .controlSize(.small)
