@@ -91,6 +91,15 @@ struct WritingCaptureEnabledRow: View {
                     if model.saveProblem {
                         attentionNotice("Writing couldn't be saved to this folder. Check that your capture folder is writable.")
                     }
+                    if model.isDeleting {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Deleting saved writing…")
+                                .font(LibraryTokens.meta)
+                                .foregroundStyle(LibraryTokens.ink2)
+                        }
+                    }
                     if model.deleteFailed {
                         attentionNotice("Some saved writing files couldn't be deleted. Try again or check the writing folder.")
                     }
@@ -117,6 +126,7 @@ struct WritingCaptureEnabledRow: View {
     private var hasInlineDetail: Bool {
         model.keyboardStatus != .ready
             || model.saveProblem
+            || model.isDeleting
             || model.deleteFailed
             || (model.scopeMode == .picked && showPickedApps)
             || confirmingStop

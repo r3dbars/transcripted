@@ -81,6 +81,7 @@ final class SearchSettingsViewModel: ObservableObject {
     private var indexTask: Task<Void, Never>?
     private var indexGeneration = 0
     private var sourcesGeneration = 0
+    private var pendingDisableWritingSource = false
     private var lastIndexPublishTime: CFAbsoluteTime = 0
     private var isActive = false
 
@@ -369,9 +370,21 @@ final class SearchSettingsViewModel: ObservableObject {
         writingCaptureEnabled = writingCardModel.isEnabled
         isDeletingWriting = writingCardModel.isDeleting
         writingDeleteFailed = writingCardModel.deleteFailed
-        if hasLoadedSources && sources.writing {
-            sources.writing = false
-            persistSourcesAndUpdateUI(turnedOnKind: nil)
+        if hasLoadedSources {
+            if sources.writing {
+                sources.writing = false
+                persistSourcesAndUpdateUI(turnedOnKind: nil)
+            }
+        } else {
+            pendingDisableWritingSource = true
+            let root = supportRoot
+            Self.sourcesSaveQueue.async {
+                var persisted = MCPSearchSourcesConfig.load(supportRoot: root)
+                if persisted.writing {
+                    persisted.writing = false
+                    try? MCPSearchSourcesConfig.save(persisted, supportRoot: root)
+                }
+            }
         }
     }
 
@@ -478,13 +491,28 @@ final class SearchSettingsViewModel: ObservableObject {
         hasLoadedSources = false
 
         sourcesLoadTask = Task { [weak self] in
-            let loadedSources = await Task.detached(priority: .userInitiated) {
-                MCPSearchSourcesConfig.load(supportRoot: root)
-            }.value
+            // Serialize loads on `sourcesSaveQueue` so reopening Agent always
+            // sees any queued save from an earlier edit rather than stale disk state.
+            let loadedSources = await withCheckedContinuation { (continuation: CheckedContinuation<MCPSearchSourcesConfig, Never>) in
+                Self.sourcesSaveQueue.async {
+                    continuation.resume(returning: MCPSearchSourcesConfig.load(supportRoot: root))
+                }
+            }
             guard !Task.isCancelled, let self, self.isActive else { return }
             if self.sourcesGeneration == capturedGeneration {
-                self.sources = loadedSources
+                var resolved = loadedSources
+                let shouldDisableWriting = self.pendingDisableWritingSource
+                self.pendingDisableWritingSource = false
+                if shouldDisableWriting {
+                    resolved.writing = false
+                }
+                self.sources = resolved
                 self.recomputeDerivedFileState()
+                if shouldDisableWriting {
+                    self.persistSourcesAndUpdateUI(turnedOnKind: nil)
+                }
+            } else {
+                self.pendingDisableWritingSource = false
             }
             self.hasLoadedSources = true
         }

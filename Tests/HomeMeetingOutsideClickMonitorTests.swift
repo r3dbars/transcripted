@@ -203,19 +203,34 @@ func testHomeMeetingOutsideClickMonitor() async {
             Policy.shouldCollapseOnRelease(upContext(downPoint: outside, upPoint: CGPoint(x: outside.x + 12, y: outside.y))),
             "pointer drag past threshold does not collapse"
         )
-        assertTrue(
-            Policy.exceedsClickDragDistance(from: outside, to: CGPoint(x: outside.x + 12, y: outside.y)),
-            "drag helper detects excursion past threshold"
-        )
+        var tracker = Policy.GestureExcursionTracker(downPointInWindow: outside, downWindowFrame: windowFrame)
         assertFalse(
-            Policy.exceedsClickDragDistance(from: outside, to: CGPoint(x: outside.x + 5, y: outside.y - 4)),
-            "drag helper allows small trackpad wobble"
+            tracker.recordSample(pointInWindow: CGPoint(x: outside.x + 5, y: outside.y - 4), windowFrame: windowFrame),
+            "tracker allows small trackpad wobble"
+        )
+        assertTrue(
+            tracker.recordSample(pointInWindow: CGPoint(x: outside.x + 28, y: outside.y), windowFrame: windowFrame),
+            "tracker detects mid-gesture excursion past threshold"
+        )
+        assertTrue(
+            tracker.recordSample(pointInWindow: CGPoint(x: outside.x + 1, y: outside.y), windowFrame: windowFrame),
+            "returning near start does not clear recorded drag excursion"
         )
         var outAndBack = upContext(downPoint: outside, upPoint: CGPoint(x: outside.x + 1, y: outside.y))
-        outAndBack.exceededDragThreshold = true
+        outAndBack.exceededDragThreshold = tracker.exceededThreshold
         assertFalse(
             Policy.shouldCollapseOnRelease(outAndBack),
             "out-and-back drag that exceeded threshold mid-gesture does not collapse"
+        )
+
+        var frameTracker = Policy.GestureExcursionTracker(downPointInWindow: outside, downWindowFrame: windowFrame)
+        assertTrue(
+            frameTracker.recordSample(pointInWindow: outside, windowFrame: windowFrame.offsetBy(dx: 20, dy: 0)),
+            "tracker detects mid-gesture window move even if dragged back later"
+        )
+        assertTrue(
+            frameTracker.recordSample(pointInWindow: outside, windowFrame: windowFrame),
+            "returning window to start frame preserves recorded move excursion"
         )
         assertFalse(
             Policy.shouldCollapseOnRelease(upContext(

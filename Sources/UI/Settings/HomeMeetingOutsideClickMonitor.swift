@@ -41,6 +41,29 @@ enum HomeMeetingOutsideClickPolicy {
         hypot(end.x - start.x, end.y - start.y) > maxClickDragDistance
     }
 
+    static func windowFrameChanged(from start: CGRect, to end: CGRect) -> Bool {
+        let originDelta = hypot(end.origin.x - start.origin.x, end.origin.y - start.origin.y)
+        let sizeDelta = hypot(end.size.width - start.size.width, end.size.height - start.size.height)
+        return originDelta > maxWindowFrameDelta || sizeDelta > maxWindowFrameDelta
+    }
+
+    /// Stateful excursion tracker shared by `.leftMouseDragged` monitoring and
+    /// the `.eventTracking` fallback sampler for native AppKit controls.
+    struct GestureExcursionTracker: Equatable {
+        let downPointInWindow: CGPoint
+        let downWindowFrame: CGRect
+        private(set) var exceededThreshold = false
+
+        mutating func recordSample(pointInWindow: CGPoint, windowFrame: CGRect) -> Bool {
+            if exceededThreshold { return true }
+            if HomeMeetingOutsideClickPolicy.exceedsClickDragDistance(from: downPointInWindow, to: pointInWindow)
+                || HomeMeetingOutsideClickPolicy.windowFrameChanged(from: downWindowFrame, to: windowFrame) {
+                exceededThreshold = true
+            }
+            return exceededThreshold
+        }
+    }
+
     /// Computes the window-space rect belonging to the expanded card.
     ///
     /// On macOS 14+, `NSView.clipsToBounds` defaults to `false`, so
@@ -96,12 +119,6 @@ enum HomeMeetingOutsideClickPolicy {
         return !containsPoint(context.interactiveCardRectInWindow, context.upPointInWindow)
     }
 
-    private static func windowFrameChanged(from start: CGRect, to end: CGRect) -> Bool {
-        let originDelta = hypot(end.origin.x - start.origin.x, end.origin.y - start.origin.y)
-        let sizeDelta = hypot(end.size.width - start.size.width, end.size.height - start.size.height)
-        return originDelta > maxWindowFrameDelta || sizeDelta > maxWindowFrameDelta
-    }
-
     private static func containsPoint(_ rect: CGRect, _ point: CGPoint) -> Bool {
         guard !rect.isNull, !rect.isEmpty else { return false }
         return rect.contains(point)
@@ -143,8 +160,7 @@ struct HomeMeetingOutsideClickMonitor: NSViewRepresentable {
 final class OutsideClickAnchorView: NSView {
     private struct PendingClick {
         let id: UInt64
-        let downPointInWindow: NSPoint
-        let downWindowFrame: NSRect
+        var tracker: HomeMeetingOutsideClickPolicy.GestureExcursionTracker
     }
 
     var onOutsideClick: (() -> Void)?
@@ -153,6 +169,7 @@ final class OutsideClickAnchorView: NSView {
     nonisolated(unsafe) private var dragMonitor: Any?
     nonisolated(unsafe) private var upMonitor: Any?
     nonisolated(unsafe) private var notificationObservers: [NSObjectProtocol] = []
+    nonisolated(unsafe) private var trackingExcursionTimer: Timer?
     private var pendingClick: PendingClick?
     private var nextClickID: UInt64 = 0
     private var wantsMonitoring = false
@@ -161,6 +178,7 @@ final class OutsideClickAnchorView: NSView {
     private var popoverClosedOnCurrentTurn = false
 
     deinit {
+        trackingExcursionTimer?.invalidate()
         if let downMonitor {
             NSEvent.removeMonitor(downMonitor)
         }
@@ -276,15 +294,51 @@ final class OutsideClickAnchorView: NSView {
             center.removeObserver(observer)
         }
         notificationObservers.removeAll()
-        pendingClick = nil
+        clearPendingClick()
         isMenuTracking = false
         menuClosedOnCurrentTurn = false
         popoverClosedOnCurrentTurn = false
     }
 
+    private func clearPendingClick() {
+        pendingClick = nil
+        trackingExcursionTimer?.invalidate()
+        trackingExcursionTimer = nil
+    }
+
+    private func startTrackingExcursionSampler(for clickID: UInt64) {
+        trackingExcursionTimer?.invalidate()
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.sampleSynchronousTrackingExcursion(clickID: clickID)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .eventTracking)
+        RunLoop.main.add(timer, forMode: .common)
+        trackingExcursionTimer = timer
+    }
+
+    private func sampleSynchronousTrackingExcursion(clickID: UInt64) {
+        guard var click = pendingClick, click.id == clickID, let hostWindow = window else {
+            trackingExcursionTimer?.invalidate()
+            trackingExcursionTimer = nil
+            return
+        }
+        let pointInWindow = hostWindow.convertPoint(fromScreen: NSEvent.mouseLocation)
+        if click.tracker.recordSample(pointInWindow: pointInWindow, windowFrame: hostWindow.frame) {
+            clearPendingClick()
+            return
+        }
+        pendingClick = click
+        if (NSEvent.pressedMouseButtons & 1) == 0 {
+            trackingExcursionTimer?.invalidate()
+            trackingExcursionTimer = nil
+        }
+    }
+
     private func notePopoverClosing() {
         popoverClosedOnCurrentTurn = true
-        pendingClick = nil
+        clearPendingClick()
         DispatchQueue.main.async { [weak self] in
             self?.popoverClosedOnCurrentTurn = false
         }
@@ -293,14 +347,14 @@ final class OutsideClickAnchorView: NSView {
     private func noteMenuEnded() {
         isMenuTracking = false
         menuClosedOnCurrentTurn = true
-        pendingClick = nil
+        clearPendingClick()
         DispatchQueue.main.async { [weak self] in
             self?.menuClosedOnCurrentTurn = false
         }
     }
 
     private func handleMouseDown(_ event: NSEvent) {
-        pendingClick = nil
+        clearPendingClick()
         guard let hostWindow = window else { return }
 
         let context = HomeMeetingOutsideClickPolicy.DownContext(
@@ -319,16 +373,19 @@ final class OutsideClickAnchorView: NSView {
         let clickID = nextClickID
         pendingClick = PendingClick(
             id: clickID,
-            downPointInWindow: event.locationInWindow,
-            downWindowFrame: hostWindow.frame
+            tracker: HomeMeetingOutsideClickPolicy.GestureExcursionTracker(
+                downPointInWindow: event.locationInWindow,
+                downWindowFrame: hostWindow.frame
+            )
         )
 
         // AppKit's titlebar drag loop (`NSThemeFrame`/`NSTitlebarView`) and
-        // native `NSControl`/`NSTextView` trackers consume `.leftMouseUp`
-        // inside `window.nextEvent(matching:)`, bypassing `upMonitor`. Check
-        // once `mouseDown` finishes for those targets only, so SwiftUI cards
-        // below the open row still wait for `upMonitor` even on fast taps.
+        // native `NSControl`/`NSTextView` trackers consume drag and release
+        // events inside `window.nextEvent(matching:)`, bypassing local monitors.
+        // Sample pointer/frame excursion in `.eventTracking` mode while the
+        // loop runs, then verify release once `mouseDown` returns.
         if Self.usesSynchronousMouseTracking(at: event.locationInWindow, in: hostWindow) {
+            startTrackingExcursionSampler(for: clickID)
             DispatchQueue.main.async { [weak self] in
                 self?.checkTrackingLoopFallback(clickID: clickID)
             }
@@ -336,22 +393,21 @@ final class OutsideClickAnchorView: NSView {
     }
 
     private func handleMouseDragged(_ event: NSEvent) {
-        guard let click = pendingClick else { return }
+        guard var click = pendingClick else { return }
         guard let hostWindow = window, event.window === hostWindow else {
-            pendingClick = nil
+            clearPendingClick()
             return
         }
-        if HomeMeetingOutsideClickPolicy.exceedsClickDragDistance(
-            from: click.downPointInWindow,
-            to: event.locationInWindow
-        ) {
-            pendingClick = nil
+        if click.tracker.recordSample(pointInWindow: event.locationInWindow, windowFrame: hostWindow.frame) {
+            clearPendingClick()
+        } else {
+            pendingClick = click
         }
     }
 
     private func handleMouseUp(_ event: NSEvent) {
         guard let click = pendingClick else { return }
-        pendingClick = nil
+        clearPendingClick()
         guard let hostWindow = window else { return }
 
         let context = HomeMeetingOutsideClickPolicy.UpContext(
@@ -360,11 +416,12 @@ final class OutsideClickAnchorView: NSView {
             isHostWindowKey: hostWindow.isKeyWindow,
             isSameWindow: event.window === hostWindow,
             hasBlockingPresentation: hasBlockingPresentation(in: hostWindow),
-            downPointInWindow: click.downPointInWindow,
+            downPointInWindow: click.tracker.downPointInWindow,
             upPointInWindow: event.locationInWindow,
-            downWindowFrame: click.downWindowFrame,
+            downWindowFrame: click.tracker.downWindowFrame,
             upWindowFrame: hostWindow.frame,
-            interactiveCardRectInWindow: interactiveCardRect(in: hostWindow)
+            interactiveCardRectInWindow: interactiveCardRect(in: hostWindow),
+            exceededDragThreshold: click.tracker.exceededThreshold
         )
         guard HomeMeetingOutsideClickPolicy.shouldCollapseOnRelease(context) else { return }
 
@@ -386,7 +443,7 @@ final class OutsideClickAnchorView: NSView {
         if NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: false) != nil {
             return
         }
-        pendingClick = nil
+        clearPendingClick()
         guard let hostWindow = window else { return }
 
         let upPointInWindow = hostWindow.convertPoint(fromScreen: NSEvent.mouseLocation)
@@ -396,11 +453,12 @@ final class OutsideClickAnchorView: NSView {
             isHostWindowKey: hostWindow.isKeyWindow,
             isSameWindow: true,
             hasBlockingPresentation: hasBlockingPresentation(in: hostWindow),
-            downPointInWindow: click.downPointInWindow,
+            downPointInWindow: click.tracker.downPointInWindow,
             upPointInWindow: upPointInWindow,
-            downWindowFrame: click.downWindowFrame,
+            downWindowFrame: click.tracker.downWindowFrame,
             upWindowFrame: hostWindow.frame,
-            interactiveCardRectInWindow: interactiveCardRect(in: hostWindow)
+            interactiveCardRectInWindow: interactiveCardRect(in: hostWindow),
+            exceededDragThreshold: click.tracker.exceededThreshold
         )
         guard HomeMeetingOutsideClickPolicy.shouldCollapseOnRelease(context) else { return }
         onOutsideClick?()
