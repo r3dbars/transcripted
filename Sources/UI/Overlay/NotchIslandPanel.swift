@@ -33,7 +33,9 @@ final class NotchIslandPanel: NSPanel {
         self.titlebarAppearsTransparent = true
         self.titleVisibility = .hidden
         self.isMovableByWindowBackground = false
-        self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        // Let Mission Control hide the panel during its transition so the
+        // full-screen app can reclaim its menu bar and title bar on return.
+        self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         // Window tabbing pulls in AppKit's Sidecar "Move to iPad" menu items
         // (Sentry APPLE-MACOS-3K). The island is not a document window.
         self.tabbingMode = .disallowed
