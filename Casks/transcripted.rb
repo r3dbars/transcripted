@@ -1,6 +1,6 @@
 cask "transcripted" do
-  version "1.1.80"
-  sha256 "8ba01bd20b160bf2da75b7bbaf76381602d556881b9b1a56a2fd579f4ffcbd2d"
+  version "1.1.81"
+  sha256 "af0286fed5a11fd1212818b0d56e87f8827cfde586a20a1ca20fe6a9b9984bc6"
 
   url "https://github.com/r3dbars/transcripted/releases/download/v#{version}/Transcripted-#{version}.dmg"
   name "Transcripted"
