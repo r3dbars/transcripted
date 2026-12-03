@@ -9,6 +9,7 @@ final class RuntimeDiagnostics {
     private var activeWorkProvider: (() -> Bool)?
     private var openScreenProvider: (() -> String)?
     private var publishedOpenScreen: String?
+    private var lastPublishedContext: [String: String]?
     private let isDisabled: Bool
 
     init(
@@ -168,11 +169,13 @@ final class RuntimeDiagnostics {
         ]
     }
 
+    private static let idleHeartbeatIntervalSeconds: TimeInterval = 30 * 60
+
     private func startHeartbeatTimer() {
         heartbeatTimer?.invalidate()
         let timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.persist(event: "heartbeat", durably: false)
+                self?.handleHeartbeatTick()
             }
         }
         // The heartbeat only needs coarse "app is alive" granularity; a generous
@@ -181,6 +184,29 @@ final class RuntimeDiagnostics {
         // coarsely than 10s, so this costs nothing.
         timer.tolerance = 10
         heartbeatTimer = timer
+    }
+
+    private func handleHeartbeatTick() {
+        guard let marker else { return }
+        let now = Date()
+        let elapsed = now.timeIntervalSince(marker.updatedAt)
+        let runtimeWorkActive = activeWorkProvider?() ?? false
+        let isNormalizedIdleEvent = marker.lastEvent == "heartbeat" || marker.lastEvent == "app_launched"
+        let isAlreadyIdle = isNormalizedIdleEvent
+            && !marker.sessionActive
+            && marker.retainedForActiveWork != true
+            && !runtimeWorkActive
+            && marker.sessionKind == "none"
+            && marker.sessionStage == "idle"
+        if isAlreadyIdle,
+           elapsed >= 0,
+           elapsed < Self.idleHeartbeatIntervalSeconds {
+            // Avoid an atomic SSD rewrite every minute when already in a clean
+            // idle marker state; still refresh openScreen if a window changed.
+            refreshOpenScreen()
+            return
+        }
+        persist(event: "heartbeat", durably: false)
     }
 
     private func persist(event: String, durably: Bool = true) {
@@ -222,6 +248,11 @@ final class RuntimeDiagnostics {
         let openScreen = currentOpenScreen()
         context[OpenScreenDiagnostics.key] = openScreen
         publishedOpenScreen = openScreen
+        let reportingEnabled = CrashReportingPreferences.isEnabled()
+        if reportingEnabled, context == lastPublishedContext {
+            return
+        }
+        lastPublishedContext = reportingEnabled ? context : nil
         CrashReporter.setRuntimeDiagnosticsContext(context)
     }
 }
