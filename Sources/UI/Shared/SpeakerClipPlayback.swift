@@ -82,8 +82,8 @@ final class SpeakerClipPlayback: ObservableObject {
 
         stop()
         guard let wavData = try? Data(contentsOf: url), !wavData.isEmpty else { return }
-        let quote = SpeakerClipSidecarQuote.validatedText(nextTo: url, wavData: wavData)
         let digest = SpeakerClipSidecarQuote.sha256Hex(wavData)
+        let quote = SpeakerClipSidecarQuote.validatedText(nextTo: url, byteCount: wavData.count, digest: digest)
         lastLoadedPlay = LoadedPlay(wavData: wavData, quote: quote, sha256: digest)
         if let playLoadedWavData {
             guard playLoadedWavData(wavData) else { return }
@@ -270,14 +270,18 @@ enum SpeakerClipSidecarQuote {
     }
 
     static func validatedText(nextTo clipURL: URL, wavData: Data) -> String? {
+        validatedText(nextTo: clipURL, byteCount: wavData.count, digest: sha256Hex(wavData))
+    }
+
+    static func validatedText(nextTo clipURL: URL, byteCount: Int, digest: @autoclosure () -> String) -> String? {
         let url = clipURL.deletingPathExtension().appendingPathExtension("json")
         guard let data = try? Data(contentsOf: url),
               let payload = try? JSONDecoder().decode(Payload.self, from: data),
               payload.formatVersion == 1,
               payload.wavByteCount > 0,
               !payload.wavSHA256.isEmpty,
-              wavData.count == payload.wavByteCount,
-              sha256Hex(wavData) == payload.wavSHA256.lowercased() else {
+              byteCount == payload.wavByteCount,
+              digest() == payload.wavSHA256.lowercased() else {
             return nil
         }
         let text = payload.sampleText.trimmingCharacters(in: .whitespacesAndNewlines)

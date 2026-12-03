@@ -10,8 +10,10 @@ import Foundation
 enum CaptureLibrarySize {
     /// Measures the three capture folders from one library-root snapshot.
     /// Unrelated root contents and symlinked folders are excluded. Missing
-    /// optional capture folders contribute zero; an unavailable root is unknown.
+    /// optional capture folders contribute zero. An unavailable root or a cancelled
+    /// scan returns nil, so a partial inventory never supplies a size bucket.
     static func measureCaptureBytes(at root: URL, fileManager: FileManager = .default) -> Int64? {
+        guard !Task.isCancelled else { return nil }
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
         guard let rootValues = try? root.resourceValues(forKeys: keys),
               rootValues.isDirectory == true, rootValues.isSymbolicLink != true else { return nil }
@@ -22,6 +24,7 @@ enum CaptureLibrarySize {
         ]
         var total: Int64 = 0
         for directory in directories {
+            guard !Task.isCancelled else { return nil }
             guard fileManager.fileExists(atPath: directory.path) else { continue }
             guard let values = try? directory.resourceValues(forKeys: keys) else { return nil }
             if values.isSymbolicLink == true { continue }
@@ -29,13 +32,14 @@ enum CaptureLibrarySize {
                   let bytes = measureBytes(at: directory, fileManager: fileManager) else { return nil }
             total += bytes
         }
-        return total
+        return Task.isCancelled ? nil : total
     }
 
     /// Sum of regular-file sizes under `url`, skipping symlinks so a linked
     /// external folder is never double-counted or traversed. Returns nil when
     /// the directory cannot be enumerated.
     static func measureBytes(at url: URL, fileManager: FileManager = .default) -> Int64? {
+        guard !Task.isCancelled else { return nil }
         var isDirectory: ObjCBool = false
         guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else {
             return nil
@@ -50,6 +54,7 @@ enum CaptureLibrarySize {
 
         var total: Int64 = 0
         for case let fileURL as URL in enumerator {
+            guard !Task.isCancelled else { return nil }
             guard let values = try? fileURL.resourceValues(
                 forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
             ) else { continue }
@@ -60,7 +65,7 @@ enum CaptureLibrarySize {
             guard values.isRegularFile == true, let size = values.fileSize else { continue }
             total += Int64(size)
         }
-        return total
+        return Task.isCancelled ? nil : total
     }
 
     /// Coarse size bucket safe for telemetry — never the exact byte count.

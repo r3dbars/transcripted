@@ -11,8 +11,8 @@
 import Foundation
 
 enum WhisperMeetingBatchPolicy {
-    /// How many 30 s Whisper windows of speech one meeting batch holds. This
-    /// sets the batch size only, not how many decode at once.
+    /// The pipeline budgets this many 30 s units of raw audio per batch.
+    /// Each eligible turn still gets its own native decode.
     static let windowsPerBatch = 4
 
     /// The `concurrentWorkerCount` a meeting batch passes to WhisperKit.
@@ -20,6 +20,24 @@ enum WhisperMeetingBatchPolicy {
     /// and crashed Whisper meetings (APPLE-MACOS-45). Not 0, which means
     /// all at once.
     static let concurrentWorkerCount = 1
+
+    /// Returning the gate after each native call admits already-queued work
+    /// between turns. Keep only completed values; a failed batch never
+    /// publishes a partial transcript.
+    @MainActor
+    static func decodeEach<Value>(
+        _ indices: [Int],
+        on gate: WhisperOperationGate,
+        decode: @MainActor (Int) async throws -> Value
+    ) async throws -> [Value] {
+        var results: [Value] = []
+        results.reserveCapacity(indices.count)
+        for index in indices {
+            let result = try await gate.run { try await decode(index) }
+            results.append(result)
+        }
+        return results
+    }
 
     /// The most segments WhisperKit decodes at the same time for a batch of
     /// `segmentCount` segments, with WhisperKit's meaning of the worker

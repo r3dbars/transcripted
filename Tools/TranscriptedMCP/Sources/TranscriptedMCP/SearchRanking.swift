@@ -158,6 +158,17 @@ struct RankedSearchItem {
     /// Indexes of the query terms the best passage holds (word matches).
     var terms: Set<Int> = []
 
+    /// Captures only word-snapshot values when meaning ranking may promote
+    /// this meeting. Resolve once the final result prefix is known.
+    var deferredMeetingSnippets: (() -> [ContextSearchSnippet])?
+
+    var resultGroup: ContextSearchGroup {
+        guard let deferredMeetingSnippets else { return group }
+        var result = group
+        result.snippets = deferredMeetingSnippets()
+        return result
+    }
+
     var key: String { "\(group.kind.rawValue)\u{1}\(group.filename)\u{1}\(group.entryId ?? "")" }
 }
 

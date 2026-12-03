@@ -33,7 +33,7 @@ extension TranscriptIndex {
 
     /// Summary snippets for a meeting whose summary document matched: fields
     /// holding a query word first, then the rest, at most `limit`.
-    func summarySearchSnippets(words: [String], summary: SummaryCandidate, limit: Int) -> [SearchSnippet] {
+    static func summarySearchSnippets(words: [String], summary: SummaryCandidate, limit: Int) -> [SearchSnippet] {
         summarySearchSnippets(
             queryTokens: words,
             title: summary.title,
@@ -45,14 +45,14 @@ extension TranscriptIndex {
         )
     }
 
-    private func summaryTitleAndProse(_ column: String) -> (title: String, summary: String) {
+    private static func summaryTitleAndProse(_ column: String) -> (title: String, summary: String) {
         let parts = column.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
         let title = parts.first.map(String.init)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let summary = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines) : ""
         return (title, summary)
     }
 
-    private func summarySearchSnippets(
+    private static func summarySearchSnippets(
         queryTokens: [String],
         title: String,
         attendees: String,
@@ -90,13 +90,13 @@ extension TranscriptIndex {
         return Array(snippets.prefix(max(1, limit)))
     }
 
-    private func summaryField(_ text: String, matchesAny queryTokens: [String]) -> Bool {
+    private static func summaryField(_ text: String, matchesAny queryTokens: [String]) -> Bool {
         guard !queryTokens.isEmpty else { return false }
         let normalized = text.lowercased()
         return queryTokens.contains { normalized.contains($0) }
     }
 
-    private func singleLineSummarySnippet(_ text: String) -> String {
+    private static func singleLineSummarySnippet(_ text: String) -> String {
         let singleLine = text
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }

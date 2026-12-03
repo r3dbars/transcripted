@@ -68,7 +68,7 @@ extension MeetingAudioStorageManager {
         }
 
         return TranscriptInfo(
-            referenceDate: transcriptReferenceDate(for: transcriptURL, raw: raw),
+            referenceDate: transcriptReferenceDate(for: transcriptURL, values: values),
             captureID: captureID,
             isStarred: MeetingStarFrontmatter.isStarred(values: values)
         )
@@ -97,8 +97,8 @@ extension MeetingAudioStorageManager {
         return values
     }
 
-    private static func transcriptReferenceDate(for url: URL, raw: String) -> Date {
-        if let frontmatterDate = TranscriptFrontmatter.recordedAt(in: raw) {
+    private static func transcriptReferenceDate(for url: URL, values: [String: String]) -> Date {
+        if let frontmatterDate = TranscriptFrontmatter.recordedAt(values: values) {
             return frontmatterDate
         }
 

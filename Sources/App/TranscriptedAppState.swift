@@ -547,7 +547,12 @@ class TranscriptedAppState: ObservableObject {
         audioStorageMaintenanceTask = Task.detached(priority: .utility) {
             // Kept dictation audio past its window (Settings → Storage). Launch
             // harnesses run under a temp HOME, so this never reaches a real library.
-            DictationAudioArchive.prune(window: AudioStoragePreferences.dictationAudioKeepWindow())
+            guard !Task.isCancelled else { return }
+            DictationAudioArchive.prune(
+                window: AudioStoragePreferences.dictationAudioKeepWindow(),
+                isCancelled: { Task.isCancelled }
+            )
+            guard !Task.isCancelled else { return }
             let result = await MeetingAudioStorageManager.processExistingRetainedAudio(
                 in: MeetingStoragePaths.transcriptsFolder
             )
@@ -559,11 +564,13 @@ class TranscriptedAppState: ObservableObject {
                 }
             }
 
+            guard !Task.isCancelled else { return }
             let libraryRoot = TranscriptedStoragePreferences.captureLibraryURL()
             if let libraryBytes = CaptureLibrarySize.measureCaptureBytes(at: libraryRoot) {
                 let bucket = CaptureLibrarySize.bucketLabel(forBytes: libraryBytes)
                 let retention = AudioStoragePreferences.deleteAudioAfter().rawValue
                 await MainActor.run {
+                    guard !Task.isCancelled else { return }
                     EventReporter.shared.capture(
                         level: .info,
                         engine: "meeting",

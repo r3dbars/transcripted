@@ -126,11 +126,10 @@ extension TranscriptIndex {
             }
         }
 
-        // With a meaning run every word match may be shown, so each gets its
-        // snippets; word search alone only builds them for the top items.
+        // Meaning ranking can promote any word match into the final prefix.
         let words = try wordSearch(
             query: parsed, speaker: speaker, kind: kind, dateFrom: dateFrom, dateTo: dateTo,
-            snippetsPerItem: snippetsPerItem, snippetItems: vectorRun == nil ? maxItems : Int.max,
+            snippetsPerItem: snippetsPerItem, snippetItems: vectorRun == nil ? maxItems : nil,
             timeZone: timeZone, enabledKinds: enabledKinds
         )
         var run: SemanticSearchFusion.MeaningRun?

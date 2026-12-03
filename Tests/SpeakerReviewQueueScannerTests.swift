@@ -97,20 +97,16 @@ func testSpeakerReviewQueueScanner() {
         )
         assertEqual(anyWindow?.mixedWindow, nil, "the mixed timeline cannot isolate that same-second turn")
 
-        let mixedOnly = SpeakerReviewSamplePolicy.sample(
+        let windows = SpeakerReviewSamplePolicy.playableWindows(
             persistentSpeakerID: speakerId,
             diarizerSpeakerID: "1",
             channel: .system,
             in: lines,
-            meetingDuration: 120,
-            requiredWindow: .mixed
+            meetingDuration: 120
         )
-        assertEqual(
-            mixedOnly?.line.text,
-            "Later usable turn.",
-            "when only the mixed recording is kept, skip the turn that recording cannot play"
-        )
-        assertEqual(mixedOnly?.mixedWindow?.startTime, 8)
+        assertEqual(windows.channel, anyWindow?.channelWindow)
+        assertEqual(windows.mixed?.text, "Later usable turn.")
+        assertEqual(windows.mixed?.startTime, 8)
         assertEqual(
             SpeakerReviewSamplePolicy.representativeLine(
                 persistentSpeakerID: speakerId,

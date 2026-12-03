@@ -66,6 +66,29 @@ func testObservabilityLogWriter() async {
         )
     }
 
+    await runSuite("A cancelled info timer leaves the next batch buffered") {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AppLogSinkTests-\(UUID().uuidString)", isDirectory: true)
+        defer { removeAppLogSinkPrivacyFixture(root) }
+        let logURL = root.appendingPathComponent("events.jsonl")
+        let writer = EventFileWriter(fileURL: logURL, infoFlushDelayNanoseconds: 3_600_000_000_000)
+        let count = EventFileWritePolicy.maxBufferedInfoEvents
+        let timer = await appendAcrossInfoBatchBoundary(to: writer, count: count)
+        assertTrue(timer != nil, "the first buffered record scheduled a timer")
+        await timer?.value
+
+        func savedEvents() -> [String] {
+            let data = (try? Data(contentsOf: logURL)) ?? Data()
+            return data.split(separator: 0x0A).compactMap {
+                try? JSONDecoder().decode(ObservabilityEvent.self, from: Data($0)).event
+            }
+        }
+        let firstBatch = (0..<count).map { "record_\($0)" }
+        assertEqual(savedEvents(), firstBatch, "a stale timer cannot flush the new batch")
+        await writer.append(observabilityTestEvent(level: "warning", event: "warn"))
+        assertEqual(savedEvents(), firstBatch + ["next", "warn"], "warnings flush pending records in order")
+    }
+
     await runSuite("Local event shutdown flush awaits buffered events and reliability packets") {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("LocalEventShutdownFlushTests-\(UUID().uuidString)", isDirectory: true)
@@ -435,6 +458,17 @@ func testObservabilityLogWriter() async {
         }
         assertEqual(validLines.count, expectedCount, "concurrent appends should not concatenate or split JSONL records")
     }
+}
+
+// Keep both generations on the writer actor until the replacement batch exists.
+private func appendAcrossInfoBatchBoundary(to writer: isolated EventFileWriter, count: Int) -> Task<Void, Never>? {
+    writer.append(observabilityTestEvent(level: "info", event: "record_0"))
+    let timer = writer.infoFlushTask
+    for index in 1..<count {
+        writer.append(observabilityTestEvent(level: "info", event: "record_\(index)"))
+    }
+    writer.append(observabilityTestEvent(level: "info", event: "next"))
+    return timer
 }
 
 private func observabilityTestEvent(level: String, event: String) -> ObservabilityEvent {

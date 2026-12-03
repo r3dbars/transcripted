@@ -34,58 +34,92 @@ enum SpeakerReviewSamplePolicy {
         )
     }
 
-    enum RequiredWindow: Equatable, Sendable {
-        case any
-        case mixed
-        case channel
-    }
-
     static func sample(
         persistentSpeakerID: UUID?,
         diarizerSpeakerID: String?,
         channel: HomeMeetingSpeakerChannel?,
         in lines: [HomeMeetingTranscriptLine],
         meetingDuration: TimeInterval?,
-        requiredWindow: RequiredWindow = .any
+        preferringMixedAudio: Bool = false
     ) -> Sample? {
-        let ranked = rankedLines(
+        var firstPlayable: Sample?
+        var firstQuote: Sample?
+        for candidate in rankedSamples(
+            persistentSpeakerID: persistentSpeakerID,
+            diarizerSpeakerID: diarizerSpeakerID,
+            channel: channel,
+            in: lines,
+            meetingDuration: meetingDuration
+        ) {
+            if candidate.mixedWindow != nil { return candidate }
+            if candidate.channelWindow != nil {
+                if !preferringMixedAudio { return candidate }
+                firstPlayable = firstPlayable ?? candidate
+            }
+            firstQuote = firstQuote ?? candidate
+        }
+        return firstPlayable ?? firstQuote
+    }
+
+    /// A turn with overlapping voices can still be isolated on its own channel.
+    /// Take the first playable window on each source independently.
+    static func playableWindows(
+        persistentSpeakerID: UUID?,
+        diarizerSpeakerID: String?,
+        channel: HomeMeetingSpeakerChannel?,
+        in lines: [HomeMeetingTranscriptLine],
+        meetingDuration: TimeInterval?
+    ) -> (mixed: Window?, channel: Window?) {
+        var mixed: Window?
+        var isolated: Window?
+        for candidate in rankedSamples(
+            persistentSpeakerID: persistentSpeakerID,
+            diarizerSpeakerID: diarizerSpeakerID,
+            channel: channel,
+            in: lines,
+            meetingDuration: meetingDuration
+        ) {
+            mixed = mixed ?? candidate.mixedWindow
+            isolated = isolated ?? candidate.channelWindow
+            if mixed != nil, isolated != nil { break }
+        }
+        return (mixed, isolated)
+    }
+
+    private static func rankedSamples(
+        persistentSpeakerID: UUID?,
+        diarizerSpeakerID: String?,
+        channel: HomeMeetingSpeakerChannel?,
+        in lines: [HomeMeetingTranscriptLine],
+        meetingDuration: TimeInterval?
+    ) -> some Sequence<Sample> {
+        rankedLines(
             persistentSpeakerID: persistentSpeakerID,
             diarizerSpeakerID: diarizerSpeakerID,
             channel: channel,
             in: lines
-        )
-        var quoteOnly: Sample?
-        for match in ranked {
+        ).lazy.map { match in
+            let line = lines[match.index]
             let mixed = playbackWindow(
-                for: match.element,
-                at: match.offset,
+                for: line,
+                at: match.index,
                 in: lines,
                 fromMixedAudio: true,
                 meetingDuration: meetingDuration
             )
             let channelWindow = playbackWindow(
-                for: match.element,
-                at: match.offset,
+                for: line,
+                at: match.index,
                 in: lines,
                 fromMixedAudio: false,
                 meetingDuration: meetingDuration
             )
-            let candidate = Sample(
-                line: match.element,
+            return Sample(
+                line: line,
                 mixedWindow: mixed,
                 channelWindow: channelWindow
             )
-            if hasRequiredWindow(mixed, channelWindow, requiredWindow) {
-                return candidate
-            }
-            if quoteOnly == nil {
-                quoteOnly = candidate
-            }
         }
-        if requiredWindow == .any {
-            return quoteOnly
-        }
-        return nil
     }
 
     /// The turn whose quote should be shown: the first ranked line that has
@@ -117,13 +151,7 @@ enum SpeakerReviewSamplePolicy {
             channel: channel,
             in: lines,
             meetingDuration: nil,
-            requiredWindow: .mixed
-        )?.line ?? sample(
-            persistentSpeakerID: persistentSpeakerID,
-            diarizerSpeakerID: diarizerSpeakerID,
-            channel: channel,
-            in: lines,
-            meetingDuration: nil
+            preferringMixedAudio: true
         )?.line
     }
 
@@ -161,19 +189,11 @@ enum SpeakerReviewSamplePolicy {
         return Window(startTime: start, duration: end - start, text: text)
     }
 
-    private static func hasRequiredWindow(
-        _ mixed: Window?,
-        _ channelWindow: Window?,
-        _ requiredWindow: RequiredWindow
-    ) -> Bool {
-        switch requiredWindow {
-        case .any:
-            return mixed != nil || channelWindow != nil
-        case .mixed:
-            return mixed != nil
-        case .channel:
-            return channelWindow != nil
-        }
+    private struct RankedLine {
+        let index: Int
+        let textLength: Int
+        let mixedDuration: TimeInterval
+        let start: TimeInterval
     }
 
     private static func rankedLines(
@@ -181,33 +201,21 @@ enum SpeakerReviewSamplePolicy {
         diarizerSpeakerID: String?,
         channel: HomeMeetingSpeakerChannel?,
         in lines: [HomeMeetingTranscriptLine]
-    ) -> [(offset: Int, element: HomeMeetingTranscriptLine)] {
-        let matches = lines.enumerated().filter { _, line in
-            line.identity.persistentSpeakerID == persistentSpeakerID
-                && line.identity.diarizerSpeakerID == diarizerSpeakerID
-                && (line.identity.channel == nil || channel == nil || line.identity.channel == channel)
-                && !line.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                && line.startSeconds != nil
+    ) -> [RankedLine] {
+        let matches = lines.enumerated().compactMap { index, line -> RankedLine? in
+            guard line.identity.persistentSpeakerID == persistentSpeakerID,
+                  line.identity.diarizerSpeakerID == diarizerSpeakerID,
+                  line.identity.channel == nil || channel == nil || line.identity.channel == channel,
+                  let start = line.startSeconds else { return nil }
+            let length = line.text.trimmingCharacters(in: .whitespacesAndNewlines).count
+            guard length > 0 else { return nil }
+            let nextStart = lines.dropFirst(index + 1).lazy.compactMap(\.startSeconds).first ?? start
+            return RankedLine(index: index, textLength: length, mixedDuration: max(0, nextStart - start), start: start)
         }
         return matches.sorted { lhs, rhs in
-            let leftText = lhs.element.text.trimmingCharacters(in: .whitespacesAndNewlines).count
-            let rightText = rhs.element.text.trimmingCharacters(in: .whitespacesAndNewlines).count
-            if leftText != rightText { return leftText > rightText }
-            let leftTurn = mixedTurnLength(of: lhs.element, at: lhs.offset, in: lines)
-            let rightTurn = mixedTurnLength(of: rhs.element, at: rhs.offset, in: lines)
-            if leftTurn != rightTurn { return leftTurn > rightTurn }
-            return (lhs.element.startSeconds ?? 0) < (rhs.element.startSeconds ?? 0)
+            if lhs.textLength != rhs.textLength { return lhs.textLength > rhs.textLength }
+            if lhs.mixedDuration != rhs.mixedDuration { return lhs.mixedDuration > rhs.mixedDuration }
+            return lhs.start < rhs.start
         }
-    }
-
-    private static func mixedTurnLength(
-        of line: HomeMeetingTranscriptLine,
-        at index: Int,
-        in lines: [HomeMeetingTranscriptLine]
-    ) -> TimeInterval {
-        guard let start = line.startSeconds else { return 0 }
-        let nextStart = lines.dropFirst(index + 1).lazy.compactMap(\.startSeconds).first
-        guard let nextStart, nextStart > start else { return 0 }
-        return nextStart - start
     }
 }

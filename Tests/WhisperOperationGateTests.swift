@@ -2,6 +2,29 @@ import Foundation
 
 @MainActor
 func testWhisperOperationGate() async {
+    await runSuite("Queued dictation runs between independent meeting segments") {
+        let gate = WhisperOperationGate()
+        let native = SuspendedWhisperOperations()
+        let meeting = Task { @MainActor in
+            try await WhisperMeetingBatchPolicy.decodeEach([0, 2, 4], on: gate) { index in
+                if index == 0 { await native.perform("first") }
+                native.events.append("decoded:\(index)")
+                return index
+            }
+        }
+        await native.waitForStart("first")
+        let dictation = Task { @MainActor in
+            try await gate.run { native.events.append("dictation") }
+        }
+        while gate.waiterCount < 1 { await Task.yield() }
+        native.finish("first")
+        let decoded = try? await meeting.value
+        _ = try? await dictation.value
+        assertEqual(decoded, [0, 2, 4], "the meeting retains eligible input order")
+        assertEqual(native.events, ["start:first", "end:first", "decoded:0", "dictation", "decoded:2", "decoded:4"],
+                    "dictation waits for the active decode, then gets its slot before the next segment")
+    }
+
     await runSuite("Whisper native operations serialize decode, detection, disposal and cancellation") {
         // Promise: dictation, meeting decode, language detection and model disposal
         // execute in request order, even while the native operation suspends.

@@ -10,7 +10,8 @@ actor EventFileWriter {
     private var isPrepared = false
     private var approximateSize: UInt64 = 0
     private var bufferedInfoEventLines: [Data] = []
-    private var infoFlushTask: Task<Void, Never>?
+    private let infoFlushDelayNanoseconds: UInt64
+    private(set) var infoFlushTask: Task<Void, Never>?
     private let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.outputFormatting = []  // Compact — one record per line
@@ -22,7 +23,11 @@ actor EventFileWriter {
     }
 
     /// `fileURL` is for tests; the app always writes the default events.jsonl.
-    init(fileURL: URL = EventFileWriter.defaultFileURL()) {
+    init(
+        fileURL: URL = EventFileWriter.defaultFileURL(),
+        infoFlushDelayNanoseconds: UInt64 = EventFileWritePolicy.infoFlushDelayNanoseconds
+    ) {
+        self.infoFlushDelayNanoseconds = infoFlushDelayNanoseconds
         self.fileURL = fileURL
     }
 
@@ -66,9 +71,10 @@ actor EventFileWriter {
 
     private func scheduleInfoFlush() {
         guard infoFlushTask == nil else { return }
-        let delay = EventFileWritePolicy.infoFlushDelayNanoseconds
+        let delay = infoFlushDelayNanoseconds
         infoFlushTask = Task {
             try? await Task.sleep(nanoseconds: delay)
+            guard !Task.isCancelled else { return }
             self.flushBufferedInfoEvents()
         }
     }
