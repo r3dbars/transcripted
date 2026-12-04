@@ -506,8 +506,8 @@ rules:
       - "python3 scripts/dev/transcripted-debug.py --self-test"
       - "python3 scripts/dev/check-build-source-lists.py"
   # Synced copies: CaptureLibraryPathSafety.swift lives as three real files, one
-  # per build unit that can't share a module, and CustomDictionaryFormat.swift
-  # as two (app and CaptureKit). Each group must stay byte-identical.
+  # per build unit that can't share a module, and the CustomDictionary{Format,
+  # Transaction,Requests}.swift files as two each (app and CaptureKit). Each group must stay byte-identical.
   # The agent search model's pin and paths are copied by hand between the app
   # and the MCP helper; they must match.
   - paths:
@@ -516,6 +516,10 @@ rules:
       - "Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/CaptureLibraryPathSafety.swift"
       - "Sources/Support/CustomDictionaryFormat.swift"
       - "Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/CustomDictionaryFormat.swift"
+      - "Sources/Support/CustomDictionaryTransaction.swift"
+      - "Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/CustomDictionaryTransaction.swift"
+      - "Sources/Support/CustomDictionaryRequests.swift"
+      - "Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/CustomDictionaryRequests.swift"
       - "Sources/Support/AgentSearchModel.swift"
       - "Tools/TranscriptedMCP/Sources/TranscriptedMCP/EmbeddingConfiguration.swift"
       - "scripts/dev/check-synced-copies.py"

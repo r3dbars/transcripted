@@ -21,8 +21,8 @@ func testCustomDictionaryPreferences() {
     }
 
     runSuite("CustomDictionaryPreferences applies words another process appends") {
-        // The MCP helper and CLI append "heard -> Term" lines to this
-        // preference from their own process (a second UserDefaults instance
+        // The CLI (and the approval prompt) append "heard -> Term" lines to
+        // this preference; the CLI from its own process (a second UserDefaults instance
         // stands in for it). The app must use them on the next transcript and
         // tell an open Settings editor through the KVO property.
         let (app, suiteName) = makeCustomDictionaryDefaults()
@@ -63,6 +63,71 @@ func testCustomDictionaryPreferences() {
         ], "a new phrase and a changed fix are additions")
         assertEqual(change.removedKeys, ["okay ours", "graph ana"], "a gone rule and the old fix are removals")
         assertTrue(CustomDictionaryOutsideChange(lastSaved: "- PostHog", stored: "PostHog").isEmpty, "the same rules written differently are no change")
+    }
+
+    runSuite("CustomDictionaryCapacity never drops a saved rule to fit") {
+        let saved = (1...199).map { "Saved\($0)" }.joined(separator: "\n")
+        let fits = CustomDictionaryCapacity.fit(desired: saved + "\nLocal1", committed: saved)
+        assertFalse(fits.droppedLocal, "200 rules fit")
+        let committed = saved + "\nAgentWord"
+        // The editor's rows: the agent's word merged in, plus a new local row.
+        let over = CustomDictionaryCapacity.fit(desired: saved + "\nAgentWord\nLocal1", committed: committed)
+        assertTrue(over.droppedLocal, "the 201st rule is the editor's own new row")
+        let kept = Set(CustomDictionaryFormat.entries(from: over.raw).map(\.replacement))
+        assertTrue(kept.contains("AgentWord"), "the saved word survives")
+        assertFalse(kept.contains("Local1"))
+        assertEqual(kept.count, 200)
+    }
+
+    runSuite("CustomDictionaryApproval adds a request's new rules in one transaction") {
+        let (defaults, suiteName) = makeCustomDictionaryDefaults()
+        let lockFolder = FileManager.default.temporaryDirectory.appendingPathComponent("dictionary-lock-\(UUID().uuidString)")
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: lockFolder)
+        }
+        let commit: ((String) throws -> String?) throws -> String = { change in
+            try CustomDictionaryPreferences.commit(
+                userDefaults: defaults,
+                domain: suiteName,
+                lockURL: lockFolder.appendingPathComponent(CustomDictionaryLockFile.name),
+                change
+            )
+        }
+        CustomDictionaryPreferences.setRawText("post hog -> PostHog", userDefaults: defaults)
+        let request = CustomDictionaryRequest(
+            version: CustomDictionaryRequest.currentVersion,
+            id: UUID().uuidString,
+            createdAt: Date(),
+            rules: [.init(heard: "Post Hog", term: "PostHog"), .init(heard: "Kubernetes", term: "Kubernetes")]
+        )
+        assertEqual(CustomDictionaryApproval.add(request, commit: commit), .added(1), "only the new rule is added")
+        assertEqual(CustomDictionaryPreferences.rawText(userDefaults: defaults), "post hog -> PostHog\nKubernetes")
+        assertEqual(CustomDictionaryApproval.add(request, commit: commit), .nothingNew, "pressing Add twice changes nothing")
+
+        CustomDictionaryPreferences.setRawText((1...200).map { "Word\($0)" }.joined(separator: "\n"), userDefaults: defaults)
+        let extra = CustomDictionaryRequest(version: 1, id: UUID().uuidString, createdAt: Date(), rules: [.init(heard: "Extra", term: "Extra")])
+        if case .full = CustomDictionaryApproval.add(extra, commit: commit) {} else { assertTrue(false, "a full dictionary is reported, not cut") }
+        assertEqual(CustomDictionaryPreferences.entries(from: CustomDictionaryPreferences.rawText(userDefaults: defaults)).count, 200)
+    }
+
+    runSuite("CustomDictionaryPreferences.commit refuses to write without the lock") {
+        let (defaults, suiteName) = makeCustomDictionaryDefaults()
+        let lockFolder = FileManager.default.temporaryDirectory.appendingPathComponent("dictionary-lock-\(UUID().uuidString)")
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: lockFolder)
+        }
+        let lockURL = lockFolder.appendingPathComponent(CustomDictionaryLockFile.name)
+        try? FileManager.default.createDirectory(at: lockURL, withIntermediateDirectories: true)
+        var threw = false
+        do {
+            try CustomDictionaryPreferences.commit(userDefaults: defaults, domain: suiteName, lockURL: lockURL) { _ in "Acme" }
+        } catch {
+            threw = true
+        }
+        assertTrue(threw, "a lock that can't be taken fails the write")
+        assertEqual(CustomDictionaryPreferences.rawText(userDefaults: defaults), "", "and nothing is saved")
     }
 
     runSuite("CustomDictionaryPreferences defaults to an empty dictionary") {

@@ -92,31 +92,42 @@ extension TranscriptedSettingsView {
     }
 
     func updateCustomDictionaryText(_ text: String) {
-        // Same merge as the rows editor: keep rules another process added
-        // since our last save, so typing here doesn't save over them.
-        var text = text
-        let stored = CustomDictionaryPreferences.clampedRawText(CustomDictionaryPreferences.rawText())
-        if stored != customDictionaryText {
-            let change = CustomDictionaryOutsideChange(lastSaved: customDictionaryText, stored: stored)
-            let typedKeys = Set(CustomDictionaryPreferences.entries(from: text).map { CustomDictionaryFormat.matchKey($0.spoken) })
-            let missing = change.added.filter { !typedKeys.contains(CustomDictionaryFormat.matchKey($0.spoken)) }
-            if !missing.isEmpty {
-                let separator = text.isEmpty || text.hasSuffix("\n") ? "" : "\n"
-                text += separator + missing.map(CustomDictionaryFormat.line(for:)).joined(separator: "\n")
+        // One transaction with the CLI and the approval prompt: merge rules
+        // saved since our last save into the typed text, then fit both limits
+        // without dropping a saved rule.
+        var saveFailed = false
+        var droppedLocal = false
+        var saved = customDictionaryText
+        do {
+            saved = try CustomDictionaryPreferences.commit { stored in
+                var text = text
+                if stored != customDictionaryText {
+                    let change = CustomDictionaryOutsideChange(lastSaved: customDictionaryText, stored: stored)
+                    let typedKeys = Set(CustomDictionaryPreferences.entries(from: text).map { CustomDictionaryFormat.matchKey($0.spoken) })
+                    let missing = change.added.filter { !typedKeys.contains(CustomDictionaryFormat.matchKey($0.spoken)) }
+                    if !missing.isEmpty {
+                        let separator = text.isEmpty || text.hasSuffix("\n") ? "" : "\n"
+                        text += separator + missing.map(CustomDictionaryFormat.line(for:)).joined(separator: "\n")
+                    }
+                }
+                let fitted = CustomDictionaryCapacity.fit(desired: text, committed: stored)
+                droppedLocal = fitted.droppedLocal
+                return fitted.raw == stored ? nil : fitted.raw
             }
+        } catch {
+            saveFailed = true
         }
-        let clampedText = CustomDictionaryPreferences.clampedRawText(text)
-        customDictionaryText = clampedText
-        CustomDictionaryPreferences.setRawText(clampedText)
-        customDictionaryRows = CorrectionDraftRow.rows(from: clampedText)
+        customDictionaryText = saved
+        customDictionaryRows = CorrectionDraftRow.rows(from: saved)
+        customDictionaryNote = CustomDictionarySaveNote.text(saveFailed: saveFailed, droppedLocal: droppedLocal)
     }
 
-    /// An agent (through the MCP helper or the CLI) can add words while this
-    /// editor is open. Fold the stored change into the rows, keeping row ids,
+    /// The approval prompt or the CLI can add words while this editor is
+    /// open. Fold the stored change into the rows, keeping row ids,
     /// so the next keystroke doesn't save this window's stale copy over it.
     /// Our own writes also land here and match, so they change nothing.
     func reloadCustomDictionaryIfChangedElsewhere() {
-        let stored = CustomDictionaryPreferences.clampedRawText(CustomDictionaryPreferences.rawText())
+        let stored = CustomDictionaryPreferences.clampedRawText(CustomDictionaryPreferences.freshRawText())
         guard stored != customDictionaryText else { return }
         let change = CustomDictionaryOutsideChange(lastSaved: customDictionaryText, stored: stored)
         customDictionaryText = stored
@@ -165,20 +176,31 @@ extension TranscriptedSettingsView {
     }
 
     private func persistCorrectionRows(_ rows: [CorrectionDraftRow]) {
-        // The change notification from another process can lag a keystroke:
-        // check the store now and merge, so a word an agent just added
-        // survives this save.
-        var rows = rows
-        let stored = CustomDictionaryPreferences.clampedRawText(CustomDictionaryPreferences.rawText())
-        if stored != customDictionaryText {
-            rows = CorrectionDraftRow.merging(rows, outsideChange: CustomDictionaryOutsideChange(lastSaved: customDictionaryText, stored: stored))
+        // One transaction with the CLI and the approval prompt: under the
+        // shared lock, re-read what is saved, fold in anything saved since our
+        // last save (so a word just added survives this keystroke), fit both
+        // limits without dropping a saved rule, write, read back.
+        var rows = rows.isEmpty ? [CorrectionDraftRow()] : rows
+        var saveFailed = false
+        var droppedLocal = false
+        var saved = customDictionaryText
+        do {
+            saved = try CustomDictionaryPreferences.commit { stored in
+                if stored != customDictionaryText {
+                    rows = CorrectionDraftRow.merging(rows, outsideChange: CustomDictionaryOutsideChange(lastSaved: customDictionaryText, stored: stored))
+                }
+                let fitted = CustomDictionaryCapacity.fit(desired: CorrectionDraftRow.rawText(from: rows), committed: stored)
+                droppedLocal = fitted.droppedLocal
+                return fitted.raw == stored ? nil : fitted.raw
+            }
+        } catch {
+            saveFailed = true
         }
-        let normalizedRows = rows.isEmpty ? [CorrectionDraftRow()] : rows
-        let rawText = CorrectionDraftRow.rawText(from: normalizedRows)
-        let clampedText = CustomDictionaryPreferences.clampedRawText(rawText)
-        customDictionaryRows = clampedText == rawText ? normalizedRows : CorrectionDraftRow.rows(from: clampedText)
-        customDictionaryText = clampedText
-        CustomDictionaryPreferences.setRawText(clampedText)
+        // Rows stay as typed (a row past the limit stays on screen, unsaved,
+        // with the note); the saved text is what the next save compares to.
+        customDictionaryRows = rows
+        customDictionaryText = saved
+        customDictionaryNote = CustomDictionarySaveNote.text(saveFailed: saveFailed, droppedLocal: droppedLocal)
     }
 
     func updatePreferredTranscriptionModel(

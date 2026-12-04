@@ -113,7 +113,7 @@ final class AgentGuidanceTextTests: XCTestCase {
     func testTheBundlePrivacySentenceIsTheApprovedOne() throws {
         let long = try XCTUnwrap(try manifest()["long_description"] as? String)
         XCTAssertTrue(long.contains(
-            "It runs on your Mac and only reads, except that it can add words you approve to your Transcripted custom dictionary. It uploads nothing on its own: Claude sees only the search results and transcript text it asks for, the same way it sees anything else in your conversation. Audio never leaves your Mac."
+            "It runs on your Mac and only reads, except that it can ask to add words to your Transcripted custom dictionary; nothing is added until you press Add in the Transcripted app. It uploads nothing on its own: Claude sees only the search results and transcript text it asks for, the same way it sees anything else in your conversation. Audio never leaves your Mac."
         ), long)
         XCTAssertFalse(long.contains("never uploads recordings or files"), long)
     }

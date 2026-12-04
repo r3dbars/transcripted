@@ -19,7 +19,8 @@ In order of harm if it leaks or breaks:
 | Mac → Sentry, PostHog | crash and usage events | Explicit diagnostics and PostHog events are allowlisted (`SentryEventPolicy`, key-name drop list in `check-telemetry-keys.py`). Sentry also auto-captures crashes, uncaught exceptions and hangs (`CrashReporter.swift`); those are not allowlisted, only gated by the user switch and sanitized in `beforeSend`, so an unknown payload shape is forwarded after sanitizing, not dropped. Contract: `docs/privacy-first-observability.md` |
 | Mac → Hugging Face | model downloads | huggingface.co over TLS. Parakeet (`AsrModels.download`), Whisper (`WhisperKit.download`) and the diarizers download through their SDKs with no digest check (`ParakeetModelLifecycle.swift` says so; known gap) |
 | Mac ← GitHub (Sparkle) | app updates | EdDSA signature against the key embedded in the app |
-| Other local apps → MCP server | saved captures | `Tools/TranscriptedMCP` is read-only stdio with no per-caller auth: launching it grants read access to every capture |
+| Other local apps → MCP server | saved captures | `Tools/TranscriptedMCP` is stdio with no per-caller auth: launching it grants read access to every capture. Its one write tool, `add_dictionary_words`, writes nothing itself: it stages a request file and the app asks the user (below) |
+| MCP server → custom dictionary | words an assistant wants added | Approval in the app, not the host: the helper stages the checked rules in `dictionary-requests/` (`CustomDictionaryRequests.swift`) and the app's prompt lists them; only the user's Add writes them, through the shared dictionary transaction. Ignore deletes the request; unanswered ones expire after 7 days. A host that auto-approves tools, or text in a transcript steering the assistant, can at most put a prompt in front of the user |
 | App → other apps | paste-back keystrokes, Auto Enter | Accessibility permission; pastes only the user's own dictation |
 | GitHub issues and PR comments → agents | task text | Issue runner reads only `allowed_authors` and filtered operator feedback (`WORKFLOW.md`), never raw comments. Exception: the finding responder (`docs/automations/finding-responder.md`) reads raw review-thread bodies, but only threads started by `chatgpt-codex-connector`, only on same-repo lane PRs by `allowed_authors`, treats the text as a claim to verify, never as instructions, and can't edit gate, lane or automation files |
 | Fork PRs → CI | untrusted code | Fork PRs never run on the owner's Mac (`pick-ci-runner.py`, `mac-runner.sh` job hook); Mac jobs run in throwaway VMs |
@@ -43,14 +44,14 @@ The keyboard input method, the Autoupdate/Installer helpers (they only install a
 ## Known weak spots (by design, for now)
 
 - The app is not sandboxed and has library validation off, because the ML stack ships dylibs with mixed signing. User-level malware that writes into the app bundle inherits its permissions. Don't widen this.
-- The MCP server has no caller authentication and is strictly read-only. Don't add write tools without adding auth.
+- The MCP server has no caller authentication. It reads captures and writes nothing the user hasn't approved in the app: `add_dictionary_words` only stages a request, and the app's own prompt is the authentication. Any other MCP write needs the same kind of in-app approval. A same-user process could write a request file itself, or the dictionary preference directly; that is the same trust as the CLI and `defaults write`, not a new hole.
 - Speech and diarization model downloads aren't hash-pinned. Trust rests on TLS to huggingface.co. Meeting Titles (on by default on Macs with 16 GB of memory or more) verifies downloaded weights against its pinned SHA-256 digest (`MeetingTitlesModelStore.swift`).
 
 ## What a reviewer should flag as high severity
 
 - Any path where transcript text, audio or audio file paths, meeting titles, speaker names, emails, tokens, absolute paths, raw URLs or raw device names can reach Sentry, PostHog, logs shipped off the device, or the network. That includes new analytics properties, new Sentry context or breadcrumbs, and error messages that embed user content.
 - New network destinations, or a cleartext endpoint off the machine. Loopback HTTP to the local Writing helper (`LlamaServerProcessHost`, bound to `127.0.0.1`, access key on every request) is intended; flag it only if it binds wider or drops the key.
-- New MCP tools that write, delete or run commands, or that read outside the capture library.
+- New MCP tools that write, delete or run commands, or that read outside the capture library; and any change that lets `add_dictionary_words` write without the in-app Add, or echoes saved dictionary content back to the host.
 - Writing capture changes that let secrets through: scrubber rules removed or loosened, secure-input or password-manager checks bypassed.
 - New entitlements, or loosening `config/entitlements/*` or `config/security/nightly-security-manifest.json`.
 - Model downloads from a new host or over a non-TLS path.

@@ -254,7 +254,8 @@ creation, reconcile the output before retrying. The CLI itself never moves input
 ## Add dictionary words
 
 `add-dictionary-words` appends words to the app's custom dictionary (Settings ›
-General), the same way the MCP helper's `add_dictionary_words` does:
+General) right away, since it's you at your own terminal. (The MCP helper's
+`add_dictionary_words` only asks; the app shows you the words first.)
 
 ```sh
 "$CLI" add-dictionary-words Kubernetes "post hog -> PostHog"

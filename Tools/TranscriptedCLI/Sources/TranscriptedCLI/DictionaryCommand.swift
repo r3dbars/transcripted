@@ -2,10 +2,12 @@ import ArgumentParser
 import Foundation
 import TranscriptedCaptureKit
 
-/// `add-dictionary-words`: the CLI side of the MCP helper's
-/// `add_dictionary_words`. Same store, same rules: it only appends words to
-/// the app's custom dictionary, never edits or removes one, and repeating it
-/// changes nothing. Prints only to this terminal; nothing is logged.
+/// `add-dictionary-words`: the user at their own terminal, so unlike the MCP
+/// helper's `add_dictionary_words` (which only stages a request the app asks
+/// about) it writes directly, through the same transaction the app's Settings
+/// uses. Same rules: it only appends, never edits or removes a rule, and
+/// repeating it changes nothing. Prints only to this terminal; nothing is
+/// logged.
 struct AddDictionaryWords: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "add-dictionary-words",
@@ -27,17 +29,17 @@ struct AddDictionaryWords: ParsableCommand {
 
     func run() throws {
         let additions = DictionaryCommandInput.additions(from: words)
-        let storage: CustomDictionaryStorage
-        switch AppDefaultsDictionaryStorage.resolve() {
-        case .storage(let resolved):
-            storage = resolved
+        let location: CustomDictionaryLocation
+        switch CustomDictionaryLocation.resolve() {
+        case .location(let resolved):
+            location = resolved
         case .refused(let reason):
             throw ValidationError(reason)
         }
 
         let report: CustomDictionaryAddReport
         do {
-            report = try CustomDictionaryStore.add(additions, to: storage)
+            report = try CustomDictionaryStore.add(additions, at: location)
         } catch let error as CustomDictionaryInputError {
             throw ValidationError(error.message)
         } catch let error as CustomDictionaryWriteError {
@@ -70,10 +72,12 @@ enum DictionaryCommandOutput {
             switch result.outcome {
             case .added:
                 return "added: \(rule)"
+            case .pendingApproval:
+                return "waiting for approval: \(rule)"
             case .alreadyPresent:
                 return "already there: \(rule)"
             case .conflict:
-                return "left alone: \(result.heard ?? result.term) already becomes \(result.existingFix ?? "something else")"
+                return "left alone: \(result.heard ?? result.term) already has a different fix (see Settings › General)"
             }
         }
         lines.append("Dictionary: \(report.entryCount) of \(report.maxEntries) rules.")
@@ -85,12 +89,6 @@ enum DictionaryCommandOutput {
             let term: String
             let heard: String?
             let result: String
-            let existingFix: String?
-
-            enum CodingKeys: String, CodingKey {
-                case term, heard, result
-                case existingFix = "existing_fix"
-            }
         }
 
         let added: Int
@@ -107,9 +105,9 @@ enum DictionaryCommandOutput {
 
     static func json(_ report: CustomDictionaryAddReport) throws -> String {
         let document = Document(
-            added: report.addedCount,
+            added: report.count(.added),
             words: report.results.map {
-                Document.Word(term: $0.term, heard: $0.heard, result: $0.outcome.rawValue, existingFix: $0.existingFix)
+                Document.Word(term: $0.term, heard: $0.heard, result: $0.outcome.rawValue)
             },
             dictionaryRules: report.entryCount,
             maxRules: report.maxEntries

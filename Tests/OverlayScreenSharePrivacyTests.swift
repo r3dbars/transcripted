@@ -15,7 +15,7 @@
 // `.agents/window-inventory.json`, and `scripts/dev/check-window-inventory.py`
 // fails when a NEW NSWindow/NSPanel shows up in Sources/ without an entry (or
 // without setting `sharingType`). Each window is built below. Summary:
-//   protected (.none):      NotchIslandPanel, PasteLastDictationFeedbackPanel
+//   protected (.none):      NotchIslandPanel, PasteLastDictationFeedbackPanel, DictionaryRequestPanel
 //   capturable (.readOnly): Onboarding window, Settings window,
 //                           MenuBarPopoverAnchorPanel (checked in MenuBarPopoverPresentationTests)
 
@@ -79,6 +79,12 @@ func testOverlayScreenSharePrivacy() async {
             "the paste-last-dictation notice shows dictated text and must not be visible to screen sharing / capture"
         )
         assertFalse(panel.canBecomeKey, "the notice never takes focus")
+    }
+
+    runSuite("the dictionary request prompt is excluded from screen capture") {
+        let panel = DictionaryRequestCenter().makePanel()
+        assertEqual(panel.sharingType, .none, "the prompt lists dictionary words, which can be private names")
+        assertFalse(panel.canBecomeKey, "the prompt never takes focus")
     }
 
     runSuite("onboarding stays capturable without displaying a window") {

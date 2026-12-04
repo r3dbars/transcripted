@@ -547,6 +547,13 @@ extension TranscriptedSettingsView {
                 .font(.subheadline)
                 .fixedSize(horizontal: false, vertical: true)
 
+            if let customDictionaryNote {
+                Text(customDictionaryNote)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 12) {
                     Text("Mistake")

@@ -1,14 +1,25 @@
 import Foundation
 
 /// The user's custom dictionary, stored as one preference string. The line
-/// format and parse rules are `CustomDictionaryFormat` (shared with the MCP
-/// helper and CLI, which append words to the same preference).
+/// format and parse rules are `CustomDictionaryFormat`, and every write goes
+/// through `CustomDictionaryTransaction` (both shared with the CLI, which
+/// writes the same preference from another process).
 enum CustomDictionaryPreferences {
     private static let rawTextKey = CustomDictionaryFormat.preferenceKey
     static let maxRawTextLength = CustomDictionaryFormat.maxRawTextLength
 
     static func rawText(userDefaults: UserDefaults = .standard) -> String {
         userDefaults.string(forKey: rawTextKey) ?? ""
+    }
+
+    /// The saved text re-read from cfprefsd, so a write by another process
+    /// (the CLI) is seen even if this process has the old value cached.
+    static func freshRawText(
+        userDefaults: UserDefaults = .standard,
+        domain: String = Bundle.main.bundleIdentifier ?? "com.justinbetker.draft"
+    ) -> String {
+        CFPreferencesAppSynchronize(domain as CFString)
+        return rawText(userDefaults: userDefaults)
     }
 
     static func setRawText(_ rawText: String, userDefaults: UserDefaults = .standard) {
@@ -38,6 +49,112 @@ enum CustomDictionaryPreferences {
 
     static func clampedRawText(_ rawText: String) -> String {
         CustomDictionaryFormat.clampedRawText(rawText)
+    }
+
+    /// The one way the app writes the dictionary: under the shared lock,
+    /// `change` gets the text as saved right now (re-read, so a CLI write is
+    /// never missed) and returns what to save, or nil for nothing. Returns
+    /// the saved text. About 0.1 ms uncontended, so Settings runs it per
+    /// keystroke on the main actor; the CLI holds the lock only for its own
+    /// read-append-write.
+    @discardableResult
+    static func commit(
+        userDefaults: UserDefaults = .standard,
+        domain: String = Bundle.main.bundleIdentifier ?? "com.justinbetker.draft",
+        lockURL: URL = FileManager.default.transcriptedAppSupportDir
+            .appendingPathComponent(CustomDictionaryLockFile.name, isDirectory: false),
+        _ change: (String) throws -> String?
+    ) throws -> String {
+        try CustomDictionaryTransaction.run(defaults: userDefaults, domain: domain, lockURL: lockURL) { current in
+            try change(current).map(clampedRawText)
+        }
+    }
+}
+
+/// The line under the dictionary editor after a save, or nil.
+enum CustomDictionarySaveNote {
+    static func text(saveFailed: Bool, droppedLocal: Bool) -> String? {
+        if saveFailed { return "Couldn't save the dictionary just now. Your next change will try again." }
+        if droppedLocal {
+            return "The dictionary is full (\(CustomDictionaryFormat.maxEntries) rules or \(CustomDictionaryFormat.maxRawTextLength.formatted()) characters). Rows past the limit aren't saved; remove some to make room."
+        }
+        return nil
+    }
+}
+
+/// Fits an editor's text into both format limits without dropping a rule
+/// that is already saved: when it doesn't fit, the editor's own new lines
+/// past the limit are the ones left out (the editor says so).
+enum CustomDictionaryCapacity {
+    static func fit(desired: String, committed: String) -> (raw: String, droppedLocal: Bool) {
+        let lines = desired.components(separatedBy: .newlines)
+        let parsedLines = lines.map { CustomDictionaryFormat.entries(from: $0).first }
+        var seen = Set<String>()
+        var unique = 0
+        for entry in parsedLines.compactMap({ $0 }) where seen.insert(CustomDictionaryFormat.matchKey(entry.spoken)).inserted {
+            unique += 1
+        }
+        if unique <= CustomDictionaryFormat.maxEntries, desired.count <= CustomDictionaryFormat.maxRawTextLength {
+            return (desired, false)
+        }
+
+        let saved = Set(CustomDictionaryFormat.entries(from: committed))
+        let isSaved = parsedLines.map { $0.map(saved.contains) ?? false }
+        var budgetEntries = CustomDictionaryFormat.maxEntries - isSaved.filter { $0 }.count
+        var budgetCharacters = CustomDictionaryFormat.maxRawTextLength
+            - zip(lines, isSaved).filter(\.1).map { $0.0.count + 1 }.reduce(0, +)
+        var kept: [String] = []
+        var dropped = false
+        for (index, line) in lines.enumerated() {
+            if isSaved[index] {
+                kept.append(line)
+            } else if parsedLines[index] == nil {
+                continue
+            } else if budgetEntries > 0, line.count + 1 <= budgetCharacters {
+                kept.append(line)
+                budgetEntries -= 1
+                budgetCharacters -= line.count + 1
+            } else {
+                dropped = true
+            }
+        }
+        return (kept.joined(separator: "\n"), dropped)
+    }
+}
+
+/// What the app does when the user presses Add on an assistant's request:
+/// one transaction that appends the request's rules the same way the CLI
+/// does. Rules already there are skipped; a request that doesn't fit saves
+/// nothing.
+enum CustomDictionaryApproval {
+    enum Outcome: Equatable, Sendable {
+        case added(Int)
+        case nothingNew
+        case full(String)
+        case failed(String)
+    }
+
+    static func add(
+        _ request: CustomDictionaryRequest,
+        commit: ((String) throws -> String?) throws -> String = { try CustomDictionaryPreferences.commit($0) }
+    ) -> Outcome {
+        var outcome = Outcome.nothingNew
+        do {
+            _ = try commit { current in
+                let plan = CustomDictionaryMergePlan(requested: request.entries, existingRaw: current)
+                if let problem = plan.capacityProblem {
+                    outcome = .full(problem)
+                    return nil
+                }
+                outcome = plan.toAdd.isEmpty ? .nothingNew : .added(plan.toAdd.count)
+                return plan.updatedRaw
+            }
+        } catch let error as CustomDictionaryTransactionError {
+            return .failed(error.message)
+        } catch {
+            return .failed("The dictionary didn't save. Try again in a moment.")
+        }
+        return outcome
     }
 }
 
@@ -146,32 +263,7 @@ enum CustomDictionaryTextProcessor {
     /// so fixing past meetings from the dictionary matches exactly what a new
     /// meeting would have corrected.
     static func matcher(for spoken: String) -> NSRegularExpression? {
-        try? NSRegularExpression(pattern: pattern(for: spoken), options: [.caseInsensitive])
-    }
-
-    private static func pattern(for spoken: String) -> String {
-        let corePattern = spoken
-            .split(whereSeparator: \.isWhitespace)
-            .map { NSRegularExpression.escapedPattern(for: String($0)) }
-            .joined(separator: #"\s+"#)
-
-        let leadingBoundary = needsLeadingBoundary(spoken) ? #"(?<![\p{L}\p{N}_])"# : ""
-        let trailingBoundary = needsTrailingBoundary(spoken) ? #"(?![\p{L}\p{N}_])"# : ""
-        return leadingBoundary + corePattern + trailingBoundary
-    }
-
-    private static func needsLeadingBoundary(_ term: String) -> Bool {
-        guard let scalar = term.unicodeScalars.first else { return false }
-        return isWordScalar(scalar)
-    }
-
-    private static func needsTrailingBoundary(_ term: String) -> Bool {
-        guard let scalar = term.unicodeScalars.last else { return false }
-        return isWordScalar(scalar)
-    }
-
-    private static func isWordScalar(_ scalar: UnicodeScalar) -> Bool {
-        scalar == "_" || CharacterSet.alphanumerics.contains(scalar)
+        try? NSRegularExpression(pattern: CustomDictionaryFormat.matcherPattern(for: spoken), options: [.caseInsensitive])
     }
 }
 

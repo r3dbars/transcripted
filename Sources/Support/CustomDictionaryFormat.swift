@@ -9,10 +9,11 @@
 //
 // The custom dictionary is one preference string: a line per rule, either a
 // plain term ("PostHog") or "heard -> fix" ("post hog -> PostHog"). The app
-// reads it on every dictation and meeting transcript; the helper tools append
-// to it. Both sides must parse it the same way, or a tool would report a word
-// as added that the app then ignores. The two build units can't share a
-// module, so this is a duplicated file, like CaptureLibraryPathSafety.swift.
+// reads it on every dictation and meeting transcript; the app's Settings, its
+// approval prompt and the CLI write it. All of them must parse, match, check
+// and merge it the same way, so the rules live here. The two build units
+// can't share a module, so this is a duplicated file, like
+// CaptureLibraryPathSafety.swift.
 //
 // EDIT BOTH FILES TOGETHER. `scripts/dev/check-synced-copies.py` fails if
 // they differ by a byte. Pure Foundation, no other imports.
@@ -79,6 +80,54 @@ enum CustomDictionaryFormat {
         normalizedTerm(term).lowercased()
     }
 
+    // MARK: Matching
+
+    /// The case-insensitive, word-bounded pattern transcription uses to find
+    /// a heard phrase. The app compiles it with `.caseInsensitive`.
+    static func matcherPattern(for spoken: String) -> String {
+        let corePattern = spoken
+            .split(whereSeparator: \.isWhitespace)
+            .map { NSRegularExpression.escapedPattern(for: String($0)) }
+            .joined(separator: #"\s+"#)
+
+        let leadingBoundary = startsWithWordCharacter(spoken) ? #"(?<![\p{L}\p{N}_])"# : ""
+        let trailingBoundary = endsWithWordCharacter(spoken) ? #"(?![\p{L}\p{N}_])"# : ""
+        return leadingBoundary + corePattern + trailingBoundary
+    }
+
+    /// True when transcription would treat the two heard phrases as one: the
+    /// same key, or either one's matcher matches the whole of the other
+    /// (case folding can make "Groß" match "GROSS").
+    static func isEquivalentHeard(_ first: String, _ second: String) -> Bool {
+        if matchKey(first) == matchKey(second) { return true }
+        return matchesWhole(pattern: matcherPattern(for: first), text: normalizedTerm(second))
+            || matchesWhole(pattern: matcherPattern(for: second), text: normalizedTerm(first))
+    }
+
+    private static func matchesWhole(pattern: String, text: String) -> Bool {
+        guard let regex = try? NSRegularExpression(pattern: "^(?:" + pattern + ")$", options: [.caseInsensitive]) else {
+            return false
+        }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        return regex.firstMatch(in: text, options: [], range: range) != nil
+    }
+
+    private static func startsWithWordCharacter(_ term: String) -> Bool {
+        guard let scalar = term.unicodeScalars.first else { return false }
+        return isWordScalar(scalar)
+    }
+
+    private static func endsWithWordCharacter(_ term: String) -> Bool {
+        guard let scalar = term.unicodeScalars.last else { return false }
+        return isWordScalar(scalar)
+    }
+
+    private static func isWordScalar(_ scalar: UnicodeScalar) -> Bool {
+        scalar == "_" || CharacterSet.alphanumerics.contains(scalar)
+    }
+
+    // MARK: Parsing
+
     private static func entry(from rawLine: String) -> CustomDictionaryEntry? {
         let line = stripCommonBulletPrefix(rawLine)
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -116,5 +165,178 @@ enum CustomDictionaryFormat {
             }
         }
         return result
+    }
+}
+
+// MARK: - Checking words an agent or the CLI sends
+
+/// A word that can't be added, with the fix in words. Nothing was written.
+struct CustomDictionaryInputProblem: Error, Equatable {
+    let message: String
+    init(_ message: String) { self.message = message }
+}
+
+enum CustomDictionaryValidation {
+    static let maxAdditionsPerCall = 20
+    static let maxTermLength = 60
+
+    /// Normalized rules in request order, duplicates folded. Throws on the
+    /// first problem, naming the word and the fix. `term` is the right
+    /// spelling; `heard` (optional) is what transcription wrote.
+    static func validated(_ words: [(term: String, heard: String?)]) throws -> [CustomDictionaryEntry] {
+        guard !words.isEmpty else {
+            throw CustomDictionaryInputProblem("Send at least one word: {\"words\":[{\"term\":\"PostHog\"}]}.")
+        }
+        guard words.count <= maxAdditionsPerCall else {
+            throw CustomDictionaryInputProblem(
+                "Too many words in one call (\(words.count)). Send at most \(maxAdditionsPerCall) at a time."
+            )
+        }
+
+        var entries: [CustomDictionaryEntry] = []
+        for (position, word) in words.enumerated() {
+            let label = "Word \(position + 1)"
+            let term = try checkedPhrase(word.term, field: "term", label: label)
+            var spoken = term
+            if let rawHeard = word.heard,
+               !rawHeard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let heard = try checkedPhrase(rawHeard, field: "heard", label: label)
+                // Same words in other capitals: the bare term already fixes it.
+                if !CustomDictionaryFormat.isEquivalentHeard(heard, term) {
+                    spoken = heard
+                }
+            }
+            if isOnlyCommonWords(spoken) {
+                let field = spoken == term ? "term" : "heard"
+                throw CustomDictionaryInputProblem(
+                    "\(label): \"\(spoken)\" is only common words, so as a \(field) it would rewrite ordinary speech everywhere. Use the distinctive word or phrase."
+                )
+            }
+
+            let entry = CustomDictionaryEntry(spoken: spoken, replacement: term)
+            if let earlier = entries.first(where: { CustomDictionaryFormat.isEquivalentHeard($0.spoken, spoken) }) {
+                guard earlier.replacement == entry.replacement else {
+                    throw CustomDictionaryInputProblem(
+                        "\(label): \"\(spoken)\" is sent twice with different terms (\"\(earlier.replacement)\" and \"\(entry.replacement)\"). Send one."
+                    )
+                }
+                continue
+            }
+            entries.append(entry)
+        }
+        return entries
+    }
+
+    private static func checkedPhrase(_ raw: String, field: String, label: String) throws -> String {
+        if raw.unicodeScalars.contains(where: { CharacterSet.newlines.contains($0) }) {
+            throw CustomDictionaryInputProblem("\(label): \(field) must be one line.")
+        }
+        let phrase = CustomDictionaryFormat.normalizedTerm(raw)
+        guard !phrase.isEmpty else {
+            throw CustomDictionaryInputProblem("\(label): \(field) is empty.")
+        }
+        guard phrase.count <= maxTermLength else {
+            throw CustomDictionaryInputProblem(
+                "\(label): \(field) is \(phrase.count) characters; the limit is \(maxTermLength). Send the word or short phrase only."
+            )
+        }
+        if phrase.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) {
+            throw CustomDictionaryInputProblem("\(label): \(field) has control characters.")
+        }
+        if let delimiter = CustomDictionaryFormat.delimiters.first(where: { phrase.contains($0) }) {
+            throw CustomDictionaryInputProblem(
+                "\(label): \(field) can't contain \"\(delimiter)\". Put what was heard in heard and the right spelling in term."
+            )
+        }
+        if CustomDictionaryFormat.bulletPrefixes.contains(where: { phrase.hasPrefix($0.trimmingCharacters(in: .whitespaces)) }) {
+            throw CustomDictionaryInputProblem("\(label): \(field) can't start with a list marker (-, *, •).")
+        }
+        guard phrase.unicodeScalars.contains(where: { CharacterSet.alphanumerics.contains($0) }) else {
+            throw CustomDictionaryInputProblem("\(label): \(field) needs at least one letter or digit.")
+        }
+        return phrase
+    }
+
+    /// Words so common that a rule built from them alone would rewrite normal
+    /// speech ("the -> The", "and -> AND"). A guard against a careless call,
+    /// not a dictionary of English.
+    private static let commonWords: Set<String> = [
+        "a", "an", "the", "and", "or", "but", "if", "so", "of", "to", "in", "on", "at", "by", "for", "with",
+        "from", "up", "out", "as", "is", "are", "was", "were", "be", "been", "am", "do", "does", "did",
+        "have", "has", "had", "i", "you", "he", "she", "it", "we", "they", "me", "him", "her", "us", "them",
+        "my", "your", "our", "their", "this", "that", "these", "those", "what", "which", "who", "how",
+        "when", "where", "why", "not", "no", "yes", "can", "will", "would", "could", "should", "just",
+        "like", "okay", "ok", "um", "uh", "yeah", "oh", "well", "very", "really", "there", "here", "then",
+        "than", "all", "some", "any", "one", "two", "get", "got", "go", "know", "think", "right",
+    ]
+
+    private static func isOnlyCommonWords(_ phrase: String) -> Bool {
+        let words = phrase.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+        return !words.isEmpty && words.allSatisfy { commonWords.contains($0) }
+    }
+}
+
+// MARK: - Merging new rules into the saved text
+
+enum CustomDictionaryAddOutcomeKind: String, Sendable {
+    case added
+    case alreadyPresent = "already_present"
+    /// The heard phrase already has a different fix. The existing fix is not
+    /// reported: it can be private, and the reply may leave this Mac.
+    case conflict
+}
+
+struct CustomDictionaryMergePlan: Equatable {
+    let outcomes: [(entry: CustomDictionaryEntry, kind: CustomDictionaryAddOutcomeKind)]
+    /// The text to save, or nil when nothing is new.
+    let updatedRaw: String?
+    /// Why the new rules don't fit, when they don't. Nothing should be saved.
+    let capacityProblem: String?
+
+    var toAdd: [CustomDictionaryEntry] { outcomes.filter { $0.kind == .added }.map(\.entry) }
+
+    static func == (lhs: CustomDictionaryMergePlan, rhs: CustomDictionaryMergePlan) -> Bool {
+        lhs.updatedRaw == rhs.updatedRaw && lhs.capacityProblem == rhs.capacityProblem
+            && lhs.outcomes.map(\.entry) == rhs.outcomes.map(\.entry)
+            && lhs.outcomes.map(\.kind) == rhs.outcomes.map(\.kind)
+    }
+
+    /// Classifies each requested rule against `existingRaw` with the same
+    /// matching transcription uses, and appends only new ones. Existing lines
+    /// are kept byte for byte. Both format limits are checked on the result.
+    init(requested: [CustomDictionaryEntry], existingRaw: String) {
+        let existing = CustomDictionaryFormat.entries(from: existingRaw)
+        var outcomes: [(entry: CustomDictionaryEntry, kind: CustomDictionaryAddOutcomeKind)] = []
+        for entry in requested {
+            if let current = existing.first(where: { CustomDictionaryFormat.isEquivalentHeard($0.spoken, entry.spoken) }) {
+                outcomes.append((entry, current.replacement == entry.replacement ? .alreadyPresent : .conflict))
+            } else {
+                outcomes.append((entry, .added))
+            }
+        }
+        self.outcomes = outcomes
+
+        let toAdd = outcomes.filter { $0.kind == .added }.map(\.entry)
+        guard !toAdd.isEmpty else {
+            updatedRaw = nil
+            capacityProblem = nil
+            return
+        }
+        let lines = toAdd.map(CustomDictionaryFormat.line(for:)).joined(separator: "\n")
+        let separator = existingRaw.isEmpty || existingRaw.hasSuffix("\n") ? "" : "\n"
+        let candidate = existingRaw + separator + lines
+        let parsed = Set(CustomDictionaryFormat.entries(from: candidate))
+        if existing.count + toAdd.count > CustomDictionaryFormat.maxEntries {
+            updatedRaw = nil
+            capacityProblem = "The dictionary has \(existing.count) of \(CustomDictionaryFormat.maxEntries) rules, so \(toAdd.count) new ones don't fit. Remove old rules in Transcripted › Settings › General first."
+        } else if candidate.count > CustomDictionaryFormat.maxRawTextLength || !toAdd.allSatisfy(parsed.contains) {
+            updatedRaw = nil
+            capacityProblem = "The dictionary text is near its \(CustomDictionaryFormat.maxRawTextLength)-character limit, so these words don't fit. Remove old rules in Transcripted › Settings › General first."
+        } else {
+            updatedRaw = candidate
+            capacityProblem = nil
+        }
     }
 }

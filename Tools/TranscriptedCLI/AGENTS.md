@@ -47,7 +47,7 @@ Output rules:
 
 ## add-dictionary-words
 
-Parity with the MCP helper's `add_dictionary_words`: `"Term"` or `"heard -> Term"` arguments go through `CustomDictionaryStore` in `Tools/TranscriptedCaptureKit` (validation, append-only idempotent merge, lock, read-back). `DictionaryCommand.swift` only parses arguments and prints. Change rules in the kit, not here. Input errors exit 64 with the kit's message; it refuses to touch the real app preference while a `TRANSCRIPTED_*_DIR` / `TRANSCRIPTED_SUPPORT_ROOT` override is set unless `TRANSCRIPTED_APP_DEFAULTS_DOMAIN` names a test domain. Never print the words to logs.
+The user at their own terminal, so it writes directly (the MCP helper's `add_dictionary_words` only stages a request the app asks about). `"Term"` or `"heard -> Term"` arguments go through `CustomDictionaryStore.add` in `Tools/TranscriptedCaptureKit`: the shared `CustomDictionaryTransaction` (lock, fresh read, append, read back) that the app's Settings and approval prompt also use, so neither side saves over the other. `DictionaryCommand.swift` only parses arguments and prints; change rules in the kit. Input errors exit 64 with the kit's message. Any harness key (`TRANSCRIPTED_*_DIR`, `TRANSCRIPTED_SUPPORT_ROOT`, `TRANSCRIPTED_CONTAINER_DIR`, the app's automated-launch keys) refuses the real domain unless `TRANSCRIPTED_APP_DEFAULTS_DOMAIN` names a test one. Output never shows an existing rule's fix. Never print the words to logs. `DictionaryCommandTests` run several CLI processes at once and both writer orders against a throwaway domain.
 
 ## Offline audio commands
 

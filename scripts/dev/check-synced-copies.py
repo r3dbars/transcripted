@@ -6,10 +6,11 @@ that cannot share a module with the others (a git symlink breaks checkouts with
 core.symlinks=false). If one copy drifts, the build units disagree about which
 paths are safe for the capture library. Edit all three together.
 
-CustomDictionaryFormat.swift exists twice, in the app and in
-TranscriptedCaptureKit (the MCP helper and CLI append dictionary words with
-it). If the copies drift, a tool can report a word as added that the app
-then parses differently or ignores.
+CustomDictionaryFormat.swift, CustomDictionaryTransaction.swift and
+CustomDictionaryRequests.swift exist twice, in the app and in
+TranscriptedCaptureKit (the CLI writes dictionary words and the MCP helper
+stages them for the app's approval). If the copies drift, the app and the
+tools disagree about the format, the lock, or the request files.
 
 The agent search model's pin and paths are hand-copied literals in two build
 units: the app (Sources/Support/AgentSearchModel.swift, which downloads the
@@ -46,6 +47,14 @@ SYNCED_GROUPS = [
     [
         "Sources/Support/CustomDictionaryFormat.swift",
         "Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/CustomDictionaryFormat.swift",
+    ],
+    [
+        "Sources/Support/CustomDictionaryTransaction.swift",
+        "Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/CustomDictionaryTransaction.swift",
+    ],
+    [
+        "Sources/Support/CustomDictionaryRequests.swift",
+        "Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/CustomDictionaryRequests.swift",
     ],
 ]
 

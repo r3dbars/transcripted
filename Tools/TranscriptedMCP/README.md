@@ -1,8 +1,8 @@
 # Transcripted MCP
 
 Local tools for Transcripted meetings, dictations, and writing. All read-only
-except one: `add_dictionary_words`, which appends words the user approved to
-the app's custom dictionary.
+except one: `add_dictionary_words`, which asks to add words to the app's custom
+dictionary. The app shows the user the words, and only their Add saves them.
 
 For Claude Desktop users, the best setup is inside the app:
 
@@ -23,7 +23,7 @@ The server exposes 11 tools, 10 of them read-only:
 - Dictations: `list_dictations`, `read_dictation`
 - Writing (opt-in): `list_writing`, `read_writing`
 - Cross-capture & lookup: `search` (meetings, dictations, and writing in one ranked list; plain questions or key words; with the search model installed it ranks by meaning plus a small bonus for the query's words, so reworded questions find their capture, and without it by word matching: any content word matches, items that hold more of them together, and rarer ones, rank higher; `match_quality`, `score`, `similarity` and `missing_terms` tell a real match from a partial one; `mode: "lexical"` is words only, `mode: "semantic"` meaning only), `recent_context`, `who_is` (named meeting speakers only), `status`
-- Dictionary (the one write): `add_dictionary_words` (`{"words":[{"term":"PostHog","heard":"post hog"}]}`; see below)
+- Dictionary: `add_dictionary_words` (`{"words":[{"term":"PostHog","heard":"post hog"}]}`; the app asks the user, see below)
 
 On `initialize` the server sends short instructions that tell an agent what
 this is and which tool fits which question. Every tool has a title and is
@@ -34,24 +34,18 @@ runs.
 ## Adding dictionary words
 
 `add_dictionary_words` is for the agent that spots misheard names or company
-words while reading transcripts. Its description tells the agent to show the
-user the exact words and get a yes first. Each word is a `term` (the right
-spelling) and an optional `heard` (what transcription wrote). It only appends
-rules to the dictionary in Settings › General: it never edits or removes one,
-a word already there comes back `already_present`, and a heard phrase that
-already has a different fix comes back `conflict` and is left alone. Up to 20
-words a call, 60 characters each; phrases made only of common words ("the",
-"okay") are refused. New words apply to the next dictation and meeting
-transcript, even while the app runs; past captures are unchanged. The words
-are never logged or sent in analytics. The CLI has the same thing as
-`transcripted-cli add-dictionary-words`.
-
-Times in JSON replies are the user's local time with an offset
-(`2026-11-27T18:23:11-06:00`); `date` is the local day. Raw Markdown replies
-keep the file's own times. `status` reports the current time, time zone,
-today's date, the newest capture of each kind, and whether meaning search is
-`ready`, `indexing` (with progress), `model_not_installed`, or `unavailable`
-(with the reason).
+words while reading transcripts. Each word is a `term` (the right spelling) and
+an optional `heard` (what transcription wrote). It saves nothing itself: it
+stages the words, and Transcripted shows a small prompt ("Add 3 words from your
+AI assistant?") with Add and Ignore. Only Add writes them to the dictionary in
+Settings › General. If the app is closed, it asks the next time it opens;
+requests expire after 7 days. Each word comes back `pending_approval`,
+`already_present`, or `conflict` (that heard phrase already has a different fix,
+which is left alone and not shown). Up to 20 words a call, 60 characters each;
+phrases made only of common words ("the", "okay") are refused. Added words apply
+to the next dictation and meeting transcript. The words are never logged or
+sent in analytics. The CLI's `transcripted-cli add-dictionary-words` writes
+directly, since that's you at your own terminal.
 
 ## Meaning search
 

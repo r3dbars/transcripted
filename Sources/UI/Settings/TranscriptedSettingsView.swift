@@ -35,6 +35,7 @@ struct TranscriptedSettingsView: View {
     @State var customDictionaryText = CustomDictionaryPreferences.rawText()
     @State var customDictionaryRows = CorrectionDraftRow.rows(from: CustomDictionaryPreferences.rawText())
     @State var customDictionaryPreviewInput = ""
+    @State var customDictionaryNote: String?
     @State var showCorrectionPreview = false
     @State var dictationCleanupEnabled = DictationCleanupPreferences.isEnabled()
     @State var dictationSmartCleanupEnabled = DictationCleanupPreferences.isSmartCleanupEnabled()

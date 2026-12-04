@@ -90,11 +90,12 @@ Agents can read what you wrote, too, if **Capture my writing** is on.
 `kind: "writing"` to get only writing. Writing is searched the same way as
 meetings and dictation.
 
-One tool writes: `add_dictionary_words` appends words to your custom
-dictionary (Settings › General) so future transcripts spell names and company
-words right. Agents are told to show you the words and get a yes first, and
-hosts that honor tool hints ask before it runs. It never edits or removes a
-rule and never touches captures.
+One tool asks to change something: `add_dictionary_words` lets an agent
+suggest words for your custom dictionary (Settings › General) so future
+transcripts spell names and company words right. Nothing is added until you
+press Add in the prompt Transcripted shows; Ignore throws the request away, and
+unanswered ones expire after 7 days. It never edits or removes a rule and never
+touches captures.
 
 The read tools are not redacted. `read_meeting`,
 `read_dictation`, and `read_writing` can return local transcript or writing

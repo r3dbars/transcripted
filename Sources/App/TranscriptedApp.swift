@@ -184,6 +184,7 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
             Task.detached(priority: .background) {
                 _ = LegacyCompanionDirectoryCleanup.runOnceIfNeeded()
             }
+            DictionaryRequestCenter.shared.startForThisApp()
         }
 
         let activationController = ActivationPolicyController(

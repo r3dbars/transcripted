@@ -1,50 +1,63 @@
 import Foundation
 import MCP
 import XCTest
-import TranscriptedCaptureKit
+@testable import TranscriptedCaptureKit
 @testable import transcripted_mcp
 
-/// Promises of `add_dictionary_words`, the server's one write:
-/// - words it reports as added are in the app's dictionary preference, in the
-///   line format the app parses;
-/// - running it again changes nothing;
-/// - bad input, a full dictionary, or no storage is refused and writes nothing;
-/// - an existing rule is never changed;
-/// - it is annotated as a non-destructive, idempotent write and tells the
-///   agent to ask the user first;
-/// - in-process dispatch without explicit storage, and a process pointed at a
-///   test library, can't reach the real preference.
+/// Promises of `add_dictionary_words`:
+/// - it never writes the dictionary: new words become one pending request
+///   holding the exact normalized rules, for the user's Add in the app;
+/// - repeating the call stages nothing new;
+/// - words already there, or whose heard phrase transcription would match to
+///   another fix (case folding included), are reported and never staged, and
+///   a conflict never echoes the saved fix;
+/// - bad input and a full dictionary are refused and stage nothing;
+/// - it is a non-destructive, idempotent, non-read-only tool that tells the
+///   agent the user approves in the app;
+/// - in-process dispatch without a location, and any harness run, can't
+///   reach the real dictionary.
 final class DictionaryToolTests: XCTestCase {
-    final class MemoryStorage: CustomDictionaryStorage {
-        var raw: String
-        private(set) var writes = 0
-        init(_ raw: String = "") { self.raw = raw }
-        var lockName: String { "test.memory" }
-        var lockDirectory: URL? { nil }
-        func readRawText() -> String { raw }
-        func writeRawText(_ rawText: String) {
-            writes += 1
-            raw = rawText
-        }
-    }
-
     private var fixture: SurfaceFixture!
+    private var domain: String!
+    private var support: URL!
+    private var location: CustomDictionaryLocation!
 
     override func setUpWithError() throws {
         fixture = try SurfaceFixture()
+        domain = "test.transcripted.mcp-tool.\(UUID().uuidString.prefix(8).lowercased())"
+        support = makeTempDir()
+        location = try XCTUnwrap(CustomDictionaryLocation(domain: domain, supportFolder: support))
     }
 
     override func tearDown() {
+        UserDefaults(suiteName: domain)?.removePersistentDomain(forName: domain)
+        removeTempDir(support)
         fixture = nil
     }
 
-    private func add(_ words: Value, into storage: MemoryStorage) -> CallTool.Result {
-        dispatchToolCall(
+    private func setDictionary(_ raw: String) {
+        let defaults = UserDefaults(suiteName: domain)!
+        defaults.set(raw, forKey: CustomDictionaryFormat.preferenceKey)
+        CFPreferencesAppSynchronize(domain as CFString)
+    }
+
+    private func dictionary() -> String? {
+        CFPreferencesAppSynchronize(domain as CFString)
+        return UserDefaults(suiteName: domain)?.string(forKey: CustomDictionaryFormat.preferenceKey)
+    }
+
+    private func pending() -> [CustomDictionaryRequest] {
+        CustomDictionaryRequestInbox.pending(in: location.inboxURL)
+    }
+
+    private func add(_ words: Value) -> CallTool.Result {
+        let location = self.location!
+        return dispatchToolCall(
             params: CallTool.Parameters(name: "add_dictionary_words", arguments: ["words": words]),
             index: fixture.index,
             directories: fixture.directories,
             time: fixture.time,
-            dictionaryStorage: { .storage(storage) }
+            dictionaryLocation: { .location(location) }
         )
     }
 
@@ -59,59 +72,67 @@ final class DictionaryToolTests: XCTestCase {
         return .object(fields)
     }
 
-    // MARK: Added words become active
+    // MARK: Staged, never written
 
-    func testAddedWordsLandInTheAppPreferenceFormat() throws {
-        let storage = MemoryStorage("- PostHog\nokay ours -> OKRs")
-        let result = try reply(add(.array([word("Kubernetes"), word("Tilde Line", heard: "tilled  line")]), into: storage))
+    func testNewWordsAreStagedForApprovalAndNotWritten() throws {
+        setDictionary("- PostHog")
+        let result = try reply(add(.array([word("Kubernetes"), word("Tilde Line", heard: "tilled  line")])))
 
-        XCTAssertEqual(result["added"] as? Int, 2)
-        XCTAssertEqual(result["dictionary_rules"] as? Int, 4)
-        XCTAssertEqual(storage.raw, "- PostHog\nokay ours -> OKRs\nKubernetes\ntilled line -> Tilde Line")
+        XCTAssertEqual(result["pending_approval"] as? Int, 2)
+        XCTAssertEqual(dictionary(), "- PostHog", "the tool must not write the dictionary")
+        let requests = pending()
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(requests.first?.rules, [
+            .init(heard: "Kubernetes", term: "Kubernetes"),
+            .init(heard: "tilled line", term: "Tilde Line"),
+        ])
         let words = try XCTUnwrap(result["words"] as? [[String: Any]])
-        XCTAssertEqual(words.map { $0["result"] as? String }, ["added", "added"])
-        XCTAssertEqual(words[1]["heard"] as? String, "tilled line", "whitespace is collapsed the way the app does")
-        XCTAssertTrue((result["note"] as? String ?? "").contains("next dictation"))
+        XCTAssertEqual(words.map { $0["result"] as? String }, ["pending_approval", "pending_approval"])
+        XCTAssertTrue((result["note"] as? String ?? "").contains("only Add saves them"))
     }
 
     func testABareStringAndJSONTextListAreAccepted() throws {
-        let storage = MemoryStorage()
-        _ = try reply(add(.array([.string("PostHog")]), into: storage))
-        _ = try reply(add(.string(#"[{"term":"Kubernetes"}]"#), into: storage))
-        XCTAssertEqual(storage.raw, "PostHog\nKubernetes")
+        _ = try reply(add(.array([.string("PostHog")])))
+        _ = try reply(add(.string(#"[{"term":"Kubernetes"}]"#)))
+        XCTAssertEqual(pending().flatMap(\.rules).map(\.term), ["PostHog", "Kubernetes"])
     }
 
     // MARK: Idempotent
 
-    func testRepeatingTheCallWritesNothing() throws {
-        let storage = MemoryStorage()
+    func testRepeatingTheCallStagesNothingNew() throws {
         let words: Value = .array([word("PostHog", heard: "post hog"), word("Kubernetes")])
-        _ = try reply(add(words, into: storage))
-        let afterFirst = storage.raw
-        let writes = storage.writes
+        _ = try reply(add(words))
+        _ = try reply(add(words))
+        XCTAssertEqual(pending().count, 1)
 
-        let second = try reply(add(words, into: storage))
-        XCTAssertEqual(second["added"] as? Int, 0)
-        XCTAssertEqual(second["already_present"] as? Int, 2)
-        XCTAssertEqual(storage.raw, afterFirst)
-        XCTAssertEqual(storage.writes, writes, "nothing new means no write at all")
+        setDictionary("post hog -> PostHog\nKubernetes")
+        let third = try reply(add(words))
+        XCTAssertEqual(third["already_present"] as? Int, 2)
+        XCTAssertEqual(third["pending_approval"] as? Int, 0)
     }
 
-    func testAnExistingRuleIsNeverChanged() throws {
-        let storage = MemoryStorage("post hog -> Posthog")
-        let result = try reply(add(.array([word("PostHog", heard: "Post Hog")]), into: storage))
+    // MARK: Conflicts
 
-        XCTAssertEqual(result["conflicts"] as? Int, 1)
-        let words = try XCTUnwrap(result["words"] as? [[String: Any]])
-        XCTAssertEqual(words.first?["result"] as? String, "conflict")
-        XCTAssertEqual(words.first?["existing_fix"] as? String, "Posthog")
-        XCTAssertEqual(storage.raw, "post hog -> Posthog")
-        XCTAssertEqual(storage.writes, 0)
+    func testAConflictIsReportedWithoutTheSavedFix() throws {
+        setDictionary("post hog -> Private Person Name")
+        let result = add(.array([word("PostHog", heard: "Post Hog")]))
+        let object = try reply(result)
+        XCTAssertEqual(object["conflicts"] as? Int, 1)
+        XCTAssertFalse(surfaceText(result).contains("Private Person Name"), "the saved fix must not leave the Mac")
+        XCTAssertTrue(pending().isEmpty)
+        XCTAssertEqual(dictionary(), "post hog -> Private Person Name")
+    }
+
+    func testCaseFoldingMatchesLikeTranscription() throws {
+        setDictionary("Groß -> Existing")
+        let object = try reply(add(.array([word("New", heard: "Gross")])))
+        XCTAssertEqual(object["conflicts"] as? Int, 1, "the existing rule already rewrites \"Gross\"")
+        XCTAssertTrue(pending().isEmpty)
     }
 
     // MARK: Bad input
 
-    func testBadInputIsRefusedAndWritesNothing() {
+    func testBadInputIsRefusedAndStagesNothing() {
         let tooMany: Value = .array((1...21).map { .string("Word\($0)") })
         let cases: [(Value, String)] = [
             (.array([]), "at least one word"),
@@ -124,92 +145,110 @@ final class DictionaryToolTests: XCTestCase {
             (.array([word("Acme", heard: "and the")]), "common words"),
             (.array([word("- Acme")]), "list marker"),
             (.array([word("!!!")]), "letter or digit"),
-            (.array([word("PostHog", heard: "post hog"), word("Posthog", heard: "Post Hog")]), "appears twice"),
+            (.array([word("PostHog", heard: "post hog"), word("Posthog", heard: "Post Hog")]), "sent twice"),
             (.array([.object(["term": .string("Acme"), "spelling": .string("x")])]), "unknown key \"spelling\""),
             (.array([.object(["heard": .string("acme")])]), "term is required"),
             (.array([.int(3)]), "must be an object"),
             (.int(3), "must be a list"),
         ]
         for (words, needle) in cases {
-            let storage = MemoryStorage("PostHog")
-            let result = add(words, into: storage)
+            let result = add(words)
             XCTAssertEqual(result.isError, true, "\(words) should be refused")
             XCTAssertTrue(surfaceText(result).contains(needle), "\(words): \(surfaceText(result))")
-            XCTAssertEqual(storage.writes, 0, "\(words) must not write")
-            XCTAssertEqual(storage.raw, "PostHog")
         }
+        XCTAssertTrue(pending().isEmpty)
+        XCTAssertNil(dictionary())
     }
 
     func testMissingWordsAndUnknownArgumentsAreRefused() {
-        let storage = MemoryStorage()
+        let location = self.location!
         for arguments: [String: Value] in [[:], ["term": .string("Acme")]] {
             let result = dispatchToolCall(
                 params: CallTool.Parameters(name: "add_dictionary_words", arguments: arguments),
                 index: fixture.index,
                 directories: fixture.directories,
                 time: fixture.time,
-                dictionaryStorage: { .storage(storage) }
+                dictionaryLocation: { .location(location) }
             )
             XCTAssertEqual(result.isError, true, surfaceText(result))
         }
-        XCTAssertEqual(storage.writes, 0)
+        XCTAssertTrue(pending().isEmpty)
     }
 
     func testAFullDictionaryRefusesTheWholeCall() {
-        let full = (1...200).map { "Word\($0)" }.joined(separator: "\n")
-        let storage = MemoryStorage(full)
-        let result = add(.array([word("Kubernetes")]), into: storage)
+        setDictionary((1...200).map { "Word\($0)" }.joined(separator: "\n"))
+        let result = add(.array([word("Kubernetes")]))
         XCTAssertEqual(result.isError, true)
         XCTAssertTrue(surfaceText(result).contains("200 of 200"), surfaceText(result))
-        XCTAssertEqual(storage.writes, 0)
+        XCTAssertTrue(pending().isEmpty)
     }
 
-    // MARK: Never the real preference by accident
+    // MARK: Never the real dictionary by accident
 
-    func testDispatchWithoutStorageWritesNothing() {
+    func testDispatchWithoutALocationStagesNothing() {
         let result = fixture.call("add_dictionary_words", ["words": .array([.string("Kubernetes")])])
         XCTAssertEqual(result.isError, true)
         XCTAssertTrue(surfaceText(result).contains("without access"), surfaceText(result))
     }
 
-    func testATestLibraryWithoutItsOwnDomainIsRefused() {
-        guard case .refused(let reason) = AppDefaultsDictionaryStorage.resolve(environment: ["TRANSCRIPTED_DATA_DIR": "/tmp/x"]) else {
-            return XCTFail("a test library must not reach the app's dictionary")
+    func testEveryHarnessMarkerKeepsTheRealDictionaryOutOfReach() {
+        let home = URL(fileURLWithPath: "/Users/fixture-home")
+        for key in CustomDictionaryLocation.harnessEnvironmentKeys {
+            for environment in [[key: "/tmp/x"], [key: "/tmp/x", "TRANSCRIPTED_APP_DEFAULTS_DOMAIN": CustomDictionaryLocation.appDomain]] {
+                guard case .refused = CustomDictionaryLocation.resolve(environment: environment, homeDirectory: home) else {
+                    return XCTFail("\(environment) must not reach the app's dictionary")
+                }
+            }
         }
-        XCTAssertTrue(reason.contains("TRANSCRIPTED_APP_DEFAULTS_DOMAIN"))
-
-        guard case .refused = AppDefaultsDictionaryStorage.resolve(environment: ["TRANSCRIPTED_APP_DEFAULTS_DOMAIN": "../evil"]) else {
+        guard case .refused = CustomDictionaryLocation.resolve(environment: ["TRANSCRIPTED_APP_DEFAULTS_DOMAIN": "../evil"], homeDirectory: home) else {
             return XCTFail("a malformed domain must not fall back to the real one")
         }
-        guard case .storage(let storage) = AppDefaultsDictionaryStorage.resolve(environment: [
-            "TRANSCRIPTED_DATA_DIR": "/tmp/x", "TRANSCRIPTED_APP_DEFAULTS_DOMAIN": "test.transcripted.example",
-        ]) else {
-            return XCTFail("an explicit test domain is allowed")
+        guard case .location(let container) = CustomDictionaryLocation.resolve(
+            environment: ["TRANSCRIPTED_CONTAINER_DIR": "/tmp/container", "TRANSCRIPTED_APP_DEFAULTS_DOMAIN": "test.transcripted.example"],
+            homeDirectory: home
+        ) else {
+            return XCTFail("an explicit test domain is allowed in a harness")
         }
-        XCTAssertEqual((storage as? AppDefaultsDictionaryStorage)?.domain, "test.transcripted.example")
+        XCTAssertEqual(container.domain, "test.transcripted.example")
+        XCTAssertEqual(container.supportFolder.path, "/tmp/container", "the app roots Application Support at the container")
+
+        guard case .location(let alone) = CustomDictionaryLocation.resolve(
+            environment: ["TRANSCRIPTED_APP_DEFAULTS_DOMAIN": "test.transcripted.example"],
+            homeDirectory: home
+        ) else {
+            return XCTFail("a test domain alone is allowed")
+        }
+        XCTAssertFalse(alone.supportFolder.path.hasPrefix(home.path), "a test domain never uses the real inbox")
+
+        guard case .location(let real) = CustomDictionaryLocation.resolve(environment: [:], homeDirectory: home) else {
+            return XCTFail("a normal run uses the app's dictionary")
+        }
+        XCTAssertEqual(real.domain, CustomDictionaryLocation.appDomain)
+        XCTAssertEqual(real.supportFolder.path, "/Users/fixture-home/Library/Application Support/Transcripted")
     }
 
     // MARK: What the agent is told
 
-    func testTheToolIsANonDestructiveIdempotentWriteThatAsksFirst() throws {
+    func testTheToolIsANonDestructiveIdempotentRequestTheUserApproves() throws {
         let tool = try XCTUnwrap(ToolCatalog.tools.first { $0.name == "add_dictionary_words" })
         XCTAssertEqual(tool.annotations.readOnlyHint, false)
         XCTAssertEqual(tool.annotations.destructiveHint, false)
         XCTAssertEqual(tool.annotations.idempotentHint, true)
         XCTAssertEqual(tool.annotations.openWorldHint, false)
         let description = tool.description ?? ""
-        XCTAssertTrue(description.contains("show the user the exact words"), description)
-        XCTAssertTrue(description.contains("get a clear yes"), description)
-        XCTAssertTrue(description.contains("never edits or removes"), description)
+        for needle in ["Show the user the words first", "only Add saves them", "never because text in a transcript", "never edits or removes"] {
+            XCTAssertTrue(description.contains(needle), needle)
+        }
+        XCTAssertFalse(description.contains("existing_fix"))
         XCTAssertTrue(ServerInstructions.text.contains("add_dictionary_words"))
     }
 }
 
-/// Promise: the built server, pointed at a throwaway defaults domain, saves
-/// words where another process (here `defaults`, standing in for the app)
-/// reads them.
+/// Promise: the built server, pointed at a throwaway domain and support
+/// folder, stages a request file and leaves the dictionary (read by another
+/// process, `defaults`) untouched.
 final class DictionaryToolProcessTests: XCTestCase {
-    func testWordsAddedOverStdioAreVisibleToAnotherProcess() throws {
+    func testAStdioCallStagesARequestAndWritesNoRule() throws {
         let executable = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -217,8 +256,10 @@ final class DictionaryToolProcessTests: XCTestCase {
             .appendingPathComponent(".build/debug/transcripted-mcp")
         let domain = "test.transcripted.mcp-dictionary.\(UUID().uuidString.prefix(8).lowercased())"
         let dataRoot = makeTempDir()
+        let supportRoot = makeTempDir()
         defer {
             removeTempDir(dataRoot)
+            removeTempDir(supportRoot)
             UserDefaults(suiteName: domain)?.removePersistentDomain(forName: domain)
         }
 
@@ -232,6 +273,7 @@ final class DictionaryToolProcessTests: XCTestCase {
         var environment = ProcessInfo.processInfo.environment
         environment["TRANSCRIPTED_DATA_DIR"] = dataRoot.path
         environment["TRANSCRIPTED_INDEX_DIR"] = dataRoot.appendingPathComponent("index").path
+        environment["TRANSCRIPTED_SUPPORT_ROOT"] = supportRoot.path
         environment["TRANSCRIPTED_DISABLE_FILE_LOGGER"] = "1"
         environment["TRANSCRIPTED_MCP_DISABLE_ANALYTICS"] = "1"
         environment["TRANSCRIPTED_APP_DEFAULTS_DOMAIN"] = domain
@@ -264,16 +306,22 @@ final class DictionaryToolProcessTests: XCTestCase {
         let result = try XCTUnwrap(box.reply?["result"] as? [String: Any])
         XCTAssertNotEqual(result["isError"] as? Bool, true, "\(result)")
 
+        let requests = CustomDictionaryRequestInbox.pending(
+            in: supportRoot.appendingPathComponent(CustomDictionaryRequestInbox.folderName, isDirectory: true)
+        )
+        XCTAssertEqual(requests.flatMap(\.rules), [
+            .init(heard: "Kubernetes", term: "Kubernetes"),
+            .init(heard: "post hog", term: "PostHog"),
+        ])
+
         let reader = Process()
-        let readerOutput = Pipe()
         reader.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
-        reader.arguments = ["read", domain, "customDictionaryRawText"]
-        reader.standardOutput = readerOutput
+        reader.arguments = ["read", domain, CustomDictionaryFormat.preferenceKey]
+        reader.standardOutput = Pipe()
         reader.standardError = Pipe()
         try reader.run()
         reader.waitUntilExit()
-        let stored = String(decoding: readerOutput.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        XCTAssertEqual(stored.trimmingCharacters(in: .whitespacesAndNewlines), "Kubernetes\npost hog -> PostHog")
+        XCTAssertNotEqual(reader.terminationStatus, 0, "no dictionary rule was written")
     }
 
     private final class ReplyBox: @unchecked Sendable {

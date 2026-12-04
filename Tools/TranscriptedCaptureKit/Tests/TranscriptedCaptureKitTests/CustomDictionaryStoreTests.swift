@@ -2,146 +2,149 @@ import Foundation
 import XCTest
 @testable import TranscriptedCaptureKit
 
-/// Promises of `CustomDictionaryStore.add`:
-/// - every word it reports as added is a rule the app's parser now returns;
-/// - it only appends: existing lines, including ones the app wrote with its
-///   own bullets and delimiters, stay byte for byte;
-/// - another writer that drops the words between write and read-back gets
-///   merged again, and words that never stick are an error, not a success;
-/// - concurrent tool writers don't lose each other's words.
+/// Promises of the shared dictionary rules (synced with the app):
+/// - a merge only appends, keeps existing lines byte for byte, and classifies
+///   words with the same matching transcription uses;
+/// - a merge that would break either format limit saves nothing;
+/// - staged requests hold exactly the checked rules, repeat as one request,
+///   expire after 7 days, and anything malformed is dropped;
+/// - the lock fails closed;
+/// - the CLI path writes and reads back; the MCP path never writes.
 final class CustomDictionaryStoreTests: XCTestCase {
-    final class MemoryStorage: CustomDictionaryStorage, @unchecked Sendable {
-        private let lock = NSLock()
-        private var raw: String
-        /// Runs after each write, standing in for another writer.
-        var afterWrite: ((inout String) -> Void)?
-        init(_ raw: String = "") { self.raw = raw }
-        var lockName: String { "test.memory" }
-        var lockDirectory: URL? { nil }
-        func readRawText() -> String {
-            lock.lock(); defer { lock.unlock() }
-            return raw
-        }
-        func writeRawText(_ rawText: String) {
-            lock.lock(); defer { lock.unlock() }
-            raw = rawText
-            afterWrite?(&raw)
-        }
+    private var domain: String!
+    private var support: URL!
+
+    override func setUp() {
+        domain = "test.transcripted.kit-dictionary.\(UUID().uuidString.prefix(8).lowercased())"
+        support = FileManager.default.temporaryDirectory.appendingPathComponent("kit-dictionary-\(UUID().uuidString)", isDirectory: true)
     }
 
-    func testAddedRulesAreWhatTheAppParses() throws {
+    override func tearDown() {
+        UserDefaults(suiteName: domain)?.removePersistentDomain(forName: domain)
+        try? FileManager.default.removeItem(at: support)
+    }
+
+    private func location() throws -> CustomDictionaryLocation {
+        try XCTUnwrap(CustomDictionaryLocation(domain: domain, supportFolder: support))
+    }
+
+    private func saved() -> String? {
+        CFPreferencesAppSynchronize(domain as CFString)
+        return UserDefaults(suiteName: domain)?.string(forKey: CustomDictionaryFormat.preferenceKey)
+    }
+
+    // MARK: Merge
+
+    func testAMergeOnlyAppendsAndParsesBackToTheNewRules() {
         let existing = "• Acme\npost  hog => PostHog\nokay ours = OKRs\n"
-        let storage = MemoryStorage(existing)
-        let report = try CustomDictionaryStore.add(
-            [
-                CustomDictionaryAddition(term: "Kubernetes"),
-                CustomDictionaryAddition(term: "Tilde Line", heard: " tilled line "),
-                CustomDictionaryAddition(term: "Grafana", heard: "grafana"),
+        let plan = CustomDictionaryMergePlan(
+            requested: [
+                CustomDictionaryEntry(spoken: "Kubernetes", replacement: "Kubernetes"),
+                CustomDictionaryEntry(spoken: "tilled line", replacement: "Tilde Line"),
+                CustomDictionaryEntry(spoken: "Post Hog", replacement: "PostHog"),
+                CustomDictionaryEntry(spoken: "okay ours", replacement: "OKR"),
             ],
-            to: storage,
-            lockDirectory: nil
+            existingRaw: existing
         )
-
-        XCTAssertEqual(report.addedCount, 3)
-        XCTAssertEqual(storage.readRawText(), existing + "Kubernetes\ntilled line -> Tilde Line\nGrafana")
-        let parsed = CustomDictionaryFormat.entries(from: storage.readRawText())
+        XCTAssertEqual(plan.outcomes.map(\.kind), [.added, .added, .alreadyPresent, .conflict])
+        XCTAssertEqual(plan.updatedRaw, existing + "Kubernetes\ntilled line -> Tilde Line")
+        let parsed = CustomDictionaryFormat.entries(from: plan.updatedRaw ?? "")
         XCTAssertTrue(parsed.contains(CustomDictionaryEntry(spoken: "tilled line", replacement: "Tilde Line")))
-        XCTAssertTrue(parsed.contains(CustomDictionaryEntry(spoken: "Grafana", replacement: "Grafana")), "same words in other capitals save as the bare term")
-        XCTAssertEqual(report.entryCount, parsed.count)
     }
 
-    func testRulesAlreadyThereMatchWhateverDelimiterOrCaseTheyUse() throws {
-        let storage = MemoryStorage("Post Hog => PostHog")
-        let report = try CustomDictionaryStore.add([CustomDictionaryAddition(term: "PostHog", heard: "post hog")], to: storage, lockDirectory: nil)
-        XCTAssertEqual(report.results.map(\.outcome), [.alreadyPresent])
-        XCTAssertEqual(storage.readRawText(), "Post Hog => PostHog")
+    func testEquivalenceFollowsTranscriptionMatching() {
+        XCTAssertTrue(CustomDictionaryFormat.isEquivalentHeard("Groß", "GROSS"))
+        XCTAssertTrue(CustomDictionaryFormat.isEquivalentHeard("post  hog", "Post Hog"))
+        XCTAssertFalse(CustomDictionaryFormat.isEquivalentHeard("post hog", "post hogs"))
+        let plan = CustomDictionaryMergePlan(
+            requested: [CustomDictionaryEntry(spoken: "Gross", replacement: "New")],
+            existingRaw: "Groß -> Existing"
+        )
+        XCTAssertEqual(plan.outcomes.map(\.kind), [.conflict])
+        XCTAssertNil(plan.updatedRaw)
     }
 
-    func testADroppedWriteIsMergedAgain() throws {
-        let storage = MemoryStorage("Acme")
-        var drops = 1
-        storage.afterWrite = { raw in
-            guard drops > 0 else { return }
-            drops -= 1
-            raw = "Acme\nGrafana" // the Settings editor saved its own copy over ours
-        }
-        let report = try CustomDictionaryStore.add([CustomDictionaryAddition(term: "Kubernetes")], to: storage, lockDirectory: nil)
-        XCTAssertEqual(report.addedCount, 1)
-        XCTAssertEqual(storage.readRawText(), "Acme\nGrafana\nKubernetes", "the other writer's word survives too")
-    }
+    func testAMergeThatBreaksEitherLimitSavesNothing() {
+        let full = (1...200).map { "Word\($0)" }.joined(separator: "\n")
+        let byCount = CustomDictionaryMergePlan(requested: [CustomDictionaryEntry(spoken: "Extra", replacement: "Extra")], existingRaw: full)
+        XCTAssertNil(byCount.updatedRaw)
+        XCTAssertTrue(byCount.capacityProblem?.contains("200 of 200") == true)
 
-    func testWordsThatNeverStickAreAnError() {
-        let storage = MemoryStorage("Acme")
-        storage.afterWrite = { raw in raw = "Acme" }
-        XCTAssertThrowsError(try CustomDictionaryStore.add([CustomDictionaryAddition(term: "Kubernetes")], to: storage, lockDirectory: nil)) { error in
-            XCTAssertTrue(error is CustomDictionaryWriteError, "\(error)")
-        }
-    }
-
-    func testTextNearTheLengthCapIsRefused() {
         let long = (1...150).map { "Word\($0)\(String(repeating: "x", count: 70))" }.joined(separator: "\n")
-        XCTAssertGreaterThan(long.count, 11_000)
-        let storage = MemoryStorage(long)
-        let many = (1...20).map { CustomDictionaryAddition(term: "Term\($0)\(String(repeating: "y", count: 50))") }
-        XCTAssertThrowsError(try CustomDictionaryStore.add(many, to: storage, lockDirectory: nil)) { error in
-            XCTAssertTrue((error as? CustomDictionaryInputError)?.message.contains("character limit") == true, "\(error)")
-        }
-        XCTAssertEqual(storage.readRawText(), long)
+        let many = (1...20).map { CustomDictionaryEntry(spoken: "Term\($0)\(String(repeating: "y", count: 50))", replacement: "Term\($0)\(String(repeating: "y", count: 50))") }
+        let byLength = CustomDictionaryMergePlan(requested: many, existingRaw: long)
+        XCTAssertNil(byLength.updatedRaw)
+        XCTAssertTrue(byLength.capacityProblem?.contains("character limit") == true)
     }
 
-    func testConcurrentToolWritersKeepEveryWord() throws {
-        let storage = MemoryStorage()
-        let lockDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("dictionary-lock-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: lockDirectory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: lockDirectory) }
+    // MARK: Requests
 
-        // Without the lock these read-modify-write cycles interleave.
-        let slow = SlowStorage(storage)
-        DispatchQueue.concurrentPerform(iterations: 8) { worker in
-            _ = try? CustomDictionaryStore.add([CustomDictionaryAddition(term: "Term\(worker)")], to: slow, lockDirectory: lockDirectory)
-        }
-        let parsed = Set(CustomDictionaryFormat.entries(from: storage.readRawText()).map(\.replacement))
-        XCTAssertEqual(parsed, Set((0..<8).map { "Term\($0)" }))
+    func testStagedRequestsHoldTheCheckedRulesAndRepeatAsOne() throws {
+        let inbox = support.appendingPathComponent(CustomDictionaryRequestInbox.folderName)
+        let rules = [CustomDictionaryEntry(spoken: "post hog", replacement: "PostHog")]
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let first = try CustomDictionaryRequestInbox.stage(rules, in: inbox, now: now)
+        let second = try CustomDictionaryRequestInbox.stage(rules, in: inbox, now: now.addingTimeInterval(60))
+        XCTAssertEqual(first, second)
+        XCTAssertEqual(CustomDictionaryRequestInbox.pending(in: inbox, now: now).map(\.entries), [rules])
+
+        let attributes = try FileManager.default.attributesOfItem(atPath: inbox.appendingPathComponent("\(first).json").path)
+        XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+
+        XCTAssertTrue(CustomDictionaryRequestInbox.pending(in: inbox, now: now.addingTimeInterval(7 * 86_400 + 1)).isEmpty, "a week later it has expired")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: inbox.appendingPathComponent("\(first).json").path), "and is gone")
     }
 
-    func testARealDefaultsDomainIsReadableByAnotherProcess() throws {
-        let domain = "test.transcripted.kit-dictionary.\(UUID().uuidString.prefix(8).lowercased())"
-        let storage = try XCTUnwrap(AppDefaultsDictionaryStorage(domain: domain))
-        defer { UserDefaults(suiteName: domain)?.removePersistentDomain(forName: domain) }
+    func testMalformedOrSmuggledRequestsAreDropped() throws {
+        let inbox = support.appendingPathComponent(CustomDictionaryRequestInbox.folderName)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        let id = UUID().uuidString
+        let smuggled = #"{"version":1,"id":"\#(id)","createdAt":1800000000,"rules":[{"heard":"the","term":"THE"}]}"#
+        try Data(smuggled.utf8).write(to: inbox.appendingPathComponent("\(id).json"))
+        try Data("not json".utf8).write(to: inbox.appendingPathComponent("\(UUID().uuidString).json"))
+        let now = Date(timeIntervalSince1970: 1_800_003_600)
+        XCTAssertTrue(CustomDictionaryRequestInbox.pending(in: inbox, now: now).isEmpty)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: inbox.path), [])
+    }
 
-        _ = try CustomDictionaryStore.add([CustomDictionaryAddition(term: "PostHog", heard: "post hog")], to: storage, lockDirectory: nil)
+    func testTooManyWaitingRequestsAreRefused() throws {
+        let inbox = support.appendingPathComponent(CustomDictionaryRequestInbox.folderName)
+        for index in 0..<CustomDictionaryRequestInbox.maxPending {
+            _ = try CustomDictionaryRequestInbox.stage([CustomDictionaryEntry(spoken: "Term\(index)", replacement: "Term\(index)")], in: inbox)
+        }
+        XCTAssertThrowsError(try CustomDictionaryRequestInbox.stage([CustomDictionaryEntry(spoken: "Extra", replacement: "Extra")], in: inbox))
+    }
 
-        let reader = Process()
-        let output = Pipe()
-        reader.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
-        reader.arguments = ["read", domain, CustomDictionaryFormat.preferenceKey]
-        reader.standardOutput = output
-        reader.standardError = Pipe()
-        try reader.run()
-        reader.waitUntilExit()
-        let stored = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        XCTAssertEqual(stored.trimmingCharacters(in: .whitespacesAndNewlines), "post hog -> PostHog")
+    // MARK: Lock
+
+    func testTheLockFailsClosed() throws {
+        try FileManager.default.createDirectory(at: support.appendingPathComponent(CustomDictionaryLockFile.name), withIntermediateDirectories: true)
+        var ran = false
+        XCTAssertThrowsError(try CustomDictionaryTransaction.withLock(at: support.appendingPathComponent(CustomDictionaryLockFile.name)) { ran = true })
+        XCTAssertFalse(ran, "nothing runs without the lock")
+    }
+
+    // MARK: Store paths
+
+    func testTheCLIPathWritesAndTheMCPPathOnlyStages() throws {
+        let location = try location()
+        let staged = try CustomDictionaryStore.requestApproval([CustomDictionaryAddition(term: "Kubernetes")], at: location)
+        XCTAssertEqual(staged.results.map(\.outcome), [.pendingApproval])
+        XCTAssertNil(saved(), "the MCP path never writes a rule")
+        XCTAssertEqual(CustomDictionaryRequestInbox.pending(in: location.inboxURL).count, 1)
+
+        let added = try CustomDictionaryStore.add([CustomDictionaryAddition(term: "PostHog", heard: "post hog")], at: location)
+        XCTAssertEqual(added.results.map(\.outcome), [.added])
+        XCTAssertEqual(saved(), "post hog -> PostHog")
+        let again = try CustomDictionaryStore.add([CustomDictionaryAddition(term: "PostHog", heard: "Post Hog")], at: location)
+        XCTAssertEqual(again.results.map(\.outcome), [.alreadyPresent])
+        XCTAssertEqual(saved(), "post hog -> PostHog")
     }
 
     func testOnlyPlainDomainsAreAccepted() {
-        XCTAssertNil(AppDefaultsDictionaryStorage(domain: "../x"))
-        XCTAssertNil(AppDefaultsDictionaryStorage(domain: "nodots"))
-        XCTAssertNil(AppDefaultsDictionaryStorage(domain: "a/b.c"))
-        XCTAssertNotNil(AppDefaultsDictionaryStorage(domain: "test.transcripted.ok-1"))
-    }
-
-    /// Yields between read and write so unlocked writers would race.
-    private final class SlowStorage: CustomDictionaryStorage, @unchecked Sendable {
-        let inner: MemoryStorage
-        init(_ inner: MemoryStorage) { self.inner = inner }
-        var lockName: String { "test.slow.\(ObjectIdentifier(inner).hashValue)" }
-        var lockDirectory: URL? { nil }
-        func readRawText() -> String {
-            let raw = inner.readRawText()
-            usleep(2_000)
-            return raw
-        }
-        func writeRawText(_ rawText: String) { inner.writeRawText(rawText) }
+        XCTAssertNil(CustomDictionaryLocation(domain: "../x", supportFolder: support))
+        XCTAssertNil(CustomDictionaryLocation(domain: "nodots", supportFolder: support))
+        XCTAssertNil(CustomDictionaryLocation(domain: "a/b.c", supportFolder: support))
+        XCTAssertNotNil(CustomDictionaryLocation(domain: "test.transcripted.ok-1", supportFolder: support))
     }
 }

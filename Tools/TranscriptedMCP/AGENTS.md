@@ -2,7 +2,7 @@
 
 Standalone stdio MCP server (`transcripted-mcp`) for querying saved Transcripted meetings, dictations, and writing from Claude Desktop or any MCP client. Setup and client config are in [README.md](README.md).
 
-It never writes capture data and has no compile-time dependency on the app target. It builds its own SQLite index from the Markdown on disk. Its one write is `add_dictionary_words`, which appends words to the app's custom dictionary preference (see "The dictionary write").
+It never writes capture data and has no compile-time dependency on the app target. It builds its own SQLite index from the Markdown on disk. Its one write tool, `add_dictionary_words`, writes no rule: it stages a request the user approves in the app (see "The dictionary request").
 
 ## Where it reads
 
@@ -20,7 +20,7 @@ Overrides: `TRANSCRIPTED_DATA_DIR`, `TRANSCRIPTED_MEETINGS_DIR`, `TRANSCRIPTED_D
 
 ## Tools
 
-Ten tools are read-only; `add_dictionary_words` is the one write. Names, titles, descriptions, schemas and annotations live in `ToolCatalog.swift`; `ToolHandlers.swift` registers them and dispatches calls; bodies live in `ToolHandlers+*.swift`. `initialize` sends `ServerInstructions.text` (keep it under 1,500 characters, key words first, nothing the tools don't do).
+Ten tools are read-only; `add_dictionary_words` is the one that writes anything (a request file). Names, titles, descriptions, schemas and annotations live in `ToolCatalog.swift`; `ToolHandlers.swift` registers them and dispatches calls; bodies live in `ToolHandlers+*.swift`. `initialize` sends `ServerInstructions.text` (keep it under 1,500 characters, key words first, nothing the tools don't do).
 
 | Family | Tools |
 |--------|-------|
@@ -28,7 +28,7 @@ Ten tools are read-only; `add_dictionary_words` is the one write. Names, titles,
 | Dictations | `list_dictations`, `read_dictation` (day, `entry_id`, or `offset`/`limit`) |
 | Writing | `list_writing`, `read_writing` (same shape as dictations) |
 | Search | `search` (one ranked list across `all`/meetings/dictations/writing; `mode` is `hybrid` default (meaning plus words when vectors exist, else words), `lexical`, or `semantic`; `speaker` keeps only that person's own turns), `recent_context`, `who_is` (named meeting speakers only) |
-| Dictionary | `add_dictionary_words` (`words`: 1-20 `{term, heard?}`), the one write |
+| Dictionary | `add_dictionary_words` (`words`: 1-20 `{term, heard?}`): stages a request the app asks the user about |
 | Diagnostics | `status`: `now`, `time_zone`, `today`, `newest_meeting`/`newest_dictation`/`newest_writing`, `semantic_search` (`ready`/`indexing`/`model_not_installed`/`unavailable`) with `semantic_search_detail` and `semantic_progress`, version, resolved dirs and which rule chose them, index location, counts |
 
 Common shapes:
@@ -48,15 +48,15 @@ Every tool shares these argument rules (`ToolArguments.swift`, `DateExpressions.
 - JSON replies do not escape slashes (`JSONEncoder.pretty` uses `.withoutEscapingSlashes`).
 - Names removed in 1.1.78 (`RemovedTools.swift`) answer with what to use now, as errors. `search_meetings` runs as `search` with `kind: "meeting"` (its old `range` becomes date arguments), like the hidden `search_context` alias.
 
-## The dictionary write
+## The dictionary request
 
-`add_dictionary_words` (`ToolHandlers+Dictionary.swift`) exists because agents reading transcripts spot misheard names and company words. Keep it narrow:
+`add_dictionary_words` (`ToolHandlers+Dictionary.swift`) exists because agents reading transcripts spot misheard names and company words. It never writes the dictionary. Keep it that way:
 
-- It goes through `CustomDictionaryStore` in `Tools/TranscriptedCaptureKit` (shared with the CLI's `add-dictionary-words`): validation, append-only idempotent merge, `already_present` / `conflict` for rules already there (never changed), a lock file for tool writers, and a read-back. Rules and limits are in the kit's `AGENTS.md`; don't re-implement them here.
-- It writes the `customDictionaryRawText` preference in the app's defaults domain (`com.justinbetker.draft`) in the line format of `CustomDictionaryFormat.swift`, a synced copy of the app's. macOS keeps a defaults domain coherent across processes, and the app reads the preference on every dictation and transcript, so words apply from the next capture without a restart. The Settings editor merges stored rules into its rows (keeping row ids) on the KVO change and again right before each save, so a keystroke in the notification's lag doesn't save over them.
-- The description tells the agent to show the user the exact words and get a yes; `ServerInstructions` says it is the only write. No edits, no deletes, no other data. Don't widen it without the owner.
+- `CustomDictionaryStore.requestApproval` (Tools/TranscriptedCaptureKit) checks the words (`CustomDictionaryValidation`), compares them with the dictionary as saved (re-read from cfprefsd) using transcription's own matching (`CustomDictionaryFormat.isEquivalentHeard`, so case folding like "Groß"/"GROSS" counts), and stages only new rules as one request file in `dictionary-requests/` (`CustomDictionaryRequests.swift`). Each word comes back `pending_approval`, `already_present` or `conflict`. A conflict never echoes the saved fix (it can be a private name, and the host may be in the cloud).
+- The app shows the request ("Add N words from your AI assistant?", Add / Ignore; `Sources/UI/Overlay/DictionaryRequestPrompt.swift`). Only Add writes, through the shared `CustomDictionaryTransaction` (lock, fresh read, append, read back) that Settings and the CLI also use. Ignore deletes the request; unanswered ones expire after 7 days; at most 10 wait at once; the same rules again return the waiting request (idempotent).
+- Why approval lives in the app, not the host: hosts can auto-approve tools, and text in a transcript can steer an assistant. `docs/threat-model.md` has the boundary. Don't add a path that writes without the user's Add.
 - Telemetry skips it (no `AgentCaptureQueryDescriptor`), and nothing logs the words.
-- Harness safety: `dispatchToolCall` defaults to `noDictionaryStorage`, so in-process tests can't write the real preference; only `registerToolHandlers` passes `liveDictionaryStorage`. A process with any `TRANSCRIPTED_*_DIR` or `TRANSCRIPTED_SUPPORT_ROOT` override refuses the real domain unless `TRANSCRIPTED_APP_DEFAULTS_DOMAIN` names a test domain. `DictionaryToolTests` use in-memory storage; `DictionaryToolProcessTests` runs the built server against a throwaway `test.` domain and reads it back with `defaults`.
+- Harness safety: `dispatchToolCall` defaults to `noDictionaryLocation`; only `registerToolHandlers` passes `liveDictionaryLocation`. `CustomDictionaryLocation.resolve` pairs the app's domain only with the real Application Support folder and refuses it whenever any harness key is set (`TRANSCRIPTED_*_DIR`, `TRANSCRIPTED_SUPPORT_ROOT`, `TRANSCRIPTED_CONTAINER_DIR`, and the app's `AutomatedLaunchEnvironment` keys), even if `TRANSCRIPTED_APP_DEFAULTS_DOMAIN` names it; a test domain always gets a test folder (support root, container root, or temp), so a test request never reaches the user's running app. `DictionaryToolTests` use a throwaway domain and folder; `DictionaryToolProcessTests` runs the built server and checks a request was staged and no rule written.
 
 ## Transport compatibility
 
@@ -112,7 +112,7 @@ All under `Sources/TranscriptedMCP/`:
 | `BlockingStdioTransport.swift`, `CompanionTransport.swift` | Stdio transport and SDK 0.12 `initialize` compatibility wrapper |
 | `DataDirectories.swift`, `PathSecurity.swift` | Index-dir resolution over the kit resolver; traversal/symlink guard for direct reads |
 | `ToolCatalog.swift`, `ServerInstructions.swift`, `RemovedTools.swift` | What agents are told: tool list, `initialize` instructions, guidance for old tool names |
-| `ToolHandlers.swift`, `ToolHandlers+*.swift` | Registration and dispatch (`dispatchToolCall`), `status`, and per-family handlers (`+Dictionary` is the one write) |
+| `ToolHandlers.swift`, `ToolHandlers+*.swift` | Registration and dispatch (`dispatchToolCall`), `status`, and per-family handlers (`+Dictionary` stages dictionary requests) |
 | `ToolArguments.swift`, `SearchArguments.swift`, `DateExpressions.swift`, `FileSuggestions.swift` | Argument checks and variants, date expressions, not-found suggestions |
 | `CaptureTime.swift` | `MCPTimeContext` (injectable clock and zone) and the one stored-time to local-ISO-with-offset conversion |
 | `TranscriptIndex.swift`, `TranscriptIndex+*.swift` | Connection lifecycle, schema gate, reconcile, per-kind queries; `+WordSearch` is the search engine, `+Context` runs one `search` |
