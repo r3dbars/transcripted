@@ -359,11 +359,15 @@ extension MeetingSessionController {
         if inputSnapshot == nil {
             cancelSavedAudioPreparation()
             let preparation = Task {
-                try await RetainedAudioInputSnapshot.prepare(
-                    microphoneURL: micAudioURL, systemURL: systemAudioURL,
-                    scratchRoot: MeetingStoragePaths.recordingsScratch,
-                    replacementURL: transcriptURL, expectedTranscriptID: expectedTranscriptID
-                )
+                // Retention can't delete these tracks while they're copied; a
+                // deletion already under way finishes first, never halfway.
+                try await MeetingAudioStorageManager.holdingAudioDeletion {
+                    try await RetainedAudioInputSnapshot.prepare(
+                        microphoneURL: micAudioURL, systemURL: systemAudioURL,
+                        scratchRoot: MeetingStoragePaths.recordingsScratch,
+                        replacementURL: transcriptURL, expectedTranscriptID: expectedTranscriptID
+                    )
+                }
             }
             savedAudioPreparation = (ownedAdmission.actionID, preparation)
             defer {

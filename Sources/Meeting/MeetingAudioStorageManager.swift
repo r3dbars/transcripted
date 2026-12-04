@@ -40,6 +40,8 @@ enum MeetingAudioStorageManager {
         playbackMixer: MeetingAudioPlaybackMixing = AVFoundationMeetingAudioPlaybackMixer(),
         retentionWindowProvider: @Sendable () -> AudioRetentionWindow = { AudioStoragePreferences.deleteAudioAfter() }
     ) async -> MeetingAudioStorageMaintenanceResult {
+        beginRetainedAudioMaintenance()
+        defer { endRetainedAudioMaintenance() }
         let prunedDirectories = pruneRetainedAudio(
             in: meetingsFolder,
             retentionWindow: retentionWindow,
@@ -102,8 +104,11 @@ enum MeetingAudioStorageManager {
         converter: MeetingAudioFileConverting = AVFoundationMeetingAudioConverter(),
         validator: MeetingAudioFileValidating = AVFoundationMeetingAudioValidator(),
         playbackMixer: MeetingAudioPlaybackMixing = AVFoundationMeetingAudioPlaybackMixer(),
-        retentionWindowProvider: @Sendable () -> AudioRetentionWindow = { AudioStoragePreferences.deleteAudioAfter() }
+        retentionWindowProvider: @Sendable () -> AudioRetentionWindow = { AudioStoragePreferences.deleteAudioAfter() },
+        prunesLibrary: @Sendable () -> Bool = { true }
     ) async -> Bool {
+        beginRetainedAudioMaintenance()
+        defer { endRetainedAudioMaintenance() }
         let audioDirectory = audioDirectoryURL(forTranscript: transcriptURL)
         let didMix = await createPlaybackMixIfNeeded(
             in: audioDirectory,
@@ -120,7 +125,7 @@ enum MeetingAudioStorageManager {
             validator: validator
         )
 
-        let prunedCount = pruneRetainedAudio(
+        let prunedCount = !prunesLibrary() ? 0 : pruneRetainedAudio(
             in: transcriptURL.deletingLastPathComponent(),
             retentionWindow: retentionWindow,
             now: now,
@@ -138,7 +143,8 @@ enum MeetingAudioStorageManager {
         now: Date = Date(),
         fileManager: FileManager = .default,
         retentionWindowProvider: @Sendable () -> AudioRetentionWindow = { AudioStoragePreferences.deleteAudioAfter() },
-        stopOnCancellation: Bool = false
+        stopOnCancellation: Bool = false,
+        dontKeep: MeetingDontKeepAudioContext? = nil
     ) -> Int {
         // An explicit window is an already-confirmed purge. Automatic callers
         // omit it and authorize each deletion from the current preference.
@@ -165,9 +171,13 @@ enum MeetingAudioStorageManager {
         var removedCount = 0
         for (directory, scanned) in directories {
             if stopOnCancellation, Task.isCancelled { break }
-            guard !scanned.isStarred, scanned.referenceDate < prefilterCutoff else { continue }
+            guard !scanned.isStarred else { continue }
             let stem = String(directory.lastPathComponent.dropLast("_audio".count))
             let transcriptURL = meetingsFolder.appendingPathComponent(stem).appendingPathExtension("md")
+            // Past the window audio goes; "Don't keep" may also take a done meeting's sooner.
+            let earlyAnswers = scanned.referenceDate < prefilterCutoff ? nil : dontKeepEarlyAnswers(
+                transcriptURL: transcriptURL, captureID: scanned.captureID, window: prefilterWindow, context: dontKeep)
+            guard scanned.referenceDate < prefilterCutoff || earlyAnswers != nil else { continue }
             // Star changes, identity checks and deletion share the same queue.
             // The initial inventory is only a candidate list, never permission
             // to delete after a user has changed that transcript.
@@ -180,9 +190,13 @@ enum MeetingAudioStorageManager {
                       current.captureID == scanned.captureID, !current.isStarred else { return false }
                 let window = retentionWindow ?? retentionWindowProvider()
                 guard let days = window.days,
-                      let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: now),
-                      current.referenceDate < cutoff else { return false }
-                guard pruneManagedAudioFiles(in: directory, fileManager: fileManager) else { return false }
+                      let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: now) else { return false }
+                if current.referenceDate >= cutoff {
+                    guard window.deletesOnceDone, let earlyAnswers, let dontKeep,
+                          dontKeepStillReady(transcriptURL: transcriptURL, captureID: current.captureID,
+                                             answers: earlyAnswers, context: dontKeep) else { return false }
+                }
+                guard performingAudioDeletion({ pruneManagedAudioFiles(in: directory, fileManager: fileManager) }) else { return false }
                 if isDirectoryEmpty(directory, fileManager: fileManager) {
                     try? fileManager.removeItem(at: directory)
                 }
@@ -206,7 +220,7 @@ enum MeetingAudioStorageManager {
 
         var removedAny = false
         for file in files where isManagedRetainedAudioFile(file, fileManager: fileManager)
-            || isTranscriptedTemporaryAudioFileName(file) {
+            || isImportedRecordingPayload(file) || isTranscriptedTemporaryAudioFileName(file) {
             do {
                 try fileManager.removeItem(at: file)
                 removedAny = true
@@ -217,17 +231,6 @@ enum MeetingAudioStorageManager {
         }
 
         return removedAny
-    }
-
-    private static func isDirectoryEmpty(_ directory: URL, fileManager: FileManager) -> Bool {
-        guard isSafeNonSymlinkDirectory(directory, fileManager: fileManager) else { return false }
-        guard let remaining = try? fileManager.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: nil
-        ) else {
-            return false
-        }
-        return remaining.isEmpty
     }
 
     @discardableResult

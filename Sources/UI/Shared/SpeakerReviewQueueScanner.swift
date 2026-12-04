@@ -101,29 +101,6 @@ struct SpeakerPendingMeetingGroup: Identifiable, Sendable {
     var id: String { SpeakerReviewSkippedCalls.key(transcriptId: transcriptId, transcriptURL: transcriptURL) }
 }
 
-/// Calls someone chose to skip in "Name these people". Saved, unlike the
-/// per-voice Skip, so a skipped call stays skipped after a restart; its
-/// voices stay reachable under Everyone.
-enum SpeakerReviewSkippedCalls {
-    static let defaultsKey = "speakerReviewSkippedCalls"
-    private static let limit = 500
-
-    static func key(transcriptId: UUID?, transcriptURL: URL) -> String {
-        transcriptId?.uuidString ?? transcriptURL.standardizedFileURL.path
-    }
-
-    static func load(defaults: UserDefaults = .standard) -> Set<String> {
-        Set(defaults.stringArray(forKey: defaultsKey) ?? [])
-    }
-
-    static func add(_ key: String, defaults: UserDefaults = .standard) {
-        var keys = defaults.stringArray(forKey: defaultsKey) ?? []
-        guard !keys.contains(key) else { return }
-        keys.append(key)
-        defaults.set(Array(keys.suffix(limit)), forKey: defaultsKey)
-    }
-}
-
 enum SpeakerReviewQueueScanner {
     private static let excludedMarkdownFilenames: Set<String> = ["AGENT.md", "CLAUDE.md"]
     private static let reviewPreviewByteLimit = 256 * 1024

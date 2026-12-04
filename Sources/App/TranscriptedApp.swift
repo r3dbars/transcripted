@@ -236,6 +236,8 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
                 ).allowsDetectedMeetingPrompt
             }
             meetingOverlayController.setup(meetingSession: meetingSession)
+            // Meeting audio set to "Don't keep" goes once a meeting is done.
+            meetingSession.installDontKeepAudioSweeper()
             meetingOverlayController.island = notchIsland
             capturePillController.island = notchIsland
             // With the Notch island, macOS's own allow box comes up at once the

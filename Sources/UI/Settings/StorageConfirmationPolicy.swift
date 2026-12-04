@@ -52,7 +52,9 @@ enum StorageConfirmationPolicy {
         case .captureLibrary:
             return "Bring your saved captures along?"
         case .meetingAudio:
-            return "Delete old meeting audio?"
+            return states.pendingMeetingAudioWindow == .dontKeep
+                ? "Stop keeping meeting audio?"
+                : "Delete old meeting audio?"
         case .dictationAudio:
             return states.pendingDictationAudioWindow == .off
                 ? "Delete kept dictation audio?"
@@ -65,7 +67,10 @@ enum StorageConfirmationPolicy {
     /// Body copy for the meeting and dictation prompts. The capture-library and
     /// free-up-space prompts keep their own copy at the call site.
     static func meetingAudioMessage(for window: AudioRetentionWindow) -> String {
-        "Your transcripts and saved voices stay, and starred meetings keep their audio. Meeting audio older than \(window.title) is deleted now, and again automatically from then on."
+        if window == .dontKeep {
+            return "Your transcripts and saved voices stay, and starred meetings keep their audio. A meeting's audio is deleted once its transcript is saved and its speakers are named, or after \(AudioRetentionWindow.dontKeepFallbackDays) days if they never are. Meetings that are already done lose theirs now."
+        }
+        return "Your transcripts and saved voices stay, and starred meetings keep their audio. Meeting audio older than \(window.title) is deleted now, and again automatically from then on."
     }
 
     /// The agent search model can go only while no agent uses it

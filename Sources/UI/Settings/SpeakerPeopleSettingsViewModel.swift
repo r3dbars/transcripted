@@ -202,8 +202,10 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
     /// Skips a whole call. Its voices move to Everyone (still unnamed, still
     /// mergeable) and the card stays gone after a restart.
     func skipCall(_ group: SpeakerPendingMeetingGroup) {
+        SpeakerAnswersGeneration.bump()
         SpeakerReviewSkippedCalls.add(group.id, defaults: reviewDefaults)
         skippedCallKeys.insert(group.id)
+        NotificationCenter.default.post(name: .speakerReviewAnswersDidChange, object: nil)
     }
 
     /// Looks up who was invited to this call, once, for its name chips.
@@ -280,6 +282,9 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
 
     private func startRefresh() {
         let revision = snapshotPublication.beginRead()
+        // From queueing until the edit has run, no "Don't keep" decision
+        // taken on the old answers is carried out.
+        SpeakerAnswersGeneration.beginEdit()
         let speakerDatabase = self.speakerDatabase
         let transcriptDirectory = self.transcriptDirectory
         let preferredClipsDirectory = self.preferredClipsDirectory
@@ -564,6 +569,9 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
         completion: (@MainActor (Bool) -> Void)?,
         _ edit: @escaping @Sendable () -> Bool
     ) {
+        // Before the edit runs: a "Don't keep" decision taken on the old
+        // answers is dropped, not carried out.
+        SpeakerAnswersGeneration.bump()
         let speakerDatabase = self.speakerDatabase
         let transcriptDirectory = self.transcriptDirectory
         let preferredClipsDirectory = self.preferredClipsDirectory
@@ -575,6 +583,7 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
             let (didSucceed, snapshot) = await withCheckedContinuation { continuation in
                 snapshotQueue.async {
                     let didSucceed = edit()
+                    SpeakerAnswersGeneration.endEdit()
                     let snapshot = Self.snapshot(
                         from: speakerDatabase,
                         transcriptDirectory: transcriptDirectory,
@@ -606,6 +615,9 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
         savedSpeakerIDs = Set(snapshot.profiles.map(\.id))
         profilesVersion &+= 1
         profiles = snapshot.profiles
+        // What still needs a name may have changed; "Don't keep" meeting
+        // audio waits on it.
+        NotificationCenter.default.post(name: .speakerReviewAnswersDidChange, object: nil)
     }
 
     nonisolated private static func snapshot(

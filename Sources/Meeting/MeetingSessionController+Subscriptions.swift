@@ -188,6 +188,9 @@ extension MeetingSessionController {
                         speakerNamingRequest: speakerNamingRequest
                     )
                 )
+                // A review closing or work finishing can make a meeting done
+                // for "Don't keep" (a no-op under any other setting).
+                MeetingDontKeepAudioSweeper.shared.requestSweepAfterReviewChange()
             }
             .store(in: &cancellables)
 
@@ -263,9 +266,14 @@ extension MeetingSessionController {
             return MeetingTranscriptStyler.restyleTranscript(at: url)
         }
         savedTranscriptRestyleTask = restyle
+        // The restyle can rename this meeting's audio folder and the pass
+        // after it recompresses; "Don't keep" waits until both are done.
+        MeetingAudioStorageManager.beginRetainedAudioMaintenance()
 
         // Utility too: awaiting at a higher priority would escalate the restyle.
         Task(priority: .utility) { @MainActor [weak self] in
+            var handedOffMaintenance = false
+            defer { if !handedOffMaintenance { MeetingAudioStorageManager.endRetainedAudioMaintenance() } }
             let styled = await restyle.value
             if let recoveryNotice = styled.artifactRecoveryNotice {
                 self?.addArtifactRecoveryNotice(recoveryNotice)
@@ -286,17 +294,27 @@ extension MeetingSessionController {
                     transcriptURLs: [styled.url]
                 )
             }
+            handedOffMaintenance = true
             Task.detached(priority: .utility) {
+                defer { MeetingAudioStorageManager.endRetainedAudioMaintenance() }
+                // Prune only the library the person chose, asked again after
+                // the slow mixing and recompression: with it offline (or just
+                // switched) the save's folder isn't ours to prune.
                 let didChangeArtifacts = await MeetingAudioStorageManager
-                    .processSavedTranscript(at: transcriptURL)
+                    .processSavedTranscript(at: transcriptURL, prunesLibrary: {
+                        let chosen = MeetingStoragePaths.speakerReviewTranscriptsFolder?.standardizedFileURL.resolvingSymlinksInPath()
+                        return chosen == transcriptURL.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath()
+                    })
                 // Recompression (WAV->M4A) and retention pruning rewrite the audio
                 // paths Home cached at scan time; signal so the cache re-resolves.
-                if didChangeArtifacts {
-                    await MainActor.run {
+                await MainActor.run {
+                    if didChangeArtifacts {
                         CaptureLibraryChangeBroadcaster.shared.noteArtifactsChanged(
                             transcriptURLs: [transcriptURL]
                         )
                     }
+                    // A meeting with nothing to name is done once it's saved.
+                    MeetingDontKeepAudioSweeper.shared.requestSweep()
                 }
             }
             // Opt-in on-device title and summary; a no-op while it's off.

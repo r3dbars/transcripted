@@ -320,16 +320,22 @@ extension TranscriptedSettingsView {
         trackSettingsAction("audio_retention_changed", page: .general)
         AudioStoragePreferences.setDeleteAudioAfter(window)
         Task.detached(priority: .utility) {
+            // Fails closed: with the chosen library offline, nothing is pruned
+            // in the default library instead.
+            guard let meetings = MeetingStoragePaths.speakerReviewTranscriptsFolder else { return }
             let result = await MeetingAudioStorageManager.processExistingRetainedAudio(
-                in: MeetingStoragePaths.transcriptsFolder,
+                in: meetings,
                 retentionWindow: window
             )
             // A retention change can create/recompress/prune retained audio across the
             // library; signal Home so cached audio URLs re-resolve from disk.
-            if result.changedArtifacts {
-                await MainActor.run {
+            await MainActor.run {
+                if result.changedArtifacts {
                     CaptureLibraryChangeBroadcaster.shared.noteLibraryWideChange()
                 }
+                // "Don't keep" also takes meetings that are already done,
+                // whatever their age (a no-op under any other setting).
+                MeetingDontKeepAudioSweeper.shared.requestSweep(after: 0)
             }
         }
     }

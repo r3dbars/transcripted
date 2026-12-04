@@ -557,10 +557,10 @@ class TranscriptedAppState: ObservableObject {
                 window: AudioStoragePreferences.dictationAudioKeepWindow(),
                 isCancelled: { Task.isCancelled }
             )
-            guard !Task.isCancelled else { return }
-            let result = await MeetingAudioStorageManager.processExistingRetainedAudio(
-                in: MeetingStoragePaths.transcriptsFolder
-            )
+            // Fails closed: with the chosen library offline, the launch pass
+            // never prunes or rewrites audio in the default library instead.
+            guard !Task.isCancelled, let meetings = MeetingStoragePaths.speakerReviewTranscriptsFolder else { return }
+            let result = await MeetingAudioStorageManager.processExistingRetainedAudio(in: meetings)
             // Launch backfill can create/recompress/prune many meetings' audio; if it
             // changed anything, tell Home so cached audio URLs re-resolve.
             if result.changedArtifacts {

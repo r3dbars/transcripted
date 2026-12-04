@@ -181,7 +181,7 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
             title: "Keep meeting audio",
             info: GeneralInfo(
                 title: "Keep meeting audio",
-                message: "Transcripts are always kept; this is only the audio. A shorter window asks before it deletes anything."
+                message: "Transcripts are always kept; this is only the audio. Don't keep deletes it once a meeting's speakers are named (after 7 days at most), so playback and Transcribe again go with it. A shorter window asks before it deletes anything."
             ),
             automationIdentifier: "transcripted.settings.storage.delete-audio"
         ) {

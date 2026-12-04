@@ -1,14 +1,25 @@
 import Foundation
 
 enum AudioRetentionWindow: String, CaseIterable, Identifiable {
+    /// Delete a meeting's audio once its transcript is saved and its speakers
+    /// are named, and never keep it past `dontKeepFallbackDays` either way.
+    case dontKeep = "dont_keep"
     case sevenDays = "7_days"
     case thirtyDays = "30_days"
     case never
 
+    /// The longest "Don't keep" holds audio for a meeting whose speakers are
+    /// never named: the shortest timed window, so audio can't pile up.
+    static let dontKeepFallbackDays = 7
+
     var id: String { rawValue }
 
+    /// The age past which audio goes whatever else is true. "Don't keep"
+    /// also deletes earlier, once a meeting is done (`deletesOnceDone`).
     var days: Int? {
         switch self {
+        case .dontKeep:
+            return Self.dontKeepFallbackDays
         case .sevenDays:
             return 7
         case .thirtyDays:
@@ -18,8 +29,14 @@ enum AudioRetentionWindow: String, CaseIterable, Identifiable {
         }
     }
 
+    /// True for "Don't keep": audio goes as soon as the meeting's transcript
+    /// is saved and its speakers are named, not on a timer.
+    var deletesOnceDone: Bool { self == .dontKeep }
+
     var title: String {
         switch self {
+        case .dontKeep:
+            return "Don't keep"
         case .sevenDays:
             return "7 days"
         case .thirtyDays:
