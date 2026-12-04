@@ -203,4 +203,27 @@ func testUpdateActionSafetyPolicy() {
             "an idle Mac on a normal network downloads in the background"
         )
     }
+
+    runSuite("BackgroundUpdateDeferralPolicy stops a queued background check once automatic checks are off") {
+        let reason = BackgroundUpdateDeferralPolicy.deferralReason(
+            isBackgroundCheck: true,
+            automaticChecksEnabled: false,
+            automaticDownloadsEnabled: false,
+            isBusy: false,
+            isOnCostlyNetwork: false
+        )
+        assertEqual(reason, .automaticChecksOff, "checks turned off after the check was queued must stop it")
+        assertFalse(reason?.allowsFallbackProbe ?? true, "and no fallback probe reads the feed instead")
+        assertTrue(BackgroundUpdateDeferralPolicy.Reason.busy.allowsFallbackProbe, "a busy deferral still probes so a waiting update shows")
+        assertNil(
+            BackgroundUpdateDeferralPolicy.deferralReason(
+                isBackgroundCheck: false,
+                automaticChecksEnabled: false,
+                automaticDownloadsEnabled: false,
+                isBusy: false,
+                isOnCostlyNetwork: false
+            ),
+            "Check for Updates still works with automatic checks off"
+        )
+    }
 }

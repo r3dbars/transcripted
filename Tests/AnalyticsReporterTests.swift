@@ -664,10 +664,12 @@ func testAnalyticsReporter() {
 
     runSuite("AnalyticsReporter sends nothing during the launch hold, then sends what it buffered") {
         let clock = AnalyticsTestClock(Date(timeIntervalSince1970: 1_000))
+        let uptime = AnalyticsTestClock(Date(timeIntervalSince1970: 50))
         let fixture = makeAnalyticsReporterFixture(
             responses: [.status(200), .status(200)],
             clock: { clock.now },
-            sendsHeldUntil: Date(timeIntervalSince1970: 1_300)
+            holdsSendsFor: 300,
+            uptime: { uptime.now.timeIntervalSince1970 }
         )
         defer { fixture.cleanup() }
 
@@ -679,7 +681,14 @@ func testAnalyticsReporter() {
         assertEqual(AnalyticsReporterTestURLProtocol.requestCount(), 0, "nothing goes out during the launch hold")
         assertEqual(loadBufferedAnalyticsCaptures(from: fixture.bufferURL).count, 2, "held events wait in the buffer")
 
+        // A wall-clock jump doesn't end the hold; only elapsed uptime does.
+        clock.now = Date(timeIntervalSince1970: 90_000)
+        fixture.reporter.flushPendingCapturesForTesting()
+        fixture.reporter.persistPendingCapturesNow()
+        assertEqual(AnalyticsReporterTestURLProtocol.requestCount(), 0, "a wall-clock jump keeps the hold")
+
         clock.now = Date(timeIntervalSince1970: 1_301)
+        uptime.now = Date(timeIntervalSince1970: 351)
         fixture.reporter.flushPendingCapturesForTesting()
         assertTrue(
             waitUntil { AnalyticsReporterTestURLProtocol.requestCount() == 2 },
@@ -768,6 +777,21 @@ func testAnalyticsReporter() {
 
         assertEqual(AnalyticsReporterTestURLProtocol.requestCount(), 0, "non-HTTPS hosts should not be contacted")
         assertFalse(FileManager.default.fileExists(atPath: fixture.bufferURL.path), "non-HTTPS hosts should not create retry records")
+    }
+
+    runSuite("AnalyticsDeliveryBufferStore never evicts app_first_launch for newer events") {
+        let fixture = makeAnalyticsReporterFixture(responses: [], autostart: false)
+        defer { fixture.cleanup() }
+
+        let store = AnalyticsDeliveryBufferStore(fileURL: fixture.bufferURL)
+        let firstLaunch = makePendingAnalyticsCapture(id: "first-launch", event: "app_first_launch", enqueuedAt: 100)
+        let newer = (0..<120).map { index in
+            makePendingAnalyticsCapture(id: "event-\(index)", event: "dictation_completed", enqueuedAt: TimeInterval(101 + index))
+        }
+        let capped = store.cappedRecords([firstLaunch] + newer, now: Date(timeIntervalSince1970: 300))
+        assertTrue(capped.count <= 100, "the cap still holds")
+        assertTrue(capped.contains { $0.id == "first-launch" }, "the one-shot first-launch event survives the cap")
+        assertFalse(capped.contains { $0.id == "event-0" }, "the oldest ordinary event yields instead")
     }
 
     runSuite("AnalyticsDeliveryBufferStore caps records, expires stale captures, and recovers from corrupt JSON") {
@@ -898,7 +922,8 @@ private func makeAnalyticsReporterFixture(
     autostart: Bool = true,
     includeUsageStore: Bool = false,
     clock: (() -> Date)? = nil,
-    sendsHeldUntil: Date? = nil
+    holdsSendsFor: TimeInterval? = nil,
+    uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
 ) -> AnalyticsReporterFixture {
     AnalyticsReporterTestURLProtocol.reset(responses: responses)
 
@@ -934,7 +959,8 @@ private func makeAnalyticsReporterFixture(
                 analyticsEnabled: analyticsEnabled,
                 observePreferenceChanges: observePreferenceChanges,
                 usageStore: includeUsageStore ? UsageHealthStore(userDefaults: defaults) : nil,
-                sendsHeldUntil: sendsHeldUntil
+                holdsSendsFor: holdsSendsFor,
+                uptime: uptime
             )
         }
     )

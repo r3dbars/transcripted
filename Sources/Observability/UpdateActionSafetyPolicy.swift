@@ -125,15 +125,26 @@ enum BackgroundUpdateDeferralPolicy {
     enum Reason: String, Equatable {
         case busy
         case costlyNetwork = "costly_network"
+        /// Automatic checks were turned off after this background check was
+        /// queued (the launch hold, or a check already scheduled). It must
+        /// not read the feed, so no fallback probe runs either.
+        case automaticChecksOff = "automatic_checks_off"
+
+        /// A deferred download still reads the feed with a small probe, so a
+        /// waiting update can show; turning checks off means no read at all.
+        var allowsFallbackProbe: Bool { self != .automaticChecksOff }
     }
 
     static func deferralReason(
         isBackgroundCheck: Bool,
+        automaticChecksEnabled: Bool = true,
         automaticDownloadsEnabled: Bool,
         isBusy: Bool,
         isOnCostlyNetwork: Bool
     ) -> Reason? {
-        guard isBackgroundCheck, automaticDownloadsEnabled else { return nil }
+        guard isBackgroundCheck else { return nil }
+        if !automaticChecksEnabled { return .automaticChecksOff }
+        guard automaticDownloadsEnabled else { return nil }
         if isBusy { return .busy }
         if isOnCostlyNetwork { return .costlyNetwork }
         return nil

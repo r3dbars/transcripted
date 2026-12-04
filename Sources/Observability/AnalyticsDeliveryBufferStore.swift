@@ -140,6 +140,9 @@ struct AnalyticsDeliveryBufferStore {
         try? fileManager.removeItem(at: fileURL)
     }
 
+    /// Events sent once per install whose marker is set before delivery.
+    static let oneShotEvents: Set<String> = ["app_first_launch"]
+
     func cappedRecords(_ records: [PendingAnalyticsCapture], now: Date = Date()) -> [PendingAnalyticsCapture] {
         let cutoff = now.timeIntervalSince1970 - ttl
         let digestCutoff = now.timeIntervalSince1970 - 14 * 24 * 60 * 60
@@ -155,10 +158,18 @@ struct AnalyticsDeliveryBufferStore {
         // Reserve capacity for at most 14 daily rollups. Lifecycle bursts must
         // never evict their only durable copy. The whole file keeps its original
         // count/byte bounds; ordinary events yield space first.
+        // One-shot events (`app_first_launch`) are never regenerated once
+        // their marker is set, so newer events yield space before they do;
+        // the launch hold can buffer a lot before the first send.
         let retainedDigestIDs = Set(capped.filter { $0.event == "usage_digest" }.suffix(14).map(\.id))
         capped.removeAll { $0.event == "usage_digest" && !retainedDigestIDs.contains($0.id) }
+        let retainedOneShotIDs = Set(capped.filter { Self.oneShotEvents.contains($0.event) }.suffix(Self.oneShotEvents.count).map(\.id))
+        capped.removeAll { Self.oneShotEvents.contains($0.event) && !retainedOneShotIDs.contains($0.id) }
+        let isEvictable: (PendingAnalyticsCapture) -> Bool = {
+            $0.event != "usage_digest" && !Self.oneShotEvents.contains($0.event)
+        }
         while capped.count > maxRecordCount {
-            let index = capped.firstIndex { $0.event != "usage_digest" } ?? capped.startIndex
+            let index = capped.firstIndex(where: isEvictable) ?? capped.startIndex
             capped.remove(at: index)
         }
 
@@ -168,7 +179,7 @@ struct AnalyticsDeliveryBufferStore {
         // encoded bytes plus one array separator.
         var totalBytes = encodedByteCount(capped)
         while !capped.isEmpty && totalBytes > maxFileBytes {
-            let index = capped.firstIndex { $0.event != "usage_digest" } ?? capped.startIndex
+            let index = capped.firstIndex(where: isEvictable) ?? capped.startIndex
             let removed = capped.remove(at: index)
             let removedBytes = (try? JSONEncoder().encode(removed).count) ?? 0
             let separatorBytes = capped.isEmpty ? 0 : 1

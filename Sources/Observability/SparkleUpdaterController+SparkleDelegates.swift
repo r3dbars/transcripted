@@ -102,6 +102,7 @@ extension SparkleUpdaterController: SPUUpdaterDelegate {
         let isBackgroundCheck = updateCheck == .updatesInBackground
         let reason = BackgroundUpdateDeferralPolicy.deferralReason(
             isBackgroundCheck: isBackgroundCheck,
+            automaticChecksEnabled: updater.automaticallyChecksForUpdates,
             automaticDownloadsEnabled: updater.automaticallyDownloadsUpdates,
             isBusy: isBackgroundCheck && shouldDeferBackgroundUpdateCheck(),
             isOnCostlyNetwork: isOnCostlyNetwork || !hasReportedNetworkPath
@@ -119,7 +120,10 @@ extension SparkleUpdaterController: SPUUpdaterDelegate {
         throw NSError(
             domain: Self.deferredBackgroundCheckErrorDomain,
             code: 1,
-            userInfo: [NSLocalizedDescriptionKey: "Background update download deferred (\(reason.rawValue))."]
+            userInfo: [
+                NSLocalizedDescriptionKey: "Background update download deferred (\(reason.rawValue)).",
+                Self.deferralAllowsProbeKey: reason.allowsFallbackProbe,
+            ]
         )
     }
 
@@ -154,12 +158,17 @@ extension SparkleUpdaterController: SPUUpdaterDelegate {
             // A downloaded update is already on screen as "Restart to
             // Update"; a probe would only resume it.
             if case .readyToInstall = updateStatus.state { return }
+            // Automatic checks turned off: no feed read at all.
+            guard (error as NSError).userInfo[Self.deferralAllowsProbeKey] as? Bool ?? true,
+                  updater.automaticallyChecksForUpdates else { return }
             // Still read the feed (a few KB) so a waiting update shows up with
             // an Install button; only the automatic download waits. Run it
             // after this callback returns: starting a session inside it would
             // stop Sparkle from scheduling its next check.
             Task { @MainActor [weak self] in
-                self?.refreshUpdateStatus()
+                // Rechecked here: the switch may flip before this runs.
+                guard let self, self.updaterController.updater.automaticallyChecksForUpdates else { return }
+                self.refreshUpdateStatus()
             }
             return
         }

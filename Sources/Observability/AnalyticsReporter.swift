@@ -206,7 +206,7 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
             userDefaults: .standard,
             observePreferenceChanges: true,
             usageStore: .shared,
-            sendsHeldUntil: LaunchNetworkQuietPeriod.endDate()
+            holdsSendsFor: LaunchNetworkQuietPeriod.remaining()
         )
     }
 
@@ -222,10 +222,12 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
         analyticsEnabled: (() -> Bool)? = nil,
         observePreferenceChanges: Bool = false,
         usageStore: UsageHealthStore? = nil,
-        sendsHeldUntil: Date? = nil
+        holdsSendsFor: TimeInterval? = nil,
+        uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.apiKey = apiKey
-        self.sendsHeldUntil = sendsHeldUntil
+        self.uptime = uptime
+        self.sendsHeldUntilUptime = holdsSendsFor.map { uptime() + max(0, $0) }
         self.usageStore = usageStore
         self.captureHost = captureHost
         self.session = session
@@ -309,9 +311,12 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
     private var preferenceObserver: NSObjectProtocol?
     private var terminationObserver: NSObjectProtocol?
     private var digestTimer: DispatchSourceTimer?
-    /// Nothing is sent before this date (`LaunchNetworkQuietPeriod` for the
-    /// shared reporter); captures wait in the buffer and go out together.
-    private let sendsHeldUntil: Date?
+    /// Nothing is sent before this point on the monotonic `uptime` clock
+    /// (`LaunchNetworkQuietPeriod` for the shared reporter), so a wall-clock
+    /// jump can't end the hold early or stretch it. Event timestamps still use
+    /// `currentDate`. Captures wait in the buffer and go out together.
+    private let sendsHeldUntilUptime: TimeInterval?
+    private let uptime: () -> TimeInterval
     private var hasScheduledHeldFlush = false
 
     // The in-memory buffer is the source of truth after the first load; disk writes
@@ -521,8 +526,8 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
         }
 
         let now = currentDate()
-        if let sendsHeldUntil, now < sendsHeldUntil {
-            scheduleHeldFlushLocked(after: sendsHeldUntil.timeIntervalSince(now))
+        if let sendsHeldUntilUptime, uptime() < sendsHeldUntilUptime {
+            scheduleHeldFlushLocked(after: sendsHeldUntilUptime - uptime())
             return
         }
         loadPendingCapturesIfNeededLocked(now: now)

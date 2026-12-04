@@ -102,6 +102,7 @@ final class SparkleUpdaterController: NSObject, ObservableObject {
     static let pendingInstalledUpdatePreviousVersionKey = "Transcripted.PendingInstalledUpdatePreviousVersion"
     static let pendingInstalledUpdateKindKey = "Transcripted.PendingInstalledUpdateKind"
     static let deferredBackgroundCheckErrorDomain = "Transcripted.UpdateCheckDeferred"
+    static let deferralAllowsProbeKey = "Transcripted.UpdateCheckDeferred.allowsProbe"
     private static var isLaunchUISmoke: Bool {
         AutomatedLaunchEnvironment.isActive()
     }
@@ -189,10 +190,15 @@ final class SparkleUpdaterController: NSObject, ObservableObject {
         guard !hasPerformedStartupCheck else { return }
         hasPerformedStartupCheck = true
 
+        let hasFeed = hasConfiguredFeedURL
+        let updater = updaterController.updater
+        let now = Date()
         let plan = UpdaterLaunchStartPlan.plan(
-            hasConfiguredFeed: hasConfiguredFeedURL,
-            automaticChecksEnabled: hasConfiguredFeedURL && updaterController.updater.automaticallyChecksForUpdates,
-            quietPeriodRemaining: LaunchNetworkQuietPeriod.remaining()
+            hasConfiguredFeed: hasFeed,
+            automaticChecksEnabled: hasFeed && updater.automaticallyChecksForUpdates,
+            secondsSinceLaunch: now.timeIntervalSince(LaunchNetworkQuietPeriod.processStartDate),
+            lastCheckAge: updater.lastUpdateCheckDate.map { now.timeIntervalSince($0) },
+            checkInterval: updater.updateCheckInterval
         )
         let delay: TimeInterval
         switch plan {

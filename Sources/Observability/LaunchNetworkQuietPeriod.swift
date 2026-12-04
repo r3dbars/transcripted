@@ -4,7 +4,8 @@ import Foundation
 /// The first minutes after launch stay off the network for anything that can
 /// wait. Anonymous analytics sends and the automatic update check (Sparkle's
 /// scheduler and the launch-time check) hold until this period ends, so a
-/// firewall sees a quiet launch. Events tracked meanwhile are buffered, not
+/// firewall sees a quiet launch. An overdue update check is the exception
+/// (`UpdaterLaunchStartPlan`). Events tracked meanwhile are buffered, not
 /// dropped. Crash reports are not held, and a user-initiated update check
 /// runs at once. The host list is in `docs/threat-model.md`.
 enum LaunchNetworkQuietPeriod {
@@ -38,21 +39,42 @@ enum LaunchNetworkQuietPeriod {
 }
 
 /// What Sparkle does at launch. Starting Sparkle with automatic checks on
-/// reads the feed right away when the last check is old, so that start waits
-/// for the quiet period. With checks off, starting is offline and nothing
-/// reads the feed until the person asks.
+/// reads the feed right away when the last check is old, so that start waits.
+/// Updates win over a quiet launch: when the last automatic check is overdue
+/// (older than Sparkle's check interval, or never), the check runs
+/// `overdueCheckDelay` after launch, so someone who only opens the app for a
+/// few minutes at a time still gets updates. Otherwise it waits out the whole
+/// quiet period. With checks off, starting is offline and nothing reads the
+/// feed until the person asks.
 enum UpdaterLaunchStartPlan: Equatable {
     case noFeed
     case startNowWithoutChecking
     case startAndCheck(after: TimeInterval)
 
+    /// Long enough to stay out of the launch burst, short enough that any
+    /// real session reaches it.
+    static let overdueCheckDelay: TimeInterval = 30
+
+    /// `lastCheckAge` is seconds since Sparkle's persisted last check (nil
+    /// when it never checked). A negative age (clock moved back) counts as
+    /// overdue, so a bad clock can't hold updates off.
+    static func isOverdue(lastCheckAge: TimeInterval?, checkInterval: TimeInterval) -> Bool {
+        guard let lastCheckAge else { return true }
+        return lastCheckAge < 0 || lastCheckAge >= checkInterval
+    }
+
     static func plan(
         hasConfiguredFeed: Bool,
         automaticChecksEnabled: Bool,
-        quietPeriodRemaining: TimeInterval
+        secondsSinceLaunch: TimeInterval,
+        lastCheckAge: TimeInterval?,
+        checkInterval: TimeInterval
     ) -> UpdaterLaunchStartPlan {
         guard hasConfiguredFeed else { return .noFeed }
         guard automaticChecksEnabled else { return .startNowWithoutChecking }
-        return .startAndCheck(after: max(0, quietPeriodRemaining))
+        let target = isOverdue(lastCheckAge: lastCheckAge, checkInterval: checkInterval)
+            ? overdueCheckDelay
+            : LaunchNetworkQuietPeriod.duration
+        return .startAndCheck(after: max(0, target - max(0, secondsSinceLaunch)))
     }
 }

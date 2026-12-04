@@ -28,29 +28,55 @@ func testLaunchNetworkQuietPeriod() {
         assertNil(LaunchNetworkQuietPeriod.startDate(seconds: 1_700_000_000, microseconds: 1_000_000), "out-of-range microseconds are rejected")
     }
 
-    runSuite("UpdaterLaunchStartPlan holds the automatic update check until the quiet period ends") {
-        assertEqual(
-            UpdaterLaunchStartPlan.plan(hasConfiguredFeed: true, automaticChecksEnabled: true, quietPeriodRemaining: 240),
-            .startAndCheck(after: 240),
-            "automatic checks wait out the quiet period"
-        )
-        assertEqual(
-            UpdaterLaunchStartPlan.plan(hasConfiguredFeed: true, automaticChecksEnabled: true, quietPeriodRemaining: -3),
-            .startAndCheck(after: 0),
-            "a late start checks at once"
+    let interval: TimeInterval = 4 * 3600
+    func plan(
+        feed: Bool = true,
+        checks: Bool = true,
+        sinceLaunch: TimeInterval = 0,
+        lastCheckAge: TimeInterval?
+    ) -> UpdaterLaunchStartPlan {
+        UpdaterLaunchStartPlan.plan(
+            hasConfiguredFeed: feed,
+            automaticChecksEnabled: checks,
+            secondsSinceLaunch: sinceLaunch,
+            lastCheckAge: lastCheckAge,
+            checkInterval: interval
         )
     }
 
+    runSuite("UpdaterLaunchStartPlan holds a check that isn't due until the quiet period ends") {
+        assertEqual(plan(lastCheckAge: 3600), .startAndCheck(after: LaunchNetworkQuietPeriod.duration), "a recent check waits out the quiet period")
+        assertEqual(plan(sinceLaunch: 60, lastCheckAge: 3600), .startAndCheck(after: LaunchNetworkQuietPeriod.duration - 60), "time already spent counts")
+        assertEqual(plan(sinceLaunch: 900, lastCheckAge: 3600), .startAndCheck(after: 0), "a late start checks at once")
+    }
+
+    runSuite("UpdaterLaunchStartPlan checks soon after launch when the last check is overdue") {
+        let soon = UpdaterLaunchStartPlan.overdueCheckDelay
+        assertTrue(soon < 60, "an overdue check runs within the first minute")
+        assertEqual(plan(lastCheckAge: interval), .startAndCheck(after: soon), "a check exactly one interval old is due")
+        assertEqual(plan(lastCheckAge: 30 * 86_400), .startAndCheck(after: soon), "a weeks-old check runs soon")
+        assertEqual(plan(lastCheckAge: nil), .startAndCheck(after: soon), "a Mac that never checked runs soon")
+        assertEqual(plan(lastCheckAge: -600), .startAndCheck(after: soon), "a clock moved back can't hold updates off")
+    }
+
+    runSuite("UpdaterLaunchStartPlan keeps updates coming for someone who only opens the app for 3 minutes") {
+        // One 3-minute session a day for two weeks, last check long ago.
+        let session: TimeInterval = 180
+        var now: TimeInterval = 0
+        var lastCheck: TimeInterval? = -30 * 86_400
+        var checks = 0
+        for _ in 0..<14 {
+            if case .startAndCheck(let after) = plan(lastCheckAge: lastCheck.map { now - $0 }), after < session {
+                checks += 1
+                lastCheck = now + after
+            }
+            now += 86_400
+        }
+        assertEqual(checks, 14, "every short daily session gets its overdue check")
+    }
+
     runSuite("UpdaterLaunchStartPlan never reads the feed at launch when automatic checks are off") {
-        assertEqual(
-            UpdaterLaunchStartPlan.plan(hasConfiguredFeed: true, automaticChecksEnabled: false, quietPeriodRemaining: 240),
-            .startNowWithoutChecking,
-            "checks off starts Sparkle offline and doesn't read the feed"
-        )
-        assertEqual(
-            UpdaterLaunchStartPlan.plan(hasConfiguredFeed: false, automaticChecksEnabled: true, quietPeriodRemaining: 240),
-            .noFeed,
-            "a build without a feed never starts Sparkle"
-        )
+        assertEqual(plan(checks: false, lastCheckAge: nil), .startNowWithoutChecking, "checks off starts Sparkle offline, overdue or not")
+        assertEqual(plan(feed: false, lastCheckAge: nil), .noFeed, "a build without a feed never starts Sparkle")
     }
 }
