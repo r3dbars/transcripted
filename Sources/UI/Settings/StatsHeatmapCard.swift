@@ -193,51 +193,6 @@ struct StatsHeatmapCard: View {
     }
 }
 
-struct StatsHeatmapCoordinate: Equatable {
-    let column: Int
-    let row: Int
-}
-
-/// Square positions for a given width: equal steps that end exactly at the
-/// right edge, each edge rounded to the display's pixel grid.
-struct StatsHeatmapLayout: Equatable {
-    static let gap: CGFloat = 3
-
-    let width: CGFloat
-    let scale: CGFloat
-
-    private var step: CGFloat {
-        max(0, (width + Self.gap) / CGFloat(StatsHeatmap.weekCount))
-    }
-
-    var height: CGFloat {
-        guard width > 0 else { return 0 }
-        return snap(7 * step - Self.gap)
-    }
-
-    func rect(column: Int, row: Int) -> CGRect {
-        let cell = max(1, step - Self.gap)
-        let minX = snap(CGFloat(column) * step)
-        let minY = snap(CGFloat(row) * step)
-        let maxX = snap(CGFloat(column) * step + cell)
-        let maxY = snap(CGFloat(row) * step + cell)
-        return CGRect(x: minX, y: minY, width: max(1, maxX - minX), height: max(1, maxY - minY))
-    }
-
-    func coordinate(at point: CGPoint) -> StatsHeatmapCoordinate? {
-        guard step > 0, point.x >= 0, point.y >= 0 else { return nil }
-        let column = Int(point.x / step)
-        let row = Int(point.y / step)
-        guard column < StatsHeatmap.weekCount, row < 7 else { return nil }
-        return StatsHeatmapCoordinate(column: column, row: row)
-    }
-
-    private func snap(_ value: CGFloat) -> CGFloat {
-        let scale = max(1, scale)
-        return (value * scale).rounded() / scale
-    }
-}
-
 /// One `Canvas` for every square. `reveal` animates 0 → 1 once for the
 /// intro: each column fades and grows in a little after the one before.
 private struct StatsHeatmapCanvas: View, Animatable {

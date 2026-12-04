@@ -2,8 +2,9 @@ import AppKit
 import SwiftUI
 
 /// Zero-size leaf that refreshes the Stats snapshot when the calendar day of
-/// `storedDay` is no longer today: local midnight, appear, wake, the app
-/// becoming active, or the window becoming key. No per-minute timers.
+/// `storedDay` is no longer today (local midnight, appear, wake, the app
+/// becoming active, or the window becoming key), and on any time zone or
+/// locale change. No per-minute timers.
 struct TodayDayRollover: View {
     let storedDay: Date
     let onRollover: () -> Void
@@ -25,6 +26,14 @@ struct TodayDayRollover: View {
                 }
                 .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
                     consider(now: Date())
+                }
+                // A time zone or locale change can keep the same calendar
+                // day yet move every capture's local day, so always rebuild.
+                .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+                    onRollover()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification)) { _ in
+                    onRollover()
                 }
         }
         .frame(width: 0, height: 0)

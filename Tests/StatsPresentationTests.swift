@@ -192,6 +192,61 @@ func testStatsPresentation() {
         assertEqual(monday.cell(column: 52, row: 3)?.isToday, true, "Thursday is row 3 when weeks start Monday")
     }
 
+    runSuite("StatsBuilder - a period whose meetings saved no length shows the count, not 0m") {
+        let overview = build(meetings: [
+            TodayMeetingFact(date: at(2026, 8, 12), durationSeconds: 3_600),
+            TodayMeetingFact(date: sep(24), durationSeconds: nil),
+        ])
+        assertEqual(overview.meetings.figures[1], StatsFigure(label: "This week", value: "1", unit: "meeting"), "week")
+        assertEqual(overview.meetings.figures[2], StatsFigure(label: "This month", value: "1", unit: "meeting"), "month")
+        let empty = build(meetings: [TodayMeetingFact(date: at(2026, 8, 12), durationSeconds: 3_600)])
+        assertEqual(empty.meetings.figures[1].value, "0m", "a week with no meetings is still 0m")
+    }
+
+    runSuite("StatsHeatmap - a civil day the time zone skips leaves a gap, not a shift") {
+        // Samoa skipped Friday Dec 30, 2011 when it crossed the date line.
+        var apia = Calendar(identifier: .gregorian)
+        apia.timeZone = TimeZone(identifier: "Pacific/Apia")!
+        apia.firstWeekday = 1
+        let saturday = at(2011, 12, 31, 12, calendar: apia)
+        let heatmap = build(dictation: [TodayDictationDayFact(day: apia.startOfDay(for: saturday), entries: 1, words: 9)], now: saturday, calendar: apia).dictation.heatmap
+        let today = heatmap.columns.enumerated().flatMap { column, days in
+            days.enumerated().compactMap { row, cell in cell?.isToday == true ? (column, row) : nil }
+        }
+        assertEqual(today.map(\.0), [52], "today is in the last column")
+        assertEqual(today.map(\.1), [6], "Saturday stays on the Saturday row")
+        assertNil(heatmap.cell(column: 52, row: 5), "the skipped Friday is an empty slot")
+        assertEqual(heatmap.cell(column: 52, row: 4).map { apia.component(.day, from: $0.day) }, 29, "Thursday is Dec 29")
+        let cells = heatmap.columns.flatMap { $0 }.compactMap { $0 }
+        assertEqual(Set(cells.map(\.day)).count, cells.count, "no day appears twice")
+        var misplaced: [Date] = []
+        for days in heatmap.columns {
+            for (row, cell) in days.enumerated() {
+                if let cell, apia.component(.weekday, from: cell.day) - 1 != row { misplaced.append(cell.day) }
+            }
+        }
+        assertEqual(misplaced, [], "every day sits on its own weekday row")
+    }
+
+    runSuite("StatsHeatmapLayout - hit testing names the square that's drawn under the pointer") {
+        let layout = StatsHeatmapLayout(width: 700, scale: 2)
+        assertEqual(layout.coordinate(at: CGPoint(x: 53.05, y: 45)), StatsHeatmapCoordinate(column: 4, row: 3), "snapped edge case")
+        var mismatches = 0
+        for column in 0..<StatsHeatmap.weekCount {
+            for row in 0..<7 {
+                let rect = layout.rect(column: column, row: row)
+                for point in [CGPoint(x: rect.minX + 0.01, y: rect.minY + 0.01), CGPoint(x: rect.maxX - 0.01, y: rect.maxY - 0.01), CGPoint(x: rect.midX, y: rect.midY)]
+                where layout.coordinate(at: point) != StatsHeatmapCoordinate(column: column, row: row) {
+                    mismatches += 1
+                }
+            }
+        }
+        assertEqual(mismatches, 0, "every drawn square's corners and center hit that square")
+        assertTrue(abs(layout.rect(column: 52, row: 0).maxX - 700) < 0.51, "the last column ends at the right edge")
+        assertNil(layout.coordinate(at: CGPoint(x: 5_000, y: 5)), "far past the edge is nothing, not a crash")
+        assertNil(StatsHeatmapLayout(width: 0, scale: 2).coordinate(at: .zero), "no width, no squares")
+    }
+
     runSuite("StatsBuilder.levels - quartiles, with the busiest day always darkest") {
         let level = StatsBuilder.levels(for: [0, 10, 20, 30, 40, 100])
         assertEqual([0, 10, 20, 30, 40, 50, 100].map(level), [0, 1, 1, 2, 3, 4, 4], "quartile cut points 20 / 30 / 40")

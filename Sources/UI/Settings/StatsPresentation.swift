@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 // Foundation-pure numbers and copy for the Stats page: one summary per
@@ -238,7 +239,7 @@ enum StatsBuilder {
                 trail: " saved versus typing at \(Int(StatsTimeSaved.typingWordsPerMinute)) wpm"
             )
         } else {
-            subline = StatsSubline(lead: "Hold your dictation key and talk. Your words add up here.", emphasis: "", trail: "")
+            subline = StatsSubline(lead: "No dictation yet. Your words add up here.", emphasis: "", trail: "")
         }
         let wordsUnit: (Int) -> String = { $0 == 1 ? "word" : "words" }
         let todayWords = byDay[context.today]?.value ?? 0
@@ -309,8 +310,8 @@ enum StatsBuilder {
             subline = StatsSubline(lead: "Record a call and it shows up here.", emphasis: "", trail: "")
         }
         let todayCount = byDay[context.today]?.count ?? 0
-        let weekSeconds = sum(byDay, from: context.weekStart, to: context.today)
-        let monthSeconds = sum(byDay, from: context.monthStart, to: context.today)
+        let week = meetingFigure("This week", byDay, from: context.weekStart, to: context.today)
+        let month = meetingFigure("This month", byDay, from: context.monthStart, to: context.today)
 
         var records: [StatsRecord] = []
         if let longestMeeting {
@@ -348,13 +349,34 @@ enum StatsBuilder {
                     value: TodayFormatterCache.decimalString(todayCount),
                     unit: todayCount == 1 ? "meeting" : "meetings"
                 ),
-                StatsFigure(label: "This week", value: TodayCopy.duration(seconds: TimeInterval(weekSeconds)), unit: ""),
-                StatsFigure(label: "This month", value: TodayCopy.duration(seconds: TimeInterval(monthSeconds)), unit: ""),
+                week,
+                month,
                 streakFigure(streak),
             ],
             streak: streak,
             heatmap: heatmap(byDay: byDay, context: context),
             records: records
+        )
+    }
+
+    /// Time recorded in a period, or the meeting count when none of its
+    /// meetings saved a length (so it never reads as "0m").
+    private static func meetingFigure(
+        _ label: String,
+        _ byDay: [Date: DayTotals],
+        from start: Date,
+        to end: Date
+    ) -> StatsFigure {
+        let seconds = sum(byDay, from: start, to: end)
+        if seconds > 0 {
+            return StatsFigure(label: label, value: TodayCopy.duration(seconds: TimeInterval(seconds)), unit: "")
+        }
+        let count = byDay.reduce(0) { $1.key >= start && $1.key <= end ? $0 + $1.value.count : $0 }
+        guard count > 0 else { return StatsFigure(label: label, value: "0m", unit: "") }
+        return StatsFigure(
+            label: label,
+            value: TodayFormatterCache.decimalString(count),
+            unit: count == 1 ? "meeting" : "meetings"
         )
     }
 
@@ -441,34 +463,50 @@ enum StatsBuilder {
             calendar: calendar
         ) else { return .empty }
 
-        var days: [Date] = []
-        days.reserveCapacity(dayCount)
-        for offset in 0..<dayCount {
-            guard let day = TodayClockPolicy.startOfDay(addingDays: offset, to: start, calendar: calendar) else { break }
-            days.append(day)
+        // Place each day by its own week and weekday rather than by counting
+        // offsets, so a civil day a time zone skips leaves an empty slot
+        // instead of shifting every later day onto the wrong row.
+        var placed: [(day: Date, column: Int, row: Int)] = []
+        placed.reserveCapacity(dayCount)
+        var cursor = start
+        while placed.count < dayCount {
+            // Whole days between week starts, rounded to weeks: robust to an
+            // hour lost or gained to DST and to a skipped day.
+            guard let weekStart = calendar.dateInterval(of: .weekOfYear, for: cursor)?.start,
+                  let dayGap = calendar.dateComponents([.day], from: start, to: weekStart).day else { break }
+            let weeks = (dayGap + 3) / 7
+            guard weeks < StatsHeatmap.weekCount else { break }
+            let row = (calendar.component(.weekday, from: cursor) - calendar.firstWeekday + 7) % 7
+            placed.append((cursor, max(0, weeks), row))
+            guard let next = TodayClockPolicy.startOfDay(addingDays: 1, to: cursor, calendar: calendar),
+                  next > cursor else { break }
+            cursor = next
         }
+        let days = placed.map(\.day)
         // A day with a meeting but no saved length still shades as active.
         func shadingValue(_ totals: DayTotals) -> Int { totals.count > 0 ? max(1, totals.value) : 0 }
         let level = levels(for: days.filter { $0 <= context.today }.map { shadingValue(byDay[$0] ?? DayTotals()) })
 
         var columns: [[StatsHeatmapCell?]] = Array(repeating: Array(repeating: nil, count: 7), count: StatsHeatmap.weekCount)
+        var columnDays: [[Date]] = Array(repeating: [], count: StatsHeatmap.weekCount)
         var activeDays = 0
-        for (index, day) in days.enumerated() where day <= context.today {
-            let totals = byDay[day] ?? DayTotals()
+        for slot in placed {
+            columnDays[slot.column].append(slot.day)
+            guard slot.day <= context.today else { continue }
+            let totals = byDay[slot.day] ?? DayTotals()
             if totals.count > 0 { activeDays += 1 }
-            columns[index / 7][index % 7] = StatsHeatmapCell(
-                day: day,
+            columns[slot.column][slot.row] = StatsHeatmapCell(
+                day: slot.day,
                 value: totals.value,
                 count: totals.count,
                 level: level(shadingValue(totals)),
-                isToday: day == context.today
+                isToday: slot.day == context.today
             )
         }
 
         var monthLabels: [StatsHeatmapMonthLabel] = []
         for column in 0..<StatsHeatmap.weekCount {
-            let columnDays = days[(column * 7)..<min(days.count, column * 7 + 7)]
-            guard let first = columnDays.first(where: { calendar.component(.day, from: $0) == 1 }) else { continue }
+            guard let first = columnDays[column].first(where: { calendar.component(.day, from: $0) == 1 }) else { continue }
             // Leave room for the label before the next one and the edge.
             if let last = monthLabels.last, column - last.column < 3 { continue }
             guard column <= StatsHeatmap.weekCount - 3 else { continue }
@@ -478,8 +516,9 @@ enum StatsBuilder {
             ))
         }
 
-        let weekdayLabels: [String] = days.prefix(7).enumerated().map { row, day in
-            row % 2 == 1 ? TodayCopy.weekdayShort(for: day, locale: context.locale, calendar: calendar) : ""
+        let weekdayLabels: [String] = (0..<7).map { row in
+            guard row % 2 == 1, let day = placed.first(where: { $0.row == row })?.day else { return "" }
+            return TodayCopy.weekdayShort(for: day, locale: context.locale, calendar: calendar)
         }
 
         return StatsHeatmap(columns: columns, monthLabels: monthLabels, weekdayLabels: weekdayLabels, activeDays: activeDays)
@@ -528,6 +567,64 @@ enum StatsBuilder {
     static func hoursCopy(seconds: Int) -> String {
         guard seconds >= 36_000 else { return TodayCopy.duration(seconds: TimeInterval(seconds)) }
         return "\(TodayFormatterCache.decimalString(Int((Double(seconds) / 3_600).rounded())))h"
+    }
+}
+
+// MARK: - Heatmap layout
+
+struct StatsHeatmapCoordinate: Equatable {
+    let column: Int
+    let row: Int
+}
+
+/// Square positions for a given width: equal steps that end exactly at the
+/// right edge, each edge rounded to the display's pixel grid.
+struct StatsHeatmapLayout: Equatable {
+    static let gap: CGFloat = 3
+
+    let width: CGFloat
+    let scale: CGFloat
+
+    private var step: CGFloat {
+        max(0, (width + Self.gap) / CGFloat(StatsHeatmap.weekCount))
+    }
+
+    var height: CGFloat {
+        guard width > 0 else { return 0 }
+        return snap(7 * step - Self.gap)
+    }
+
+    func rect(column: Int, row: Int) -> CGRect {
+        let cell = max(1, step - Self.gap)
+        let minX = snap(CGFloat(column) * step)
+        let minY = snap(CGFloat(row) * step)
+        let maxX = snap(CGFloat(column) * step + cell)
+        let maxY = snap(CGFloat(row) * step + cell)
+        return CGRect(x: minX, y: minY, width: max(1, maxX - minX), height: max(1, maxY - minY))
+    }
+
+    func coordinate(at point: CGPoint) -> StatsHeatmapCoordinate? {
+        guard width > 0, point.x >= 0, point.y >= 0 else { return nil }
+        // Hit-test against the same snapped squares the Canvas draws, so a
+        // point inside a square always names that square.
+        let guessColumn = Int(point.x / step)
+        let guessRow = Int(point.y / step)
+        guard guessColumn <= StatsHeatmap.weekCount, guessRow <= 7 else { return nil }
+        let candidates = (max(0, guessColumn - 1)...min(StatsHeatmap.weekCount - 1, guessColumn + 1)).flatMap { column in
+            (max(0, guessRow - 1)...min(6, guessRow + 1)).map { StatsHeatmapCoordinate(column: column, row: $0) }
+        }
+        // Inside a square first; in a gap, the square within half a gap.
+        if let exact = candidates.first(where: { rect(column: $0.column, row: $0.row).contains(point) }) {
+            return exact
+        }
+        return candidates.first {
+            rect(column: $0.column, row: $0.row).insetBy(dx: -Self.gap / 2, dy: -Self.gap / 2).contains(point)
+        }
+    }
+
+    private func snap(_ value: CGFloat) -> CGFloat {
+        let scale = max(1, scale)
+        return (value * scale).rounded() / scale
     }
 }
 
