@@ -57,11 +57,16 @@ struct MeetingMicActivity: Sendable {
     }
 
     /// The middle of the quietest 100 ms mic frame within `window` of `time`,
-    /// or `time` itself when there's no frame there.
-    nonisolated func quietestTime(near time: Double, within window: Double) -> Double {
-        let first = max(0, Int((time - window) / Self.frameDuration))
-        let last = min(energyPerFrame.count - 1, Int((time + window) / Self.frameDuration))
-        guard first <= last else { return time }
+    /// or nil when there's no frame there. Not required to be silent: in a
+    /// real-pipeline bench, cutting at the quietest moment even mid-speech
+    /// gave speech-to-text more of the local user's words (92 of 159) than
+    /// skipping the cut (74), since the alternative is one long mixed line.
+    nonisolated func quietestTime(near time: Double, within window: Double) -> Double? {
+        guard time.isFinite, window.isFinite, !energyPerFrame.isEmpty else { return nil }
+        let lastTime = Double(energyPerFrame.count) * Self.frameDuration
+        let first = max(0, Int(max(0, time - window) / Self.frameDuration))
+        let last = min(energyPerFrame.count - 1, Int(min(lastTime, max(0, time + window)) / Self.frameDuration))
+        guard first <= last else { return nil }
         var quietest = first
         for i in first...last where energyPerFrame[i] < energyPerFrame[quietest] { quietest = i }
         return (Double(quietest) + 0.5) * Self.frameDuration

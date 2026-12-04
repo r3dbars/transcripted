@@ -111,8 +111,8 @@ final class MicSpeakerEchoTests: XCTestCase {
     func testAGarbleGapOutsideTheCallsSpeechIsNotTreatedAsEcho() {
         // Two matched pieces of one call line with two different words in
         // between, said after that call line had already ended.
-        let remote = Line(start: 0, end: 2, text: "the blue prototype ships next week for testing")
-        let mic = Line(start: 0, end: 8, text: "the blue prototype ships hold on next week for testing")
+        let remote = Line(start: 0, end: 4, text: "the blue prototype ships to the lab next week for testing")
+        let mic = Line(start: 0, end: 7, text: "the blue prototype ships to the lab hold on next week for testing")
         guard case .trimmed(let text, _, _, _) = outcome(mic, [remote]) else {
             return XCTFail("expected the echoed start to go")
         }
@@ -291,8 +291,9 @@ final class MicSpeakerEchoTests: XCTestCase {
     }
 
     func testALeadingCorrectionStays() {
+        // "Never" changes the phrase after it, so the phrase stays with it.
         let remote = Line(start: 0, end: 3, text: "Send the invoice today.")
-        XCTAssertEqual(keptText(Line(start: 0, end: 3.4, text: "Never send the invoice today."), [remote]), "Never")
+        XCTAssertEqual(keptText(Line(start: 0, end: 3.4, text: "Never send the invoice today."), [remote]), "Never send the invoice today.")
     }
 
     func testAnInterjectionBetweenTwoEchoesStays() {
@@ -308,10 +309,7 @@ final class MicSpeakerEchoTests: XCTestCase {
     func testAReplacedWordThatIsANegationKeepsItsPhrase() {
         let remote = Line(start: 0, end: 3, text: "nous allons vraiment livrer le projet demain")
         let mic = Line(start: 0, end: 3, text: "nous allons jamais livrer le projet demain")
-        guard case .trimmed(let text, _, _, _) = outcome(mic, [remote]) else {
-            return XCTFail("the negation must survive")
-        }
-        XCTAssertTrue(text.contains("jamais"))
+        XCTAssertTrue(keptText(mic, [remote])?.contains("jamais livrer") == true)
     }
 
     func testAKeptReplyIsNotTimedOnTopOfTheEchoBeforeIt() {
@@ -344,6 +342,127 @@ final class MicSpeakerEchoTests: XCTestCase {
             quietestTime: { near, _ in near }
         )
         XCTAssertEqual(pieces, [Span(start: 0, end: 10), Span(start: 10, end: 30)])
+    }
+
+    func testAQuotedPhraseInsideALocalSentenceStays() {
+        let remote = Line(
+            start: 0, end: 40,
+            text: "First the login screen, then the billing page, then the settings and the export flow, and after that we look at analytics and the admin tools before the release."
+        )
+        let mic = Line(start: 12, end: 15, text: "Wait, the billing page is blocked on legal.")
+        XCTAssertEqual(outcome(mic, [remote]), .unchanged)
+        let japanese = Line(start: 0, end: 6, text: "明日の会議は三時からです。資料は事前に送ります。")
+        XCTAssertEqual(outcome(Line(start: 0.5, end: 3, text: "明日の会議は無理です。"), [japanese]), .unchanged)
+    }
+
+    func testAKeptInterjectionIsTimedWhereItWasSaid() {
+        // The call talks on past the mic line; the local user interjects
+        // mid-turn, after an echoed phrase, on one mic line.
+        let remote = Line(
+            start: 0, end: 12,
+            text: "So the plan is to finish the migration this week and then move every customer over to the new billing system next month."
+        )
+        let mic = Line(
+            start: 0, end: 8,
+            text: "So the plan is to finish the migration this week. Hang on, who is doing the data backfill?"
+        )
+        guard case .trimmed(let text, let start, let end, _) = outcome(mic, [remote]) else {
+            return XCTFail("expected a trim")
+        }
+        XCTAssertTrue(text.hasPrefix("Hang on"))
+        XCTAssertLessThan(start, end)
+        XCTAssertLessThan(start, 8)
+    }
+
+    func testTwoWordsSaidOverALongerCallSentenceStay() {
+        let remote = Line(start: 0, end: 4, text: "Sounds good, let's do that then.")
+        XCTAssertEqual(outcome(Line(start: 1, end: 2, text: "Sounds good."), [remote]), .unchanged)
+    }
+
+    func testANegationReplacingACallWordLeavesTheLineWhole() {
+        let remote = Line(start: 0, end: 3, text: "We can ship the release on Friday.")
+        XCTAssertEqual(outcome(Line(start: 0, end: 3, text: "We cannot ship the release on Friday."), [remote]), .unchanged)
+        let wants = Line(start: 0, end: 3, text: "I really do want to move the launch.")
+        XCTAssertEqual(outcome(Line(start: 0, end: 3, text: "I really don't want to move the launch."), [wants]), .unchanged)
+    }
+
+    func testACorrectedNumberKeepsItsSentence() {
+        let remote = Line(start: 0, end: 3, text: "We should send fifteen units to the warehouse.")
+        XCTAssertEqual(outcome(Line(start: 0, end: 3, text: "We should send fifty units to the warehouse."), [remote]), .unchanged)
+    }
+
+    func testANegationBeforeAnEchoedPhraseKeepsThePhrase() {
+        let remote = Line(start: 0, end: 3, text: "Please ship this build today.")
+        let kept = keptText(Line(start: 0, end: 3, text: "Never ship this build today."), [remote])
+        XCTAssertEqual(kept, "Never ship this build today.")
+    }
+
+    func testAJapaneseNegativeSentenceIsNotCutToItsEnding() {
+        let remote = Line(start: 0, end: 3, text: "今日はこの製品を出荷します")
+        let kept = keptText(Line(start: 0, end: 3, text: "今日はこの製品を出荷しません"), [remote])
+        XCTAssertEqual(kept, "今日はこの製品を出荷しません")
+    }
+
+    func testAnInterruptionKeepsAPlayableTime() {
+        // The remote turn runs to 6 s; the local "Wait a minute" follows an
+        // echoed phrase on the same mic line.
+        let remote = Line(start: 0, end: 6, text: "We could start the migration on Monday and finish it by Thursday.")
+        let mic = Line(start: 0, end: 4.5, text: "We could start the migration on Monday. Wait a minute.")
+        guard case .trimmed(let text, let start, let end, _) = outcome(mic, [remote]) else {
+            return XCTFail("expected a trim")
+        }
+        XCTAssertEqual(text, "Wait a minute.")
+        XCTAssertLessThan(start, end)
+    }
+
+    func testTheEchoProofChecksTheWordsAfterASwitchToHeadphones() {
+        // Speakers until 3.2 s, then headphones; the local user's words at
+        // 4-5 s don't follow the call.
+        let call = Self.syllableLoudness(frames: 80, seed: 41)
+        let other = Self.syllableLoudness(frames: 80, seed: 42)
+        let mic = (0..<80).map { $0 < 32 ? 0.3 * call[$0] : other[$0] }
+        XCTAssertFalse(MicCallTurnSplitter.micFollowedCall(
+            around: 4...5.5, callStretches: [Span(start: 0, end: 8)], micFrames: mic, callFrames: call, frameDuration: 0.1
+        ))
+    }
+
+    func testAMixedSplitMicSpeakerDropsAMatchMadeWithEcho() {
+        let echo = SpeakerSegment(speakerId: 1, startTime: 0, endTime: 4, embedding: [1, 0], qualityScore: 0.9)
+        let local = SpeakerSegment(speakerId: 1, startTime: 5, endTime: 9, embedding: [0, 1], qualityScore: 0.9)
+        let remoteProfile = UUID()
+        let plan = Transcription.MicChannelPlan(
+            speakerSegments: [echo, local],
+            transcribedSegments: [(segment: echo, text: "remote words"), (segment: local, text: "local words")],
+            embeddingsPerSpeaker: [1: [[1, 0], [0, 1]]],
+            nonGhostMeans: [1: [0.7, 0.7]],
+            matchResults: [1: (remoteProfile, 0.9, 0.1, 0.9, 0.1)],
+            idRemap: [:],
+            newProfileSpecs: [],
+            speakerThresholds: .weSpeaker
+        )
+        let kept = plan.keepingTranscribedSegments([(segment: local, text: "local words")])
+        XCTAssertNil(kept.matchResults[1], "the local reply must not keep the remote person's identity")
+        XCTAssertEqual(kept.newProfileSpecs.map(\.meanEmbedding), [[0, 1]])
+    }
+
+    func testABadDiarizerTimeDoesNotCrashTheSplitter() {
+        let pieces = MicCallTurnSplitter.split(
+            [Span(start: 0, end: 30)],
+            callTurns: [Span(start: 2, end: .infinity), Span(start: .nan, end: 4), Span(start: 10, end: 20)],
+            micHeardCall: { _ in true },
+            quietestTime: { near, _ in near }
+        )
+        XCTAssertEqual(pieces, [Span(start: 0, end: 10), Span(start: 10, end: 20), Span(start: 20, end: 30)])
+    }
+
+    func testTheSplitterDoesNotCutWhereThereIsNoMicAudio() {
+        let pieces = MicCallTurnSplitter.split(
+            [Span(start: 0, end: 30)],
+            callTurns: [Span(start: 0, end: 12)],
+            micHeardCall: { _ in true },
+            quietestTime: { _, _ in nil }
+        )
+        XCTAssertEqual(pieces, [Span(start: 0, end: 30)])
     }
 
     func testWhenTheMicLedTheCallTheMicLineStays() {

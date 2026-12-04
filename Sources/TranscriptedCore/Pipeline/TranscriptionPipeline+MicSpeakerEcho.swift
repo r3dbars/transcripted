@@ -130,9 +130,9 @@ extension Transcription.MicChannelPlan {
     ///   voiceprint from its untouched segments only (a new profile from
     ///   those, or none when there are none): `echoTrimmed` indexes the kept
     ///   segments that still had echo cut out, so their audio, and the
-    ///   voiceprint taken from it, holds the call too. Such a speaker never
-    ///   blends into a saved profile: its match was made with echo mixed in,
-    ///   so it keeps the name but writes nothing.
+    ///   voiceprint taken from it, holds the call too. Such a speaker drops
+    ///   its match (made with echo mixed in, it may be the remote person)
+    ///   and never blends into a saved profile.
     func keepingTranscribedSegments(
         _ kept: [(segment: SpeakerSegment, text: String)],
         echoTrimmed: Set<Int> = []
@@ -162,11 +162,13 @@ extension Transcription.MicChannelPlan {
         }
         for (id, clean) in cleanEmbeddings { embeddings[id] = clean }
 
-        let specs: [NewProfileSpec] = newProfileSpecs.compactMap { spec in
-            guard speaking.contains(spec.speakerId) else { return nil }
-            guard mixed.contains(spec.speakerId) else { return spec }
-            guard let clean = cleanEmbeddings[spec.speakerId], !clean.isEmpty else { return nil }
-            return NewProfileSpec(speakerId: spec.speakerId, meanEmbedding: Transcription.computeMeanEmbedding(clean))
+        // A mixed speaker's match was made with the call's voice in it, so
+        // it may name the remote person: drop it, and give the speaker a new
+        // profile from its clean segments instead (none when none are clean).
+        var specs: [NewProfileSpec] = newProfileSpecs.filter { speaking.contains($0.speakerId) && !mixed.contains($0.speakerId) }
+        for id in mixed.sorted() {
+            guard let clean = cleanEmbeddings[id], !clean.isEmpty else { continue }
+            specs.append(NewProfileSpec(speakerId: id, meanEmbedding: Transcription.computeMeanEmbedding(clean)))
         }
         return Self(
             speakerSegments: speakerSegments,
@@ -174,7 +176,7 @@ extension Transcription.MicChannelPlan {
             embeddingsPerSpeaker: embeddings,
             // No mean, no write-back blend (see commitMicChannelPlan).
             nonGhostMeans: nonGhostMeans.filter { speaking.contains($0.key) && !mixed.contains($0.key) },
-            matchResults: matchResults.filter { speaking.contains($0.key) },
+            matchResults: matchResults.filter { speaking.contains($0.key) && !mixed.contains($0.key) },
             idRemap: idRemap,
             newProfileSpecs: specs,
             speakerThresholds: speakerThresholds
