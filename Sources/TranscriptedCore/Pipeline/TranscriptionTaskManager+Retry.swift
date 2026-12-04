@@ -70,7 +70,7 @@ extension TranscriptionTaskManager {
         // retry finishes, and cancelAll() must reach the in-flight inference — so the
         // stored task has to be the one doing the work, not a placeholder.
         let outcome = RetryOutcome()
-        let retryTask = Task { [weak self] in
+        let retryTask = Task(priority: Self.pipelinePriority) { [weak self] in
             guard let self else { return }
             outcome.didPublish = await self.performRetry(
                 failed: failed,
@@ -119,7 +119,7 @@ extension TranscriptionTaskManager {
         var failed = originalFailed
         if failed.micOnlyByChoice, failed.systemAudioURL == nil {
             let micURL = failed.micAudioURL
-            let silentURL = await Task.detached(priority: .userInitiated) {
+            let silentURL = await Task.detached(priority: Self.pipelinePriority) {
                 MicOnlySilentSystemTrack.writeIfPossible(matching: micURL)
             }.value
             if let silentURL {

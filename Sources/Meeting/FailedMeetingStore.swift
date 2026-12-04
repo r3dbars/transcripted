@@ -97,7 +97,9 @@ final class FailedMeetingStore {
             artifactRetained: true
         )
 
-        Task { [weak self] in
+        // Utility like the job it waits on: a higher-priority waiter would
+        // escalate the retried pipeline (`TranscriptionTaskManager.pipelinePriority`).
+        Task(priority: .utility) { [weak self] in
             guard let self else { return }
             guard await self.prepareModelsForRetry() else {
                 DiagnosticsTrail.record(

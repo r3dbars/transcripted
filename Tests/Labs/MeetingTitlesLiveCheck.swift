@@ -39,6 +39,13 @@ struct MeetingTitlesLiveCheck {
                 return handle
             }
         )
+        // The app's own start check: no spawn while memory is tight.
+        server.setSpawnAdmission {
+            let sample = MeetingTitlesMemoryAdmission.sampleNow()
+            let room = MeetingTitlesMemoryAdmission.hasRoomToStart(underMemoryPressure: false, sample: sample)
+            if !room { print("== memory too tight to start the helper (the app would wait and retry)") }
+            return room
+        }
 
         let raw = (try? String(contentsOf: meetingURL, encoding: .utf8)) ?? ""
         guard let turns = MeetingTitlesLabeler.labelableTurns(fromMeetingMarkdown: raw) else {

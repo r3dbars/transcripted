@@ -274,19 +274,46 @@ enum MeetingTitlesFailureBackoff {
 enum MeetingTitlesMemoryAdmission {
     static let helperResidentBytes: UInt64 = 3_700_000_000
     static let headroomBytes: UInt64 = 2 * 1_073_741_824
+    /// Memory that must be usable right away (free or purgeable), whatever
+    /// the cache estimate says: file-backed pages can be dirty or in use, and
+    /// reclaiming them still costs writes and refaults.
+    static let immediateFloorBytes: UInt64 = 1_073_741_824
 
-    /// nil `availableBytes` means the system wouldn't say, which holds nothing.
-    static func hasRoomToStart(underMemoryPressure: Bool, availableBytes: UInt64?) -> Bool {
-        if underMemoryPressure { return false }
-        guard let availableBytes else { return true }
-        return availableBytes >= helperResidentBytes + headroomBytes
+    /// One reading of system memory.
+    struct Sample: Equatable, Sendable {
+        /// Free + purgeable + file cache the kernel can likely drop. An estimate.
+        var reclaimableBytes: UInt64
+        /// Free (including speculative) + purgeable: usable without reclaiming anything.
+        var immediatelyFreeBytes: UInt64
     }
 
-    /// Memory the kernel can hand out without compressing or swapping anything:
-    /// free pages, file-backed pages (droppable cache) and purgeable pages. Apps'
-    /// own anonymous memory doesn't count, active or not. (`kern.memorystatus_level`
-    /// isn't used: on macOS it counts active and inactive pages as available.)
-    static func availableBytesNow() -> UInt64? {
+    /// nil `sample` means the system wouldn't say, which holds nothing.
+    static func hasRoomToStart(underMemoryPressure: Bool, sample: Sample?) -> Bool {
+        if underMemoryPressure { return false }
+        guard let sample else { return true }
+        return sample.reclaimableBytes >= helperResidentBytes + headroomBytes
+            && sample.immediatelyFreeBytes >= immediateFloorBytes
+    }
+
+    /// Apps' own anonymous memory never counts, active or not. File-backed
+    /// pages count only up to the inactive and speculative pages, so a busy
+    /// browser's cache in active use doesn't. (`kern.memorystatus_level` isn't
+    /// used: on macOS it counts active and inactive pages as available.)
+    static func sample(
+        freePages: UInt64, speculativePages: UInt64, inactivePages: UInt64,
+        fileBackedPages: UInt64, purgeablePages: UInt64, pageSize: UInt64
+    ) -> Sample {
+        // `free_count` includes speculative pages, which are file-backed too;
+        // count them once.
+        let speculative = min(speculativePages, freePages)
+        let droppableCache = min(fileBackedPages, inactivePages + speculative)
+        return Sample(
+            reclaimableBytes: (freePages - speculative + droppableCache + purgeablePages) * pageSize,
+            immediatelyFreeBytes: (freePages + purgeablePages) * pageSize
+        )
+    }
+
+    static func sampleNow() -> Sample? {
         var stats = vm_statistics64_data_t()
         var count = mach_msg_type_number_t(
             MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size
@@ -300,20 +327,13 @@ enum MeetingTitlesMemoryAdmission {
         }
         var pageSize: vm_size_t = 0
         guard result == KERN_SUCCESS, host_page_size(host, &pageSize) == KERN_SUCCESS else { return nil }
-        // `free_count` includes speculative pages, which are file-backed and
-        // already in `external_page_count`; count them once.
-        let speculative = min(UInt64(stats.speculative_count), UInt64(stats.free_count))
-        return reclaimableBytes(
-            freePages: UInt64(stats.free_count) - speculative,
+        return sample(
+            freePages: UInt64(stats.free_count),
+            speculativePages: UInt64(stats.speculative_count),
+            inactivePages: UInt64(stats.inactive_count),
             fileBackedPages: UInt64(stats.external_page_count),
             purgeablePages: UInt64(stats.purgeable_count),
             pageSize: UInt64(pageSize)
         )
-    }
-
-    static func reclaimableBytes(
-        freePages: UInt64, fileBackedPages: UInt64, purgeablePages: UInt64, pageSize: UInt64
-    ) -> UInt64 {
-        (freePages + fileBackedPages + purgeablePages) * pageSize
     }
 }

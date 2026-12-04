@@ -28,6 +28,9 @@ enum MeetingTitlesEngineError: Error, Equatable {
     case healthTimeout
     case notRunning
     case requestFailed
+    /// Memory ran short between the queue's check and the spawn
+    /// (`MeetingTitlesMemoryAdmission`); nothing started. The queue retries.
+    case deferred
 }
 
 /// One meeting through the model: transcript in, guarded label out.

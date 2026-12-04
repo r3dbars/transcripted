@@ -102,9 +102,22 @@ enum MeetingTitlesJobResult: Equatable, Sendable {
     case requestFailed
     /// Transient: the helper couldn't start. The job waits in the queue.
     case engineUnavailable
+    /// Not started: memory was too tight for the helper. Nothing was read
+    /// into the model or written; the queue puts the job back and picks again
+    /// (from a fresh read of the file) once memory has room.
+    case deferred
     /// Stopped part way (the app got busy or the feature was turned off).
     /// Nothing was written.
     case cancelled
+}
+
+/// What the queue's start gate says to a job about to start the helper.
+enum MeetingTitlesEngineGate: Equatable, Sendable {
+    case start
+    /// Cancelled, or the feature went off.
+    case cancelled
+    /// Memory is too tight to start the helper now.
+    case deferred
 }
 
 /// Set when the job's task is cancelled; checked inside the serialized
@@ -125,8 +138,8 @@ enum MeetingTitlesJobRunner {
     struct Hooks: Sendable {
         /// True while this meeting's speaker review waits for answers.
         var isAwaitingSpeakerReview: @Sendable (URL, UUID?) async -> Bool = { _, _ in false }
-        /// Waits until the engine may start; false means stop (cancelled).
-        var mayStartEngine: @Sendable () async -> Bool = { true }
+        /// Waits until the engine may start.
+        var mayStartEngine: @Sendable () async -> MeetingTitlesEngineGate = { .start }
         var generatedAt: @Sendable () -> Date = { Date() }
     }
 
@@ -165,27 +178,44 @@ enum MeetingTitlesJobRunner {
         if await hooks.isAwaitingSpeakerReview(url, work.captureID) {
             return flag.isCancelled ? .cancelled : .awaitingSpeakerReview
         }
-        guard await hooks.mayStartEngine(), !flag.isCancelled else { return .cancelled }
+        switch await hooks.mayStartEngine() {
+        case .start: break
+        case .cancelled: return .cancelled
+        case .deferred: return flag.isCancelled ? .cancelled : .deferred
+        }
+        if flag.isCancelled { return .cancelled }
 
         let engine: any MeetingTitlesEngine
         do {
             engine = try await host.start()
+        } catch MeetingTitlesEngineError.deferred {
+            return flag.isCancelled ? .cancelled : .deferred
         } catch {
             return flag.isCancelled ? .cancelled : .engineUnavailable
         }
         let outcome: MeetingTitlesLabeler.Outcome
+        let requestStartedAt = ProcessInfo.processInfo.systemUptime
         do {
             outcome = try await MeetingTitlesLabeler.label(work.turns, engine: engine)
         } catch {
             return flag.isCancelled ? .cancelled : .requestFailed
         }
+        // Local log, numbers only (no content).
+        #if canImport(TranscriptedCore)
+        AppLogger.services.info("Titles request finished", [
+            "request_s": String(format: "%.1f", ProcessInfo.processInfo.systemUptime - requestStartedAt),
+        ])
+        #else
+        _ = requestStartedAt
+        #endif
         if flag.isCancelled { return .cancelled }
         let stamp = generatedAt()
         let speakers = work.speakers
         guard case .labeled(let label, _) = outcome else {
             _ = await Task.detached(priority: .utility) {
                 MeetingTitlesFrontmatterWriter.recordNoSummary(
-                    .noUsableReply, speakers: speakers, at: url, generatedAt: stamp, shouldWrite: { !flag.isCancelled }
+                    .noUsableReply, speakers: speakers, at: url, generatedAt: stamp,
+                    shouldWrite: { !flag.isCancelled }, isStillCurrent: { Self.hasSpeakers(speakers, in: $0) }
                 )
             }.value
             return flag.isCancelled ? .cancelled : .unusableReply
@@ -194,7 +224,7 @@ enum MeetingTitlesJobRunner {
         let written = await Task.detached(priority: .utility) {
             MeetingTitlesFrontmatterWriter.apply(
                 label, replaceableTitle: replaceableTitle, speakers: speakers, at: url, generatedAt: stamp,
-                shouldWrite: { !flag.isCancelled }
+                shouldWrite: { !flag.isCancelled }, isStillCurrent: { Self.hasSpeakers(speakers, in: $0) }
             )
         }.value
         if flag.isCancelled { return .cancelled }
@@ -203,6 +233,13 @@ enum MeetingTitlesJobRunner {
         case .skipped: return .writeSkipped
         case .failed: return .unreadable
         }
+    }
+
+    /// True when the file on disk still names the speakers the model read. A
+    /// rename while the job waited or ran makes the label stale; the rename's
+    /// change notice queues the meeting again with the new names.
+    static func hasSpeakers(_ speakers: String, in raw: String) -> Bool {
+        MeetingTitlesSpeakers.fingerprint(of: MeetingTitlesTranscript.turns(fromMeetingMarkdown: raw)) == speakers
     }
 
     private struct Work {

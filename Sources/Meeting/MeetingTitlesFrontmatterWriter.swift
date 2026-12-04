@@ -55,11 +55,14 @@ enum MeetingTitlesFrontmatterWriter {
         at url: URL,
         generatedAt: Date = Date(),
         fileManager: FileManager = .default,
-        shouldWrite: () -> Bool = { true }
+        shouldWrite: () -> Bool = { true },
+        isStillCurrent: (String) -> Bool = { _ in true }
     ) -> Outcome {
         do {
             return try MeetingTranscriptFileUpdateSerializer.sync(protecting: [url]) {
                 guard let raw = try? String(contentsOf: url, encoding: .utf8) else { return .failed }
+                // The file changed under the job (a speaker rename): skip.
+                guard isStillCurrent(raw) else { return .skipped }
                 guard let updated = markdown(
                     byApplying: label,
                     replaceableTitle: replaceableTitle,
@@ -94,11 +97,13 @@ enum MeetingTitlesFrontmatterWriter {
         at url: URL,
         generatedAt: Date = Date(),
         fileManager: FileManager = .default,
-        shouldWrite: () -> Bool = { true }
+        shouldWrite: () -> Bool = { true },
+        isStillCurrent: (String) -> Bool = { _ in true }
     ) -> Outcome {
         do {
             return try MeetingTranscriptFileUpdateSerializer.sync(protecting: [url]) {
                 guard let raw = try? String(contentsOf: url, encoding: .utf8) else { return .failed }
+                guard isStillCurrent(raw) else { return .skipped }
                 guard let updated = markdown(recordingNoSummary: status, speakers: speakers, to: raw, generatedAt: generatedAt),
                       updated != raw else { return .skipped }
                 guard shouldWrite() else { return .skipped }

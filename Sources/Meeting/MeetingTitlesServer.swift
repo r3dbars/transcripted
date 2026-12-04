@@ -1,5 +1,8 @@
 import Darwin
 import Foundation
+#if canImport(TranscriptedCore)
+import TranscriptedCore
+#endif
 import Security
 
 /// A short-lived `llama-server` child for on-device meeting titles. Runs the
@@ -92,6 +95,15 @@ final class MeetingTitlesLlamaServer: MeetingTitlesEngineHost, MeetingTitlesEngi
     private var port: Int?
     private var activeLockFD: Int32 = -1
     private let session: URLSession
+    private var spawnAdmission: (@Sendable () async -> Bool)?
+
+    /// Asked right before the child is spawned, after the bundle check, the
+    /// orphan reap and the model's checksum (which can take a while on the
+    /// first start). False throws `MeetingTitlesEngineError.deferred` so the
+    /// queue tries again later; memory may have filled up in between.
+    func setSpawnAdmission(_ admission: (@Sendable () async -> Bool)?) {
+        lock.withLock { spawnAdmission = admission }
+    }
 
     init(configuration: Configuration, openModel: @escaping @Sendable () throws -> FileHandle) {
         precondition((1...65_535).contains(configuration.ports.lowerBound)
@@ -150,6 +162,10 @@ final class MeetingTitlesLlamaServer: MeetingTitlesEngineHost, MeetingTitlesEngi
     private func launch(helperPath: String, port: Int) async throws {
         let model = try openModel()
         defer { try? model.close() }
+        if let admission = lock.withLock({ spawnAdmission }) {
+            guard await admission() else { throw MeetingTitlesEngineError.deferred }
+            try Task.checkCancellation()
+        }
         guard let key = Self.generateKey() else { throw MeetingTitlesEngineError.launchFailed }
 
         let child = Process()
@@ -182,12 +198,21 @@ final class MeetingTitlesLlamaServer: MeetingTitlesEngineHost, MeetingTitlesEngi
             return previous
         }
         Self.releaseActiveLock(previousLockFD)
+        let spawnedAt = ProcessInfo.processInfo.systemUptime
         do {
             try await waitUntilHealthy(child, port: port)
         } catch {
             await stop()
             throw error
         }
+        #if canImport(TranscriptedCore)
+        // Local log, numbers only.
+        AppLogger.services.info("Titles helper ready", [
+            "load_s": String(format: "%.1f", ProcessInfo.processInfo.systemUptime - spawnedAt),
+        ])
+        #else
+        _ = spawnedAt
+        #endif
     }
 
     /// True when nothing holds `port` on 127.0.0.1 right now. Connections

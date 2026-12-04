@@ -88,8 +88,8 @@ final class MeetingTitlesController: ObservableObject {
     /// helper and holds everything until `.normal`.
     private var underWarningMemoryPressure = false
     private var underCriticalMemoryPressure = false
-    /// Memory free without compression or swap; nil holds nothing.
-    private let availableMemoryBytes: @MainActor () -> UInt64?
+    /// A reading of system memory; nil holds nothing.
+    private let memorySample: @MainActor () -> MeetingTitlesMemoryAdmission.Sample?
 
     /// False while the system reports memory pressure or free memory can't fit
     /// the helper plus a margin; a titles job then waits rather than starting
@@ -97,7 +97,7 @@ final class MeetingTitlesController: ObservableObject {
     var hasMemoryRoomToStartHelper: Bool {
         MeetingTitlesMemoryAdmission.hasRoomToStart(
             underMemoryPressure: underWarningMemoryPressure || underCriticalMemoryPressure,
-            availableBytes: availableMemoryBytes()
+            sample: memorySample()
         )
     }
     private struct WrittenFileStamp: Equatable {
@@ -144,7 +144,7 @@ final class MeetingTitlesController: ObservableObject {
             holdsCatchUp: { MeetingTitlesCatchUpPolicy.shouldHoldNow(physicalMemoryBytes: memoryBytes) },
             catchUpBurstLimit: MeetingTitlesCatchUpPolicy.burstLimit(physicalMemoryBytes: memoryBytes),
             catchUpBurstCooldown: MeetingTitlesCatchUpPolicy.burstCooldown(physicalMemoryBytes: memoryBytes),
-            availableMemoryBytes: { MeetingTitlesMemoryAdmission.availableBytesNow() }
+            memorySample: { MeetingTitlesMemoryAdmission.sampleNow() }
         )
     }()
 
@@ -158,13 +158,13 @@ final class MeetingTitlesController: ObservableObject {
         holdsCatchUp: @escaping @MainActor () -> Bool = { false },
         catchUpBurstLimit: Int? = nil,
         catchUpBurstCooldown: Duration = .seconds(120),
-        availableMemoryBytes: @escaping @MainActor () -> UInt64? = { nil },
+        memorySample: @escaping @MainActor () -> MeetingTitlesMemoryAdmission.Sample? = { nil },
         notificationCenter: NotificationCenter = .default,
         removeModelFiles: (@Sendable () throws -> ModelCacheCleanupResult)? = nil,
         queueEnvironment: ((MeetingTitlesController) -> MeetingTitlesQueue.Environment)? = nil
     ) {
         self.onMeetingChanged = onMeetingChanged
-        self.availableMemoryBytes = availableMemoryBytes
+        self.memorySample = memorySample
         self.notificationCenter = notificationCenter
         self.removeModelFiles = removeModelFiles ?? { try ModelCacheInventory.removeMeetingTitlesModels() }
         self.store = store
@@ -194,6 +194,11 @@ final class MeetingTitlesController: ObservableObject {
             await self?.prepareHelperStart() ?? false
         }
         queue = MeetingTitlesQueue(host: host, environment: environment)
+        // The same check once more right before the spawn: the first start
+        // verifies the 3.1 GB model, and memory can fill up meanwhile.
+        (host as? MeetingTitlesLlamaServer)?.setSpawnAdmission { [weak self] in
+            await self?.hasMemoryRoomToStartHelper ?? false
+        }
         queue.onActivityChange = { [weak self] activity in
             guard let self else { return }
             self.activity = activity

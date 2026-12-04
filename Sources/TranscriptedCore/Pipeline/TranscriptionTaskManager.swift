@@ -349,6 +349,18 @@ public class TranscriptionTaskManager: ObservableObject {
         // Set before the status publishes so a host reading it on
         // `.transcriptSaved` sees this save's timings, never a previous one's.
         lastPipelineTimings = timings
+        if let timings {
+            // Local log only, numbers only: lets a slow or stalled Mac after
+            // Stop be pinned to a stage.
+            AppLogger.pipeline.info("Pipeline stage timings", [
+                "total_s": String(format: "%.1f", timings.processingSeconds),
+                "asleep_s": String(format: "%.1f", timings.sleepSeconds),
+                "models_s": String(format: "%.1f", timings.modelsReadySeconds),
+                "resample_s": String(format: "%.1f", timings.resampleSeconds),
+                "diarize_s": String(format: "%.1f", timings.diarizeSeconds),
+                "stt_s": String(format: "%.1f", timings.speechToTextSeconds),
+            ])
+        }
         populateSavedMetadata(from: transcriptURL, taskId: taskId)
         publishNonFailureStatus(.transcriptSaved, saveOrigin: .pipeline)
         scheduleStatusReset(delay: 4)

@@ -72,6 +72,10 @@ final class MeetingTitlesQueue {
     private(set) var pending: [MeetingTitlesJob] = []
     /// Meetings whose speaker review still waits for answers.
     private(set) var held: [MeetingTitlesJob] = []
+    /// When each file was last saved through `enqueue` (a counter, not a
+    /// clock), so a deferred job goes back in newest-first order.
+    private var saveOrder: [String: Int] = [:]
+    private var saveCount = 0
     private(set) var activity: Activity = .idle {
         didSet { if activity != oldValue { onActivityChange?(activity) } }
     }
@@ -110,6 +114,8 @@ final class MeetingTitlesQueue {
         pending.removeAll { $0.key == job.key }
         held.removeAll { $0.key == job.key }
         pending.insert(job, at: 0)
+        saveCount += 1
+        saveOrder[job.key] = saveCount
         wake()
     }
 
@@ -161,6 +167,7 @@ final class MeetingTitlesQueue {
     func cancelAll() {
         pending.removeAll()
         held.removeAll()
+        saveOrder.removeAll()
         runningJob?.cancel()
         powerWait?.cancel()
     }
@@ -211,18 +218,25 @@ final class MeetingTitlesQueue {
     }
 
     /// The job runner's gate before `host.start()`. A helper the queue
-    /// already has running needs no wait.
-    private func waitForQuietPeriod() async -> Bool {
+    /// already has running needs no wait. When `beforeEngineStart` says no
+    /// (memory too tight, or another helper still holds it) the job is
+    /// deferred: it goes back in the queue instead of waiting here on the
+    /// transcript it read, and the quiet period starts over.
+    private func waitForQuietPeriod() async -> MeetingTitlesEngineGate {
         while true {
-            if Task.isCancelled || !environment.isEnabled() { return false }
-            if engineMayBeRunning { return true }
+            if Task.isCancelled || !environment.isEnabled() { return .cancelled }
+            if engineMayBeRunning { return .start }
             let busy = observeBusy()
             let remaining = remainingQuiet
             if !busy, remaining <= 0 {
                 if let beforeEngineStart = environment.beforeEngineStart {
                     let cleared = await beforeEngineStart()
-                    if Task.isCancelled || !environment.isEnabled() { return false }
-                    if !cleared || observeBusy() {
+                    if Task.isCancelled || !environment.isEnabled() { return .cancelled }
+                    if !cleared {
+                        noteDeferred()
+                        return .deferred
+                    }
+                    if observeBusy() {
                         wasBusy = true
                         lastBusyAt = environment.now()
                         activity = .waitingForBusy
@@ -237,7 +251,36 @@ final class MeetingTitlesQueue {
         }
         engineMayBeRunning = true
         activity = .labeling
-        return true
+        return .start
+    }
+
+    /// A start was held: wait a whole quiet period before asking again.
+    private func noteDeferred() {
+        wasBusy = true
+        lastBusyAt = environment.now()
+        activity = .waitingForBusy
+    }
+
+    /// Puts a deferred job back where `enqueue` order says: saved meetings
+    /// newest first, then the rescan. A copy queued meanwhile stays and takes
+    /// this job's title evidence.
+    private func requeueDeferred(_ job: MeetingTitlesJob) {
+        if let index = pending.firstIndex(where: { $0.key == job.key }) {
+            if pending[index].titleRule == .fromFile {
+                var kept = job
+                kept.waitsForPower = job.waitsForPower && pending[index].waitsForPower
+                pending[index] = kept
+            }
+            return
+        }
+        let index: Int?
+        if job.waitsForPower {
+            index = pending.firstIndex(where: \.waitsForPower)
+        } else {
+            let order = saveOrder[job.key] ?? 0
+            index = pending.firstIndex { $0.waitsForPower || (saveOrder[$0.key] ?? 0) < order }
+        }
+        pending.insert(job, at: index ?? pending.endIndex)
     }
 
     private func isAwaitingSpeakerReview(_ url: URL, _ captureID: UUID?) -> Bool {
@@ -266,6 +309,7 @@ final class MeetingTitlesQueue {
             guard environment.isEnabled() else {
                 pending.removeAll()
                 held.removeAll()
+                saveOrder.removeAll()
                 break
             }
             if pending.isEmpty {
@@ -315,6 +359,11 @@ final class MeetingTitlesQueue {
             activity = .labeling
             let result = await runWatched(job)
             onJobFinished?(job, result)
+            defer {
+                if !pending.contains(where: { $0.key == job.key }), !held.contains(where: { $0.key == job.key }) {
+                    saveOrder[job.key] = nil
+                }
+            }
             switch result {
             case .engineUnavailable:
                 // Keep the job; the next save or a retry wakes the queue again.
@@ -341,6 +390,15 @@ final class MeetingTitlesQueue {
                         pending.insert(job, at: 0)
                     }
                 }
+            case .deferred:
+                // Memory too tight to start the helper (checked again right
+                // before the spawn). Back in the queue; the next pick reads
+                // the file again, so a rename meanwhile is what gets labeled.
+                consecutiveCatchUpJobs = 0
+                if engineMayBeRunning { await stopEngine() }
+                noteDeferred()
+                if environment.isEnabled() { requeueDeferred(job) }
+                await environment.sleep(environment.busyPollInterval)
             case .awaitingSpeakerReview:
                 if !held.contains(where: { $0.key == job.key }) { held.append(job) }
             default:
@@ -382,7 +440,7 @@ final class MeetingTitlesQueue {
                 await self?.isAwaitingSpeakerReview(url, captureID) ?? false
             },
             mayStartEngine: { [weak self] in
-                await self?.waitForQuietPeriod() ?? false
+                await self?.waitForQuietPeriod() ?? .cancelled
             }
         )
         let task = Task.detached(priority: .utility) { await runner(job, host, hooks) }
