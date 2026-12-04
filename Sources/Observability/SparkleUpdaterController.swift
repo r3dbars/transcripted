@@ -103,6 +103,8 @@ final class SparkleUpdaterController: NSObject, ObservableObject {
     static let pendingInstalledUpdateKindKey = "Transcripted.PendingInstalledUpdateKind"
     static let deferredBackgroundCheckErrorDomain = "Transcripted.UpdateCheckDeferred"
     static let deferralAllowsProbeKey = "Transcripted.UpdateCheckDeferred.allowsProbe"
+    static let fallbackProbeAttempts = 40
+    static let fallbackProbeRetryNanoseconds: UInt64 = 500_000_000
     private static var isLaunchUISmoke: Bool {
         AutomatedLaunchEnvironment.isActive()
     }
@@ -281,6 +283,24 @@ final class SparkleUpdaterController: NSObject, ObservableObject {
         startUpdaterIfNeeded()
         guard beginObservedUpdateCheckIfPossible() else { return }
         updaterController.updater.checkForUpdateInformation()
+    }
+
+    /// For screens that only show the status (Settings, the menu bar
+    /// panel). Opening them never starts Sparkle or reads the feed on its
+    /// own: that waits for the launch plan, an update click, or automatic
+    /// checks already running.
+    func refreshUpdateStatusForDisplay() {
+        guard !Self.isLaunchUISmoke else { return }
+        guard hasConfiguredFeedURL else {
+            setUpdateStatus(.unknown, canCheckForUpdates: false)
+            return
+        }
+        let updater = updaterController.updater
+        guard hasStartedUpdater, updater.automaticallyChecksForUpdates else {
+            syncReadiness(from: updater)
+            return
+        }
+        refreshUpdateStatus()
     }
 
     func performUserUpdateAction(surface: String) {

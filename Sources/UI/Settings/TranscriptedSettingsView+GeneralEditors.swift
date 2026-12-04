@@ -515,7 +515,11 @@ extension TranscriptedSettingsView {
                             // re-reads the preference on the far side, so the flip
                             // below used to discard this capture before it was ever
                             // processed. Drain first so the one metric this ordering
-                            // exists for actually leaves.
+                            // exists for actually leaves. During the launch quiet
+                            // period it only reaches the buffer, which the opt-out
+                            // then clears, so an opt-out in the first 5 minutes
+                            // isn't counted. That's on purpose: nothing may leave
+                            // early, and dropping it is the private outcome.
                             trackSettingsToggle("anonymous_analytics", enabled: false, page: .general)
                             AnalyticsReporter.drainPendingTrackCalls()
                             RetentionTelemetry.setAnalyticsEnabled(false)

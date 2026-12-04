@@ -308,6 +308,10 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
     private static let deliveryQueueSpecificKey = DispatchSpecificKey<Bool>()
     private let deliveryQueue = DispatchQueue(label: "com.transcripted.analytics.delivery-buffer")
     private var inFlightCaptureIDs: Set<String> = []
+    /// Live requests, so opting out cancels any still connecting (the end of
+    /// the launch hold submits the whole buffer at once).
+    private var inFlightTasks: [String: URLSessionTask] = [:]
+    private var submittedCaptureCount = 0
     private var preferenceObserver: NSObjectProtocol?
     private var terminationObserver: NSObjectProtocol?
     private var digestTimer: DispatchSourceTimer?
@@ -404,6 +408,15 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
         }
     }
 
+    /// How many requests this reporter has handed to the transport, ever.
+    /// `send` counts on the delivery queue before the request starts, so a
+    /// read after a queue barrier is exact.
+    func submittedCaptureCountForTesting() -> Int {
+        var count = 0
+        syncOnDeliveryQueue { count = submittedCaptureCount }
+        return count
+    }
+
     func flushPendingCapturesForTesting() {
         flushPendingCaptures()
     }
@@ -421,7 +434,10 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
     ///
     /// This does not defeat "opt-out purges the buffer": the capture gets its one
     /// delivery attempt while still enabled, and the subsequent preference change
-    /// still deletes the retry file and blocks further sends.
+    /// still deletes the retry file and blocks further sends. During the launch
+    /// hold there is no delivery attempt: the capture waits in the buffer and the
+    /// opt-out clears it, so an early opt-out isn't counted (accepted; the hold
+    /// promises nothing leaves early).
     static func drainPendingTrackCalls() {
         shared.persistPendingCapturesNow()
     }
@@ -471,6 +487,8 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
     }
 
     private func clearBufferedCapturesLocked() {
+        for task in inFlightTasks.values { task.cancel() }
+        inFlightTasks.removeAll()
         pendingPersistWorkItem?.cancel()
         pendingPersistWorkItem = nil
         needsPersist = false
@@ -577,12 +595,15 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = data
 
-        session.dataTask(with: request) { [weak self] _, response, error in
+        let task = session.dataTask(with: request) { [weak self] _, response, error in
             let result = AnalyticsDeliveryPolicy.result(response: response, error: error)
             self?.deliveryQueue.async { [weak self] in
                 self?.completeDeliveryLocked(for: capture, result: result)
             }
-        }.resume()
+        }
+        inFlightTasks[capture.id] = task
+        submittedCaptureCount += 1
+        task.resume()
     }
 
     private func completeDelivery(for capture: PendingAnalyticsCapture, result: AnalyticsDeliveryResult) {
@@ -592,7 +613,10 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
     }
 
     private func completeDeliveryLocked(for capture: PendingAnalyticsCapture, result: AnalyticsDeliveryResult) {
-        defer { inFlightCaptureIDs.remove(capture.id) }
+        defer {
+            inFlightCaptureIDs.remove(capture.id)
+            inFlightTasks[capture.id] = nil
+        }
 
         guard analyticsEnabled() else {
             inFlightCaptureIDs.removeAll()

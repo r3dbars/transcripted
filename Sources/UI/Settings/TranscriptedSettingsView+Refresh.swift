@@ -174,7 +174,7 @@ extension TranscriptedSettingsView {
         crashReportingEnabled = CrashReportingPreferences.isEnabled()
         anonymousAnalyticsEnabled = AnalyticsPreferences.isEnabled()
         if case .unknown = sparkleUpdater.updateStatus.state {
-            sparkleUpdater.refreshUpdateStatus()
+            sparkleUpdater.refreshUpdateStatusForDisplay()
         }
     }
 

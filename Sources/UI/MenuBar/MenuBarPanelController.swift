@@ -177,7 +177,7 @@ final class MenuBarPanelController: NSViewController {
         )
 
         if allowUpdateRefresh, case .unknown = appState.sparkleUpdater.updateStatus.state {
-            appState.sparkleUpdater.refreshUpdateStatus()
+            appState.sparkleUpdater.refreshUpdateStatusForDisplay()
         }
 
         content.needsLayout = true

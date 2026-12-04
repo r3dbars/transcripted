@@ -112,7 +112,9 @@ extension TranscriptedSettingsView {
                 Button {
                     trackSettingsAction("footer_version_check_updates", page: navigation.selectedPage)
                     footerVersionCheckActive = true
-                    sparkleUpdater.checkForUpdates()
+                    // The shared click path parks or explains a click that
+                    // lands while a background check is reading the feed.
+                    sparkleUpdater.performUserUpdateAction(surface: "settings_footer")
                 } label: {
                     Text(footerVersionLabel(phase: phase, downloadsAutomatically: downloadsAutomatically))
                         .textRole(.small)

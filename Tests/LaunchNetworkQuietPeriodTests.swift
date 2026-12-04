@@ -60,19 +60,27 @@ func testLaunchNetworkQuietPeriod() {
     }
 
     runSuite("UpdaterLaunchStartPlan keeps updates coming for someone who only opens the app for 3 minutes") {
-        // One 3-minute session a day for two weeks, last check long ago.
+        // 3-minute sessions at uneven gaps: some start overdue, some don't,
+        // and none lasts long enough to reach the 5-minute hold.
         let session: TimeInterval = 180
+        let gaps: [TimeInterval] = [3_600, 7_200, 3_600, 14_400, 1_800, 3_600, 21_600, 7_200, 3_600, 3_600, 86_400, 3_600, 7_200, 10_800]
         var now: TimeInterval = 0
-        var lastCheck: TimeInterval? = -30 * 86_400
-        var checks = 0
-        for _ in 0..<14 {
-            if case .startAndCheck(let after) = plan(lastCheckAge: lastCheck.map { now - $0 }), after < session {
-                checks += 1
+        var lastCheck: TimeInterval? = nil
+        var overdueSessions = 0
+        var overdueSessionsThatChecked = 0
+        var notOverdueSessions = 0
+        for gap in gaps + gaps + gaps {
+            let age = lastCheck.map { now - $0 }
+            let overdue = UpdaterLaunchStartPlan.isOverdue(lastCheckAge: age, checkInterval: interval)
+            if overdue { overdueSessions += 1 } else { notOverdueSessions += 1 }
+            if case .startAndCheck(let after) = plan(lastCheckAge: age), after < session {
                 lastCheck = now + after
+                if overdue { overdueSessionsThatChecked += 1 }
             }
-            now += 86_400
+            now += gap
         }
-        assertEqual(checks, 14, "every short daily session gets its overdue check")
+        assertTrue(notOverdueSessions > 0 && overdueSessions > 0, "the schedule mixes both cases")
+        assertEqual(overdueSessionsThatChecked, overdueSessions, "every short session that starts overdue checks before it ends")
     }
 
     runSuite("UpdaterLaunchStartPlan never reads the feed at launch when automatic checks are off") {

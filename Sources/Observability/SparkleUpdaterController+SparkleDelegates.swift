@@ -166,9 +166,20 @@ extension SparkleUpdaterController: SPUUpdaterDelegate {
             // after this callback returns: starting a session inside it would
             // stop Sparkle from scheduling its next check.
             Task { @MainActor [weak self] in
-                // Rechecked here: the switch may flip before this runs.
-                guard let self, self.updaterController.updater.automaticallyChecksForUpdates else { return }
-                self.refreshUpdateStatus()
+                // Sparkle stays busy for a moment while it schedules its next
+                // check; a probe started then is dropped, and Sparkle has
+                // already stamped this attempt as its last check. Wait until
+                // it's free, rechecking the switch each time.
+                for _ in 0..<Self.fallbackProbeAttempts {
+                    guard let self else { return }
+                    let updater = self.updaterController.updater
+                    guard updater.automaticallyChecksForUpdates else { return }
+                    if updater.canCheckForUpdates, !updater.sessionInProgress {
+                        self.refreshUpdateStatus()
+                        return
+                    }
+                    try? await Task.sleep(nanoseconds: Self.fallbackProbeRetryNanoseconds)
+                }
             }
             return
         }

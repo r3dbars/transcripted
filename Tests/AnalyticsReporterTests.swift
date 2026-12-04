@@ -678,6 +678,7 @@ func testAnalyticsReporter() {
         fixture.reporter.persistPendingCapturesNow()
         fixture.reporter.flushPendingCapturesForTesting()
         fixture.reporter.persistPendingCapturesNow()
+        assertEqual(fixture.reporter.submittedCaptureCountForTesting(), 0, "nothing is handed to the transport during the launch hold")
         assertEqual(AnalyticsReporterTestURLProtocol.requestCount(), 0, "nothing goes out during the launch hold")
         assertEqual(loadBufferedAnalyticsCaptures(from: fixture.bufferURL).count, 2, "held events wait in the buffer")
 
@@ -685,7 +686,7 @@ func testAnalyticsReporter() {
         clock.now = Date(timeIntervalSince1970: 90_000)
         fixture.reporter.flushPendingCapturesForTesting()
         fixture.reporter.persistPendingCapturesNow()
-        assertEqual(AnalyticsReporterTestURLProtocol.requestCount(), 0, "a wall-clock jump keeps the hold")
+        assertEqual(fixture.reporter.submittedCaptureCountForTesting(), 0, "a wall-clock jump keeps the hold")
 
         clock.now = Date(timeIntervalSince1970: 1_301)
         uptime.now = Date(timeIntervalSince1970: 351)
@@ -693,6 +694,33 @@ func testAnalyticsReporter() {
         assertTrue(
             waitUntil { AnalyticsReporterTestURLProtocol.requestCount() == 2 },
             "both held events go out once the hold ends"
+        )
+    }
+
+    runSuite("AnalyticsReporter sends held events on its own when the hold ends") {
+        let fixture = makeAnalyticsReporterFixture(
+            responses: [.status(200)],
+            holdsSendsFor: 0.2
+        )
+        defer { fixture.cleanup() }
+
+        fixture.reporter.trackEvent("app_launched")
+        assertTrue(
+            waitUntil(timeout: 5) { AnalyticsReporterTestURLProtocol.requestCount() == 1 },
+            "the reporter's own wake-up sends the held event, with no manual flush"
+        )
+    }
+
+    runSuite("AnalyticsReporter cancels requests still in flight when analytics is turned off") {
+        let fixture = makeAnalyticsReporterFixture(responses: [.hang], observePreferenceChanges: true)
+        defer { fixture.cleanup() }
+
+        fixture.reporter.trackEvent("app_launched")
+        assertTrue(waitUntil { AnalyticsReporterTestURLProtocol.requestCount() == 1 }, "the request is in flight")
+        AnalyticsPreferences.setEnabled(false, userDefaults: fixture.userDefaults)
+        assertTrue(
+            waitUntil { AnalyticsReporterTestURLProtocol.stoppedCount() == 1 },
+            "opting out cancels the stuck request instead of letting it finish later"
         )
     }
 
@@ -792,6 +820,10 @@ func testAnalyticsReporter() {
         assertTrue(capped.count <= 100, "the cap still holds")
         assertTrue(capped.contains { $0.id == "first-launch" }, "the one-shot first-launch event survives the cap")
         assertFalse(capped.contains { $0.id == "event-0" }, "the oldest ordinary event yields instead")
+
+        let weeksLater = Date(timeIntervalSince1970: 100 + 30 * 86_400)
+        let aged = store.cappedRecords([firstLaunch, makePendingAnalyticsCapture(id: "old", event: "dictation_completed", enqueuedAt: 100)], now: weeksLater)
+        assertEqual(aged.map(\.id), ["first-launch"], "first-launch outlives the TTL that expires ordinary events")
     }
 
     runSuite("AnalyticsDeliveryBufferStore caps records, expires stale captures, and recovers from corrupt JSON") {
@@ -899,6 +931,8 @@ private final class AnalyticsReporterFixture {
 private enum AnalyticsReporterTestResponse {
     case status(Int)
     case networkFailure
+    /// Never answers, like a request stuck connecting.
+    case hang
 }
 
 private final class AnalyticsTestClock: @unchecked Sendable {
@@ -1032,6 +1066,13 @@ private final class AnalyticsReporterTestURLProtocol: URLProtocol {
     private static var responses: [AnalyticsReporterTestResponse] = []
     private static var requests: [URLRequest] = []
     private static var payloads: [[String: Any]] = []
+    private static var stopped = 0
+
+    static func stoppedCount() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return stopped
+    }
 
     static func wirePayloads() -> [[String: Any]] {
         lock.lock()
@@ -1044,6 +1085,7 @@ private final class AnalyticsReporterTestURLProtocol: URLProtocol {
         self.responses = responses
         self.requests = []
         self.payloads = []
+        self.stopped = 0
         lock.unlock()
     }
 
@@ -1067,6 +1109,8 @@ private final class AnalyticsReporterTestURLProtocol: URLProtocol {
         switch response {
         case .networkFailure:
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+        case .hang:
+            break
         case .status(let status):
             let response = HTTPURLResponse(
                 url: request.url!,
@@ -1080,7 +1124,11 @@ private final class AnalyticsReporterTestURLProtocol: URLProtocol {
         }
     }
 
-    override func stopLoading() {}
+    override func stopLoading() {
+        Self.lock.lock()
+        Self.stopped += 1
+        Self.lock.unlock()
+    }
 
     private static func nextResponse(recording request: URLRequest) -> AnalyticsReporterTestResponse {
         var body = request.httpBody ?? Data()
