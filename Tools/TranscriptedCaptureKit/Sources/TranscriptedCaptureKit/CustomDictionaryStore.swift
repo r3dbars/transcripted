@@ -96,6 +96,10 @@ public final class CustomDictionaryLocation: @unchecked Sendable {
     /// The shipping app's bundle identifier, which names its defaults domain.
     public static let appDomain = "com.justinbetker.draft"
     public static let domainEnvironmentKey = "TRANSCRIPTED_APP_DEFAULTS_DOMAIN"
+    /// Every override domain must start with this, so no spelling of the
+    /// app's domain (defaults domains ignore case on a normal Mac disk) can
+    /// pass as a test one.
+    public static let testDomainPrefix = "test."
 
     /// Any of these means "a test, lab or harness run, not the user's". The
     /// launch harness keys mirror the app's AutomatedLaunchEnvironment.
@@ -131,7 +135,8 @@ public final class CustomDictionaryLocation: @unchecked Sendable {
     /// The app's domain and Application Support folder for a normal run.
     /// In a harness run (any `harnessEnvironmentKeys` set) only a test domain
     /// named by `TRANSCRIPTED_APP_DEFAULTS_DOMAIN` is allowed; the app's
-    /// domain is refused however it was chosen.
+    /// domain is refused however it was chosen or spelled. An override must
+    /// start with `test.`.
     public static func resolve(
         environment: [String: String] = ProcessInfo.processInfo.environment,
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
@@ -141,12 +146,15 @@ public final class CustomDictionaryLocation: @unchecked Sendable {
         }
         let harnessKey = harnessEnvironmentKeys.first { !value($0).isEmpty }
         let override = value(domainEnvironmentKey)
+        if !override.isEmpty, !override.lowercased().hasPrefix(testDomainPrefix) {
+            return .refused("\(domainEnvironmentKey) must name a test defaults domain starting with \"\(testDomainPrefix)\", such as test.example.dictionary.")
+        }
         let domain = override.isEmpty ? appDomain : override
 
-        if domain == appDomain {
+        if domain.lowercased() == appDomain.lowercased() {
             if let harnessKey {
                 return .refused(
-                    "\(harnessKey) is set, so this is a test run and it won't touch the app's real dictionary. Set \(domainEnvironmentKey) to a test defaults domain such as com.example.test."
+                    "\(harnessKey) is set, so this is a test run and it won't touch the app's real dictionary. Set \(domainEnvironmentKey) to a test defaults domain such as test.example.dictionary."
                 )
             }
             let folder = homeDirectory.appendingPathComponent("Library/Application Support/Transcripted", isDirectory: true)
@@ -157,7 +165,7 @@ public final class CustomDictionaryLocation: @unchecked Sendable {
         }
 
         guard isPlainDomain(domain) else {
-            return .refused("\(domainEnvironmentKey) must be a reverse-DNS defaults domain such as com.example.test.")
+            return .refused("\(domainEnvironmentKey) must be a reverse-DNS defaults domain such as test.example.dictionary.")
         }
         // A test domain never pairs with the real folder: the running app
         // watches that inbox and would commit into the real dictionary.
@@ -176,7 +184,7 @@ public final class CustomDictionaryLocation: @unchecked Sendable {
             return .refused("A test defaults domain can't use the app's real Application Support folder.")
         }
         guard let location = CustomDictionaryLocation(domain: domain, supportFolder: folder) else {
-            return .refused("\(domainEnvironmentKey) must be a reverse-DNS defaults domain such as com.example.test.")
+            return .refused("\(domainEnvironmentKey) must be a reverse-DNS defaults domain such as test.example.dictionary.")
         }
         return .location(location)
     }

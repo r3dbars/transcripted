@@ -79,6 +79,37 @@ func testCustomDictionaryPreferences() {
         assertEqual(kept.count, 200)
     }
 
+    runSuite("CustomDictionaryCapacity keeps a saved rule whose edit doesn't fit") {
+        // Fill the text limit, then lengthen one saved rule's fix.
+        var lines = (1...140).map { "Word\($0) -> " + String(repeating: "x", count: 70) }
+        let saved = lines.joined(separator: "\n")
+        assertTrue(saved.count <= CustomDictionaryFormat.maxRawTextLength)
+        let room = CustomDictionaryFormat.maxRawTextLength - saved.count
+        lines[0] = "Word1 -> " + String(repeating: "x", count: 70 + room + 5)
+        let fitted = CustomDictionaryCapacity.fit(desired: lines.joined(separator: "\n"), committed: saved)
+        assertTrue(fitted.droppedLocal, "the edit doesn't fit")
+        let word1 = CustomDictionaryFormat.entries(from: fitted.raw).first { $0.spoken == "Word1" }
+        assertEqual(word1?.replacement, String(repeating: "x", count: 70), "the saved version stays instead of the rule disappearing")
+        assertEqual(CustomDictionaryFormat.entries(from: fitted.raw).count, 140)
+    }
+
+    runSuite("CustomDictionaryOutsideChange folds rules saved elsewhere into typed text, saved rule first") {
+        let change = CustomDictionaryOutsideChange(lastSaved: "Acme", stored: "Acme\nacmee -> Acme\nKubernetes")
+        let typed = "Acme\nacmee -> Acme Labs\nGrafana"
+        let merged = change.applied(toText: typed)
+        assertTrue(merged.conflicted, "the user is told their unsaved line gave way")
+        assertEqual(
+            Set(CustomDictionaryFormat.entries(from: merged.text)),
+            [
+                CustomDictionaryEntry(spoken: "Acme", replacement: "Acme"),
+                CustomDictionaryEntry(spoken: "Grafana", replacement: "Grafana"),
+                CustomDictionaryEntry(spoken: "acmee", replacement: "Acme"),
+                CustomDictionaryEntry(spoken: "Kubernetes", replacement: "Kubernetes"),
+            ],
+            "the saved rule wins and nothing saved elsewhere is lost"
+        )
+    }
+
     runSuite("CustomDictionaryApproval adds a request's new rules in one transaction") {
         let (defaults, suiteName) = makeCustomDictionaryDefaults()
         let lockFolder = FileManager.default.temporaryDirectory.appendingPathComponent("dictionary-lock-\(UUID().uuidString)")
@@ -101,9 +132,12 @@ func testCustomDictionaryPreferences() {
             createdAt: Date(),
             rules: [.init(heard: "Post Hog", term: "PostHog"), .init(heard: "Kubernetes", term: "Kubernetes")]
         )
-        assertEqual(CustomDictionaryApproval.add(request, commit: commit), .added(1), "only the new rule is added")
+        assertEqual(CustomDictionaryApproval.add(request, commit: commit), .saved(added: 1, conflicts: 0), "only the new rule is added")
         assertEqual(CustomDictionaryPreferences.rawText(userDefaults: defaults), "post hog -> PostHog\nKubernetes")
-        assertEqual(CustomDictionaryApproval.add(request, commit: commit), .nothingNew, "pressing Add twice changes nothing")
+        assertEqual(CustomDictionaryApproval.add(request, commit: commit), .saved(added: 0, conflicts: 0), "pressing Add twice changes nothing")
+        let other = CustomDictionaryRequest(version: 1, id: UUID().uuidString, createdAt: Date(), rules: [.init(heard: "post hog", term: "Posthog"), .init(heard: "Grafana", term: "Grafana")])
+        assertEqual(CustomDictionaryApproval.add(other, commit: commit), .saved(added: 1, conflicts: 1), "a word with a different saved fix is counted, not added")
+        assertEqual(CustomDictionaryPreferences.rawText(userDefaults: defaults), "post hog -> PostHog\nKubernetes\nGrafana")
 
         CustomDictionaryPreferences.setRawText((1...200).map { "Word\($0)" }.joined(separator: "\n"), userDefaults: defaults)
         let extra = CustomDictionaryRequest(version: 1, id: UUID().uuidString, createdAt: Date(), rules: [.init(heard: "Extra", term: "Extra")])

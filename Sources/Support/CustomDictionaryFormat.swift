@@ -99,17 +99,34 @@ enum CustomDictionaryFormat {
     /// same key, or either one's matcher matches the whole of the other
     /// (case folding can make "Groß" match "GROSS").
     static func isEquivalentHeard(_ first: String, _ second: String) -> Bool {
-        if matchKey(first) == matchKey(second) { return true }
-        return matchesWhole(pattern: matcherPattern(for: first), text: normalizedTerm(second))
-            || matchesWhole(pattern: matcherPattern(for: second), text: normalizedTerm(first))
+        HeardMatcher(first).isEquivalent(to: HeardMatcher(second))
     }
 
-    private static func matchesWhole(pattern: String, text: String) -> Bool {
-        guard let regex = try? NSRegularExpression(pattern: "^(?:" + pattern + ")$", options: [.caseInsensitive]) else {
-            return false
+    /// One heard phrase, compiled once, for comparing against many others
+    /// (a merge compares every new rule with every saved one).
+    struct HeardMatcher {
+        let key: String
+        let normalized: String
+        private let wholeMatch: NSRegularExpression?
+
+        init(_ spoken: String) {
+            normalized = CustomDictionaryFormat.normalizedTerm(spoken)
+            key = normalized.lowercased()
+            wholeMatch = try? NSRegularExpression(
+                pattern: "^(?:" + CustomDictionaryFormat.matcherPattern(for: normalized) + ")$",
+                options: [.caseInsensitive]
+            )
         }
-        let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        return regex.firstMatch(in: text, options: [], range: range) != nil
+
+        func isEquivalent(to other: HeardMatcher) -> Bool {
+            key == other.key || matchesWhole(other.normalized) || other.matchesWhole(normalized)
+        }
+
+        private func matchesWhole(_ text: String) -> Bool {
+            guard let wholeMatch else { return false }
+            let range = NSRange(text.startIndex..<text.endIndex, in: text)
+            return wholeMatch.firstMatch(in: text, options: [], range: range) != nil
+        }
     }
 
     private static func startsWithWordCharacter(_ term: String) -> Bool {
@@ -179,6 +196,9 @@ struct CustomDictionaryInputProblem: Error, Equatable {
 enum CustomDictionaryValidation {
     static let maxAdditionsPerCall = 20
     static let maxTermLength = 60
+    /// A character can be many bytes (combining marks), so bytes are capped
+    /// too; it keeps a request file small.
+    static let maxTermBytes = 240
 
     /// Normalized rules in request order, duplicates folded. Throws on the
     /// first problem, naming the word and the fix. `term` is the right
@@ -194,6 +214,7 @@ enum CustomDictionaryValidation {
         }
 
         var entries: [CustomDictionaryEntry] = []
+        var matchers: [CustomDictionaryFormat.HeardMatcher] = []
         for (position, word) in words.enumerated() {
             let label = "Word \(position + 1)"
             let term = try checkedPhrase(word.term, field: "term", label: label)
@@ -214,7 +235,9 @@ enum CustomDictionaryValidation {
             }
 
             let entry = CustomDictionaryEntry(spoken: spoken, replacement: term)
-            if let earlier = entries.first(where: { CustomDictionaryFormat.isEquivalentHeard($0.spoken, spoken) }) {
+            let matcher = CustomDictionaryFormat.HeardMatcher(spoken)
+            if let index = matchers.firstIndex(where: { $0.isEquivalent(to: matcher) }) {
+                let earlier = entries[index]
                 guard earlier.replacement == entry.replacement else {
                     throw CustomDictionaryInputProblem(
                         "\(label): \"\(spoken)\" is sent twice with different terms (\"\(earlier.replacement)\" and \"\(entry.replacement)\"). Send one."
@@ -223,6 +246,7 @@ enum CustomDictionaryValidation {
                 continue
             }
             entries.append(entry)
+            matchers.append(matcher)
         }
         return entries
     }
@@ -235,7 +259,7 @@ enum CustomDictionaryValidation {
         guard !phrase.isEmpty else {
             throw CustomDictionaryInputProblem("\(label): \(field) is empty.")
         }
-        guard phrase.count <= maxTermLength else {
+        guard phrase.count <= maxTermLength, phrase.utf8.count <= maxTermBytes else {
             throw CustomDictionaryInputProblem(
                 "\(label): \(field) is \(phrase.count) characters; the limit is \(maxTermLength). Send the word or short phrase only."
             )
@@ -308,9 +332,26 @@ struct CustomDictionaryMergePlan: Equatable {
     /// are kept byte for byte. Both format limits are checked on the result.
     init(requested: [CustomDictionaryEntry], existingRaw: String) {
         let existing = CustomDictionaryFormat.entries(from: existingRaw)
+        // Same key first (a dictionary lookup), regex equivalence only for
+        // the rest, with each phrase compiled once: 200 saved x 20 new stays
+        // in the milliseconds.
+        var byKey: [String: CustomDictionaryEntry] = [:]
+        for entry in existing where byKey[CustomDictionaryFormat.matchKey(entry.spoken)] == nil {
+            byKey[CustomDictionaryFormat.matchKey(entry.spoken)] = entry
+        }
+        var existingMatchers: [(entry: CustomDictionaryEntry, matcher: CustomDictionaryFormat.HeardMatcher)]?
         var outcomes: [(entry: CustomDictionaryEntry, kind: CustomDictionaryAddOutcomeKind)] = []
         for entry in requested {
-            if let current = existing.first(where: { CustomDictionaryFormat.isEquivalentHeard($0.spoken, entry.spoken) }) {
+            let current: CustomDictionaryEntry?
+            if let sameKey = byKey[CustomDictionaryFormat.matchKey(entry.spoken)] {
+                current = sameKey
+            } else {
+                let matchers = existingMatchers ?? existing.map { ($0, CustomDictionaryFormat.HeardMatcher($0.spoken)) }
+                existingMatchers = matchers
+                let wanted = CustomDictionaryFormat.HeardMatcher(entry.spoken)
+                current = matchers.first(where: { $0.matcher.isEquivalent(to: wanted) })?.entry
+            }
+            if let current {
                 outcomes.append((entry, current.replacement == entry.replacement ? .alreadyPresent : .conflict))
             } else {
                 outcomes.append((entry, .added))

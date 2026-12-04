@@ -115,7 +115,86 @@ final class CustomDictionaryStoreTests: XCTestCase {
         XCTAssertThrowsError(try CustomDictionaryRequestInbox.stage([CustomDictionaryEntry(spoken: "Extra", replacement: "Extra")], in: inbox))
     }
 
+    func testASymlinkedInboxHoldsNothingAndOtherFilesAreNeverTouched() throws {
+        let elsewhere = support.appendingPathComponent("elsewhere")
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        let bystander = elsewhere.appendingPathComponent("\(UUID().uuidString).json")
+        try Data("not a request".utf8).write(to: bystander)
+        let inbox = support.appendingPathComponent(CustomDictionaryRequestInbox.folderName)
+        try FileManager.default.createSymbolicLink(at: inbox, withDestinationURL: elsewhere)
+
+        XCTAssertTrue(CustomDictionaryRequestInbox.pending(in: inbox).isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: bystander.path), "a symlinked inbox never deletes through the link")
+        XCTAssertThrowsError(try CustomDictionaryRequestInbox.stage([CustomDictionaryEntry(spoken: "Acme", replacement: "Acme")], in: inbox))
+
+        let real = support.appendingPathComponent("real-inbox")
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        let notes = real.appendingPathComponent("notes.json")
+        try Data("keep me".utf8).write(to: notes)
+        _ = CustomDictionaryRequestInbox.pending(in: real)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: notes.path), "only <UUID>.json files are managed")
+    }
+
+    func testANewerHelpersRequestIsLeftAlone() throws {
+        let inbox = support.appendingPathComponent(CustomDictionaryRequestInbox.folderName)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        let id = UUID().uuidString
+        let newer = inbox.appendingPathComponent("\(id).json")
+        try Data(#"{"version":2,"id":"\#(id)","createdAt":1800000000,"rules":[],"extra":true}"#.utf8).write(to: newer)
+        XCTAssertTrue(CustomDictionaryRequestInbox.pending(in: inbox, now: Date(timeIntervalSince1970: 1_800_000_100)).isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: newer.path), "an app older than the helper must not delete its requests")
+    }
+
+    func testStaleTemporaryFilesAreCleared() throws {
+        let inbox = support.appendingPathComponent(CustomDictionaryRequestInbox.folderName)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        let stale = inbox.appendingPathComponent(".\(UUID().uuidString).tmp")
+        try Data("{}".utf8).write(to: stale)
+        let written = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: stale.path)[.modificationDate] as? Date)
+        _ = CustomDictionaryRequestInbox.pending(in: inbox, now: written.addingTimeInterval(30))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: stale.path), "a stage in progress is left alone")
+        _ = CustomDictionaryRequestInbox.pending(in: inbox, now: written.addingTimeInterval(2 * 60 * 60))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stale.path))
+    }
+
+    func testConcurrentStagingKeepsOneCopyAndTheCap() throws {
+        let inbox = support.appendingPathComponent(CustomDictionaryRequestInbox.folderName)
+        for index in 0..<(CustomDictionaryRequestInbox.maxPending - 1) {
+            _ = try CustomDictionaryRequestInbox.stage([CustomDictionaryEntry(spoken: "Term\(index)", replacement: "Term\(index)")], in: inbox)
+        }
+        let rules = [CustomDictionaryEntry(spoken: "Kubernetes", replacement: "Kubernetes")]
+        DispatchQueue.concurrentPerform(iterations: 8) { _ in
+            _ = try? CustomDictionaryRequestInbox.stage(rules, in: inbox)
+        }
+        let waiting = CustomDictionaryRequestInbox.pending(in: inbox)
+        XCTAssertEqual(waiting.count, CustomDictionaryRequestInbox.maxPending)
+        XCTAssertEqual(waiting.filter { $0.entries == rules }.count, 1)
+    }
+
+    func testOneHugeCharacterCantPassTheLengthLimit() {
+        let heavy = "a" + String(repeating: "\u{0301}", count: 2_000)
+        XCTAssertEqual(heavy.count, 1)
+        XCTAssertThrowsError(try CustomDictionaryValidation.validated([(term: heavy, heard: nil)]))
+    }
+
     // MARK: Lock
+
+    func testTheLockWaitsOnlySoLong() throws {
+        let lockURL = support.appendingPathComponent(CustomDictionaryLockFile.name)
+        let held = expectation(description: "held")
+        let release = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            try? CustomDictionaryTransaction.withLock(at: lockURL) {
+                held.fulfill()
+                release.wait()
+            }
+        }
+        wait(for: [held], timeout: 5)
+        var ran = false
+        XCTAssertThrowsError(try CustomDictionaryTransaction.withLock(at: lockURL, timeout: 0.05) { ran = true })
+        XCTAssertFalse(ran)
+        release.signal()
+    }
 
     func testTheLockFailsClosed() throws {
         try FileManager.default.createDirectory(at: support.appendingPathComponent(CustomDictionaryLockFile.name), withIntermediateDirectories: true)
@@ -139,6 +218,18 @@ final class CustomDictionaryStoreTests: XCTestCase {
         let again = try CustomDictionaryStore.add([CustomDictionaryAddition(term: "PostHog", heard: "Post Hog")], at: location)
         XCTAssertEqual(again.results.map(\.outcome), [.alreadyPresent])
         XCTAssertEqual(saved(), "post hog -> PostHog")
+    }
+
+    func testAnyOtherSpellingOfTheAppDomainIsRefused() {
+        let home = URL(fileURLWithPath: "/Users/fixture-home")
+        for domain in ["Com.JustinBetker.Draft", "COM.JUSTINBETKER.DRAFT", "com.example.other"] {
+            guard case .refused = CustomDictionaryLocation.resolve(
+                environment: [CustomDictionaryLocation.domainEnvironmentKey: domain],
+                homeDirectory: home
+            ) else {
+                return XCTFail("\(domain) must not pass as a test domain")
+            }
+        }
     }
 
     func testOnlyPlainDomainsAreAccepted() {

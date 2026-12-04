@@ -137,6 +137,6 @@ final class DictionaryCommandTests: XCTestCase {
         process.waitUntilExit()
         XCTAssertNotEqual(process.terminationStatus, 0)
         let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        XCTAssertTrue(message.contains("test run"), message)
+        XCTAssertTrue(message.contains("test defaults domain"), message)
     }
 }

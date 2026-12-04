@@ -63,28 +63,43 @@ enum CustomDictionaryPreferences {
         domain: String = Bundle.main.bundleIdentifier ?? "com.justinbetker.draft",
         lockURL: URL = FileManager.default.transcriptedAppSupportDir
             .appendingPathComponent(CustomDictionaryLockFile.name, isDirectory: false),
+        lockTimeout: TimeInterval = 10,
         _ change: (String) throws -> String?
     ) throws -> String {
-        try CustomDictionaryTransaction.run(defaults: userDefaults, domain: domain, lockURL: lockURL) { current in
+        try CustomDictionaryTransaction.run(
+            defaults: userDefaults,
+            domain: domain,
+            lockURL: lockURL,
+            lockTimeout: lockTimeout
+        ) { current in
             try change(current).map(clampedRawText)
         }
     }
+
+    /// How long a Settings keystroke waits for the lock on the main actor.
+    /// Uncontended it's free; if a CLI holds it longer, that keystroke's save
+    /// fails visibly and the next one tries again, instead of freezing the UI.
+    static let editorLockTimeout: TimeInterval = 0.15
 }
 
 /// The line under the dictionary editor after a save, or nil.
 enum CustomDictionarySaveNote {
-    static func text(saveFailed: Bool, droppedLocal: Bool) -> String? {
+    static func text(saveFailed: Bool, droppedLocal: Bool, conflicted: Bool = false) -> String? {
         if saveFailed { return "Couldn't save the dictionary just now. Your next change will try again." }
         if droppedLocal {
-            return "The dictionary is full (\(CustomDictionaryFormat.maxEntries) rules or \(CustomDictionaryFormat.maxRawTextLength.formatted()) characters). Rows past the limit aren't saved; remove some to make room."
+            return "The dictionary is full (\(CustomDictionaryFormat.maxEntries) rules or \(CustomDictionaryFormat.maxRawTextLength.formatted()) characters). Changes past the limit aren't saved; remove some rules to make room."
+        }
+        if conflicted {
+            return "A rule for the same words was just saved from outside this window, so it replaced your unsaved row."
         }
         return nil
     }
 }
 
 /// Fits an editor's text into both format limits without dropping a rule
-/// that is already saved: when it doesn't fit, the editor's own new lines
-/// past the limit are the ones left out (the editor says so).
+/// that is already saved. When it doesn't fit, the editor's own changes past
+/// the limit are left out: a new row isn't saved, and an edited rule keeps
+/// its saved version (the editor says so).
 enum CustomDictionaryCapacity {
     static func fit(desired: String, committed: String) -> (raw: String, droppedLocal: Bool) {
         let lines = desired.components(separatedBy: .newlines)
@@ -98,18 +113,46 @@ enum CustomDictionaryCapacity {
             return (desired, false)
         }
 
-        let saved = Set(CustomDictionaryFormat.entries(from: committed))
-        let isSaved = parsedLines.map { $0.map(saved.contains) ?? false }
-        var budgetEntries = CustomDictionaryFormat.maxEntries - isSaved.filter { $0 }.count
+        let savedEntries = CustomDictionaryFormat.entries(from: committed)
+        let saved = Set(savedEntries)
+        var savedByKey: [String: CustomDictionaryEntry] = [:]
+        for entry in savedEntries { savedByKey[CustomDictionaryFormat.matchKey(entry.spoken)] = entry }
+
+        // Reserve room for every saved rule the text still has, in its saved
+        // or edited form: an edit that doesn't fit falls back to the saved
+        // line, so its cost is reserved up front.
+        var budgetEntries = CustomDictionaryFormat.maxEntries
         var budgetCharacters = CustomDictionaryFormat.maxRawTextLength
-            - zip(lines, isSaved).filter(\.1).map { $0.0.count + 1 }.reduce(0, +)
+        var reserved = Set<String>()
+        for (index, entry) in parsedLines.enumerated() {
+            guard let entry else { continue }
+            let key = CustomDictionaryFormat.matchKey(entry.spoken)
+            guard let original = savedByKey[key], reserved.insert(key).inserted else { continue }
+            let cost = saved.contains(entry) ? lines[index].count : CustomDictionaryFormat.line(for: original).count
+            budgetEntries -= 1
+            budgetCharacters -= cost + 1
+        }
+
         var kept: [String] = []
         var dropped = false
+        var placed = Set<String>()
         for (index, line) in lines.enumerated() {
-            if isSaved[index] {
+            guard let entry = parsedLines[index] else { continue }
+            let key = CustomDictionaryFormat.matchKey(entry.spoken)
+            guard placed.insert(key).inserted else { continue }
+            if saved.contains(entry) {
                 kept.append(line)
-            } else if parsedLines[index] == nil {
-                continue
+            } else if let original = savedByKey[key] {
+                // An edit of a saved rule: keep the edit only if its extra
+                // length fits, else keep the saved line.
+                let extra = line.count - CustomDictionaryFormat.line(for: original).count
+                if extra <= budgetCharacters {
+                    kept.append(line)
+                    budgetCharacters -= max(extra, 0)
+                } else {
+                    kept.append(CustomDictionaryFormat.line(for: original))
+                    dropped = true
+                }
             } else if budgetEntries > 0, line.count + 1 <= budgetCharacters {
                 kept.append(line)
                 budgetEntries -= 1
@@ -124,21 +167,25 @@ enum CustomDictionaryCapacity {
 
 /// What the app does when the user presses Add on an assistant's request:
 /// one transaction that appends the request's rules the same way the CLI
-/// does. Rules already there are skipped; a request that doesn't fit saves
-/// nothing.
+/// does. Rules already there are skipped and rules whose words already have a
+/// different fix are left out (and counted, so the prompt can say so); a
+/// request that doesn't fit saves nothing.
 enum CustomDictionaryApproval {
     enum Outcome: Equatable, Sendable {
-        case added(Int)
-        case nothingNew
+        /// `added` rules saved; `conflicts` left out because their words
+        /// already have a different fix.
+        case saved(added: Int, conflicts: Int)
         case full(String)
         case failed(String)
+        /// The request expired or was answered elsewhere; nothing saved.
+        case gone
     }
 
     static func add(
         _ request: CustomDictionaryRequest,
         commit: ((String) throws -> String?) throws -> String = { try CustomDictionaryPreferences.commit($0) }
     ) -> Outcome {
-        var outcome = Outcome.nothingNew
+        var outcome = Outcome.saved(added: 0, conflicts: 0)
         do {
             _ = try commit { current in
                 let plan = CustomDictionaryMergePlan(requested: request.entries, existingRaw: current)
@@ -146,7 +193,8 @@ enum CustomDictionaryApproval {
                     outcome = .full(problem)
                     return nil
                 }
-                outcome = plan.toAdd.isEmpty ? .nothingNew : .added(plan.toAdd.count)
+                let conflicts = plan.outcomes.filter { $0.kind == .conflict }.count
+                outcome = .saved(added: plan.toAdd.count, conflicts: conflicts)
                 return plan.updatedRaw
             }
         } catch let error as CustomDictionaryTransactionError {
@@ -178,6 +226,35 @@ struct CustomDictionaryOutsideChange: Equatable {
     }
 
     var isEmpty: Bool { added.isEmpty && removedKeys.isEmpty }
+}
+
+extension CustomDictionaryOutsideChange {
+    /// The merge for the "Edit as text" box: rules saved elsewhere are added
+    /// to the typed text, and typed lines for words such a rule now covers
+    /// give way to it (`conflicted` says so).
+    func applied(toText text: String) -> (text: String, conflicted: Bool) {
+        var lines = text.components(separatedBy: .newlines)
+        var conflicted = false
+        var appended: [String] = []
+        for entry in added {
+            let key = CustomDictionaryFormat.matchKey(entry.spoken)
+            let matching = lines.indices.filter { index in
+                CustomDictionaryFormat.entries(from: lines[index]).first.map { CustomDictionaryFormat.matchKey($0.spoken) } == key
+            }
+            if matching.contains(where: { CustomDictionaryFormat.entries(from: lines[$0]).first == entry }) {
+                continue
+            }
+            if !matching.isEmpty {
+                conflicted = true
+                for index in matching.reversed() { lines.remove(at: index) }
+            }
+            appended.append(CustomDictionaryFormat.line(for: entry))
+        }
+        guard !appended.isEmpty else { return (text, false) }
+        var merged = lines.joined(separator: "\n")
+        if !merged.isEmpty, !merged.hasSuffix("\n") { merged += "\n" }
+        return (merged + appended.joined(separator: "\n"), conflicted)
+    }
 }
 
 extension UserDefaults {

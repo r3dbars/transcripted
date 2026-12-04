@@ -97,18 +97,16 @@ extension TranscriptedSettingsView {
         // without dropping a saved rule.
         var saveFailed = false
         var droppedLocal = false
+        var conflicted = false
         var saved = customDictionaryText
         do {
-            saved = try CustomDictionaryPreferences.commit { stored in
+            saved = try CustomDictionaryPreferences.commit(lockTimeout: CustomDictionaryPreferences.editorLockTimeout) { stored in
                 var text = text
                 if stored != customDictionaryText {
-                    let change = CustomDictionaryOutsideChange(lastSaved: customDictionaryText, stored: stored)
-                    let typedKeys = Set(CustomDictionaryPreferences.entries(from: text).map { CustomDictionaryFormat.matchKey($0.spoken) })
-                    let missing = change.added.filter { !typedKeys.contains(CustomDictionaryFormat.matchKey($0.spoken)) }
-                    if !missing.isEmpty {
-                        let separator = text.isEmpty || text.hasSuffix("\n") ? "" : "\n"
-                        text += separator + missing.map(CustomDictionaryFormat.line(for:)).joined(separator: "\n")
-                    }
+                    let merged = CustomDictionaryOutsideChange(lastSaved: customDictionaryText, stored: stored)
+                        .applied(toText: text)
+                    text = merged.text
+                    conflicted = merged.conflicted
                 }
                 let fitted = CustomDictionaryCapacity.fit(desired: text, committed: stored)
                 droppedLocal = fitted.droppedLocal
@@ -119,7 +117,7 @@ extension TranscriptedSettingsView {
         }
         customDictionaryText = saved
         customDictionaryRows = CorrectionDraftRow.rows(from: saved)
-        customDictionaryNote = CustomDictionarySaveNote.text(saveFailed: saveFailed, droppedLocal: droppedLocal)
+        customDictionaryNote = CustomDictionarySaveNote.text(saveFailed: saveFailed, droppedLocal: droppedLocal, conflicted: conflicted)
     }
 
     /// The approval prompt or the CLI can add words while this editor is
@@ -132,7 +130,7 @@ extension TranscriptedSettingsView {
         let change = CustomDictionaryOutsideChange(lastSaved: customDictionaryText, stored: stored)
         customDictionaryText = stored
         guard !change.isEmpty else { return }
-        customDictionaryRows = CorrectionDraftRow.merging(customDictionaryRows, outsideChange: change)
+        customDictionaryRows = CorrectionDraftRow.merging(customDictionaryRows, outsideChange: change).rows
     }
 
     func addCorrectionRow() {
@@ -183,11 +181,14 @@ extension TranscriptedSettingsView {
         var rows = rows.isEmpty ? [CorrectionDraftRow()] : rows
         var saveFailed = false
         var droppedLocal = false
+        var conflicted = false
         var saved = customDictionaryText
         do {
-            saved = try CustomDictionaryPreferences.commit { stored in
+            saved = try CustomDictionaryPreferences.commit(lockTimeout: CustomDictionaryPreferences.editorLockTimeout) { stored in
                 if stored != customDictionaryText {
-                    rows = CorrectionDraftRow.merging(rows, outsideChange: CustomDictionaryOutsideChange(lastSaved: customDictionaryText, stored: stored))
+                    let merged = CorrectionDraftRow.merging(rows, outsideChange: CustomDictionaryOutsideChange(lastSaved: customDictionaryText, stored: stored))
+                    rows = merged.rows
+                    conflicted = merged.conflicted
                 }
                 let fitted = CustomDictionaryCapacity.fit(desired: CorrectionDraftRow.rawText(from: rows), committed: stored)
                 droppedLocal = fitted.droppedLocal
@@ -200,7 +201,7 @@ extension TranscriptedSettingsView {
         // with the note); the saved text is what the next save compares to.
         customDictionaryRows = rows
         customDictionaryText = saved
-        customDictionaryNote = CustomDictionarySaveNote.text(saveFailed: saveFailed, droppedLocal: droppedLocal)
+        customDictionaryNote = CustomDictionarySaveNote.text(saveFailed: saveFailed, droppedLocal: droppedLocal, conflicted: conflicted)
     }
 
     func updatePreferredTranscriptionModel(

@@ -20,6 +20,8 @@ final class DictionaryRequestCenter {
     private var panel: DictionaryRequestPanel?
     private var showing: CustomDictionaryRequest?
     private var problem: String?
+    /// The answer card after an Add that left words out.
+    private var result: DictionaryRequestPromptContent?
     private var busy = false
 
     /// Internal (not private) so the fast tests can build a panel.
@@ -85,7 +87,7 @@ final class DictionaryRequestCenter {
     }
 
     private func show(_ pending: [CustomDictionaryRequest]) {
-        guard !busy else { return }
+        guard !busy, result == nil else { return }
         if let showing, pending.contains(where: { $0.id == showing.id }) {
             return
         }
@@ -95,17 +97,22 @@ final class DictionaryRequestCenter {
     }
 
     private func render() {
-        guard let request = showing else {
+        let content: DictionaryRequestPromptContent
+        if let result {
+            content = result
+        } else if let request = showing {
+            content = DictionaryRequestPromptContent(request: request, problem: problem)
+        } else {
             panel?.orderOut(nil)
             return
         }
-        let content = DictionaryRequestPromptContent(request: request, problem: problem)
         let panel = panel ?? makePanel()
         self.panel = panel
         let view = DictionaryRequestPromptView(
             content: content,
             onAdd: { [weak self] in self?.add() },
-            onIgnore: { [weak self] in self?.ignore() }
+            onIgnore: { [weak self] in self?.ignore() },
+            onDone: { [weak self] in self?.dismissResult() }
         )
         let host = FirstMouseHostingView(rootView: view)
         let size = host.fittingSize
@@ -127,6 +134,9 @@ final class DictionaryRequestCenter {
             // The transaction takes the dictionary lock and checks the rules
             // with regexes, so it runs off the main thread.
             let outcome = await Self.offMain { () -> CustomDictionaryApproval.Outcome in
+                // A card can sit on screen for days: check the request is
+                // still waiting (not expired or answered) before writing.
+                guard CustomDictionaryRequestInbox.isWaiting(id: request.id, in: folder) else { return .gone }
                 let outcome = CustomDictionaryApproval.add(request)
                 if DictionaryRequestPromptPolicy.afterAdd(outcome) == .done {
                     CustomDictionaryRequestInbox.remove(id: request.id, in: folder)
@@ -140,11 +150,21 @@ final class DictionaryRequestCenter {
                 self.showing = nil
                 self.render()
                 self.scan()
+            case .doneWithResult(let title, let detail):
+                self.showing = nil
+                self.result = DictionaryRequestPromptContent(result: title, detail: detail)
+                self.render()
             case .keep(let problem):
                 self.problem = problem
                 self.render()
             }
         }
+    }
+
+    private func dismissResult() {
+        result = nil
+        render()
+        scan()
     }
 
     private func ignore() {
@@ -237,11 +257,22 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
 }
 
 struct DictionaryRequestPromptView: View {
-    static let width: CGFloat = 320
+    static let width: CGFloat = 340
+    /// Taller lists scroll; every rule stays readable before Add.
+    static let maxListHeight: CGFloat = 260
+
+    /// Room for the wrapped lines (about 46 characters a row at this
+    /// width), capped; a longer list scrolls.
+    static func listHeight(for lines: [String]) -> CGFloat {
+        let rows = lines.reduce(0) { $0 + max(1, Int((Double($1.count) / 46).rounded(.up))) }
+        let height = CGFloat(rows) * 16 + CGFloat(max(lines.count - 1, 0)) * 4
+        return min(maxListHeight, height)
+    }
 
     let content: DictionaryRequestPromptContent
     let onAdd: () -> Void
     let onIgnore: () -> Void
+    let onDone: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -255,19 +286,19 @@ struct DictionaryRequestPromptView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            VStack(alignment: .leading, spacing: 3) {
-                ForEach(Array(content.lines.enumerated()), id: \.offset) { _, line in
-                    Text(line)
-                        .font(TextRole.meta.font())
-                        .foregroundStyle(DesignTokens.ink)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+            if !content.lines.isEmpty {
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(content.lines.enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(TextRole.meta.font())
+                                .foregroundStyle(DesignTokens.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
                 }
-                if let more = content.moreLine {
-                    Text(more)
-                        .font(TextRole.meta.font())
-                        .foregroundStyle(DesignTokens.ink2)
-                }
+                .frame(height: Self.listHeight(for: content.lines))
             }
 
             if let problem = content.problem {
@@ -279,10 +310,15 @@ struct DictionaryRequestPromptView: View {
 
             HStack(spacing: 8) {
                 Spacer()
-                Button(content.ignoreTitle, action: onIgnore)
-                    .buttonStyle(.transcriptedSecondary)
-                Button(content.addTitle, action: onAdd)
-                    .buttonStyle(.transcriptedPrimary)
+                if content.isResult {
+                    Button(content.doneTitle, action: onDone)
+                        .buttonStyle(.transcriptedPrimary)
+                } else {
+                    Button(content.ignoreTitle, action: onIgnore)
+                        .buttonStyle(.transcriptedSecondary)
+                    Button(content.addTitle, action: onAdd)
+                        .buttonStyle(.transcriptedPrimary)
+                }
             }
         }
         .padding(14)

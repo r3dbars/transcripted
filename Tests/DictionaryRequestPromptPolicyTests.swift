@@ -20,16 +20,25 @@ func testDictionaryRequestPromptPolicy() {
         assertEqual(DictionaryRequestPromptContent(request: request([("Acme", "Acme")])).title, "Add 1 word from your AI assistant?")
     }
 
-    runSuite("DictionaryRequestPrompt shows a few rules and counts the rest") {
-        let many = request((1...11).map { ("Term\($0)", "Term\($0)") })
+    runSuite("DictionaryRequestPrompt lists every rule Add would save, in full") {
+        let long = String(repeating: "y", count: 60)
+        let many = request((1...20).map { ("Heard\($0)", "Term\($0)\(long)") })
         let content = DictionaryRequestPromptContent(request: many)
-        assertEqual(content.lines.count, DictionaryRequestPromptContent.maxShownLines)
-        assertEqual(content.moreLine, "+3 more")
+        assertEqual(content.lines.count, 20, "no rule hides behind a count")
+        assertTrue(content.lines.allSatisfy { $0.hasSuffix(long) }, "no line is cut short")
+        assertTrue(DictionaryRequestPromptView.listHeight(for: content.lines) <= DictionaryRequestPromptView.maxListHeight, "a long list scrolls")
     }
 
-    runSuite("DictionaryRequestPrompt keeps a request it couldn't add and says why") {
-        assertEqual(DictionaryRequestPromptPolicy.afterAdd(.added(2)), .done)
-        assertEqual(DictionaryRequestPromptPolicy.afterAdd(.nothingNew), .done)
+    runSuite("DictionaryRequestPrompt says what Add left out, and keeps a request it couldn't add") {
+        assertEqual(DictionaryRequestPromptPolicy.afterAdd(.saved(added: 2, conflicts: 0)), .done)
+        assertEqual(DictionaryRequestPromptPolicy.afterAdd(.saved(added: 0, conflicts: 0)), .done)
+        assertEqual(DictionaryRequestPromptPolicy.afterAdd(.gone), .done)
+        if case .doneWithResult(let title, let detail) = DictionaryRequestPromptPolicy.afterAdd(.saved(added: 2, conflicts: 1)) {
+            assertEqual(title, "Added 2 words")
+            assertTrue(detail.contains("1 word wasn't added"), detail)
+        } else {
+            assertTrue(false, "a partial add says so")
+        }
         assertEqual(DictionaryRequestPromptPolicy.afterAdd(.full("full")), .keep(problem: "full"))
         assertEqual(DictionaryRequestPromptPolicy.afterAdd(.failed("lock")), .keep(problem: "lock"))
     }

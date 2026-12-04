@@ -8,16 +8,17 @@ import Foundation
 struct DictionaryRequestPromptContent: Equatable {
     let title: String
     let subtitle: String
-    /// One line per rule, "post hog → PostHog" or the bare term.
+    /// Every rule Add would save, one per line ("post hog → PostHog" or the
+    /// bare term). Never truncated or summarized: the user approves exactly
+    /// what they can read.
     let lines: [String]
-    /// "+3 more", when not every rule fits.
-    let moreLine: String?
     /// After a failed Add: why, in words. The request stays.
     let problem: String?
+    /// The answer card after Add left some words out: only a Done button.
+    let isResult: Bool
     let addTitle = "Add"
     let ignoreTitle = "Ignore"
-
-    static let maxShownLines = 8
+    let doneTitle = "Done"
 
     init(request: CustomDictionaryRequest, problem: String? = nil) {
         let count = request.rules.count
@@ -25,16 +26,24 @@ struct DictionaryRequestPromptContent: Equatable {
             ? "Add 1 word from your AI assistant?"
             : "Add \(count) words from your AI assistant?"
         subtitle = "For your dictionary, so dictation and meetings spell them right. Only Add saves them."
-        let all = request.rules.map { rule in
+        lines = request.rules.map { rule in
             rule.heard == rule.term ? rule.term : "\(rule.heard) → \(rule.term)"
         }
-        lines = Array(all.prefix(Self.maxShownLines))
-        moreLine = all.count > Self.maxShownLines ? "+\(all.count - Self.maxShownLines) more" : nil
         self.problem = problem
+        isResult = false
+    }
+
+    /// What Add did when not every word went in.
+    init(result title: String, detail: String) {
+        self.title = title
+        subtitle = detail
+        lines = []
+        problem = nil
+        isResult = true
     }
 
     var accessibilityValue: String {
-        ([title] + lines + [moreLine, problem].compactMap { $0 }).joined(separator: ". ")
+        ([title, subtitle] + lines + [problem].compactMap { $0 }).joined(separator: ". ")
     }
 }
 
@@ -48,15 +57,25 @@ enum DictionaryRequestPromptPolicy {
 
     /// What the prompt does after Add.
     enum AfterAdd: Equatable {
-        /// Remove the request and show the next one.
+        /// Remove the request and close (or show the next one).
         case done
+        /// Remove the request and say what was left out, with Done.
+        case doneWithResult(title: String, detail: String)
         /// Keep the request and show why on the prompt.
         case keep(problem: String)
     }
 
     static func afterAdd(_ outcome: CustomDictionaryApproval.Outcome) -> AfterAdd {
         switch outcome {
-        case .added, .nothingNew:
+        case .saved(let added, let conflicts) where conflicts > 0:
+            let skipped = conflicts == 1
+                ? "1 word wasn't added: your dictionary already has a different fix for it."
+                : "\(conflicts) words weren't added: your dictionary already has a different fix for them."
+            return .doneWithResult(
+                title: added == 1 ? "Added 1 word" : "Added \(added) words",
+                detail: "\(skipped) Change it in Settings › General if you want."
+            )
+        case .saved, .gone:
             return .done
         case .full(let message), .failed(let message):
             return .keep(problem: message)
