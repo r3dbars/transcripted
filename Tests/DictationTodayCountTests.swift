@@ -249,6 +249,25 @@ func testDictationTodayCount() async {
             assertEqual(recentOnly.first?.day, calendar.startOfDay(for: daysAgo15), "since boundary is inclusive")
         }
     }
+
+    runSuite("savedDictationDayCounts — Stats word counts split on any whitespace, not punctuation") {
+        withTodayCountDirectorySync { dir in
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = Calendar.current.timeZone
+            let day = todayCountNoon(year: 2026, month: 3, day: 14)
+            // Runs of spaces, a newline, a tab and a no-break space all
+            // separate words; punctuation stays part of its word.
+            saveTodayCountDictation("  Hello,   world!\n\tLet's ship\u{00A0}it today.  ", at: day, in: dir)
+            saveTodayCountDictation("one", at: day.addingTimeInterval(60), in: dir)
+
+            DictationTranscriptStore.resetSavedDictationCountsCacheForTesting()
+            defer { DictationTranscriptStore.resetSavedDictationCountsCacheForTesting() }
+
+            let counts = DictationTranscriptStore.savedDictationDayCounts(directory: dir, since: nil, calendar: calendar)
+            assertEqual(counts.map(\.entries), [2], "both takes land on the same day")
+            assertEqual(counts.map(\.words), [7], "six words in the messy take plus one")
+        }
+    }
 }
 
 private func todayCountNoon(year: Int, month: Int, day: Int) -> Date {

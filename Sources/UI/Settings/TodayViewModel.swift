@@ -3,7 +3,7 @@ import TranscriptedCore
 
 /// Everything the Stats page shows, built off-main from local capture files.
 struct TodaySnapshot: Sendable {
-    let overview: TodayStatsOverview
+    let overview: StatsOverview
     /// Latest captures across kinds; the shell's return signal reads them.
     let recent: [TodayRecentItem]
     let builtAt: Date
@@ -14,12 +14,15 @@ struct TodaySnapshot: Sendable {
 /// Loads the Stats snapshot off the main thread. Sources are the same local
 /// libraries Meetings and Dictations use: bounded meeting metadata
 /// (`RecentMeetingsScanner.loadTodayIndex`), cached dictation day counts,
-/// and optional writing day files. Nothing leaves the Mac.
+/// and writing day files (for the return signal only). Nothing leaves the Mac.
 @MainActor
 final class TodayViewModel: ObservableObject {
     @Published private(set) var snapshot: TodaySnapshot = .empty
     @Published private(set) var hasLoaded = false
     @Published private(set) var isRefreshing = false
+    /// The headline count-up and heatmap fade play once per app run, not on
+    /// every window reopen (the window re-attaches its root on reopen).
+    var hasPlayedStatsIntro = false
 
     private var refreshTask: Task<Void, Never>?
     private var trailingRefreshTask: Task<Void, Never>?
@@ -198,10 +201,9 @@ final class TodayViewModel: ObservableObject {
         let writing = loadWriting(calendar: calendar)
         if Task.isCancelled { return nil }
 
-        let overview = TodayStatsBuilder.buildOverview(
+        let overview = StatsBuilder.build(
             meetings: meetingFacts,
             dictationDays: dictationDays,
-            writingDays: writing.map(\.summary),
             now: now,
             calendar: calendar
         )
