@@ -353,6 +353,11 @@ extension Transcription {
             }
             try Task.checkCancellation()
 
+            // The call's loudness per 100 ms, kept so the mic phase can tell
+            // which call turns the mic heard through the speakers.
+            // Nothing to compare without a mic track, so skip the scan.
+            let callLoudness = MeetingMicActivity(samples: micTrackPresent ? systemSamples : [], analysis: nil)
+
             // Segment slicing above was the last use of the whole-meeting
             // system buffer — release it before the mic phase so both
             // channels are never held through the rest of the pipeline.
@@ -411,10 +416,25 @@ extension Transcription {
                         // `micSamples` holds the same samples `micSignalAnalysis`
                         // measured (held or reloaded), so reuse it instead of
                         // scanning again.
-                        let micSegments = Self.detectSpeechSegments(
-                            samples: micSamples,
-                            sampleRate: 16000,
-                            analysis: micSignalAnalysis
+                        // Cut where the call side starts or stops talking, so the
+                        // call heard through the speakers doesn't merge with the
+                        // local user into one long line (MicCallTurnSplitter).
+                        let micSegments = MicCallTurnSplitter.split(
+                            Self.detectSpeechSegments(
+                                samples: micSamples,
+                                sampleRate: 16000,
+                                analysis: micSignalAnalysis
+                            ).map { MicCallTurnSplitter.Span(start: $0.start, end: $0.end) },
+                            callTurns: speakerSegments.map { MicCallTurnSplitter.Span(start: $0.startTime, end: $0.endTime) },
+                            micHeardCall: {
+                                MicCallTurnSplitter.micHeardCall(
+                                    during: $0,
+                                    micFrames: micActivity.energyPerFrame,
+                                    callFrames: callLoudness.energyPerFrame,
+                                    frameDuration: MeetingMicActivity.frameDuration
+                                )
+                            },
+                            quietestTime: { micActivity.quietestTime(near: $0, within: $1) }
                         )
                         AppLogger.transcription.info("Mic audio segmented by silence", ["segments": "\(micSegments.count)"])
 
@@ -603,6 +623,49 @@ extension Transcription {
                 }
             }
 
+            let callStretches = MicCallTurnSplitter.callStretches(
+                speakerSegments.map { MicCallTurnSplitter.Span(start: $0.startTime, end: $0.endTime) },
+                joinGap: MicCallTurnSplitter.echoProofJoinGap
+            )
+            // On laptop speakers the mic hears the call too. Cut the mic words
+            // that repeat the system track at the same time, before any
+            // speaker write (MicSpeakerEchoFilter).
+            let echoRemoval = Self.removingMicSpeakerEcho(
+                micUtterances: micUtterances,
+                micPlan: pendingMicPlan,
+                systemLines: transcribedSystemSegments.map {
+                    MicSpeakerEchoFilter.Line(
+                        start: $0.segment.startTime, end: $0.segment.endTime, text: $0.text, speaker: $0.segment.speakerId
+                    )
+                } + systemUtterances.map {
+                    MicSpeakerEchoFilter.Line(start: $0.start, end: $0.end, text: $0.transcript, speaker: $0.speakerId)
+                },
+                callReachedMic: {
+                    MicCallTurnSplitter.micFollowedCall(
+                        around: $0,
+                        callStretches: callStretches,
+                        micFrames: micActivity.energyPerFrame,
+                        callFrames: callLoudness.energyPerFrame,
+                        frameDuration: MeetingMicActivity.frameDuration
+                    )
+                },
+                micLeadsCall: {
+                    MicCallTurnSplitter.micLeadsCall(
+                        during: $0,
+                        micFrames: micActivity.energyPerFrame,
+                        callFrames: callLoudness.energyPerFrame,
+                        frameDuration: MeetingMicActivity.frameDuration
+                    )
+                }
+            )
+            if echoRemoval.changedLineCount > 0 {
+                micUtterances = echoRemoval.micUtterances
+                pendingMicPlan = echoRemoval.micPlan
+                AppLogger.transcription.info("Removed the call's echo from mic lines", [
+                    "changed": "\(echoRemoval.changedLineCount)"
+                ])
+            }
+
             // All throwing/cancellable STT stages and sweeps have now completed. Verify
             // cancellation before committing system and split-mic speaker identities to `speakerDB`.
             try Task.checkCancellation()
@@ -613,7 +676,9 @@ extension Transcription {
                     existingProfiles: existingProfiles,
                     negativeExemplarsByProfile: negativeExemplarsByProfile,
                     speakerThresholds: speakerThresholds,
-                    micActiveFraction: { micActivity.activeFraction(startTime: $0, endTime: $1) }
+                    micActiveFraction: {
+                        micActivity.activeFraction(startTime: $0, endTime: $1, excludingEchoSpans: echoRemoval.echoSpans)
+                    }
                 )
                 let identities = Self.commitSystemSpeakerIdentities(
                     identityPlan,

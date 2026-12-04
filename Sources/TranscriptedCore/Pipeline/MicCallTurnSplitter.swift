@@ -1,0 +1,254 @@
+import Foundation
+
+/// Cuts long mic speech segments where the other people start or stop
+/// talking.
+///
+/// On laptop speakers the mic hears the call too, so it never goes quiet
+/// between turns and the silence split hands speech-to-text one long segment
+/// (a whole three-minute meeting came back as a single "You" line). That line
+/// mixes the local user's words with the call's echo, sits at one timestamp,
+/// and leaves `MicSpeakerEchoFilter` nothing to line up with the call. Cutting
+/// at the call's turn edges, at the quietest mic moment nearby, gives pieces
+/// that are either the call heard back or the local user, each at its own time.
+///
+/// It only cuts a mic segment when the mic visibly heard the call during it:
+/// the mic's loudness has to rise and fall with the call's through the call
+/// speech inside the segment, pooled over at least `minimumCheckedStretch`
+/// (`minimumEchoCorrelation`). With headphones the two are unrelated, so the
+/// mic is left exactly as the silence split made it. Cutting there would only
+/// risk words: speech-to-text can return nothing for a piece cut mid-sentence.
+/// Measured on call stretches of 4 s or more: 0.70-0.88 with the call on
+/// speakers at 75% volume (all cut), mostly above 0.55 at 45% (14 of 17 cut);
+/// unrelated audio passes about 1 time in 80, and even then the cut only
+/// lands on a quiet moment. Quiet echo that isn't cut still gets trimmed by
+/// `MicSpeakerEchoFilter`.
+enum MicCallTurnSplitter {
+    struct Span: Equatable, Sendable {
+        let start: Double
+        let end: Double
+    }
+
+    /// No piece shorter than this; speech-to-text needs about a second.
+    static let minimumPiece: Double = 1.0
+    /// How far a cut may move to land on a quiet moment.
+    static let snapWindow: Double = 0.4
+    /// Call turns closer than this count as one stretch of call speech.
+    static let callTurnJoinGap: Double = 0.5
+    /// Less call speech than this inside a mic segment doesn't give the
+    /// loudness check enough to go on.
+    static let minimumCheckedStretch: Double = 4.0
+    static let minimumEchoCorrelation = 0.55
+    /// Up to 0.3 s for the call to come out of the speakers and reach the mic.
+    static let maximumEchoLagFrames = 3
+
+    /// Call turns joined into stretches of call speech.
+    static func callStretches(_ callTurns: [Span], joinGap: Double = callTurnJoinGap) -> [Span] {
+        let sorted = callTurns.filter { $0.end > $0.start }.sorted { $0.start < $1.start }
+        guard var current = sorted.first else { return [] }
+        var stretches: [Span] = []
+        for turn in sorted.dropFirst() {
+            if turn.start - current.end < joinGap {
+                current = Span(start: current.start, end: max(current.end, turn.end))
+            } else {
+                stretches.append(current)
+                current = turn
+            }
+        }
+        stretches.append(current)
+        return stretches
+    }
+
+    /// Whether the mic's loudness follows the call's through `stretches`
+    /// (pooled), from per-frame RMS of both tracks (`frameDuration` apart).
+    /// Pearson correlation of log loudness, best over a short echo lag.
+    static func micHeardCall(
+        during stretches: [Span],
+        micFrames: [Float],
+        callFrames: [Float],
+        frameDuration: Double
+    ) -> Bool {
+        let total = stretches.reduce(0) { $0 + max(0, $1.end - $1.start) }
+        guard total >= minimumCheckedStretch else { return false }
+        return correlation(during: stretches, micFrames: micFrames, callFrames: callFrames, frameDuration: frameDuration)
+            >= minimumEchoCorrelation
+    }
+
+    /// Pearson correlation of log loudness, pooled over `stretches`, best
+    /// over a short echo lag (the mic hears each call frame up to
+    /// `maximumEchoLagFrames` later). -1 when there's too little to compare.
+    static func correlation(
+        during stretches: [Span],
+        micFrames: [Float],
+        callFrames: [Float],
+        frameDuration: Double
+    ) -> Double {
+        let frameCount = min(callFrames.count, micFrames.count)
+        var best = -1.0
+        for lag in 0...maximumEchoLagFrames {
+            var call: [Double] = []
+            var mic: [Double] = []
+            for stretch in stretches {
+                let first = max(0, Int(stretch.start / frameDuration))
+                let last = min(frameCount, Int(stretch.end / frameDuration))
+                guard last - lag > first else { continue }
+                for frame in first..<(last - lag) {
+                    call.append(log(Double(callFrames[frame]) + 1e-5))
+                    mic.append(log(Double(micFrames[frame + lag]) + 1e-5))
+                }
+            }
+            guard call.count >= 10 else { continue }
+            best = max(best, pearson(mic, call))
+        }
+        return best
+    }
+
+    /// Whether the mic's loudness leads the call's through `span`: the call
+    /// played the local user's own voice back, so the mic is the original and
+    /// must stay. Speaker echo reaches the mic within a frame of the call;
+    /// a voice sent out and played back takes 0.2-1 s.
+    static func micLeadsCall(
+        during span: ClosedRange<Double>,
+        micFrames: [Float],
+        callFrames: [Float],
+        frameDuration: Double
+    ) -> Bool {
+        // A few words take under a second; look at the surrounding
+        // `minimumDirectionWindow` so a short phrase still gets a verdict.
+        let middle = (span.lowerBound + span.upperBound) / 2
+        let half = max(span.upperBound - span.lowerBound, minimumDirectionWindow) / 2
+        let first = max(0, Int((middle - half) / frameDuration))
+        let last = min(max(callFrames.count, micFrames.count), Int((middle + half) / frameDuration) + 1)
+        guard last - first >= 10 else { return false }
+        // The follower's copy runs `lag` frames past the span, so compare
+        // the whole span of the leader with the follower shifted later, each
+        // bounded by its own track's length.
+        func best(_ lags: ClosedRange<Int>, leader: [Float], follower: [Float]) -> Double {
+            var best = -1.0
+            for lag in lags {
+                let end = min(last, leader.count, follower.count - lag)
+                guard end - first >= 10 else { continue }
+                let lead = leader[first..<end].map { log(Double($0) + 1e-5) }
+                let follow = follower[(first + lag)..<(end + lag)].map { log(Double($0) + 1e-5) }
+                best = max(best, pearson(follow, lead))
+            }
+            return best
+        }
+        let micLeads = best(returnedVoiceLagFrames, leader: micFrames, follower: callFrames)
+        let callLeads = best(0...maximumEchoLagFrames, leader: callFrames, follower: micFrames)
+        return micLeads >= minimumEchoCorrelation && micLeads > callLeads + 0.1
+    }
+
+    /// The shortest stretch the direction check looks at.
+    static let minimumDirectionWindow: Double = 2.0
+    /// 0.2-1 s: how late a call plays back a voice it sent.
+    static let returnedVoiceLagFrames = 2...10
+
+    /// Whether the mic's loudness followed the call's around the words in
+    /// `span`: the echo filter's acoustic proof that the call reached the mic
+    /// there. Text alone can't tell speaker echo from two people saying the
+    /// same words. The window is centered on the words, at least
+    /// `minimumCheckedStretch` long, and kept inside their stretch of call
+    /// speech when that is long enough, so a switch to headphones mid-call
+    /// isn't vouched for by echo from earlier. A short stretch is judged
+    /// whole. The bar is lower than the splitter's because the words must
+    /// match too.
+    static func micFollowedCall(
+        around span: ClosedRange<Double>,
+        callStretches stretches: [Span],
+        micFrames: [Float],
+        callFrames: [Float],
+        frameDuration: Double
+    ) -> Bool {
+        let middle = (span.lowerBound + span.upperBound) / 2
+        let length = max(span.upperBound - span.lowerBound, minimumCheckedStretch)
+        var window = Span(start: middle - length / 2, end: middle + length / 2)
+        if let stretch = stretches.first(where: { $0.start <= middle && middle <= $0.end }) {
+            if stretch.end - stretch.start <= length {
+                let center = (stretch.start + stretch.end) / 2
+                window = Span(start: center - length / 2, end: center + length / 2)
+            } else if window.start < stretch.start {
+                window = Span(start: stretch.start, end: stretch.start + length)
+            } else if window.end > stretch.end {
+                window = Span(start: stretch.end - length, end: stretch.end)
+            }
+        }
+        window = Span(start: max(0, window.start), end: window.end)
+        return correlation(during: [window], micFrames: micFrames, callFrames: callFrames, frameDuration: frameDuration)
+            >= minimumEchoFilterCorrelation
+    }
+
+    static let minimumEchoFilterCorrelation = 0.45
+    /// The echo proof joins call turns across the same pauses the saved
+    /// transcript does, so a short diarizer piece is judged with its turn.
+    static let echoProofJoinGap: Double = 1.5
+
+    static func pearson(_ x: [Double], _ y: [Double]) -> Double {
+        guard x.count == y.count, x.count > 1 else { return 0 }
+        let n = Double(x.count)
+        let meanX = x.reduce(0, +) / n
+        let meanY = y.reduce(0, +) / n
+        var covariance = 0.0, varianceX = 0.0, varianceY = 0.0
+        for i in x.indices {
+            let dx = x[i] - meanX, dy = y[i] - meanY
+            covariance += dx * dy
+            varianceX += dx * dx
+            varianceY += dy * dy
+        }
+        guard varianceX > 1e-12, varianceY > 1e-12 else { return 0 }
+        return covariance / (varianceX * varianceY).squareRoot()
+    }
+
+    /// `micHeardCall(stretches)` says whether the mic picked up the call
+    /// speech inside one mic segment; only then is that segment cut, at every
+    /// edge of that call speech. `quietestTime(near, window)` returns the
+    /// quietest mic moment within `window` of `near`.
+    static func split(
+        _ segments: [Span],
+        callTurns: [Span],
+        micHeardCall: ([Span]) -> Bool,
+        quietestTime: (_ near: Double, _ window: Double) -> Double
+    ) -> [Span] {
+        let stretches = callStretches(callTurns)
+        guard !stretches.isEmpty else { return segments }
+        var pieces: [Span] = []
+        // Both lists are in time order, so walk the call stretches with a
+        // cursor instead of scanning them all for every mic segment.
+        var cursor = 0
+        for segment in segments.sorted(by: { $0.start < $1.start }) {
+            while cursor < stretches.count, stretches[cursor].end <= segment.start { cursor += 1 }
+            var overlapping: [Span] = []
+            var index = cursor
+            while index < stretches.count, stretches[index].start < segment.end {
+                overlapping.append(stretches[index])
+                index += 1
+            }
+            let inside = overlapping.compactMap { stretch -> Span? in
+                let start = max(stretch.start, segment.start)
+                let end = min(stretch.end, segment.end)
+                return end > start ? Span(start: start, end: end) : nil
+            }
+            let edges = overlapping
+                .flatMap { [$0.start, $0.end] }
+                .filter { $0 > segment.start && $0 < segment.end }
+            guard !edges.isEmpty, micHeardCall(inside) else {
+                pieces.append(segment)
+                continue
+            }
+            var cuts: [Double] = []
+            var pieceStart = segment.start
+            for edge in edges {
+                let cut = min(max(quietestTime(edge, snapWindow), edge - snapWindow), edge + snapWindow)
+                guard cut - pieceStart >= minimumPiece, segment.end - cut >= minimumPiece else { continue }
+                cuts.append(cut)
+                pieceStart = cut
+            }
+            var start = segment.start
+            for cut in cuts {
+                pieces.append(Span(start: start, end: cut))
+                start = cut
+            }
+            pieces.append(Span(start: start, end: segment.end))
+        }
+        return pieces
+    }
+}

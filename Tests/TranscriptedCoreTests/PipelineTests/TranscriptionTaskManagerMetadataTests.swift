@@ -1000,11 +1000,16 @@ final class MetadataStubSpeechToTextEngine: SpeechToTextEngine {
     var isReady: Bool
     var initializeCallCount = 0
     private let transcript: String
+    /// What the mic says, when it should differ from the call. Identical
+    /// words at the same time on both tracks read as the call heard through
+    /// the speakers, and the mic copy is removed.
+    private let micTranscript: String?
     private let transcribeError: Error?
 
-    init(isReady: Bool = true, transcript: String = "", transcribeError: Error? = nil) {
+    init(isReady: Bool = true, transcript: String = "", micTranscript: String? = nil, transcribeError: Error? = nil) {
         self.isReady = isReady
         self.transcript = transcript
+        self.micTranscript = micTranscript
         self.transcribeError = transcribeError
     }
 
@@ -1016,6 +1021,7 @@ final class MetadataStubSpeechToTextEngine: SpeechToTextEngine {
         if let transcribeError {
             throw transcribeError
         }
+        if source == .microphone, let micTranscript { return micTranscript }
         return transcript
     }
     func cleanup() {

@@ -624,7 +624,7 @@ extension TranscriptionTaskManagerMetadataTests {
     }
 
     func testRetryFailedTranscriptionHonorsPersistedSplitLocalSpeakers() async throws {
-        let speech = MetadataStubSpeechToTextEngine(transcript: "Thanks for joining.")
+        let speech = MetadataStubSpeechToTextEngine(transcript: "Thanks for joining.", micTranscript: "Happy to be here, let us start.")
         let diarization = MetadataStubDiarizationEngine(segments: [
             SpeakerSegment(
                 speakerId: 1,

@@ -36,13 +36,35 @@ struct MeetingMicActivity: Sendable {
     }
 
     /// Returns the fraction of a time range where the local mic was active (0.0-1.0).
-    nonisolated func activeFraction(startTime: Double, endTime: Double) -> Double {
+    /// Frames inside `echoSpans` (mic stretches that were the call heard
+    /// through the speakers, not the local user) don't count as active.
+    nonisolated func activeFraction(
+        startTime: Double,
+        endTime: Double,
+        excludingEchoSpans echoSpans: [ClosedRange<Double>] = []
+    ) -> Double {
         let startFrame = max(0, Int(startTime / Self.frameDuration))
         let endFrame = min(energyPerFrame.count, Int(endTime / Self.frameDuration))
         guard endFrame > startFrame else { return 0 }
+        let relevantSpans = echoSpans.filter { $0.upperBound >= startTime && $0.lowerBound <= endTime }
         var activeCount = 0
-        for i in startFrame..<endFrame where energyPerFrame[i] >= activeThreshold { activeCount += 1 }
+        for i in startFrame..<endFrame where energyPerFrame[i] >= activeThreshold {
+            let frameMidpoint = (Double(i) + 0.5) * Self.frameDuration
+            if relevantSpans.contains(where: { $0.contains(frameMidpoint) }) { continue }
+            activeCount += 1
+        }
         return Double(activeCount) / Double(endFrame - startFrame)
+    }
+
+    /// The middle of the quietest 100 ms mic frame within `window` of `time`,
+    /// or `time` itself when there's no frame there.
+    nonisolated func quietestTime(near time: Double, within window: Double) -> Double {
+        let first = max(0, Int((time - window) / Self.frameDuration))
+        let last = min(energyPerFrame.count - 1, Int((time + window) / Self.frameDuration))
+        guard first <= last else { return time }
+        var quietest = first
+        for i in first...last where energyPerFrame[i] < energyPerFrame[quietest] { quietest = i }
+        return (Double(quietest) + 0.5) * Self.frameDuration
     }
 }
 

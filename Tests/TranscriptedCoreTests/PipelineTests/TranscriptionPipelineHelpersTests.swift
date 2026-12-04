@@ -710,7 +710,10 @@ final class TranscriptionPipelineHelpersTests: XCTestCase {
             .failure(DiarizationResultError.noSpeechDetected),
         ])
         let transcription = Transcription(
-            speechToText: PipelineStubSpeechToTextEngine(transcript: "Words from both sides."),
+            speechToText: PipelineStubSpeechToTextEngine(
+                transcript: "Words from both sides.",
+                micTranscript: "And a few from the room too."
+            ),
             diarization: diarization,
             speakerStore: try temporarySpeakerDatabase(),
             speakerClipsDirectory: root.appendingPathComponent("clips")
@@ -1222,15 +1225,20 @@ private final class PipelineStubSpeechToTextEngine: SpeechToTextEngine {
     nonisolated let objectWillChange = ObservableObjectPublisher()
     var isReady = true
     private let transcript: String
+    /// What the mic says, when it should differ from the call (identical
+    /// words at the same time read as speaker echo and are removed).
+    private let micTranscript: String?
     private let failureSource: AudioSource?
     private let error: Error?
 
     init(
         transcript: String,
+        micTranscript: String? = nil,
         failureSource: AudioSource? = nil,
         error: Error? = nil
     ) {
         self.transcript = transcript
+        self.micTranscript = micTranscript
         self.failureSource = failureSource
         self.error = error
     }
@@ -1243,6 +1251,7 @@ private final class PipelineStubSpeechToTextEngine: SpeechToTextEngine {
         if source == failureSource, let error {
             throw error
         }
+        if source == .microphone, let micTranscript { return micTranscript }
         return transcript
     }
 
