@@ -146,6 +146,11 @@ class TranscriptedAppState: ObservableObject {
             meetingTitles.beforeServerStart = {
                 await DictationSmartCleanupService.shared.stopIfIdle()
             }
+            meetingTitles.memoryFreedByYield = {
+                let cleanup = DictationSmartCleanupService.shared
+                return cleanup.isServerWarm && !cleanup.isRecording && !cleanup.isRefining
+                    ? MeetingTitlesMemoryAdmission.helperResidentBytes : 0
+            }
             DictationSmartCleanupService.shared.beforeServerStart = {
                 await MeetingTitlesController.shared.stopServerForExternalCaller()
             }

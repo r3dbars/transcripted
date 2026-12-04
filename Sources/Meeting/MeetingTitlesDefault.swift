@@ -266,25 +266,36 @@ enum MeetingTitlesFailureBackoff {
 /// about 3.4 GB of model and context resident in GPU memory while it works
 /// (measured on the Gemma 4 E2B Q4_K_M build with `-c 40960`), and that memory
 /// can't be paged out. On a 16 GB Mac just out of a call, the browser and call app
-/// still hold most of the rest. Starting the helper then pushes everything else
-/// into compression and swap, and the whole Mac stalls while it does. So a start waits
-/// while the system reports memory pressure, or while memory the kernel can hand out
-/// without compressing or swapping doesn't leave room for the helper plus a margin.
-/// A running helper is left to the critical-pressure handler.
+/// still hold most of the rest; starting the helper then pushes their memory into
+/// compression and swap and the whole Mac stalls. So a start waits while the
+/// kernel reports memory pressure (read live, not only from pressure events), and
+/// while free, purgeable and file-cache memory don't cover the helper plus a
+/// margin. Dropping file cache costs refaults, not compression, so it counts; the
+/// 2 GB margin covers cache that is dirty or in use. Apps' own memory never
+/// counts. A running helper is left to the critical-pressure handler.
 enum MeetingTitlesMemoryAdmission {
     static let helperResidentBytes: UInt64 = 3_700_000_000
     static let headroomBytes: UInt64 = 2 * 1_073_741_824
-    /// Memory that must be usable right away (free or purgeable), whatever
-    /// the cache estimate says: file-backed pages can be dirty or in use, and
-    /// reclaiming them still costs writes and refaults.
-    static let immediateFloorBytes: UInt64 = 1_073_741_824
+
+    /// The kernel's pressure level (`kern.memorystatus_vm_pressure_level`).
+    enum PressureLevel: Equatable, Sendable {
+        case normal, warning, critical
+
+        init?(sysctlValue: Int32) {
+            switch sysctlValue {
+            case 1: self = .normal
+            case 2: self = .warning
+            case 4: self = .critical
+            default: return nil
+            }
+        }
+    }
 
     /// One reading of system memory.
     struct Sample: Equatable, Sendable {
-        /// Free + purgeable + file cache the kernel can likely drop. An estimate.
+        /// Free, purgeable and file-cache memory: what the kernel can hand out
+        /// without compressing or swapping apps' memory.
         var reclaimableBytes: UInt64
-        /// Free (including speculative) + purgeable: usable without reclaiming anything.
-        var immediatelyFreeBytes: UInt64
     }
 
     /// nil `sample` means the system wouldn't say, which holds nothing.
@@ -292,27 +303,27 @@ enum MeetingTitlesMemoryAdmission {
         if underMemoryPressure { return false }
         guard let sample else { return true }
         return sample.reclaimableBytes >= helperResidentBytes + headroomBytes
-            && sample.immediatelyFreeBytes >= immediateFloorBytes
     }
 
-    /// Apps' own anonymous memory never counts, active or not. File-backed
-    /// pages count only up to the inactive and speculative pages, so a busy
-    /// browser's cache in active use doesn't. (`kern.memorystatus_level` isn't
-    /// used: on macOS it counts active and inactive pages as available.)
-    static func sample(
-        freePages: UInt64, speculativePages: UInt64, inactivePages: UInt64,
-        fileBackedPages: UInt64, purgeablePages: UInt64, pageSize: UInt64
-    ) -> Sample {
-        // `free_count` includes speculative pages, which are file-backed too;
-        // count them once.
+    /// `free_count` includes speculative pages, which are file-backed and also in
+    /// `external_page_count`; they're counted once. (`kern.memorystatus_level`
+    /// isn't used: on macOS it counts apps' active and inactive pages as available.)
+    static func sample(freePages: UInt64, speculativePages: UInt64, fileBackedPages: UInt64,
+                       purgeablePages: UInt64, pageSize: UInt64) -> Sample {
         let speculative = min(speculativePages, freePages)
-        let droppableCache = min(fileBackedPages, inactivePages + speculative)
-        return Sample(
-            reclaimableBytes: (freePages - speculative + droppableCache + purgeablePages) * pageSize,
-            immediatelyFreeBytes: (freePages + purgeablePages) * pageSize
-        )
+        return Sample(reclaimableBytes: (freePages - speculative + fileBackedPages + purgeablePages) * pageSize)
     }
 
+    /// The live pressure level; nil when the system won't say.
+    static func pressureLevelNow() -> PressureLevel? {
+        var value: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        guard sysctlbyname("kern.memorystatus_vm_pressure_level", &value, &size, nil, 0) == 0 else { return nil }
+        return PressureLevel(sysctlValue: value)
+    }
+
+    /// May be a few seconds old: the kernel rate-limits these reads for apps.
+    /// The live pressure level is the fresh half of the check.
     static func sampleNow() -> Sample? {
         var stats = vm_statistics64_data_t()
         var count = mach_msg_type_number_t(
@@ -330,7 +341,6 @@ enum MeetingTitlesMemoryAdmission {
         return sample(
             freePages: UInt64(stats.free_count),
             speculativePages: UInt64(stats.speculative_count),
-            inactivePages: UInt64(stats.inactive_count),
             fileBackedPages: UInt64(stats.external_page_count),
             purgeablePages: UInt64(stats.purgeable_count),
             pageSize: UInt64(pageSize)

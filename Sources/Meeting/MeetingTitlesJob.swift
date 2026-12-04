@@ -211,11 +211,12 @@ enum MeetingTitlesJobRunner {
         if flag.isCancelled { return .cancelled }
         let stamp = generatedAt()
         let speakers = work.speakers
+        let input = ModelInput(turns: work.turns, captureID: work.captureID)
         guard case .labeled(let label, _) = outcome else {
             _ = await Task.detached(priority: .utility) {
                 MeetingTitlesFrontmatterWriter.recordNoSummary(
                     .noUsableReply, speakers: speakers, at: url, generatedAt: stamp,
-                    shouldWrite: { !flag.isCancelled }, isStillCurrent: { Self.hasSpeakers(speakers, in: $0) }
+                    shouldWrite: { !flag.isCancelled }, isStillCurrent: { Self.readsTheSame($0, as: input) }
                 )
             }.value
             return flag.isCancelled ? .cancelled : .unusableReply
@@ -224,7 +225,7 @@ enum MeetingTitlesJobRunner {
         let written = await Task.detached(priority: .utility) {
             MeetingTitlesFrontmatterWriter.apply(
                 label, replaceableTitle: replaceableTitle, speakers: speakers, at: url, generatedAt: stamp,
-                shouldWrite: { !flag.isCancelled }, isStillCurrent: { Self.hasSpeakers(speakers, in: $0) }
+                shouldWrite: { !flag.isCancelled }, isStillCurrent: { Self.readsTheSame($0, as: input) }
             )
         }.value
         if flag.isCancelled { return .cancelled }
@@ -235,11 +236,30 @@ enum MeetingTitlesJobRunner {
         }
     }
 
-    /// True when the file on disk still names the speakers the model read. A
-    /// rename while the job waited or ran makes the label stale; the rename's
-    /// change notice queues the meeting again with the new names.
-    static func hasSpeakers(_ speakers: String, in raw: String) -> Bool {
-        MeetingTitlesSpeakers.fingerprint(of: MeetingTitlesTranscript.turns(fromMeetingMarkdown: raw)) == speakers
+    /// What the model read: the transcript's turns and the capture it came from.
+    struct ModelInput: Equatable, Sendable {
+        let turns: [MeetingTitlesTurn]
+        let captureID: UUID?
+
+        init(turns: [MeetingTitlesTurn], captureID: UUID?) {
+            self.turns = turns
+            self.captureID = captureID
+        }
+
+        init?(raw: String) {
+            guard let document = TranscriptFrontmatter.document(in: raw) else { return nil }
+            self.init(
+                turns: MeetingTitlesTranscript.turns(fromMeetingMarkdown: raw),
+                captureID: TranscriptFrontmatter.captureID(in: document.values)
+            )
+        }
+    }
+
+    /// True when the file on disk still reads as what the model read. A rename,
+    /// an edit or a replacement while the job waited or ran makes the result
+    /// stale, so it isn't written; the change notice queues the meeting again.
+    static func readsTheSame(_ raw: String, as input: ModelInput) -> Bool {
+        ModelInput(raw: raw) == input
     }
 
     private struct Work {
@@ -268,8 +288,10 @@ enum MeetingTitlesJobRunner {
         let speakers = MeetingTitlesSpeakers.fingerprint(of: turns)
         if MeetingTitlesFrontmatterWriter.isCurrent(values: document.values, speakers: speakers) { return .skip(.alreadyCurrent) }
         guard MeetingTitlesTranscript.wordCount(turns) >= MeetingTitlesTranscript.minimumWords else {
+            let input = ModelInput(turns: turns, captureID: TranscriptFrontmatter.captureID(in: document.values))
             MeetingTitlesFrontmatterWriter.recordNoSummary(
-                .tooShort, speakers: speakers, at: url, generatedAt: generatedAt(), shouldWrite: { !flag.isCancelled }
+                .tooShort, speakers: speakers, at: url, generatedAt: generatedAt(), shouldWrite: { !flag.isCancelled },
+                isStillCurrent: { readsTheSame($0, as: input) }
             )
             return .skip(.tooShort)
         }

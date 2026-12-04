@@ -55,6 +55,9 @@ final class MeetingTitlesController: ObservableObject {
     /// (such as dictation smart cleanup) can yield RAM first. Returning `false`
     /// keeps the titles queue waiting instead of launching a second helper.
     var beforeServerStart: (@MainActor () async -> Bool)?
+    /// Memory `beforeServerStart` would free (a warm, idle dictation helper),
+    /// counted before asking it to stop so it isn't stopped for nothing.
+    var memoryFreedByYield: @MainActor () -> UInt64 = { 0 }
     /// Runs before removing the shared Gemma model files from disk.
     var beforeModelRemoval: (@Sendable () async -> Void)?
 
@@ -82,24 +85,34 @@ final class MeetingTitlesController: ObservableObject {
     private var launched = false
     private let notificationCenter: NotificationCenter
     private var libraryObserver: NSObjectProtocol?
-    private var memoryPressureSource: DispatchSourceMemoryPressure?
+    var memoryPressureSource: DispatchSourceMemoryPressure?
     /// Memory-pressure hysteresis: `.warning` holds historical catch-up without
     /// thrashing a brand-new meeting on 16 GB Macs; `.critical` stops the
     /// helper and holds everything until `.normal`.
-    private var underWarningMemoryPressure = false
-    private var underCriticalMemoryPressure = false
+    var underWarningMemoryPressure = false
+    var underCriticalMemoryPressure = false
     /// A reading of system memory; nil holds nothing.
-    private let memorySample: @MainActor () -> MeetingTitlesMemoryAdmission.Sample?
+    let memorySample: @MainActor () -> MeetingTitlesMemoryAdmission.Sample?
+    /// The kernel's live pressure level; nil falls back to the events seen.
+    let pressureLevel: @MainActor () -> MeetingTitlesMemoryAdmission.PressureLevel?
 
     /// False while the system reports memory pressure or free memory can't fit
     /// the helper plus a margin; a titles job then waits rather than starting
     /// it (`MeetingTitlesMemoryAdmission`).
-    var hasMemoryRoomToStartHelper: Bool {
-        MeetingTitlesMemoryAdmission.hasRoomToStart(
-            underMemoryPressure: underWarningMemoryPressure || underCriticalMemoryPressure,
-            sample: memorySample()
-        )
+    var hasMemoryRoomToStartHelper: Bool { hasMemoryRoom(adding: 0) }
+
+    /// True after a start was held for memory, until one goes ahead; Settings
+    /// says so instead of "waiting until you're done".
+    var heldForMemory = false {
+        didSet { if heldForMemory != oldValue { publishActivity(queueActivity) } }
     }
+    private var queueActivity: MeetingTitlesQueue.Activity = .idle
+    var lastHoldLoggedAt: TimeInterval?
+
+    private func publishActivity(_ activity: MeetingTitlesQueue.Activity) {
+        self.activity = activity == .waitingForBusy && heldForMemory ? .waitingForMemory : activity
+    }
+
     private struct WrittenFileStamp: Equatable {
         let inode: UInt64
         let size: Int64
@@ -144,7 +157,8 @@ final class MeetingTitlesController: ObservableObject {
             holdsCatchUp: { MeetingTitlesCatchUpPolicy.shouldHoldNow(physicalMemoryBytes: memoryBytes) },
             catchUpBurstLimit: MeetingTitlesCatchUpPolicy.burstLimit(physicalMemoryBytes: memoryBytes),
             catchUpBurstCooldown: MeetingTitlesCatchUpPolicy.burstCooldown(physicalMemoryBytes: memoryBytes),
-            memorySample: { MeetingTitlesMemoryAdmission.sampleNow() }
+            memorySample: { MeetingTitlesMemoryAdmission.sampleNow() },
+            pressureLevel: { MeetingTitlesMemoryAdmission.pressureLevelNow() }
         )
     }()
 
@@ -159,12 +173,14 @@ final class MeetingTitlesController: ObservableObject {
         catchUpBurstLimit: Int? = nil,
         catchUpBurstCooldown: Duration = .seconds(120),
         memorySample: @escaping @MainActor () -> MeetingTitlesMemoryAdmission.Sample? = { nil },
+        pressureLevel: @escaping @MainActor () -> MeetingTitlesMemoryAdmission.PressureLevel? = { nil },
         notificationCenter: NotificationCenter = .default,
         removeModelFiles: (@Sendable () throws -> ModelCacheCleanupResult)? = nil,
         queueEnvironment: ((MeetingTitlesController) -> MeetingTitlesQueue.Environment)? = nil
     ) {
         self.onMeetingChanged = onMeetingChanged
         self.memorySample = memorySample
+        self.pressureLevel = pressureLevel
         self.notificationCenter = notificationCenter
         self.removeModelFiles = removeModelFiles ?? { try ModelCacheInventory.removeMeetingTitlesModels() }
         self.store = store
@@ -201,7 +217,9 @@ final class MeetingTitlesController: ObservableObject {
         }
         queue.onActivityChange = { [weak self] activity in
             guard let self else { return }
-            self.activity = activity
+            self.queueActivity = activity
+            if activity == .labeling || activity == .idle { self.heldForMemory = false }
+            self.publishActivity(activity)
             // A model file that failed its check was deleted; say so.
             if activity == .engineUnavailable, !self.store.isInstalled {
                 self.modelStatus = .failed(.checksumMismatch)
@@ -253,48 +271,6 @@ final class MeetingTitlesController: ObservableObject {
             startBackfill()
         } else {
             startDownload(askedFor: !isOnWithoutAsking)
-        }
-    }
-
-    private func installMemoryPressureHandler() {
-        guard memoryPressureSource == nil else { return }
-        let source = DispatchSource.makeMemoryPressureSource(
-            eventMask: [.normal, .warning, .critical],
-            queue: DispatchQueue.global(qos: .utility)
-        )
-        source.setEventHandler { [weak self, weak source] in
-            guard let source else { return }
-            let event = source.data
-            Task { @MainActor [weak self] in
-                await self?.noteMemoryPressure(event)
-            }
-        }
-        source.resume()
-        memoryPressureSource = source
-    }
-
-    /// Runs right before the titles helper would start. First lets another local
-    /// LLM helper yield its memory (`beforeServerStart`), then checks there's room
-    /// (`hasMemoryRoomToStartHelper`), so a helper that just stopped counts as
-    /// freed. False keeps the queue waiting; it asks again after another quiet period.
-    func prepareHelperStart() async -> Bool {
-        if let hook = beforeServerStart, !(await hook()) { return false }
-        return hasMemoryRoomToStartHelper
-    }
-
-    /// A system memory-pressure event. Critical stops a running helper;
-    /// warning or critical keeps a new one from starting; normal clears both.
-    func noteMemoryPressure(_ event: DispatchSource.MemoryPressureEvent) async {
-        if event.contains(.critical) {
-            underWarningMemoryPressure = true
-            underCriticalMemoryPressure = true
-            await queue.yieldEngineToExternalCaller()
-        } else if event.contains(.warning) {
-            underWarningMemoryPressure = true
-        } else if event.contains(.normal) {
-            underWarningMemoryPressure = false
-            underCriticalMemoryPressure = false
-            queue.wake()
         }
     }
 

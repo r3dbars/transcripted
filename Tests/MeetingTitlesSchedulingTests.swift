@@ -105,11 +105,23 @@ func testMeetingTitlesScheduling() async {
         let start = clock.now
         // Three dictations 20 seconds apart, five seconds each.
         let bursts: [Range<TimeInterval>] = [0..<5, 20..<25, 40..<45].map { (start + $0.lowerBound)..<(start + $0.upperBound) }
+        let watcherPoll: Duration = .milliseconds(1_001)
         let queue = MeetingTitlesQueue(host: host, environment: .init(
             isEnabled: { true },
             isBusy: { bursts.contains { $0.contains(clock.now) } },
-            sleep: { await clock.sleep($0) },
-            now: { clock.now }
+            // Only the queue's own polls move the clock. The running job's
+            // watcher polls concurrently; if it moved the clock too, how far
+            // it got would depend on scheduling under load, and a whole burst
+            // could pass between two of the queue's looks.
+            sleep: { interval in
+                if interval == watcherPoll {
+                    try? await Task.sleep(for: .milliseconds(1))
+                } else {
+                    await clock.sleep(interval)
+                }
+            },
+            now: { clock.now },
+            runningPollInterval: watcherPoll
         ))
         queue.noteBusyStarted()
         queue.enqueueBackfill([

@@ -58,6 +58,8 @@ final class MeetingTitlesQueue {
     enum Activity: Equatable {
         case idle
         case waitingForBusy
+        /// Set by the controller (the queue never does): held for memory.
+        case waitingForMemory
         /// Only the rescan is left and the Mac is on battery.
         case waitingForPower
         case labeling
@@ -157,7 +159,9 @@ final class MeetingTitlesQueue {
     func wake() {
         powerWait?.cancel()
         guard drainTask == nil, !(pending.isEmpty && held.isEmpty), environment.isEnabled() else { return }
-        drainTask = Task { [weak self] in
+        // Utility whoever woke it: the drain awaits the job runner, and a
+        // higher-priority drain would escalate it.
+        drainTask = Task(priority: .utility) { [weak self] in
             await self?.drain()
         }
     }
@@ -264,14 +268,17 @@ final class MeetingTitlesQueue {
     /// Puts a deferred job back where `enqueue` order says: saved meetings
     /// newest first, then the rescan. A copy queued meanwhile stays and takes
     /// this job's title evidence.
-    private func requeueDeferred(_ job: MeetingTitlesJob) {
+    private func requeueDeferred(_ deferred: MeetingTitlesJob) {
+        var job = deferred
         if let index = pending.firstIndex(where: { $0.key == job.key }) {
-            if pending[index].titleRule == .fromFile {
-                var kept = job
-                kept.waitsForPower = job.waitsForPower && pending[index].waitsForPower
-                pending[index] = kept
-            }
-            return
+            // Merge with the copy (a recheck queued meanwhile, possibly behind
+            // older meetings), then place the result by save order.
+            let copy = pending.remove(at: index)
+            job = MeetingTitlesJob(
+                transcriptURL: deferred.transcriptURL,
+                titleRule: copy.titleRule == .fromFile ? deferred.titleRule : copy.titleRule,
+                waitsForPower: deferred.waitsForPower && copy.waitsForPower
+            )
         }
         let index: Int?
         if job.waitsForPower {

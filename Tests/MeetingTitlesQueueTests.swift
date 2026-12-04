@@ -454,9 +454,12 @@ func testMeetingTitlesQueue() async {
                 MeetingTitlesQueue.Environment(
                     isEnabled: { [weak controller] in controller?.canRunJobs ?? false },
                     isBusy: { false },
-                    sleep: { interval in
+                    sleep: { [weak controller] interval in
                         // Memory frees up a while after the call ended.
                         memory.noteStarts(host.startCount)
+                        let current = controller
+                        let activity = await MainActor.run { current.map { "\($0.activity)" } ?? "" }
+                        memory.noteActivity(activity)
                         if clock.now >= 1_000 + 60 { memory.bytes = 10 * gigabyte }
                         await clock.sleep(interval)
                     },
@@ -471,6 +474,7 @@ func testMeetingTitlesQueue() async {
         controller.noteSavedMeeting(at: url, title: "Meeting with Priya and Marcus")
         await controller.waitUntilIdle()
         assertTrue(memory.startsSeenWhileHeld.contains(0), "the queue waited with no helper running")
+        assertTrue(memory.activitiesSeen.contains("waitingForMemory"), "Settings said it was waiting for memory")
         assertTrue((host.startTimes.first ?? 0) >= 1_000 + 60, "no helper start while only 3 GB was free")
         assertEqual(host.startCount, 1, "the helper starts once memory frees up")
         controller.setEnabled(false)
@@ -533,19 +537,30 @@ func testMeetingTitlesQueue() async {
         controller.setEnabled(false)
     }
 
-    runSuite("A label whose speaker names no longer match the file isn't written") {
+    await runSuite("A label isn't written when the transcript changed while the model was reading it") {
         let directory = MeetingTitlesFixtures.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let url = MeetingTitlesFixtures.writeMeeting(
-            MeetingTitlesFixtures.meetingMarkdown(title: "Meeting with Priya and Marcus"), named: "a.md", in: directory
-        )
-        let before = try? String(contentsOf: url, encoding: .utf8)
-        let label = MeetingTitlesLabel(title: "Vendor contract renewal", line: "A line.", summary: "A summary.")
-        assertEqual(MeetingTitlesFrontmatterWriter.apply(
-            label, replaceableTitle: nil, speakers: "old-names", at: url,
-            isStillCurrent: { MeetingTitlesJobRunner.hasSpeakers("old-names", in: $0) }
-        ), .skipped)
-        assertEqual(try? String(contentsOf: url, encoding: .utf8), before, "the file is untouched")
+        for edit in ["rename", "text"] {
+            let url = MeetingTitlesFixtures.writeMeeting(
+                MeetingTitlesFixtures.meetingMarkdown(title: "Meeting with Priya and Marcus"), named: "\(edit).md", in: directory
+            )
+            let engine = FakeTitlesEngine()
+            engine.onChatStarted = {
+                // A rename, or a text fix that keeps every name.
+                let raw = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+                let edited = edit == "rename"
+                    ? raw.replacingOccurrences(of: "Marcus", with: "Dana")
+                    : raw.replacingOccurrences(of: "slow last quarter", with: "slow in the spring")
+                try? edited.write(to: url, atomically: true, encoding: .utf8)
+            }
+            let result = await MeetingTitlesJobRunner.run(
+                MeetingTitlesJob(transcriptURL: url, titleRule: .appMade("Meeting with Priya and Marcus")),
+                host: FakeTitlesHost(engine: engine)
+            )
+            assertEqual(result, .writeSkipped, "\(edit): the stale label is dropped")
+            let values = TranscriptFrontmatter.values(in: (try? String(contentsOf: url, encoding: .utf8)) ?? "") ?? [:]
+            assertNil(values["ai_summary_version"], "\(edit): nothing written, so the recheck still runs")
+        }
     }
 
     await runSuite("The helper isn't spawned when memory fills up while its model is being checked") {
@@ -560,7 +575,11 @@ func testMeetingTitlesQueue() async {
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
         let memory = FreeMemory(10 * gigabyte)
         let server = MeetingTitlesLlamaServer(
-            configuration: .init(helperURL: helper, port: 18_961, requiresBundleSeal: false),
+            configuration: .init(
+                helperURL: helper,
+                port: (18_900...18_999).first(where: MeetingTitlesLlamaServer.portIsFree) ?? 18_961,
+                requiresBundleSeal: false
+            ),
             openModel: {
                 // The model's checksum runs here; memory fills up meanwhile.
                 memory.bytes = 3 * gigabyte
@@ -596,39 +615,98 @@ func testMeetingTitlesQueue() async {
         await controller.noteMemoryPressure(.normal)
         assertTrue(await controller.prepareHelperStart())
         memory.bytes = 3 * gigabyte
+        var yields = 0
         controller.beforeServerStart = {
+            yields += 1
             memory.bytes = 9 * gigabyte  // the idle dictation helper stopped and gave its memory back
             return true
         }
-        assertTrue(await controller.prepareHelperStart(), "memory is checked after the other helper yields")
+        assertFalse(await controller.prepareHelperStart())
+        assertEqual(yields, 0, "a helper that couldn't make room anyway isn't stopped for nothing")
+        controller.memoryFreedByYield = { 6 * gigabyte }
+        assertTrue(await controller.prepareHelperStart(), "stopping it makes room: it's asked to, and memory is checked again")
+        assertEqual(yields, 1)
+        memory.bytes = 3 * gigabyte
+        controller.beforeServerStart = { yields += 1; return true }  // stops, but memory stays tight
+        assertFalse(await controller.prepareHelperStart(), "checked again after the yield")
         controller.beforeServerStart = { false }
+        memory.bytes = 10 * gigabyte
         assertFalse(await controller.prepareHelperStart(), "another helper still running holds the start")
     }
 
-    runSuite("Free memory counts only what can be had without compressing, swapping or evicting a busy cache") {
-        typealias Admission = MeetingTitlesMemoryAdmission
-        let gib = gigabyte
-        func room(_ reclaimable: UInt64, _ immediate: UInt64) -> Bool {
-            Admission.hasRoomToStart(
-                underMemoryPressure: false,
-                sample: .init(reclaimableBytes: reclaimable, immediatelyFreeBytes: immediate)
-            )
-        }
-        assertFalse(room(4 * gib, 4 * gib), "4 GB waits: the helper alone holds about 3.4 GB")
-        assertTrue(room(6 * gib, 2 * gib))
-        assertFalse(room(6 * gib, gib / 2), "a cache estimate alone isn't enough: under 1 GB usable right away waits")
-        assertFalse(Admission.hasRoomToStart(underMemoryPressure: true, sample: .init(reclaimableBytes: 64 * gib, immediatelyFreeBytes: 64 * gib)))
-        assertTrue(Admission.hasRoomToStart(underMemoryPressure: false, sample: nil), "a system that won't say holds nothing")
-
-        // 16 KB pages. Speculative pages sit in both the free and the
-        // file-backed counts; file-backed pages in active use don't count.
-        let sample = Admission.sample(
-            freePages: 100, speculativePages: 20, inactivePages: 50,
-            fileBackedPages: 300, purgeablePages: 10, pageSize: 16_384
+    await runSuite("The live pressure level beats a merged or missed pressure event") {
+        let directory = MeetingTitlesFixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let suite = "meeting-titles-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var level: MeetingTitlesMemoryAdmission.PressureLevel = .warning
+        let controller = MeetingTitlesController(
+            store: installedTinyStore(in: directory), host: FakeTitlesHost(), defaults: defaults,
+            meetingsDirectory: { directory }, memorySample: { FreeMemory(10 * gigabyte).sample },
+            pressureLevel: { level }
         )
-        assertEqual(sample.reclaimableBytes, (80 + 70 + 10) * 16_384, "free 80 + droppable cache 50+20 + purgeable 10")
-        assertEqual(sample.immediatelyFreeBytes, (100 + 10) * 16_384)
+        assertFalse(await controller.prepareHelperStart(), "warning right now: no start, with no event seen")
+        level = .normal
+        // A warning and the normal after it arrive as one event.
+        await controller.noteMemoryPressure([.warning, .normal])
+        assertTrue(await controller.prepareHelperStart(), "the system is back to normal, so the start goes ahead")
+        level = .critical
+        assertFalse(await controller.prepareHelperStart())
+    }
+
+    runSuite("Room counts free, purgeable and file-cache memory, never apps' own") {
+        typealias Admission = MeetingTitlesMemoryAdmission
+        func room(_ bytes: UInt64) -> Bool {
+            Admission.hasRoomToStart(underMemoryPressure: false, sample: .init(reclaimableBytes: bytes))
+        }
+        assertFalse(room(4 * gigabyte), "4 GB waits: the helper alone holds about 3.4 GB")
+        assertTrue(room(6 * gigabyte))
+        assertFalse(Admission.hasRoomToStart(underMemoryPressure: true, sample: .init(reclaimableBytes: 64 * gigabyte)))
+        assertTrue(Admission.hasRoomToStart(underMemoryPressure: false, sample: nil), "a system that won't say holds nothing")
+        // 16 KB pages; speculative pages sit in both the free and file-backed counts.
+        let sample = Admission.sample(
+            freePages: 100, speculativePages: 20, fileBackedPages: 300, purgeablePages: 10, pageSize: 16_384
+        )
+        assertEqual(sample.reclaimableBytes, (80 + 300 + 10) * 16_384)
+        assertEqual(Admission.PressureLevel(sysctlValue: 1), .normal)
+        assertEqual(Admission.PressureLevel(sysctlValue: 2), .warning)
+        assertEqual(Admission.PressureLevel(sysctlValue: 4), .critical)
         assertNotNil(Admission.sampleNow(), "this Mac reports its memory")
+        assertNotNil(Admission.pressureLevelNow(), "and its pressure level")
+    }
+
+    await runSuite("A held newest save keeps its place when a recheck of it was queued behind older meetings") {
+        let directory = MeetingTitlesFixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let older = MeetingTitlesFixtures.writeMeeting(MeetingTitlesFixtures.meetingMarkdown(), named: "older.md", in: directory)
+        let newest = MeetingTitlesFixtures.writeMeeting(MeetingTitlesFixtures.meetingMarkdown(), named: "newest.md", in: directory)
+        let clock = TitlesTestClock()
+        let host = FakeTitlesHost(clock: clock)
+        var queue: MeetingTitlesQueue?
+        var attempts = 0
+        queue = MeetingTitlesQueue(host: host, environment: .init(
+            isEnabled: { true },
+            isBusy: { false },
+            sleep: { await clock.sleep($0) },
+            now: { clock.now },
+            beforeEngineStart: {
+                attempts += 1
+                guard attempts == 1 else { return true }
+                // The audio was recompressed meanwhile: a recheck of the
+                // running meeting lands behind the older one.
+                queue?.enqueueBackfill([MeetingTitlesJob(transcriptURL: newest, titleRule: .fromFile)])
+                return false
+            }
+        ))
+        var order: [String] = []
+        queue?.onJobFinished = { job, result in
+            if result == .written { order.append(job.transcriptURL.lastPathComponent) }
+        }
+        queue?.enqueue(MeetingTitlesJob(transcriptURL: older, titleRule: .appMade("Meeting with Priya")))
+        queue?.enqueue(MeetingTitlesJob(transcriptURL: newest, titleRule: .appMade("Meeting with Priya")))
+        await queue?.waitUntilIdle()
+        assertEqual(order, ["newest.md", "older.md"], "the newest save still goes first")
     }
 
     await runSuite("beforeEngineStart returning false keeps the queue waiting instead of starting a second helper") {
@@ -687,12 +765,11 @@ private final class FreeMemory: @unchecked Sendable {
         get { lock.withLock { value } }
         set { lock.withLock { value = newValue } }
     }
-    /// The same figure for both readings; the floor is tested on its own.
-    var sample: MeetingTitlesMemoryAdmission.Sample {
-        let bytes = self.bytes
-        return .init(reclaimableBytes: bytes, immediatelyFreeBytes: bytes)
-    }
+    var sample: MeetingTitlesMemoryAdmission.Sample { .init(reclaimableBytes: bytes) }
     var startsSeenWhileHeld: [Int] { lock.withLock { starts } }
+    private var activities: [String] = []
+    var activitiesSeen: [String] { lock.withLock { activities } }
+    func noteActivity(_ activity: String) { lock.withLock { activities.append(activity) } }
     func noteStarts(_ count: Int) { lock.withLock { starts.append(count) } }
 }
 

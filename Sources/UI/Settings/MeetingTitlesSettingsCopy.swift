@@ -35,6 +35,7 @@ enum MeetingTitlesSettingsCopy {
             switch activity {
             case .labeling: return .caption("Writing titles…")
             case .waitingForBusy: return .caption("Waiting until you're done")
+            case .waitingForMemory: return .caption("Waiting for free memory")
             case .waitingForPower: return .caption("Catching up when idle on power")
             case .engineUnavailable: return .failed("Couldn't start the model")
             case .idle: return .caption("On")
