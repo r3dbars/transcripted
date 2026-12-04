@@ -23,6 +23,25 @@ retry. Older records without the field retain Auto. Saved retranscription
 preserves the original requested choice; Auto is evaluated again rather than
 promoting an earlier automatic guess into an explicit instruction.
 
+## Per-meeting choices
+
+Two places set a language for one meeting without touching the Settings
+default. Both appear only while Whisper is the selected model.
+
+- **Recording island globe.** Hover a recording and press the globe (next to
+  Mute). Auto-detect or any language applies to that recording's saved
+  transcript: the Stop snapshot and a failed-queue row from that recording use
+  it. Live meeting words keep the language they started with, and crash
+  recovery uses the language the recording started with (Core fixes it in the
+  recording journal at start); use Transcribe again in… for either.
+- **Transcribe again in…** in a saved meeting's ⋯ menu re-runs its audio in
+  Auto-detect or the language picked. Plain **Transcribe again** keeps the
+  language the transcript was saved with.
+
+Either way the transcript's frontmatter records the choice as
+`transcription_language` (an explicit code, or no key for Auto), so later
+re-runs and agents see it.
+
 Retry and saved retranscription use the currently selected model, as before.
 If a capture has an explicit language but you have since selected Parakeet,
 select a Whisper model before retrying. The app preserves the language and

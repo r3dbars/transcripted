@@ -163,6 +163,33 @@ func testHomeRowControls() {
         )
     }
 
+    runSuite("Transcribe again in… sits right under Transcribe again, only when the model takes a language") {
+        let whisper = HomeRowMenuPolicy.meetingEntries(
+            hasPendingSpeakerReview: false, offersMicBoost: false,
+            hasAudioRevealTarget: true, hasRetranscriptionInput: true, offersLanguageChoice: true
+        )
+        if let again = whisper.firstIndex(of: .retranscribe) {
+            assertEqual(whisper[again + 1], .retranscribeInLanguage, "the language pick sits under Transcribe again")
+        } else {
+            assertTrue(false, "Transcribe again should be offered")
+        }
+        assertEqual(HomeRowMenuEntry.retranscribeInLanguage.fixedTitle, "Transcribe again in\u{2026}")
+        assertTrue(HomeRowMenuPolicy.visibleMenuEntries(whisper).contains(.retranscribeInLanguage), "it's a visible menu line")
+
+        let parakeet = HomeRowMenuPolicy.meetingEntries(
+            hasPendingSpeakerReview: false, offersMicBoost: false,
+            hasAudioRevealTarget: true, hasRetranscriptionInput: true, offersLanguageChoice: false
+        )
+        assertTrue(parakeet.contains(.retranscribe), "plain Transcribe again stays")
+        assertFalse(parakeet.contains(.retranscribeInLanguage), "a model that can't take a language doesn't offer one")
+
+        let noAudio = HomeRowMenuPolicy.meetingEntries(
+            hasPendingSpeakerReview: false, offersMicBoost: false,
+            hasAudioRevealTarget: true, hasRetranscriptionInput: false, offersLanguageChoice: true
+        )
+        assertFalse(noAudio.contains(.retranscribeInLanguage), "nothing to re-run, no language to pick")
+    }
+
     runSuite("Boost mic rides on the card's Mic was muffled line, only when the hint offers it") {
         assertTrue(meetingTitles(boost: true).contains("Boost mic next meeting"), "an offered hint keeps Boost mic next meeting reachable")
         assertFalse(meetingTitles(boost: false).contains("Boost mic next meeting"), "no hint, no Boost mic")

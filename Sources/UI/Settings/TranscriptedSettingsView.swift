@@ -369,13 +369,15 @@ struct TranscriptedSettingsView: View {
         }
     }
 
-    private func handleRetranscribeMeeting(_ item: RecentMeetingItem) {
+    /// `languageSelection` nil keeps the language the transcript was saved
+    /// with; Transcribe again in… passes the one picked.
+    private func handleRetranscribeMeeting(_ item: RecentMeetingItem, languageSelection: TranscriptionLanguageSelection? = nil) {
         guard let input = item.audio?.retranscriptionInput else {
             presentHomeActionFailure(
                 title: "Could not re-transcribe meeting",
                 message: "Transcripted couldn't find this meeting's audio. It may have been moved, or deleted by the Delete meeting audio after setting.",
                 retry: {
-                    handleRetranscribeMeeting(item)
+                    handleRetranscribeMeeting(item, languageSelection: languageSelection)
                 }
             )
             return
@@ -388,7 +390,7 @@ struct TranscriptedSettingsView: View {
                 title: "Could not re-transcribe meeting",
                 message: SettingsArtifactMessage.meetingRetainedAudioNotFound,
                 retry: {
-                    handleRetranscribeMeeting(item)
+                    handleRetranscribeMeeting(item, languageSelection: languageSelection)
                 }
             )
             return
@@ -402,14 +404,15 @@ struct TranscriptedSettingsView: View {
                 title: item.title,
                 transcriptURL: item.transcriptURL,
                 recordingDate: item.startDate ?? item.date,
-                expectedTranscriptID: item.captureID
+                expectedTranscriptID: item.captureID,
+                languageSelection: languageSelection
             )
             if !didStart {
                 presentHomeActionFailure(
                     title: "Could not re-transcribe meeting",
                     message: "Transcripted couldn't re-transcribe this meeting's audio. The saved files may be incomplete or already in use.",
                     retry: {
-                        handleRetranscribeMeeting(item)
+                        handleRetranscribeMeeting(item, languageSelection: languageSelection)
                     }
                 )
             }
@@ -584,7 +587,7 @@ struct TranscriptedSettingsView: View {
                         result: didReveal ? .success : .failed
                     )
                 }
-            case .renameMeeting, .starMeeting, .unstarMeeting, .reportIssue, .showTranscript, .reviewSpeakers, .boostMic, .retranscribe, .showAudio, .deleteMeeting:
+            case .renameMeeting, .starMeeting, .unstarMeeting, .reportIssue, .showTranscript, .reviewSpeakers, .boostMic, .retranscribe, .retranscribeInLanguage, .showAudio, .deleteMeeting:
                 return nil
             }
         }
@@ -605,7 +608,8 @@ struct TranscriptedSettingsView: View {
             ),
             hasAudioRevealTarget: !audioRevealURLs.isEmpty,
             hasRetranscriptionInput: item.audio?.retranscriptionInput != nil,
-            isStarred: item.isStarred
+            isStarred: item.isStarred,
+            offersLanguageChoice: sttRouter.selectedModel.supportsMeetingLanguageChoice
         )
         return entries.compactMap { menuEntry in
             let title = menuEntry.fixedTitle ?? ""
@@ -684,6 +688,10 @@ struct TranscriptedSettingsView: View {
                     )
                 ) {
                     handleRetranscribeMeeting(item)
+                }
+            case .retranscribeInLanguage:
+                return retranscribeInLanguageMenuItem(title: title, symbolName: symbolName) {
+                    handleRetranscribeMeeting(item, languageSelection: $0)
                 }
             case .showAudio:
                 return HomeRowMenuItem(title: title, symbolName: symbolName, placement: menuEntry.placement) {

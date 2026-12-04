@@ -52,6 +52,54 @@ func testNotchIslandDropButtons() {
         assertFalse(off.contains { $0.action == .meetingCopyTranscript }, "nothing to copy while live words are off")
     }
 
+    runSuite("The globe sets this recording's language only when its model can take one") {
+        let id = UUID()
+        let strip = NotchIslandDropButtons.buttons(for: .meetingControls(
+            callAudioNote: nil, systemAudioUnverified: false, recordingID: id,
+            micAction: .meetingMicMute(id), language: "es"
+        ))
+        assertEqual(strip.map(\.action), [.meetingMicMute(id), .meetingLanguageMenu(id), .meetingStop(id)],
+                    "the globe sits with Mute, before Stop")
+        let globe = strip[1]
+        assertEqual(globe.symbol, "globe")
+        assertEqual(globe.look, .icon)
+        assertEqual(globe.toolTip, "Meeting language: Spanish", "the hover says which language this meeting uses")
+        assertEqual(globe.placement, .trailing)
+        assertEqual(NotchIslandAction.meetingSetLanguage(id, "es").owner, .meeting, "a pick goes to the meeting")
+
+        let live = NotchIslandDropButtons.buttons(for: .meetingControls(
+            callAudioNote: nil, systemAudioUnverified: false, showsTranscript: true, recordingID: id, language: "auto"
+        ))
+        assertEqual(live.first { $0.action == .meetingLanguageMenu(id) }?.placement, .leading,
+                    "with live words it joins Copy on the left")
+        assertEqual(live.first { $0.action == .meetingLanguageMenu(id) }?.toolTip, "Meeting language: Auto-detect")
+
+        let parakeet = NotchIslandDropButtons.buttons(for: .meetingControls(
+            callAudioNote: nil, systemAudioUnverified: false, recordingID: id, language: nil
+        ))
+        assertFalse(parakeet.contains { $0.symbol == "globe" }, "a model that can't take a language shows no globe")
+        let unowned = NotchIslandDropButtons.buttons(for: .meetingControls(
+            callAudioNote: nil, systemAudioUnverified: false, language: "es"
+        ))
+        assertFalse(unowned.contains { $0.symbol == "globe" }, "no recording to name, no language to set")
+    }
+
+    runSuite("The meeting language menu: Auto-detect first, then every language, the current one checked") {
+        let items = MeetingLanguageMenu.items(current: "es")
+        assertEqual(items.first?.code, "auto")
+        assertEqual(items.first?.title, "Auto-detect")
+        assertEqual(items.map(\.code).dropFirst().map { $0 }, TranscriptionLanguagePreferences.supportedLanguages.map(\.code),
+                    "every language the model takes is offered")
+        assertEqual(items.filter(\.isChecked).map(\.code), ["es"], "only the current language is checked")
+        assertEqual(items.filter(\.separatorBefore).map(\.code), [items[1].code], "one separator, under Auto-detect")
+        for item in items {
+            assertTrue(TranscriptionLanguageSelection(rawValue: item.code) != nil,
+                       "every menu code is one the pipeline accepts (\(item.code))")
+        }
+        assertEqual(MeetingLanguageMenu.items(current: "not-a-language").filter(\.isChecked).map(\.code), ["auto"],
+                    "an unknown value reads as Auto-detect")
+    }
+
     runSuite("The amber pill shows only when something is wrong") {
         let id = UUID()
         func warning(_ note: NotchIslandMeetingContent.CallAudioNote?, unverified: Bool = false,

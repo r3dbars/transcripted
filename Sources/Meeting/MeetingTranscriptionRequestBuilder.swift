@@ -29,6 +29,9 @@ struct SavedAudioRetranscriptionRequest: Equatable {
     let replacementTranscriptURL: URL?
     let recordingDate: Date?
     let options: MeetingTranscriptionOptions
+    /// The language picked for this run ("Transcribe again in…"). Nil keeps
+    /// the language the transcript was saved with.
+    var languageSelection: TranscriptionLanguageSelection? = nil
 }
 
 /// A live recording handed to the transcription queue at Stop.
@@ -69,7 +72,8 @@ struct MeetingTranscriptionRequestBuilder {
         systemURL: URL,
         meetingTitle: String?,
         replacementTranscriptURL: URL?,
-        recordingDate: Date?
+        recordingDate: Date?,
+        languageSelection: TranscriptionLanguageSelection? = nil
     ) -> SavedAudioRetranscriptionRequest {
         SavedAudioRetranscriptionRequest(
             micURL: micURL,
@@ -77,7 +81,8 @@ struct MeetingTranscriptionRequestBuilder {
             meetingTitle: meetingTitle,
             replacementTranscriptURL: replacementTranscriptURL,
             recordingDate: recordingDate,
-            options: currentOptions()
+            options: currentOptions(),
+            languageSelection: languageSelection
         )
     }
 

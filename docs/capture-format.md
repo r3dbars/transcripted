@@ -148,6 +148,8 @@ The raw footer names the diarizer too (`Parakeet + Nemotron (local)`, or just
 for model identity.
 
 The selected language survives saved-audio retranscription and failed-job retry.
+"Transcribe again in…" and the recording island's globe replace it for one
+meeting (`docs/transcription-language.md`).
 Automatic detection is resolved once per pipeline invocation from at most three
 non-overlapping, speech-candidate windows of up to ten seconds spread across
 the recording. Its result is shared by both channels and all speaker segments.

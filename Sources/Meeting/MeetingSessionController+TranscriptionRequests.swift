@@ -307,7 +307,8 @@ extension MeetingSessionController {
         recordingDate: Date? = nil,
         inputSnapshot: RetainedAudioInputSnapshot? = nil,
         admission: SavedAudioReprocessAdmission? = nil,
-        expectedTranscriptID: UUID? = nil
+        expectedTranscriptID: UUID? = nil,
+        languageSelection: TranscriptionLanguageSelection? = nil
     ) async -> Bool {
         guard !Task.isCancelled else { return false }
         if let admission, !mayResumeSavedAudio(admission) { return false }
@@ -336,6 +337,13 @@ extension MeetingSessionController {
         }
         guard !hasBackgroundTranscriptionWork else {
             reportUnrelatedFailure("Wait for the current meeting to finish saving or transcribing before re-transcribing saved audio.", reason: "retranscribe_blocked_background_work")
+            return false
+        }
+        // "Transcribe again in <language>" needs a model that can be told the
+        // language; Parakeet can't, and the pipeline would only fail later.
+        if case .explicit = languageSelection, !sttRouter.selectedModel.supportsMeetingLanguageChoice {
+            reportUnrelatedFailure("Choose Whisper in Settings to transcribe in a specific language.",
+                                   reason: "retranscribe_language_needs_whisper")
             return false
         }
         let ownedAdmission = admission ?? SavedAudioReprocessAdmission(
@@ -373,7 +381,8 @@ extension MeetingSessionController {
                     micAudioURL: snapshot.microphoneURL, systemAudioURL: snapshot.systemURL,
                     title: title, transcriptURL: transcriptURL, recordingDate: recordingDate,
                     inputSnapshot: snapshot, admission: ownedAdmission,
-                    expectedTranscriptID: expectedTranscriptID
+                    expectedTranscriptID: expectedTranscriptID,
+                    languageSelection: languageSelection
                 )
             } catch is CancellationError {
                 return false
@@ -395,7 +404,8 @@ extension MeetingSessionController {
                 transcriptURL: transcriptURL,
                 recordingDate: recordingDate,
                 inputSnapshot: inputSnapshot, admission: ownedAdmission,
-                expectedTranscriptID: expectedTranscriptID
+                expectedTranscriptID: expectedTranscriptID,
+                languageSelection: languageSelection
             )
         }
         DiagnosticsTrail.record(
@@ -405,7 +415,8 @@ extension MeetingSessionController {
             context: baseDiagnosticsContext(
                 extra: [
                     "mic_stream_present": boolString(micAudioURL != nil),
-                    "trigger": StartTrigger.savedMeetingRetranscription.rawValue
+                    "trigger": StartTrigger.savedMeetingRetranscription.rawValue,
+                    "language_choice": Self.retranscriptionLanguageChoice(languageSelection)
                 ]
             )
         )
@@ -448,7 +459,8 @@ extension MeetingSessionController {
             systemURL: systemAudioURL,
             meetingTitle: title,
             replacementTranscriptURL: transcriptURL,
-            recordingDate: recordingDate
+            recordingDate: recordingDate,
+            languageSelection: languageSelection
         )
         taskManager.startSavedAudioRetranscription(
             micURL: request.micURL,
@@ -461,11 +473,21 @@ extension MeetingSessionController {
             onReplacementTranscriptCommitted: { [weak self] committedTranscriptURL in
                 self?.handleReplacementTranscriptCommitted(for: committedTranscriptURL)
             },
+            languageSelection: request.languageSelection,
             inputSnapshot: inputSnapshot,
             expectedReplacementTranscriptID: expectedTranscriptID,
             replacementExpectation: inputSnapshot?.replacementExpectation
         )
         return true
+    }
+
+    /// Coarse diagnostics value: kept as saved, picked Auto, or picked a language.
+    nonisolated static func retranscriptionLanguageChoice(_ selection: TranscriptionLanguageSelection?) -> String {
+        switch selection {
+        case nil: return "saved"
+        case .automatic?: return "auto"
+        case .explicit?: return "explicit"
+        }
     }
 
     private func mayResumeSavedAudio(_ admission: SavedAudioReprocessAdmission) -> Bool {

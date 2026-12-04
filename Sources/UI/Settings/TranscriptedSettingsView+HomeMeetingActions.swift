@@ -5,6 +5,40 @@ import TranscriptedCore
 import UniformTypeIdentifiers
 
 extension TranscriptedSettingsView {
+    // MARK: - Transcribe again in…
+
+    /// The ⋯ menu's language submenu for a meeting auto-detect got wrong:
+    /// Auto-detect, then every language. `onPick` re-runs the saved audio in
+    /// that language; the Settings default is left alone.
+    func retranscribeInLanguageMenuItem(
+        title: String,
+        symbolName: String,
+        onPick: @escaping (TranscriptionLanguageSelection) -> Void
+    ) -> HomeRowMenuItem {
+        let isEnabled = RecentMeetingRetranscriptionMenuActionPolicy.isEnabled(
+            globalUnavailableReason: savedMeetingRetranscriptionUnavailableReason
+        )
+        let lines: () -> [HomeRowMenuItem] = {
+            MeetingLanguageMenu.items(current: TranscriptionLanguagePreferences.automaticValue).map { language in
+                HomeRowMenuItem(title: language.title, symbolName: "", isEnabled: isEnabled) {
+                    guard let selection = TranscriptionLanguageSelection(rawValue: language.code) else { return }
+                    onPick(selection)
+                }
+            }
+        }
+        return HomeRowMenuItem(
+            title: title,
+            symbolName: symbolName,
+            isEnabled: isEnabled,
+            automationIdentifier: "transcripted.home.meeting.retranscribe-language",
+            submenu: lines
+        ) {
+            // A VoiceOver row action has no ⋯ menu to hang off: show the
+            // same languages where the pointer is.
+            HomeRowMoreMenuButton.submenu(lines()).popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        }
+    }
+
     // MARK: - Home root alert
 
     /// The Home surface drives two independent confirmation/failure alerts

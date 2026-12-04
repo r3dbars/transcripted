@@ -5,6 +5,7 @@
 // the file-size limit.
 
 import AppKit
+import TranscriptedCore
 
 extension MeetingOverlayController {
     /// Discard lives behind the island's right-click menu (and the
@@ -220,6 +221,7 @@ extension MeetingOverlayController {
             recordingID: meetingSession?.activeRecordingIdentity,
             micMuteControlEnabled: NotchIslandPreferences.meetingMicMuteControlEnabled(),
             micMuted: meetingSession?.isMeetingMicMuted == true,
+            language: meetingSession?.recordingLanguageChoice?.rawValue,
             systemAudioUnverified: systemAudioDegradationWarning?.cause == .unverified,
             asksAboutCallAudio: islandCallAudioAskPending,
             discardConfirmSecondsLeft: discardConfirmation.isAsking(about: meetingSession?.activeRecordingIdentity)
@@ -259,6 +261,11 @@ extension MeetingOverlayController {
             dispatchPromptButton(button, identity: identity)
         case .meetingMicMute(let id), .meetingMicUnmute(let id):
             meetingSession?.setMeetingMicMuted(action == .meetingMicMute(id), recordingID: id)
+            pushToView()
+        case .meetingSetLanguage(let id, let code):
+            if let selection = TranscriptionLanguageSelection(rawValue: code) {
+                meetingSession?.setRecordingLanguage(selection, recordingID: id)
+            }
             pushToView()
         case .meetingStop(let recordingID):
             Task { @MainActor [weak self] in

@@ -28,6 +28,23 @@ func testMeetingTranscriptionEntryPoint() {
         }
     }
 
+    runSuite("Transcribe again in a language hands that language to the pipeline; plain Transcribe again keeps the saved one") {
+        let builder = MeetingTranscriptionRequestBuilder(localSpeakerPreference: { false })
+        for picked in [TranscriptionLanguageSelection.explicit(code: "es"), .explicit(code: "de"), .automatic] {
+            let request = builder.savedAudioRetranscription(
+                micURL: micURL, systemURL: systemURL, meetingTitle: "Synthetic",
+                replacementTranscriptURL: transcriptURL, recordingDate: recordingDate,
+                languageSelection: picked
+            )
+            assertEqual(request.languageSelection, picked, "the picked language (\(picked.rawValue)) reaches the request")
+        }
+        let plain = builder.savedAudioRetranscription(
+            micURL: micURL, systemURL: systemURL, meetingTitle: "Synthetic",
+            replacementTranscriptURL: transcriptURL, recordingDate: recordingDate
+        )
+        assertNil(plain.languageSelection, "nil tells the pipeline to reuse the transcript's saved language")
+    }
+
     runSuite("A live recording queued at Stop takes People-in-the-room from the preference") {
         for enabled in [true, false] {
             let builder = MeetingTranscriptionRequestBuilder(localSpeakerPreference: { enabled })

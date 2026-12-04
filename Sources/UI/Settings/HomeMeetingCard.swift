@@ -583,6 +583,7 @@ extension HomeRowMenuItem {
         title == other.title && symbolName == other.symbolName && isEnabled == other.isEnabled
             && isDestructive == other.isDestructive && automationIdentifier == other.automationIdentifier
             && isChecked == other.isChecked && placement == other.placement && toolTip == other.toolTip
+            && (submenu == nil) == (other.submenu == nil)
     }
 }
 

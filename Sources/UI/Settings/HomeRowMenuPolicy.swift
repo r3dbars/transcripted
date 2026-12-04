@@ -29,6 +29,9 @@ enum HomeRowMenuEntry: Equatable, CaseIterable {
     case reviewSpeakers
     case boostMic
     case retranscribe
+    /// "Transcribe again in…": a submenu of Auto-detect and every language,
+    /// for a meeting auto-detect got wrong. Only with a model that takes one.
+    case retranscribeInLanguage
     case showAudio
     case deleteMeeting
 
@@ -46,6 +49,7 @@ enum HomeRowMenuEntry: Equatable, CaseIterable {
         case .showAudio: return "Show audio in Finder"
         case .deleteMeeting: return "Delete"
         case .renameMeeting: return HomeMeetingRenameAffordance.title
+        case .retranscribeInLanguage: return "Transcribe again in\u{2026}"
         case .retranscribe: return nil
         }
     }
@@ -60,6 +64,7 @@ enum HomeRowMenuEntry: Equatable, CaseIterable {
         case .reviewSpeakers: return "person.crop.circle.badge.questionmark"
         case .boostMic: return "mic.badge.plus"
         case .retranscribe: return "arrow.clockwise"
+        case .retranscribeInLanguage: return "globe"
         case .showAudio: return "waveform"
         case .deleteMeeting: return "trash"
         }
@@ -106,7 +111,8 @@ enum HomeRowMenuPolicy {
     static let dictationEntries: [HomeRowMenuEntry] = [.openMarkdown, .revealDictation]
 
     /// A meeting card's actions. The visible menu is Rename, Who spoke?,
-    /// Transcribe again, Keep audio, Show in Finder, Delete; the conditional
+    /// Transcribe again (and Transcribe again in… when the model takes a
+    /// language), Keep audio, Show in Finder, Delete; the conditional
     /// ones drop out when they don't apply. Show audio in Finder is Show in
     /// Finder's Option-alternate, and Boost mic rides on the card's amber
     /// "Mic was muffled" line (`HomeRowMenuEntry.placement`).
@@ -120,7 +126,8 @@ enum HomeRowMenuPolicy {
         offersMicBoost: Bool,
         hasAudioRevealTarget: Bool,
         hasRetranscriptionInput: Bool,
-        isStarred: Bool = false
+        isStarred: Bool = false,
+        offersLanguageChoice: Bool = false
     ) -> [HomeRowMenuEntry] {
         var entries: [HomeRowMenuEntry] = [.renameMeeting]
         if hasPendingSpeakerReview {
@@ -128,6 +135,9 @@ enum HomeRowMenuPolicy {
         }
         if hasAudioRevealTarget, hasRetranscriptionInput {
             entries.append(.retranscribe)
+            if offersLanguageChoice {
+                entries.append(.retranscribeInLanguage)
+            }
         }
         if hasAudioRevealTarget || isStarred {
             entries.append(isStarred ? .unstarMeeting : .starMeeting)

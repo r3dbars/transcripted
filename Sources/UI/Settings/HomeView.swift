@@ -20,6 +20,10 @@ struct HomeRowMenuItem: Identifiable {
     /// all (the card's issue line shows it). See `HomeRowMenuPlacement`.
     let placement: HomeRowMenuPlacement
     let toolTip: String?
+    /// A submenu's lines (Transcribe again in…), built only when the ⋯ menu
+    /// opens so closed rows never pay for them. In the ⋯ menu the parent's
+    /// own action is unused; as a VoiceOver row action it pops the submenu.
+    let submenu: (() -> [HomeRowMenuItem])?
     let action: () -> Void
 
     init(
@@ -31,6 +35,7 @@ struct HomeRowMenuItem: Identifiable {
         isChecked: Bool = false,
         placement: HomeRowMenuPlacement = .menu,
         toolTip: String? = nil,
+        submenu: (() -> [HomeRowMenuItem])? = nil,
         action: @escaping () -> Void
     ) {
         self.title = title
@@ -41,6 +46,7 @@ struct HomeRowMenuItem: Identifiable {
         self.isChecked = isChecked
         self.placement = placement
         self.toolTip = toolTip
+        self.submenu = submenu
         self.action = action
     }
 }
@@ -178,6 +184,9 @@ struct HomeRowMoreMenuButton: NSViewRepresentable {
                     menuItem.identifier = NSUserInterfaceItemIdentifier(automationIdentifier)
                     menuItem.setAccessibilityIdentifier(automationIdentifier)
                 }
+                if let lines = item.submenu {
+                    menuItem.submenu = HomeRowMoreMenuButton.submenu(lines())
+                }
                 menu.addItem(menuItem)
             }
 
@@ -187,6 +196,22 @@ struct HomeRowMoreMenuButton: NSViewRepresentable {
                 in: sender
             )
         }
+    }
+
+    /// Plain lines under a parent (Transcribe again in…): the first line
+    /// (Auto-detect) sits above a separator, then the rest. No icons.
+    @MainActor static func submenu(_ items: [HomeRowMenuItem]) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for (index, item) in items.enumerated() {
+            if index == 1 { menu.addItem(.separator()) }
+            let menuItem = ClosureMenuItem(menuItem: item)
+            menuItem.keyEquivalentModifierMask = []
+            if item.isChecked { menuItem.state = .on }
+            menuItem.toolTip = item.toolTip
+            menu.addItem(menuItem)
+        }
+        return menu
     }
 
     /// A menu item that owns its action closure and acts as its own target.

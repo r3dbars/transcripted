@@ -252,6 +252,15 @@ func testNotchIslandPresentation() {
         )
         assertEqual(NotchIslandAction.meetingMicMute(id).owner, .meeting)
 
+        var spanish = recording()
+        spanish.recordingID = id
+        spanish.language = "es"
+        assertEqual(
+            notchLayout(meeting: spanish, expanded: true).drop,
+            .meetingControls(callAudioNote: nil, systemAudioUnverified: false, recordingID: id, language: "es"),
+            "the recording's language rides to the drop-down so the globe can show it"
+        )
+
         var transcribing = recording()
         transcribing.showsLiveTranscript = true
         assertEqual(

@@ -18,6 +18,35 @@ extension MeetingSessionController {
         capture.audio.isMeetingMicMuted = muted
     }
 
+    /// The language this recording's saved transcript uses, or nil when its
+    /// model can't be told one (Parakeet detects on its own).
+    var recordingLanguageChoice: TranscriptionLanguageSelection? {
+        recordingSTTModel.supportsMeetingLanguageChoice ? recordingLanguageSelection : nil
+    }
+
+    /// The island's language menu: this meeting only, never the Settings
+    /// default. The Stop snapshot reads `recordingLanguageSelection`, so the
+    /// saved transcript (and its `transcription_language` frontmatter) uses
+    /// it, as does a failed-queue row from this recording. Live words keep
+    /// the language they started with, and so does crash recovery, which
+    /// Core fixes at start; Transcribe again in… covers both.
+    @discardableResult
+    func setRecordingLanguage(_ selection: TranscriptionLanguageSelection, recordingID: UUID) -> Bool {
+        guard case .recording = state, activeRecordingIdentity == recordingID,
+              recordingSTTModel.supportsMeetingLanguageChoice else { return false }
+        guard selection != recordingLanguageSelection else { return true }
+        recordingLanguageSelection = selection
+        DiagnosticsTrail.record(
+            engine: "meeting",
+            event: "meeting_recording_language_changed",
+            message: "Meeting language changed for the current recording",
+            context: baseDiagnosticsContext(extra: [
+                "language_choice": Self.retranscriptionLanguageChoice(selection)
+            ])
+        )
+        return true
+    }
+
     func installSharedDictationMicRelay() {
         let dictationEngine = sttRouter.parakeetEngine
         capture.setSharedDictationMicHandler { [weak dictationEngine] buffer in

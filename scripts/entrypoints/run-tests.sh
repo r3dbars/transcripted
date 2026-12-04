@@ -864,6 +864,7 @@ APP_SOURCES=(
     "Sources/UI/Overlay/NotchIslandPresentation.swift"
     "Sources/UI/Overlay/NotchIslandPresentation+Notes.swift"
     "Sources/UI/Overlay/NotchIslandDropButtons.swift"
+    "Sources/UI/Shared/MeetingLanguageMenu.swift"
     "Sources/UI/Overlay/MeetingDiscardConfirmation.swift"
     "Sources/UI/Overlay/RecentDictationPasteAction.swift"
     "Sources/UI/Overlay/NotchIslandSpeakerReviewPolicy.swift"
