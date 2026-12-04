@@ -192,8 +192,10 @@ enum StatsBuilder {
         var meetingsWithDuration = 0
         var meetingSeconds = 0
         for meeting in meetings {
+            // A meeting stamped later than now (clock skew, a bad import)
+            // doesn't count yet, even when it falls on today's date.
+            guard meeting.date <= now else { continue }
             let day = calendar.startOfDay(for: meeting.date)
-            guard day <= today else { continue }
             let seconds = max(0, meeting.durationSeconds ?? 0)
             meetingsByDay[day, default: DayTotals()].value += seconds
             meetingsByDay[day, default: DayTotals()].count += 1
@@ -233,11 +235,11 @@ enum StatsBuilder {
         let streak = streak(activeDays: Set(byDay.keys), today: context.today, calendar: context.calendar)
         let subline: StatsSubline
         if totalWords > 0 {
-            subline = StatsSubline(
-                lead: "About ",
-                emphasis: StatsTimeSaved.copy(minutes: StatsTimeSaved.minutesSaved(words: totalWords)),
-                trail: " saved versus typing at \(Int(StatsTimeSaved.typingWordsPerMinute)) wpm"
-            )
+            let minutes = StatsTimeSaved.minutesSaved(words: totalWords)
+            let trail = " saved versus typing at \(Int(StatsTimeSaved.typingWordsPerMinute)) wpm"
+            subline = minutes.rounded() < 1
+                ? StatsSubline(lead: "", emphasis: "Under a minute", trail: trail)
+                : StatsSubline(lead: "About ", emphasis: StatsTimeSaved.copy(minutes: minutes), trail: trail)
         } else {
             subline = StatsSubline(lead: "No dictation yet. Your words add up here.", emphasis: "", trail: "")
         }
@@ -457,11 +459,13 @@ enum StatsBuilder {
     private static func heatmap(byDay: [Date: DayTotals], context: Context) -> StatsHeatmap {
         let calendar = context.calendar
         let dayCount = StatsHeatmap.weekCount * 7
-        guard let start = TodayClockPolicy.startOfDay(
+        // Step back 52 weeks, then snap to that week's start: counting days
+        // across a skipped civil day would otherwise land mid-week.
+        guard let shifted = TodayClockPolicy.startOfDay(
             addingDays: -(StatsHeatmap.weekCount - 1) * 7,
             to: context.weekStart,
             calendar: calendar
-        ) else { return .empty }
+        ), let start = calendar.dateInterval(of: .weekOfYear, for: shifted)?.start else { return .empty }
 
         // Place each day by its own week and weekday rather than by counting
         // offsets, so a civil day a time zone skips leaves an empty slot

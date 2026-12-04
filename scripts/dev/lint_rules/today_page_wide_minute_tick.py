@@ -38,6 +38,10 @@ EVERY_MINUTE = re.compile(r"TimelineView\s*\(\s*\.everyMinute\s*\)")
 NOW_STORED = re.compile(r"\b(?:let|var)\s+now\s*:\s*Date\b")
 NO_NOW_TYPES = frozenset({
     "TodaySettingsPage",
+    "StatsStreamContent",
+    "StatsHeatmapCard",
+    "StatsFigureRow",
+    "StatsRecordsCard",
     "StatsSevenDayCard",
     "StatsStreakCard",
     "StatsCaptureMixCard",

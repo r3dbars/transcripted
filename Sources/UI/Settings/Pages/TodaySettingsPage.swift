@@ -18,7 +18,13 @@ struct TodaySettingsPage: View {
     let onDismissSetup: () -> Void
     let isRecordingMeeting: Bool
 
-    @State private var stream: StatsStream = .dictation
+    /// Nil until the person picks one: a meetings-only library opens on
+    /// Meetings instead of an empty Dictation view.
+    @State private var chosenStream: StatsStream?
+
+    private var stream: StatsStream {
+        chosenStream ?? (overview.dictation.headline == 0 && overview.meetings.headline > 0 ? .meetings : .dictation)
+    }
 
     private var snapshot: TodaySnapshot { todayViewModel.snapshot }
     private var overview: StatsOverview { snapshot.overview }
@@ -89,7 +95,7 @@ struct TodaySettingsPage: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             if showsStreams {
-                StatsStreamControl(selection: $stream)
+                StatsStreamControl(selection: Binding(get: { stream }, set: { chosenStream = $0 }))
             }
         }
     }

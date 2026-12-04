@@ -74,6 +74,19 @@ func testStatsPresentation() {
         assertEqual(noLengths.subline.plainText, "No recorded lengths yet", "zero-length meetings aren't averaged")
     }
 
+    runSuite("StatsBuilder - a handful of words reads 'Under a minute', not 'About under a minute'") {
+        let few = build(dictation: [dictation(sep(24), words: 10)]).dictation
+        assertEqual(few.subline.plainText, "Under a minute saved versus typing at 40 wpm", "tiny totals")
+        let some = build(dictation: [dictation(sep(24), words: 28)]).dictation
+        assertEqual(some.subline.plainText, "About 1 minute saved versus typing at 40 wpm", "28 words round to a minute")
+    }
+
+    runSuite("StatsBuilder - a meeting stamped later today doesn't count yet") {
+        let overview = build(meetings: [TodayMeetingFact(date: sep(24, 23), durationSeconds: 600)], now: sep(24, 8))
+        assertEqual(overview.meetings.headline, 0, "11 pm meeting seen at 8 am")
+        assertEqual(overview.meetings.streak, .empty, "and it starts no streak")
+    }
+
     runSuite("StatsBuilder - empty library") {
         let overview = build()
         assertFalse(overview.hasAnyCapture, "nothing captured")
