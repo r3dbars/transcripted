@@ -30,6 +30,10 @@ import Foundation
 /// An added negation ("we should NOT do it") keeps its whole phrase, so a
 /// saved line never says the opposite of what the local user said.
 ///
+/// Words cut without a match of their own (a garbled gap, a wedge, a stub)
+/// must look like a word of the call line they echo ("case" for "cases");
+/// anything else ("Wait", "Never") is the local user, and stays.
+///
 /// Up to `wedgedGarbleWords` words left between two cut runs go too when they
 /// also sit inside the call's speech, and so does a leftover of under two
 /// words said inside it: that's garbled echo, not something the local user
@@ -38,11 +42,13 @@ import Foundation
 ///
 /// Measured with the real pipeline (Parakeet, Nemotron) on a three-minute
 /// meeting played through MacBook Pro speakers, with a second voice taking
-/// turns on the mic: duplicated words 265 → 0 at 75% volume and 16 → 6 at 45%
-/// (split mode 261 → 3 and 34 → 7). When both sides talk over each other
-/// nonstop the mic follows the local voice, not the call, so the echo there
-/// is kept: the filter only cuts what it can prove. With no echo (the same voice, no
-/// speakers) every transcript came out word for word the same.
+/// turns on the mic: duplicated words 265 → 15 at 75% volume and 16 → 6 at 45%
+/// (split mode 261 → 3 and 34 → 10). With no echo (the same voice, no
+/// speakers) every transcript came out word for word the same. What's left
+/// is short echo the loudness proof couldn't vouch for; when in doubt, the
+/// local user's words are kept. When both sides talk over each other
+/// nonstop the mic follows the local voice, not the call, so most of the
+/// echo there is kept too.
 ///
 /// Pure and dependency-free. Text never leaves this type; callers log counts.
 enum MicSpeakerEchoFilter {
@@ -81,6 +87,11 @@ enum MicSpeakerEchoFilter {
     static let nearbyFractionOfLine = 0.1
     static let minimumTimeInsideSystemSpeech = 0.5
     static let minimumKeptWords = 2
+    /// A whole mic line this short can still be echo when every word matches.
+    static let minimumWholeLineWords = 2
+    /// How alike an unmatched mic word must look to a call word to count as
+    /// that word misheard ("case" / "cases" is 0.8).
+    static let minimumGarbleSimilarity = 0.5
 
     static func outcomes(
         mic: [Line],
@@ -125,9 +136,10 @@ enum MicSpeakerEchoFilter {
                 passage += 1
             }
         }
+        let systemWords = systemLines.map { Set(words(in: $0.text)) }
         return mic.map {
             outcome(
-                for: $0, systemLines: systemLines, positionsByPair: positionsByPair,
+                for: $0, systemLines: systemLines, systemWords: systemWords, positionsByPair: positionsByPair,
                 callReachedMic: callReachedMic, micLeadsCall: micLeadsCall
             )
         }
@@ -143,12 +155,13 @@ enum MicSpeakerEchoFilter {
     private static func outcome(
         for line: Line,
         systemLines: [Line],
+        systemWords: [Set<String>],
         positionsByPair: [String: [PairPosition]],
         callReachedMic: (ClosedRange<Double>) -> Bool,
         micLeadsCall: (ClosedRange<Double>) -> Bool
     ) -> Outcome {
         let tokens = wordTokens(in: line.text)
-        guard tokens.count >= minimumRunWords else { return .unchanged }
+        guard tokens.count >= minimumWholeLineWords else { return .unchanged }
         var overlapping: [Int] = []
         for (index, systemLine) in systemLines.enumerated() {
             if systemLine.start - timeSlack > line.end { break }
@@ -232,6 +245,13 @@ enum MicSpeakerEchoFilter {
             nextPosition = (entry.chain, chosen)
         }
 
+        func soundsLikeCall(_ word: String, lines: Set<Int>) -> Bool {
+            let callWords = lines.reduce(into: Set<String>()) { $0.formUnion(systemWords[$1]) }
+            if callWords.contains(word) { return true }
+            if isNegation(word) { return false }
+            return callWords.contains { similarity(word, $0) >= minimumGarbleSimilarity }
+        }
+
         // Echo needs the words said while the call lines they matched were
         // talking (plus the time the sound takes to reach the mic), the mic
         // audibly following the call around those words, and the mic not
@@ -262,6 +282,7 @@ enum MicSpeakerEchoFilter {
                 continue
             }
             guard let chainId = chainOfToken[a], b - a - 1 <= garbleGapWords,
+                  (a + 1..<b).allSatisfy({ soundsLikeCall(tokens[$0].word, lines: linesOfChain[chainId] ?? []) }),
                   isCallEcho(span(fromToken: a + 1, to: b), matchedLines: linesOfChain[chainId] ?? []) else { continue }
             for i in a + 1..<b { runChain[i] = chainId }
         }
@@ -274,7 +295,11 @@ enum MicSpeakerEchoFilter {
             var j = i
             while j < tokens.count, runChain[j] == runId { j += 1 }
             let runSpan = span(fromToken: i, to: j)
-            if j - i >= minimumRunWords, isCallEcho(runSpan, matchedLines: linesOfChain[runId] ?? []) {
+            // A whole two-word line ("Sounds good.") can be echo too: the
+            // whole line matching plus the acoustic proof is enough.
+            let isWholeShortLine = i == 0 && j == tokens.count && j >= minimumWholeLineWords
+            if j - i >= minimumRunWords || isWholeShortLine,
+               isCallEcho(runSpan, matchedLines: linesOfChain[runId] ?? []) {
                 cutRuns.append((i..<j, runSpan, linesOfChain[runId] ?? []))
             }
             i = j
@@ -301,6 +326,7 @@ enum MicSpeakerEchoFilter {
             while end < tokens.count, keep[end] { end += 1 }
             let wedgeSpan = span(fromToken: k, to: end)
             if k > 0, end < tokens.count, end - k <= wedgedGarbleWords, !(k..<end).contains(where: { inserted[$0] }),
+               (k..<end).allSatisfy({ soundsLikeCall(tokens[$0].word, lines: removedLines) }),
                isCallEcho(wedgeSpan, matchedLines: removedLines) {
                 for index in k..<end { keep[index] = false }
                 removed.append(wedgeSpan)
@@ -312,15 +338,50 @@ enum MicSpeakerEchoFilter {
         // A stub of under two words left inside the call's speech is garbled
         // echo; one said outside it ("Yes.") is the local user, and stays.
         if kept.count < minimumKeptWords, !kept.contains(where: { inserted[$0] }),
+           kept.allSatisfy({ soundsLikeCall(tokens[$0].word, lines: removedLines) }),
            kept.allSatisfy({ isCallEcho(span(fromToken: $0, to: $0 + 1), matchedLines: removedLines) }) {
             return .dropped
         }
+        // Words kept after a cut echo can't have been said before the call
+        // line it echoed ended (nor kept words before one, after it began):
+        // character position alone would time a reply on top of the echo.
+        var keptStart = time(atToken: first)
+        var keptEnd = min(line.end, time(atToken: last + 1))
+        for run in cutRuns {
+            if run.range.upperBound <= first, let lineEnd = run.lines.map({ systemLines[$0].end }).max() {
+                keptStart = max(keptStart, min(lineEnd, keptEnd))
+            }
+            if run.range.lowerBound > last, let lineStart = run.lines.map({ systemLines[$0].start }).min() {
+                keptEnd = min(keptEnd, max(lineStart, keptStart))
+            }
+        }
         return .trimmed(
             text: keptText(of: line.text, tokens: tokens, keep: keep),
-            start: time(atToken: first),
-            end: max(time(atToken: first), min(line.end, time(atToken: last + 1))),
+            start: keptStart,
+            end: max(keptStart, keptEnd),
             removed: removed
         )
+    }
+
+    /// How alike two words look, as a stand-in for how alike they sound to
+    /// speech-to-text: the longest run of letters they share, over the longer
+    /// word's length, when that run is at least three letters ("case" and
+    /// "cases": 0.8; "wait" and "what": 0).
+    static func similarity(_ a: String, _ b: String) -> Double {
+        let left = Array(a), right = Array(b)
+        guard !left.isEmpty, !right.isEmpty else { return 0 }
+        var longest = 0
+        var previous = [Int](repeating: 0, count: right.count + 1)
+        for i in 1...left.count {
+            var current = [Int](repeating: 0, count: right.count + 1)
+            for j in 1...right.count where left[i - 1] == right[j - 1] {
+                current[j] = previous[j - 1] + 1
+                longest = max(longest, current[j])
+            }
+            previous = current
+        }
+        guard longest >= 3 else { return 0 }
+        return Double(longest) / Double(max(left.count, right.count))
     }
 
     /// The line with each cut word removed along with the punctuation and

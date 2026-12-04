@@ -36,10 +36,19 @@ final class MicSpeakerEchoTests: XCTestCase {
         XCTAssertEqual(outcome(mic, [remoteTurn]), .dropped)
     }
 
-    func testGarbledEchoOfTheCallIsStillDropped() {
+    func testGarbledEchoOfTheCallLosesItsMatchedRuns() {
         // A quiet echo comes back from speech-to-text with words swapped and
-        // dropped, but long runs still match.
+        // dropped, but long runs still match and go. Unmatched words that
+        // don't look like call words ("what") stay: a stray fragment is
+        // better than cutting something the local user said.
         let mic = Line(start: 10.4, end: 15.5, text: "So if we're going for fashion in our places, what we look at curved or double curved case.")
+        let kept = keptText(mic, [remoteTurn]) ?? ""
+        XCTAssertFalse(kept.contains("fashion"))
+        XCTAssertFalse(kept.contains("curved"))
+    }
+
+    func testAMisheardWordBetweenTwoEchoedRunsGoesWithThem() {
+        let mic = Line(start: 10.1, end: 15.9, text: "if we're going for fashion in our case we should look at a curved or double curved case")
         XCTAssertEqual(outcome(mic, [remoteTurn]), .dropped)
     }
 
@@ -281,6 +290,62 @@ final class MicSpeakerEchoTests: XCTestCase {
         ))
     }
 
+    func testALeadingCorrectionStays() {
+        let remote = Line(start: 0, end: 3, text: "Send the invoice today.")
+        XCTAssertEqual(keptText(Line(start: 0, end: 3.4, text: "Never send the invoice today."), [remote]), "Never")
+    }
+
+    func testAnInterjectionBetweenTwoEchoesStays() {
+        let first = Line(start: 0, end: 3, text: "The rollout starts on the first of March")
+        let second = Line(start: 3.2, end: 6, text: "and finishes before the end of April")
+        let mic = Line(
+            start: 0, end: 6,
+            text: "The rollout starts on the first of March wait and finishes before the end of April"
+        )
+        XCTAssertEqual(keptText(mic, [first, second]), "wait")
+    }
+
+    func testAReplacedWordThatIsANegationKeepsItsPhrase() {
+        let remote = Line(start: 0, end: 3, text: "nous allons vraiment livrer le projet demain")
+        let mic = Line(start: 0, end: 3, text: "nous allons jamais livrer le projet demain")
+        guard case .trimmed(let text, _, _, _) = outcome(mic, [remote]) else {
+            return XCTFail("the negation must survive")
+        }
+        XCTAssertTrue(text.contains("jamais"))
+    }
+
+    func testAKeptReplyIsNotTimedOnTopOfTheEchoBeforeIt() {
+        let remote = Line(start: 0, end: 2.8, text: "Can we ship the beta to everyone on Monday?")
+        let mic = Line(start: 0, end: 5, text: "Can we ship the beta to everyone on Monday? Only after security signs off.")
+        guard case .trimmed(_, let start, _, _) = outcome(mic, [remote]) else { return XCTFail("expected a trim") }
+        XCTAssertGreaterThanOrEqual(start, 2.8)
+    }
+
+    func testSharedSilenceDoesNotMakeTwoVoicesLookLikeEcho() {
+        // Two unrelated voices over the same second, silence all around.
+        var call = [Float](repeating: 0.0001, count: 60)
+        var mic = [Float](repeating: 0.0001, count: 60)
+        let a = Self.syllableLoudness(frames: 12, seed: 31)
+        let b = Self.syllableLoudness(frames: 12, seed: 32)
+        for i in 0..<12 { call[24 + i] = a[i]; mic[24 + i] = b[i] }
+        XCTAssertFalse(MicCallTurnSplitter.micFollowedCall(
+            around: 2.4...3.6, callStretches: [Span(start: 2.4, end: 3.6)],
+            micFrames: mic, callFrames: call, frameDuration: 0.1
+        ))
+    }
+
+    func testEchoEarlyInASegmentDoesNotAuthorizeALaterCut() {
+        // Echo during the first call stretch; the second stretch overlaps
+        // local speech the mic didn't get from the call.
+        let pieces = MicCallTurnSplitter.split(
+            [Span(start: 0, end: 30)],
+            callTurns: [Span(start: 0, end: 10), Span(start: 20, end: 28)],
+            micHeardCall: { stretches in stretches.contains { $0.end <= 12 } },
+            quietestTime: { near, _ in near }
+        )
+        XCTAssertEqual(pieces, [Span(start: 0, end: 10), Span(start: 10, end: 30)])
+    }
+
     func testWhenTheMicLedTheCallTheMicLineStays() {
         // The call played the local user's own voice back: same words, but
         // the mic had them first.
@@ -321,9 +386,14 @@ final class MicSpeakerEchoTests: XCTestCase {
         XCTAssertEqual(outcome(later, [remoteTurn]), .unchanged)
     }
 
-    func testShortMicLinesAreKept() {
+    func testATwoWordEchoGoesOnlyWhenTheMicHeardTheCall() {
         let remote = Line(start: 0, end: 2, text: "Yeah, sounds good.")
-        XCTAssertEqual(outcome(Line(start: 0.1, end: 1.9, text: "Sounds good."), [remote]), .unchanged)
+        let mic = Line(start: 0.1, end: 1.9, text: "Sounds good.")
+        XCTAssertEqual(MicSpeakerEchoFilter.outcomes(mic: [mic], system: [remote]), [.dropped])
+        XCTAssertEqual(
+            MicSpeakerEchoFilter.outcomes(mic: [mic], system: [remote], callReachedMic: { _ in false }),
+            [.unchanged]
+        )
         XCTAssertEqual(outcome(Line(start: 0.1, end: 1.9, text: "Yeah."), [remote]), .unchanged)
     }
 

@@ -38,6 +38,8 @@ enum MicCallTurnSplitter {
     /// loudness check enough to go on.
     static let minimumCheckedStretch: Double = 4.0
     static let minimumEchoCorrelation = 0.55
+    /// A call frame counts as talking within 20 dB of the loudest one nearby.
+    static let callSpeechRange: Float = 0.1
     /// Up to 0.3 s for the call to come out of the speakers and reach the mic.
     static let maximumEchoLagFrames = 3
 
@@ -75,7 +77,10 @@ enum MicCallTurnSplitter {
 
     /// Pearson correlation of log loudness, pooled over `stretches`, best
     /// over a short echo lag (the mic hears each call frame up to
-    /// `maximumEchoLagFrames` later). -1 when there's too little to compare.
+    /// `maximumEchoLagFrames` later). Only frames where the call is talking
+    /// count (within `callSpeechRange` of its loudest frame there): silence
+    /// on both tracks agrees perfectly and would make two unrelated voices
+    /// look like echo. -1 when there's too little to compare.
     static func correlation(
         during stretches: [Span],
         micFrames: [Float],
@@ -83,6 +88,13 @@ enum MicCallTurnSplitter {
         frameDuration: Double
     ) -> Double {
         let frameCount = min(callFrames.count, micFrames.count)
+        var loudest: Float = 0
+        for stretch in stretches {
+            let first = max(0, Int(stretch.start / frameDuration))
+            let last = min(frameCount, Int(stretch.end / frameDuration))
+            if last > first { loudest = max(loudest, callFrames[first..<last].max() ?? 0) }
+        }
+        let talking = max(loudest * callSpeechRange, 1e-3)
         var best = -1.0
         for lag in 0...maximumEchoLagFrames {
             var call: [Double] = []
@@ -91,16 +103,20 @@ enum MicCallTurnSplitter {
                 let first = max(0, Int(stretch.start / frameDuration))
                 let last = min(frameCount, Int(stretch.end / frameDuration))
                 guard last - lag > first else { continue }
-                for frame in first..<(last - lag) {
+                for frame in first..<(last - lag) where callFrames[frame] >= talking {
                     call.append(log(Double(callFrames[frame]) + 1e-5))
                     mic.append(log(Double(micFrames[frame + lag]) + 1e-5))
                 }
             }
-            guard call.count >= 10 else { continue }
+            guard call.count >= minimumTalkingFrames else { continue }
             best = max(best, pearson(mic, call))
         }
         return best
     }
+
+    /// Two seconds of the call talking, at least, before its loudness is
+    /// compared with the mic's: fewer frames agree by chance too often.
+    static let minimumTalkingFrames = 20
 
     /// Whether the mic's loudness leads the call's through `span`: the call
     /// played the local user's own voice back, so the mic is the original and
@@ -227,7 +243,15 @@ enum MicCallTurnSplitter {
                 let end = min(stretch.end, segment.end)
                 return end > start ? Span(start: start, end: end) : nil
             }
+            // Each cut needs its own call stretch to show echo, so echo early
+            // in a long segment can't authorize a cut during later local
+            // speech. A short stretch is judged with the call speech around it.
             let edges = overlapping
+                .filter { stretch in
+                    let center = (stretch.start + stretch.end) / 2
+                    let half = max(stretch.end - stretch.start, minimumCheckedStretch) / 2
+                    return micHeardCall([Span(start: max(0, center - half), end: center + half)])
+                }
                 .flatMap { [$0.start, $0.end] }
                 .filter { $0 > segment.start && $0 < segment.end }
             guard !edges.isEmpty, micHeardCall(inside) else {
