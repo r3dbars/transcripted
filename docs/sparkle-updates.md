@@ -42,9 +42,14 @@ Future agents should treat this as a release requirement:
   the network, it counts as expensive, so a launch-time download never starts
   on a hotspot by racing that report. A deferred check skips the probe when a
   downloaded update is already waiting as `Restart to Update`
-- the app triggers a background update check on launch when automatic checks
-  are enabled. It waits up to 3 seconds for the first network report first,
-  so a normal network downloads right away instead of deferring
+- Sparkle starts 5 minutes after launch (`LaunchNetworkQuietPeriod`), not at
+  launch, so nothing reads the feed while the app starts. Once started with
+  automatic checks on, the app triggers a background update check right away.
+  It waits up to 3 seconds for the first network report first, so a normal
+  network downloads right away instead of deferring. Check for Updates (or any
+  update click) during those 5 minutes starts Sparkle on the spot. With
+  automatic checks off, Sparkle starts at launch (it schedules nothing then)
+  and the feed is read only when the person asks
 - scheduled update reminders are handled quietly inside Transcripted instead of
   showing automatic Sparkle pop-ups
 - the orange menubar badge shows whenever an update needs a click: a
@@ -445,7 +450,9 @@ whose `CFBundleVersion` is below X then get Sparkle's own update window on the
 next check (at launch if the last check was over 4 hours ago, then every 4 hours).
 Right after launch it shows with focus. Later in a session it waits until the app
 is next brought to the front (Dock icon shown), or shows right away behind any
-focused window (Dock icon hidden). The window has Install Update, the
+focused window (Dock icon hidden). Builds with the launch quiet period start Sparkle 5
+minutes after launch, and Sparkle times its "right after launch" focus window from
+its own start, so a critical update found by that first check still shows with focus. The window has Install Update, the
 "Automatically download and install" checkbox, and no Skip or Remind Me Later
 button; closing it brings it back on the next check. People who turned automatic
 downloads on get a silent download and install on quit instead, and people who

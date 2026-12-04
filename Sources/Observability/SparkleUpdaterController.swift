@@ -78,11 +78,17 @@ final class SparkleUpdaterController: NSObject, ObservableObject {
     /// a background check that downloads on its own.
     var currentUpdateCheck: SPUUpdateCheck?
 
+    /// Started late on purpose: a started Sparkle reads the feed at once when
+    /// its last check is over 4 hours old, so the start waits out
+    /// `LaunchNetworkQuietPeriod` (`performStartupUpdateCheckIfNeeded`). Any
+    /// user update action starts it on the spot (`startUpdaterIfNeeded`).
     lazy var updaterController = SPUStandardUpdaterController(
-        startingUpdater: true,
+        startingUpdater: false,
         updaterDelegate: self,
         userDriverDelegate: self
     )
+    private var hasStartedUpdater = false
+    private var deferredStartTask: Task<Void, Never>?
     private var canCheckObservation: NSKeyValueObservation?
     private var updaterSettingObservations: [NSKeyValueObservation] = []
     private var hasPerformedStartupCheck = false
@@ -163,40 +169,78 @@ final class SparkleUpdaterController: NSObject, ObservableObject {
         shouldDeferBackgroundUpdateCheck = shouldDefer
     }
 
+    /// Starts Sparkle if it isn't running yet. Every user update action calls
+    /// this first, so a click during the launch quiet period still works.
+    func startUpdaterIfNeeded() {
+        guard !hasStartedUpdater, hasConfiguredFeedURL else { return }
+        hasStartedUpdater = true
+        updaterController.startUpdater()
+        syncReadiness(from: updaterController.updater)
+    }
+
+    /// Before the deferred start, the status still offers a check: the click
+    /// starts Sparkle first.
+    private var isAwaitingDeferredStart: Bool {
+        !hasStartedUpdater && !Self.isLaunchUISmoke && hasConfiguredFeedURL
+    }
+
     func performStartupUpdateCheckIfNeeded() {
         guard !Self.isLaunchUISmoke else { return }
         guard !hasPerformedStartupCheck else { return }
         hasPerformedStartupCheck = true
 
-        guard hasConfiguredFeedURL else {
+        let plan = UpdaterLaunchStartPlan.plan(
+            hasConfiguredFeed: hasConfiguredFeedURL,
+            automaticChecksEnabled: hasConfiguredFeedURL && updaterController.updater.automaticallyChecksForUpdates,
+            quietPeriodRemaining: LaunchNetworkQuietPeriod.remaining()
+        )
+        let delay: TimeInterval
+        switch plan {
+        case .noFeed:
             setUpdateStatus(.unknown, canCheckForUpdates: false)
             return
+        case .startNowWithoutChecking:
+            startUpdaterIfNeeded()
+            return
+        case .startAndCheck(let after):
+            delay = after
         }
 
-        if updaterController.updater.automaticallyChecksForUpdates {
-            guard hasReportedNetworkPath else {
-                // Waiting a moment beats deferring the download for a whole
-                // check interval because the network was not known yet.
-                isStartupCheckWaitingForNetwork = true
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: Self.startupNetworkWaitNanoseconds)
-                    self?.runStartupUpdateCheckIfWaitingForNetwork()
-                }
-                return
+        syncReadiness(from: updaterController.updater)
+        deferredStartTask = Task { @MainActor [weak self] in
+            if delay > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             }
-            runStartupBackgroundUpdateCheck()
-        } else {
-            refreshUpdateStatus()
+            guard !Task.isCancelled else { return }
+            self?.runDeferredStartupUpdateCheck()
         }
+    }
+
+    private func runDeferredStartupUpdateCheck() {
+        deferredStartTask = nil
+        // A click during the quiet period already started Sparkle and checked.
+        guard !hasStartedUpdater else { return }
+        startUpdaterIfNeeded()
+
+        // Turned off during the quiet period: no feed read.
+        guard updaterController.updater.automaticallyChecksForUpdates else { return }
+        guard hasReportedNetworkPath else {
+            // Waiting a moment beats deferring the download for a whole
+            // check interval because the network was not known yet.
+            isStartupCheckWaitingForNetwork = true
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: Self.startupNetworkWaitNanoseconds)
+                self?.runStartupUpdateCheckIfWaitingForNetwork()
+            }
+            return
+        }
+        runStartupBackgroundUpdateCheck()
     }
 
     private func runStartupUpdateCheckIfWaitingForNetwork() {
         guard isStartupCheckWaitingForNetwork else { return }
         isStartupCheckWaitingForNetwork = false
-        guard updaterController.updater.automaticallyChecksForUpdates else {
-            refreshUpdateStatus()
-            return
-        }
+        guard updaterController.updater.automaticallyChecksForUpdates else { return }
         // If the network is still unknown after the wait, the check runs
         // anyway; `mayPerform` treats that as costly and only reads the feed.
         runStartupBackgroundUpdateCheck()
@@ -216,6 +260,7 @@ final class SparkleUpdaterController: NSObject, ObservableObject {
             return
         }
 
+        startUpdaterIfNeeded()
         guard beginObservedUpdateCheckIfPossible() else { return }
         updaterController.checkForUpdates(nil)
     }
@@ -227,6 +272,7 @@ final class SparkleUpdaterController: NSObject, ObservableObject {
             return
         }
 
+        startUpdaterIfNeeded()
         guard beginObservedUpdateCheckIfPossible() else { return }
         updaterController.updater.checkForUpdateInformation()
     }
@@ -241,7 +287,9 @@ final class SparkleUpdaterController: NSObject, ObservableObject {
     /// Every route opens Sparkle's window, installs, or explains why it
     /// can't (#1830). See `UpdateClickRoutingPolicy`.
     private func runUserUpdateAction(allowsWaiting: Bool = true) {
-        // Never start Sparkle for a build without a valid feed.
+        // A click in the launch quiet period starts Sparkle now. It never
+        // starts for a build without a valid feed.
+        startUpdaterIfNeeded()
         let updater = hasConfiguredFeedURL ? updaterController.updater : nil
         let route = UpdateClickRoutingPolicy.route(
             state: updateStatus.actionSafetyState,
@@ -377,8 +425,9 @@ final class SparkleUpdaterController: NSObject, ObservableObject {
             enabled: updaterController.updater.automaticallyDownloadsUpdates
         )
 
-        guard updaterController.updater.automaticallyDownloadsUpdates,
-              beginObservedUpdateCheckIfPossible() else { return }
+        guard updaterController.updater.automaticallyDownloadsUpdates else { return }
+        startUpdaterIfNeeded()
+        guard beginObservedUpdateCheckIfPossible() else { return }
         updaterController.updater.checkForUpdatesInBackground()
     }
 
@@ -455,7 +504,7 @@ final class SparkleUpdaterController: NSObject, ObservableObject {
     }
 
     func syncReadiness(from updater: SPUUpdater) {
-        let canCheckForUpdates = updater.canCheckForUpdates
+        let canCheckForUpdates = updater.canCheckForUpdates || isAwaitingDeferredStart
         let nextState: UpdateStatus.State
 
         switch updateStatus.state {
@@ -563,8 +612,9 @@ final class SparkleUpdaterController: NSObject, ObservableObject {
             return
         }
 
-        let state: UpdateStatus.State = updater.canCheckForUpdates ? .readyToCheck : .unknown
-        setUpdateStatus(state, canCheckForUpdates: updater.canCheckForUpdates)
+        let canCheckForUpdates = updater.canCheckForUpdates || isAwaitingDeferredStart
+        let state: UpdateStatus.State = canCheckForUpdates ? .readyToCheck : .unknown
+        setUpdateStatus(state, canCheckForUpdates: canCheckForUpdates)
     }
 
     func versionString(for item: SUAppcastItem) -> String {

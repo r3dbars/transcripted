@@ -205,7 +205,8 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
             ),
             userDefaults: .standard,
             observePreferenceChanges: true,
-            usageStore: .shared
+            usageStore: .shared,
+            sendsHeldUntil: LaunchNetworkQuietPeriod.endDate()
         )
     }
 
@@ -220,9 +221,11 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
         persistDebounceInterval: TimeInterval = AnalyticsReporter.defaultPersistDebounceInterval,
         analyticsEnabled: (() -> Bool)? = nil,
         observePreferenceChanges: Bool = false,
-        usageStore: UsageHealthStore? = nil
+        usageStore: UsageHealthStore? = nil,
+        sendsHeldUntil: Date? = nil
     ) {
         self.apiKey = apiKey
+        self.sendsHeldUntil = sendsHeldUntil
         self.usageStore = usageStore
         self.captureHost = captureHost
         self.session = session
@@ -306,6 +309,10 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
     private var preferenceObserver: NSObjectProtocol?
     private var terminationObserver: NSObjectProtocol?
     private var digestTimer: DispatchSourceTimer?
+    /// Nothing is sent before this date (`LaunchNetworkQuietPeriod` for the
+    /// shared reporter); captures wait in the buffer and go out together.
+    private let sendsHeldUntil: Date?
+    private var hasScheduledHeldFlush = false
 
     // The in-memory buffer is the source of truth after the first load; disk writes
     // are debounced so a burst of tracked events costs one file write, not one per
@@ -514,6 +521,10 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
         }
 
         let now = currentDate()
+        if let sendsHeldUntil, now < sendsHeldUntil {
+            scheduleHeldFlushLocked(after: sendsHeldUntil.timeIntervalSince(now))
+            return
+        }
         loadPendingCapturesIfNeededLocked(now: now)
         pendingCaptures = bufferStore.cappedRecords(pendingCaptures, now: now)
 
@@ -523,6 +534,19 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
 
             inFlightCaptureIDs.insert(capture.id)
             send(capture, apiKey: apiKey, url: url)
+        }
+    }
+
+    /// One wake-up at the end of the launch hold sends whatever was tracked
+    /// during it (the minute tick would also get there, but only when the
+    /// usage ledger is on).
+    private func scheduleHeldFlushLocked(after delay: TimeInterval) {
+        guard !hasScheduledHeldFlush else { return }
+        hasScheduledHeldFlush = true
+        deliveryQueue.asyncAfter(deadline: .now() + delay + 1) { [weak self] in
+            guard let self else { return }
+            self.hasScheduledHeldFlush = false
+            self.flushPendingCapturesLocked()
         }
     }
 

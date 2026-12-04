@@ -725,6 +725,7 @@ APP_SOURCES=(
     "Sources/Observability/TelemetryPermissionSnapshot.swift"
     "Sources/Observability/InstallIdentity.swift"
     "Sources/Observability/AnalyticsReporter.swift"
+    "Sources/Observability/LaunchNetworkQuietPeriod.swift"
     "Sources/Observability/AnalyticsDeliveryBufferStore.swift"
     "Sources/Observability/AnalyticsRuntimeConfiguration.swift"
     "Sources/Observability/AnalyticsActiveDay.swift"

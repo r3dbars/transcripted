@@ -25,6 +25,21 @@ In order of harm if it leaks or breaks:
 | Fork PRs → CI | untrusted code | Fork PRs never run on the owner's Mac (`pick-ci-runner.py`, `mac-runner.sh` job hook); Mac jobs run in throwaway VMs |
 | Agent PRs → `main` | code without the owner's review | Auto-merge gate lanes and `deny_always` (`.agents/auto-merge-lanes.json`), required checks, Codex review, red-main stop |
 
+## What Transcripted connects to
+
+Every outbound host, for the app and its helpers. Nothing the app sends on its own carries audio, transcript text, dictation text, Writing text, meeting titles, speaker names or file paths. The one exception is content a person chooses to send: the Feedback form sends the message and screenshots they wrote and reviewed. Keep this table true when a host is added or a timing changes; a new host is a high-severity review item (below).
+
+| Host | Who | When | What goes |
+|---|---|---|---|
+| `us.i.posthog.com` | app (`AnalyticsReporter`); MCP server (`AgentCaptureQueryTelemetry`) | App: never in the first 5 minutes after launch (`LaunchNetworkQuietPeriod`; events wait in the buffer), then as events happen. MCP server: one event per agent query, sent right away (it has no launch hold), so only when an AI tool searches the captures. Neither sends with Settings › Privacy › analytics off | Allowlisted event names with bucketed or categorical values, app version and build, OS major, a random install ID |
+| `*.ingest.us.sentry.io` | app (`CrashReporter`) | With crash reporting on: at launch a Release Health session start plus any crash or hang report left from the last run, then on a crash, a 5 s+ hang or an allowlisted failure. Turning it off sends one final `exited` update for the open session, then nothing | Sanitized crash and hang reports (stack frames, no breadcrumbs or screenshots), version, coarse device class, random install ID |
+| `github.com`, then `release-assets.githubusercontent.com` | Sparkle in the app | First check 5 minutes after launch, then every 4 hours, and on Check for Updates. With automatic checks off, only on Check for Updates | A GET of `appcast.xml`, and of the signed update archive when one is found. Sparkle's system profile is off |
+| `huggingface.co`, then its CDN (`*.hf.co`) | app; `transcripted` CLI | Only when a model is missing: first setup, picking another speech model, turning on Meeting Titles or Smart search, a CLI transcribe without `--no-download` | Model file downloads; nothing is uploaded |
+| `transcripted.app` (`/api/feedback`) | app | Only when the person presses Send in the Feedback form | What the form shows them (see the support exception in `AGENTS.md`) |
+| `127.0.0.1` | `llama-server` helpers (Meeting Titles, dictation cleanup, Smart search), MCP server | Loopback only, with an access key | Nothing leaves the Mac |
+
+The keyboard input method, the Autoupdate/Installer helpers (they only install an archive Sparkle already verified) and `llama-server` make no internet connections. When every model is on disk and analytics, crash reporting and automatic update checks are all off, the app makes no outbound connection on its own (a crash report already queued on disk before crash reporting was turned off can still go out once). macOS itself may check the app's signature with Apple; that traffic comes from system daemons, not from Transcripted.
+
 ## Known weak spots (by design, for now)
 
 - The app is not sandboxed and has library validation off, because the ML stack ships dylibs with mixed signing. User-level malware that writes into the app bundle inherits its permissions. Don't widen this.

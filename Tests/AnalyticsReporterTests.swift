@@ -662,6 +662,31 @@ func testAnalyticsReporter() {
         assertEqual(AnalyticsReporterTestURLProtocol.requestCount(), 1, "backoff should prevent an immediate retry")
     }
 
+    runSuite("AnalyticsReporter sends nothing during the launch hold, then sends what it buffered") {
+        let clock = AnalyticsTestClock(Date(timeIntervalSince1970: 1_000))
+        let fixture = makeAnalyticsReporterFixture(
+            responses: [.status(200), .status(200)],
+            clock: { clock.now },
+            sendsHeldUntil: Date(timeIntervalSince1970: 1_300)
+        )
+        defer { fixture.cleanup() }
+
+        fixture.reporter.trackEvent("app_launched")
+        fixture.reporter.trackEvent("app_active_day")
+        fixture.reporter.persistPendingCapturesNow()
+        fixture.reporter.flushPendingCapturesForTesting()
+        fixture.reporter.persistPendingCapturesNow()
+        assertEqual(AnalyticsReporterTestURLProtocol.requestCount(), 0, "nothing goes out during the launch hold")
+        assertEqual(loadBufferedAnalyticsCaptures(from: fixture.bufferURL).count, 2, "held events wait in the buffer")
+
+        clock.now = Date(timeIntervalSince1970: 1_301)
+        fixture.reporter.flushPendingCapturesForTesting()
+        assertTrue(
+            waitUntil { AnalyticsReporterTestURLProtocol.requestCount() == 2 },
+            "both held events go out once the hold ends"
+        )
+    }
+
     runSuite("AnalyticsReporter flushes persisted launch captures on reporter initialization") {
         let fixture = makeAnalyticsReporterFixture(responses: [.status(200)], autostart: false)
         defer { fixture.cleanup() }
@@ -872,7 +897,8 @@ private func makeAnalyticsReporterFixture(
     observePreferenceChanges: Bool = false,
     autostart: Bool = true,
     includeUsageStore: Bool = false,
-    clock: (() -> Date)? = nil
+    clock: (() -> Date)? = nil,
+    sendsHeldUntil: Date? = nil
 ) -> AnalyticsReporterFixture {
     AnalyticsReporterTestURLProtocol.reset(responses: responses)
 
@@ -907,7 +933,8 @@ private func makeAnalyticsReporterFixture(
                 persistDebounceInterval: persistDebounceInterval,
                 analyticsEnabled: analyticsEnabled,
                 observePreferenceChanges: observePreferenceChanges,
-                usageStore: includeUsageStore ? UsageHealthStore(userDefaults: defaults) : nil
+                usageStore: includeUsageStore ? UsageHealthStore(userDefaults: defaults) : nil,
+                sendsHeldUntil: sendsHeldUntil
             )
         }
     )

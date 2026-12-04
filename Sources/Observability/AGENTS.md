@@ -55,6 +55,7 @@ Emit with a literal name (`AnalyticsReporter.track("event_name", ...)`) so `pyth
 
 **PostHog and telemetry shape**
 - Config: `Info.plist` (`TranscriptedPostHogAPIKey`, `TranscriptedPostHogHost`) or env (`POSTHOG_API_KEY`, `POSTHOG_HOST`); hosts must be HTTPS.
+- Launch quiet period: the shared `AnalyticsReporter` sends nothing for the first 5 minutes after process start (`LaunchNetworkQuietPeriod`, `sendsHeldUntil`); events tracked meanwhile wait in the buffer (and on disk at quit) and go out together after. Sparkle's start waits for the same period. Every outbound host and when it's contacted is the table in `docs/threat-model.md` ("What Transcripted connects to"); keep it true when a host or timing changes.
 - `InstallIdentity` is app-generated and anonymous; never derive it from hardware, account, email or content. `TelemetryContext.enrich` adds version, build revision, OS major, session/correlation UUIDs, categorical device classes and permission booleans. The permission values come from `TelemetryPermissionSnapshot`, an in-memory snapshot refreshed on a utility queue (on first use, when older than 5 s, and on `transcriptedPermissionsDidChange`), because the live reads can block on tccd and the preferences service and telemetry is built on the main actor. Before the first read lands they are `unknown`, not `false`. Never read permissions live from an enrichment path; action-time checks stay in `TranscriptedPermissionAccess`.
 - `UsageHealthStore` is a bounded `UserDefaults` ledger fed from event enums only. It never scans captures or logs.
 - `app_first_launch` (`FirstLaunchTelemetry`): once per brand-new install, never for upgrades. The "existing install" baseline is read in `TranscriptedApp.init` because the updater and `InstallIdentity` write their keys earlier than `app_launched`; don't move that call later.
@@ -69,7 +70,7 @@ Emit with a literal name (`AnalyticsReporter.track("event_name", ...)`) so `pyth
 - Update telemetry uses `UpdateFailureKind`, never ad hoc string parsing, so dashboards survive Sparkle wording changes. `UpdateInstallDetection` decides first launch of a newer version (`update_installed.install_kind`: `restart`, `quit`, `unattributed`).
 
 **Updates (Sparkle)**
-- Sparkle is the only in-app update path; the old beta DMG self-update is gone. `SparkleUpdaterController` is the live controller. `UpdateActionSafetyPolicy` blocks "check for updates" during capture or processing; `UpdateAttentionPolicy` decides the orange badge; `BackgroundUpdateDeferralPolicy` defers background downloads on a busy Mac, hotspot or Low Data Mode. Release flow: `docs/sparkle-updates.md`.
+- Sparkle is the only in-app update path; the old beta DMG self-update is gone. `SparkleUpdaterController` is the live controller. It creates Sparkle unstarted and starts it after `LaunchNetworkQuietPeriod` (`UpdaterLaunchStartPlan`), or at once on any update click (`startUpdaterIfNeeded`). With automatic checks off it starts offline at launch and never reads the feed until asked. `UpdateActionSafetyPolicy` blocks "check for updates" during capture or processing; `UpdateAttentionPolicy` decides the orange badge; `BackgroundUpdateDeferralPolicy` defers background downloads on a busy Mac, hotspot or Low Data Mode. Release flow: `docs/sparkle-updates.md`.
 
 ## Where things are
 
