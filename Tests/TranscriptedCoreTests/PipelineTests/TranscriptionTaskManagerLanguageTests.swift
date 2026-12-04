@@ -60,6 +60,10 @@ extension TranscriptionTaskManagerMetadataTests {
             XCTAssertEqual(values["transcription_language"], testCase.expected,
                            "case \(index): the replaced transcript records the language it was run in")
             XCTAssertEqual(values["transcript_id"], transcriptID.uuidString, "case \(index): it replaced the same meeting")
+            let saved = try String(contentsOf: transcript, encoding: .utf8)
+            XCTAssertTrue(saved.contains("Synthetic retranscribed words."),
+                          "case \(index): the file holds the new run, not the untouched original")
+            XCTAssertFalse(saved.contains("Synthetic original words."), "case \(index): the original body was replaced")
         }
     }
 

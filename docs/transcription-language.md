@@ -28,13 +28,16 @@ promoting an earlier automatic guess into an explicit instruction.
 
 There is no per-recording language control; a recording uses the Settings
 choice. To fix a meeting auto-detect got wrong, use **Transcribe again in…** in
-its ⋯ menu (shown while Whisper is the selected model): it re-runs the saved
-audio in Auto-detect or the language picked, without changing the Settings
+its ⋯ menu: it re-runs the saved audio in Auto-detect or the language picked
+(specific languages need Whisper; with Parakeet it offers Auto-detect, which
+also clears a language saved earlier), without changing the Settings
 default. Plain **Transcribe again** keeps the language the transcript was saved
 with.
 
-The transcript's frontmatter records the choice as `transcription_language`
-(an explicit code, or no key for Auto), so later re-runs and agents see it.
+The transcript's frontmatter records the choice as `transcription_language`,
+so later re-runs and agents see it. The pipeline's raw save writes `"auto"` or
+the code; the styled transcript keeps only an explicit code, so a missing key
+means Auto.
 
 Retry and saved retranscription use the currently selected model, as before.
 If a capture has an explicit language but you have since selected Parakeet,

@@ -8,21 +8,36 @@ extension TranscriptedSettingsView {
     // MARK: - Transcribe again in…
 
     /// The ⋯ menu's language submenu for a meeting auto-detect got wrong:
-    /// Auto-detect, then every language. `onPick` re-runs the saved audio in
-    /// that language; the Settings default is left alone.
+    /// Auto-detect, then every language (`explicitLanguages`, Whisper only).
+    /// `onPick` re-runs the saved audio in that language; the Settings
+    /// default is left alone.
     func retranscribeInLanguageMenuItem(
         title: String,
         symbolName: String,
+        explicitLanguages: Bool,
         onPick: @escaping (TranscriptionLanguageSelection) -> Void
     ) -> HomeRowMenuItem {
         let isEnabled = RecentMeetingRetranscriptionMenuActionPolicy.isEnabled(
             globalUnavailableReason: savedMeetingRetranscriptionUnavailableReason
         )
+        // A menu drawn before a switch to Parakeet can still offer a language;
+        // say why it can't run instead of the generic "files in use" alert.
+        func pick(_ selection: TranscriptionLanguageSelection) {
+            if case .explicit = selection, !sttRouter.selectedModel.supportsMeetingLanguageChoice {
+                presentHomeActionFailure(
+                    title: "Could not re-transcribe meeting",
+                    message: "Choose Whisper in Settings to transcribe in a specific language.",
+                    retry: { pick(selection) }
+                )
+                return
+            }
+            onPick(selection)
+        }
         let lines: () -> [HomeRowMenuItem] = {
-            MeetingLanguageMenu.items.map { language in
+            MeetingLanguageMenu.items(explicitLanguages: explicitLanguages).map { language in
                 HomeRowMenuItem(title: language.title, symbolName: "", isEnabled: isEnabled) {
                     guard let selection = TranscriptionLanguageSelection(rawValue: language.code) else { return }
-                    onPick(selection)
+                    pick(selection)
                 }
             }
         }
@@ -31,11 +46,16 @@ extension TranscriptedSettingsView {
             symbolName: symbolName,
             isEnabled: isEnabled,
             automationIdentifier: "transcripted.home.meeting.retranscribe-language",
+            toolTip: explicitLanguages ? nil : "Choose Whisper in Settings to pick a specific language.",
             submenu: lines
         ) {
             // A VoiceOver row action has no ⋯ menu to hang off: show the
             // same languages where the pointer is.
-            HomeRowMoreMenuButton.submenu(lines()).popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+            // Next runloop turn, so VoiceOver's action returns before the
+            // menu's tracking loop starts.
+            DispatchQueue.main.async {
+                HomeRowMoreMenuButton.submenu(lines()).popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+            }
         }
     }
 

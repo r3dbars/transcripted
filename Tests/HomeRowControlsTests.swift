@@ -47,11 +47,11 @@ func testHomeRowControls() {
         )).map(\.fixedTitle)
     }
 
-    runSuite("A meeting's menu is the short list: Rename, Who spoke?, Transcribe again, Keep audio, Show in Finder, Delete") {
+    runSuite("A meeting's menu is the short list: Rename, Who spoke?, Transcribe again, Transcribe again in…, Keep audio, Show in Finder, Delete") {
         assertEqual(
             visibleTitles(review: true, boost: true, audio: true, retranscribable: true),
-            [HomeMeetingRenameAffordance.title, "Who spoke?", nil, "Keep audio", "Show in Finder", "Delete"],
-            "everything a meeting can do fits in six lines (Transcribe again's title is built by the shell)"
+            [HomeMeetingRenameAffordance.title, "Who spoke?", nil, "Transcribe again in\u{2026}", "Keep audio", "Show in Finder", "Delete"],
+            "everything a meeting can do fits in seven lines (Transcribe again's title is built by the shell)"
         )
         assertEqual(
             visibleTitles(),
@@ -77,7 +77,7 @@ func testHomeRowControls() {
             hasRetranscriptionInput: true
         ))
         assertEqual(lines.map(\.item),
-                    [.renameMeeting, .reviewSpeakers, .retranscribe, .starMeeting, .showTranscript, .showAudio, .deleteMeeting],
+                    [.renameMeeting, .reviewSpeakers, .retranscribe, .retranscribeInLanguage, .starMeeting, .showTranscript, .showAudio, .deleteMeeting],
                     "every line the menu draws, in order; Boost mic rides the amber line instead")
         assertEqual(lines.filter(\.isOptionAlternate).map(\.item), [.showAudio],
                     "Show audio in Finder replaces Show in Finder while Option is held")
@@ -163,35 +163,28 @@ func testHomeRowControls() {
         )
     }
 
-    runSuite("Transcribe again in… sits right under Transcribe again, only when the model takes a language") {
-        let whisper = HomeRowMenuPolicy.meetingEntries(
+    runSuite("Transcribe again in… sits right under Transcribe again whenever a meeting can be re-run") {
+        let entries = HomeRowMenuPolicy.meetingEntries(
             hasPendingSpeakerReview: false, offersMicBoost: false,
-            hasAudioRevealTarget: true, hasRetranscriptionInput: true, offersLanguageChoice: true
+            hasAudioRevealTarget: true, hasRetranscriptionInput: true
         )
-        if let again = whisper.firstIndex(of: .retranscribe) {
-            assertEqual(whisper[again + 1], .retranscribeInLanguage, "the language pick sits under Transcribe again")
+        if let again = entries.firstIndex(of: .retranscribe) {
+            assertEqual(entries[again + 1], .retranscribeInLanguage, "the language pick sits under Transcribe again")
         } else {
             assertTrue(false, "Transcribe again should be offered")
         }
         assertEqual(HomeRowMenuEntry.retranscribeInLanguage.fixedTitle, "Transcribe again in\u{2026}")
-        assertTrue(HomeRowMenuPolicy.visibleMenuEntries(whisper).contains(.retranscribeInLanguage), "it's a visible menu line")
-
-        let parakeet = HomeRowMenuPolicy.meetingEntries(
-            hasPendingSpeakerReview: false, offersMicBoost: false,
-            hasAudioRevealTarget: true, hasRetranscriptionInput: true, offersLanguageChoice: false
-        )
-        assertTrue(parakeet.contains(.retranscribe), "plain Transcribe again stays")
-        assertFalse(parakeet.contains(.retranscribeInLanguage), "a model that can't take a language doesn't offer one")
+        assertTrue(HomeRowMenuPolicy.visibleMenuEntries(entries).contains(.retranscribeInLanguage), "it's a visible menu line")
 
         let noAudio = HomeRowMenuPolicy.meetingEntries(
             hasPendingSpeakerReview: false, offersMicBoost: false,
-            hasAudioRevealTarget: true, hasRetranscriptionInput: false, offersLanguageChoice: true
+            hasAudioRevealTarget: true, hasRetranscriptionInput: false
         )
         assertFalse(noAudio.contains(.retranscribeInLanguage), "nothing to re-run, no language to pick")
     }
 
     runSuite("Transcribe again in… offers Auto-detect first, then every language the pipeline accepts") {
-        let items = MeetingLanguageMenu.items
+        let items = MeetingLanguageMenu.items(explicitLanguages: true)
         assertEqual(items.first?.code, "auto")
         assertEqual(items.first?.title, "Auto-detect")
         assertEqual(items.dropFirst().map(\.code), TranscriptionLanguagePreferences.supportedLanguages.map(\.code),
@@ -201,6 +194,14 @@ func testHomeRowControls() {
             assertTrue(TranscriptionLanguageSelection(rawValue: item.code) != nil,
                        "every menu code is one the pipeline accepts (\(item.code))")
         }
+    }
+
+    runSuite("On a model that can't take a language, Transcribe again in… still offers Auto-detect") {
+        // A meeting saved with a forced language would otherwise be stuck:
+        // plain Transcribe again keeps that language, which Parakeet refuses.
+        let items = MeetingLanguageMenu.items(explicitLanguages: false)
+        assertEqual(items.map(\.code), ["auto"], "Auto-detect alone, the one choice Parakeet can run")
+        assertEqual(TranscriptionLanguageSelection(rawValue: items[0].code), .automatic)
     }
 
     runSuite("Boost mic rides on the card's Mic was muffled line, only when the hint offers it") {

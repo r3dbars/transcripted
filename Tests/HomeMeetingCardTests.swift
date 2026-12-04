@@ -229,7 +229,7 @@ func testHomeMeetingCard() async {
         )
         assertEqual(
             P.openedMenuEntries(entries),
-            [.renameMeeting, .reviewSpeakers, .retranscribe, .starMeeting, .showTranscript, .deleteMeeting],
+            [.renameMeeting, .reviewSpeakers, .retranscribe, .retranscribeInLanguage, .starMeeting, .showTranscript, .deleteMeeting],
             "Show audio in Finder is Option on Show in Finder, Boost mic rides the amber line"
         )
         assertTrue(entries.contains(.showAudio) && entries.contains(.boostMic), "both stay reachable")

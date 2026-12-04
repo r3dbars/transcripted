@@ -207,7 +207,7 @@ enum HomeMeetingCardPresentation {
     }
 
     /// The opened card's ⋯ menu, before Option: Rename, Who spoke?,
-    /// Transcribe again, Keep audio, Show in Finder, Delete (the conditional
+    /// Transcribe again, Transcribe again in…, Keep audio, Show in Finder, Delete (the conditional
     /// ones drop out as they always have; `HomeRowMenuPolicy`).
     static func openedMenuEntries(_ entries: [HomeRowMenuEntry]) -> [HomeRowMenuEntry] {
         HomeRowMenuPolicy.visibleMenuEntries(entries)

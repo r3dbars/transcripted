@@ -611,8 +611,7 @@ struct TranscriptedSettingsView: View {
             ),
             hasAudioRevealTarget: !audioRevealURLs.isEmpty,
             hasRetranscriptionInput: item.audio?.retranscriptionInput != nil,
-            isStarred: item.isStarred,
-            offersLanguageChoice: sttRouter.selectedModel.supportsMeetingLanguageChoice
+            isStarred: item.isStarred
         )
         return entries.compactMap { menuEntry in
             let title = menuEntry.fixedTitle ?? ""
@@ -693,7 +692,10 @@ struct TranscriptedSettingsView: View {
                     handleRetranscribeMeeting(item)
                 }
             case .retranscribeInLanguage:
-                return retranscribeInLanguageMenuItem(title: title, symbolName: symbolName) {
+                return retranscribeInLanguageMenuItem(
+                    title: title, symbolName: symbolName,
+                    explicitLanguages: sttRouter.selectedModel.supportsMeetingLanguageChoice
+                ) {
                     handleRetranscribeMeeting(item, languageSelection: $0)
                 }
             case .showAudio:
