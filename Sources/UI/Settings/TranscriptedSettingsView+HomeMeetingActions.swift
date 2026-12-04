@@ -19,7 +19,7 @@ extension TranscriptedSettingsView {
             globalUnavailableReason: savedMeetingRetranscriptionUnavailableReason
         )
         let lines: () -> [HomeRowMenuItem] = {
-            MeetingLanguageMenu.items(current: TranscriptionLanguagePreferences.automaticValue).map { language in
+            MeetingLanguageMenu.items.map { language in
                 HomeRowMenuItem(title: language.title, symbolName: "", isEnabled: isEnabled) {
                     guard let selection = TranscriptionLanguageSelection(rawValue: language.code) else { return }
                     onPick(selection)

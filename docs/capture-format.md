@@ -98,7 +98,7 @@ only some of them in the Markdown; see "Version 2 frontmatter" below.
 | `duration` | `"12:30"` | `m:ss` (minutes may exceed 59), quoted. |
 | `processing_time` | `"41.3s"` | Seconds with one decimal + `s`, quoted. |
 | `transcription_engine` | `parakeet_local` | Engine identifier. |
-| `transcription_language` | `"auto"` / `"fi"` | Optional immutable requested language for this job. Absent legacy files retry as Automatic. |
+| `transcription_language` | `"auto"` / `"fi"` | Optional immutable requested language for this job. Styled transcripts keep only an explicit code; a missing key means Automatic (including after Transcribe again in… → Auto-detect), and that is how a retry reads it. |
 | `transcription_language_resolution` | `detected` | Optional `explicit`, `detected`, `automaticUncertain`, `multilingual`, or `unsupported`. Detection is bounded evidence, not proof of a recording's only language. |
 | `transcription_language_resolved` | `"fi"` | Optional language passed to the recognizer; absent when Automatic remains uncertain, multilingual, or unsupported by that engine. Historical exception: transcripts saved by retired Apple Speech (`apple_speech_local`) could not detect languages, so their Automatic runs used the Mac's language and wrote `automaticUncertain` together with that code. |
 | `diarization_engine` | `nemotron_offline` | The diarizer that actually ran for this meeting. See below. |

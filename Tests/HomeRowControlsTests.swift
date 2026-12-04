@@ -190,20 +190,17 @@ func testHomeRowControls() {
         assertFalse(noAudio.contains(.retranscribeInLanguage), "nothing to re-run, no language to pick")
     }
 
-    runSuite("Transcribe again in…: Auto-detect first, then every language, the current one checked") {
-        let items = MeetingLanguageMenu.items(current: "es")
+    runSuite("Transcribe again in… offers Auto-detect first, then every language the pipeline accepts") {
+        let items = MeetingLanguageMenu.items
         assertEqual(items.first?.code, "auto")
         assertEqual(items.first?.title, "Auto-detect")
-        assertEqual(items.map(\.code).dropFirst().map { $0 }, TranscriptionLanguagePreferences.supportedLanguages.map(\.code),
-                    "every language the model takes is offered")
-        assertEqual(items.filter(\.isChecked).map(\.code), ["es"], "only the current language is checked")
-        assertEqual(items.filter(\.separatorBefore).map(\.code), [items[1].code], "one separator, under Auto-detect")
+        assertEqual(items.dropFirst().map(\.code), TranscriptionLanguagePreferences.supportedLanguages.map(\.code),
+                    "every language the model takes is offered, in catalog order")
+        assertEqual(Set(items.map(\.code)).count, items.count, "no language is listed twice")
         for item in items {
             assertTrue(TranscriptionLanguageSelection(rawValue: item.code) != nil,
                        "every menu code is one the pipeline accepts (\(item.code))")
         }
-        assertEqual(MeetingLanguageMenu.items(current: "not-a-language").filter(\.isChecked).map(\.code), ["auto"],
-                    "an unknown value reads as Auto-detect")
     }
 
     runSuite("Boost mic rides on the card's Mic was muffled line, only when the hint offers it") {

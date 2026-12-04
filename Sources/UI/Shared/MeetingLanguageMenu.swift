@@ -10,18 +10,10 @@ enum MeetingLanguageMenu {
         /// "auto" or a language code, as `TranscriptionLanguageSelection(rawValue:)` reads it.
         let code: String
         let title: String
-        let isChecked: Bool
-        let separatorBefore: Bool
     }
 
-    /// Auto first, then every language the model takes, the current one checked.
-    static func items(current: String) -> [Item] {
-        let current = TranscriptionLanguagePreferences.normalizedLanguageCode(current)
-        let auto = Item(code: TranscriptionLanguagePreferences.automaticValue, title: "Auto-detect",
-                        isChecked: current == TranscriptionLanguagePreferences.automaticValue, separatorBefore: false)
-        return [auto] + TranscriptionLanguagePreferences.supportedLanguages.enumerated().map { index, language in
-            Item(code: language.code, title: language.title, isChecked: language.code == current,
-                 separatorBefore: index == 0)
-        }
-    }
+    /// Auto-detect first, then every language the model takes, in catalog order.
+    static let items: [Item] =
+        [Item(code: TranscriptionLanguagePreferences.automaticValue, title: "Auto-detect")]
+        + TranscriptionLanguagePreferences.supportedLanguages.map { Item(code: $0.code, title: $0.title) }
 }
