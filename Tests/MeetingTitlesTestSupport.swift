@@ -75,6 +75,21 @@ final class TitlesTestClock: @unchecked Sendable {
         advance(duration)
         try? await Task.sleep(for: .milliseconds(1))
     }
+
+    /// The running job's watcher poll in suites that time the queue.
+    static let parkedWatcherPoll: Duration = .milliseconds(1_001)
+
+    /// `sleep` for suites that time the queue: only the queue's own polls
+    /// move the clock. The running job's watcher (polling every
+    /// `parkedWatcherPoll`) waits until its job ends and moves nothing, so it
+    /// can't step the clock past a busy window under load, or observe busy
+    /// moments on the queue's behalf and hide a broken quiet-period rule.
+    func queueOnlySleep(_ duration: Duration) async {
+        guard duration == Self.parkedWatcherPoll else { return await sleep(duration) }
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+    }
 }
 
 /// Records starts and stops in order, with a shared event log so tests can

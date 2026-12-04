@@ -75,8 +75,9 @@ func testMeetingTitlesQueue() async {
         let queue = MeetingTitlesQueue(host: host, environment: .init(
             isEnabled: { true },
             isBusy: { clock.now < busyUntil },
-            sleep: { await clock.sleep($0) },
-            now: { clock.now }
+            sleep: { await clock.queueOnlySleep($0) },
+            now: { clock.now },
+            runningPollInterval: TitlesTestClock.parkedWatcherPoll
         ))
         queue.enqueue(MeetingTitlesJob(transcriptURL: url, titleRule: .appMade("Meeting with Priya")))
         await queue.waitUntilIdle()
@@ -719,8 +720,9 @@ func testMeetingTitlesQueue() async {
         let queue = MeetingTitlesQueue(host: host, environment: .init(
             isEnabled: { true },
             isBusy: { false },
-            sleep: { await clock.sleep($0) },
+            sleep: { await clock.queueOnlySleep($0) },
             now: { clock.now },
+            runningPollInterval: TitlesTestClock.parkedWatcherPoll,
             beforeEngineStart: {
                 attempts += 1
                 // First attempt reports dictation helper is still busy; second attempt yields cleanly.

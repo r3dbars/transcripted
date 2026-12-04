@@ -105,23 +105,14 @@ func testMeetingTitlesScheduling() async {
         let start = clock.now
         // Three dictations 20 seconds apart, five seconds each.
         let bursts: [Range<TimeInterval>] = [0..<5, 20..<25, 40..<45].map { (start + $0.lowerBound)..<(start + $0.upperBound) }
-        let watcherPoll: Duration = .milliseconds(1_001)
         let queue = MeetingTitlesQueue(host: host, environment: .init(
             isEnabled: { true },
             isBusy: { bursts.contains { $0.contains(clock.now) } },
-            // Only the queue's own polls move the clock. The running job's
-            // watcher polls concurrently; if it moved the clock too, how far
-            // it got would depend on scheduling under load, and a whole burst
-            // could pass between two of the queue's looks.
-            sleep: { interval in
-                if interval == watcherPoll {
-                    try? await Task.sleep(for: .milliseconds(1))
-                } else {
-                    await clock.sleep(interval)
-                }
-            },
+            // Only the queue's own polls move the clock (at most 5 s a step,
+            // so no 5 s burst can be stepped over); see `queueOnlySleep`.
+            sleep: { await clock.queueOnlySleep($0) },
             now: { clock.now },
-            runningPollInterval: watcherPoll
+            runningPollInterval: TitlesTestClock.parkedWatcherPoll
         ))
         queue.noteBusyStarted()
         queue.enqueueBackfill([
@@ -133,7 +124,7 @@ func testMeetingTitlesScheduling() async {
         // The real helper returns the running child on a second start; the
         // fake counts calls, so check nothing stopped it in between.
         assertEqual(Array(host.events.drop(while: { $0 != "start" })), ["start", "start", "stop"], "one load for both meetings")
-        assertTrue((host.startTimes.first ?? 0) >= start + 45 + 45, "45 quiet seconds after the last dictation")
+        assertEqual(host.startTimes.first, start + 45 + 45, "45 quiet seconds after the last dictation, to the poll")
         for url in [first, second] {
             assertEqual(TranscriptFrontmatter.values(in: (try? String(contentsOf: url, encoding: .utf8)) ?? "")?["ai_summary_version"], "1")
         }
