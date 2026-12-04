@@ -255,7 +255,7 @@ extension MeetingSessionController {
     /// so two passes never touch the same artifacts concurrently.
     private func restyleSavedTranscriptInBackground(at url: URL, titlesOrigin: MeetingTitlesController.SaveOrigin) {
         let previousRestyle = savedTranscriptRestyleTask
-        let restyle = Task.detached(priority: .userInitiated) { () -> StyledMeetingTranscript in
+        let restyle = Task.detached(priority: .utility) { () -> StyledMeetingTranscript in
             _ = await previousRestyle?.value
             // New meetings no longer get heuristic `auto_summary_*` keys
             // (format_version 2); the opt-in on-device label writes a real
@@ -264,7 +264,8 @@ extension MeetingSessionController {
         }
         savedTranscriptRestyleTask = restyle
 
-        Task { @MainActor [weak self] in
+        // Utility too: awaiting at a higher priority would escalate the restyle.
+        Task(priority: .utility) { @MainActor [weak self] in
             let styled = await restyle.value
             if let recoveryNotice = styled.artifactRecoveryNotice {
                 self?.addArtifactRecoveryNotice(recoveryNotice)

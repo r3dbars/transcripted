@@ -524,7 +524,8 @@ public class DiarizationService: ObservableObject {
             return bounds.end > bounds.start ? bounds.end - bounds.start : nil
         }
         guard !counts.isEmpty else { return }
-        DispatchQueue.global(qos: .userInitiated).async { warming.prewarm(sampleCounts: counts) }
+        // Utility like the pipeline and the warm-up workers it waits on.
+        DispatchQueue.global(qos: .utility).async { warming.prewarm(sampleCounts: counts) }
     }
 
     /// The samples of a `total`-sample recording that `segment` covers, as

@@ -88,6 +88,18 @@ final class MeetingTitlesController: ObservableObject {
     /// helper and holds everything until `.normal`.
     private var underWarningMemoryPressure = false
     private var underCriticalMemoryPressure = false
+    /// Memory free without compression or swap; nil holds nothing.
+    private let availableMemoryBytes: @MainActor () -> UInt64?
+
+    /// False while the system reports memory pressure or free memory can't fit
+    /// the helper plus a margin; a titles job then waits rather than starting
+    /// it (`MeetingTitlesMemoryAdmission`).
+    var hasMemoryRoomToStartHelper: Bool {
+        MeetingTitlesMemoryAdmission.hasRoomToStart(
+            underMemoryPressure: underWarningMemoryPressure || underCriticalMemoryPressure,
+            availableBytes: availableMemoryBytes()
+        )
+    }
     private struct WrittenFileStamp: Equatable {
         let inode: UInt64
         let size: Int64
@@ -131,7 +143,8 @@ final class MeetingTitlesController: ObservableObject {
             ),
             holdsCatchUp: { MeetingTitlesCatchUpPolicy.shouldHoldNow(physicalMemoryBytes: memoryBytes) },
             catchUpBurstLimit: MeetingTitlesCatchUpPolicy.burstLimit(physicalMemoryBytes: memoryBytes),
-            catchUpBurstCooldown: MeetingTitlesCatchUpPolicy.burstCooldown(physicalMemoryBytes: memoryBytes)
+            catchUpBurstCooldown: MeetingTitlesCatchUpPolicy.burstCooldown(physicalMemoryBytes: memoryBytes),
+            availableMemoryBytes: { MeetingTitlesMemoryAdmission.availableBytesNow() }
         )
     }()
 
@@ -145,11 +158,13 @@ final class MeetingTitlesController: ObservableObject {
         holdsCatchUp: @escaping @MainActor () -> Bool = { false },
         catchUpBurstLimit: Int? = nil,
         catchUpBurstCooldown: Duration = .seconds(120),
+        availableMemoryBytes: @escaping @MainActor () -> UInt64? = { nil },
         notificationCenter: NotificationCenter = .default,
         removeModelFiles: (@Sendable () throws -> ModelCacheCleanupResult)? = nil,
         queueEnvironment: ((MeetingTitlesController) -> MeetingTitlesQueue.Environment)? = nil
     ) {
         self.onMeetingChanged = onMeetingChanged
+        self.availableMemoryBytes = availableMemoryBytes
         self.notificationCenter = notificationCenter
         self.removeModelFiles = removeModelFiles ?? { try ModelCacheInventory.removeMeetingTitlesModels() }
         self.store = store
@@ -158,7 +173,7 @@ final class MeetingTitlesController: ObservableObject {
         self.meetingsDirectory = meetingsDirectory
         self.isEnabled = MeetingTitlesPreferences.isEnabled(userDefaults: defaults, onByDefault: onByDefault)
         self.modelStatus = store.isInstalled ? .ready : .notDownloaded
-        let environment = queueEnvironment?(self) ?? MeetingTitlesQueue.Environment(
+        var environment = queueEnvironment?(self) ?? MeetingTitlesQueue.Environment(
             isEnabled: { [weak self] in self?.canRunJobs ?? false },
             isBusy: { [weak self] in
                 guard let self else { return true }
@@ -173,12 +188,11 @@ final class MeetingTitlesController: ObservableObject {
             },
             catchUpBurstLimit: catchUpBurstLimit,
             catchUpBurstCooldown: catchUpBurstCooldown,
-            beforeEngineStart: { [weak self] in
-                guard let self else { return false }
-                guard let hook = self.beforeServerStart else { return true }
-                return await hook()
-            }
         )
+        // Always the controller's own gate, also when a test supplies the rest.
+        environment.beforeEngineStart = { [weak self] in
+            await self?.prepareHelperStart() ?? false
+        }
         queue = MeetingTitlesQueue(host: host, environment: environment)
         queue.onActivityChange = { [weak self] activity in
             guard let self else { return }
@@ -247,22 +261,36 @@ final class MeetingTitlesController: ObservableObject {
             guard let source else { return }
             let event = source.data
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                if event.contains(.critical) {
-                    self.underWarningMemoryPressure = true
-                    self.underCriticalMemoryPressure = true
-                    await self.queue.yieldEngineToExternalCaller()
-                } else if event.contains(.warning) {
-                    self.underWarningMemoryPressure = true
-                } else if event.contains(.normal) {
-                    self.underWarningMemoryPressure = false
-                    self.underCriticalMemoryPressure = false
-                    self.queue.wake()
-                }
+                await self?.noteMemoryPressure(event)
             }
         }
         source.resume()
         memoryPressureSource = source
+    }
+
+    /// Runs right before the titles helper would start. First lets another local
+    /// LLM helper yield its memory (`beforeServerStart`), then checks there's room
+    /// (`hasMemoryRoomToStartHelper`), so a helper that just stopped counts as
+    /// freed. False keeps the queue waiting; it asks again after another quiet period.
+    func prepareHelperStart() async -> Bool {
+        if let hook = beforeServerStart, !(await hook()) { return false }
+        return hasMemoryRoomToStartHelper
+    }
+
+    /// A system memory-pressure event. Critical stops a running helper;
+    /// warning or critical keeps a new one from starting; normal clears both.
+    func noteMemoryPressure(_ event: DispatchSource.MemoryPressureEvent) async {
+        if event.contains(.critical) {
+            underWarningMemoryPressure = true
+            underCriticalMemoryPressure = true
+            await queue.yieldEngineToExternalCaller()
+        } else if event.contains(.warning) {
+            underWarningMemoryPressure = true
+        } else if event.contains(.normal) {
+            underWarningMemoryPressure = false
+            underCriticalMemoryPressure = false
+            queue.wake()
+        }
     }
 
     /// Synchronous helper stop for app termination.

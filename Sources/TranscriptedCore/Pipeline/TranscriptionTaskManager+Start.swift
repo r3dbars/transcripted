@@ -3,6 +3,14 @@ import Foundation
 // MARK: - Start flows: live, imported, and saved-audio retranscription jobs, plus the accidental-start gate
 
 extension TranscriptionTaskManager {
+    /// Priority for every transcription job (meetings, imports, retranscriptions).
+    /// Utility, not the main actor's user-initiated: after Stop the person is back
+    /// in their other apps, and on a smaller Mac a long meeting keeps the CPU,
+    /// Neural Engine and GPU busy for minutes. Their apps and the window server go
+    /// first. The cost is a slower job while other work competes: a 56-min import
+    /// took 39 s instead of 25 s on a busy M5 Max (December 2026).
+    nonisolated static let pipelinePriority: TaskPriority = .utility
+
     // MARK: - Task Lifecycle
 
     /// Start a new transcription task in the background.
@@ -164,7 +172,7 @@ extension TranscriptionTaskManager {
             "splitLocalSpeakers": "\(splitLocalSpeakers)"
         ])
 
-        let asyncTask = Task {
+        let asyncTask = Task(priority: Self.pipelinePriority) {
             do {
                 await MainActor.run {
                     self.publishNonFailureStatus(.transcribing(progress: 0.0))
@@ -433,7 +441,7 @@ extension TranscriptionTaskManager {
             "activeCount": "\(activeCount)"
         ])
 
-        let asyncTask = Task {
+        let asyncTask = Task(priority: Self.pipelinePriority) {
             do {
                 await MainActor.run {
                     self.publishNonFailureStatus(.transcribing(progress: 0.0))
@@ -586,7 +594,7 @@ extension TranscriptionTaskManager {
             "splitLocalSpeakers": "\(splitLocalSpeakers)"
         ])
 
-        let asyncTask = Task {
+        let asyncTask = Task(priority: Self.pipelinePriority) {
             // Cancellation changes status before non-cooperative native work
             // returns. Keep owned inputs until this actual task body has exited.
             defer { withExtendedLifetime(inputSnapshot) {} }

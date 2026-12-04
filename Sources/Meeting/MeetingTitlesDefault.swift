@@ -261,3 +261,59 @@ enum MeetingTitlesFailureBackoff {
         return Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
     }
 }
+
+/// Whether there's room to start the titles helper right now. The helper keeps
+/// about 3.4 GB of model and context resident in GPU memory while it works
+/// (measured on the Gemma 4 E2B Q4_K_M build with `-c 40960`), and that memory
+/// can't be paged out. On a 16 GB Mac just out of a call, the browser and call app
+/// still hold most of the rest. Starting the helper then pushes everything else
+/// into compression and swap, and the whole Mac stalls while it does. So a start waits
+/// while the system reports memory pressure, or while memory the kernel can hand out
+/// without compressing or swapping doesn't leave room for the helper plus a margin.
+/// A running helper is left to the critical-pressure handler.
+enum MeetingTitlesMemoryAdmission {
+    static let helperResidentBytes: UInt64 = 3_700_000_000
+    static let headroomBytes: UInt64 = 2 * 1_073_741_824
+
+    /// nil `availableBytes` means the system wouldn't say, which holds nothing.
+    static func hasRoomToStart(underMemoryPressure: Bool, availableBytes: UInt64?) -> Bool {
+        if underMemoryPressure { return false }
+        guard let availableBytes else { return true }
+        return availableBytes >= helperResidentBytes + headroomBytes
+    }
+
+    /// Memory the kernel can hand out without compressing or swapping anything:
+    /// free pages, file-backed pages (droppable cache) and purgeable pages. Apps'
+    /// own anonymous memory doesn't count, active or not. (`kern.memorystatus_level`
+    /// isn't used: on macOS it counts active and inactive pages as available.)
+    static func availableBytesNow() -> UInt64? {
+        var stats = vm_statistics64_data_t()
+        var count = mach_msg_type_number_t(
+            MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size
+        )
+        let host = mach_host_self()
+        defer { mach_port_deallocate(mach_task_self_, host) }
+        let result = withUnsafeMutablePointer(to: &stats) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                host_statistics64(host, HOST_VM_INFO64, $0, &count)
+            }
+        }
+        var pageSize: vm_size_t = 0
+        guard result == KERN_SUCCESS, host_page_size(host, &pageSize) == KERN_SUCCESS else { return nil }
+        // `free_count` includes speculative pages, which are file-backed and
+        // already in `external_page_count`; count them once.
+        let speculative = min(UInt64(stats.speculative_count), UInt64(stats.free_count))
+        return reclaimableBytes(
+            freePages: UInt64(stats.free_count) - speculative,
+            fileBackedPages: UInt64(stats.external_page_count),
+            purgeablePages: UInt64(stats.purgeable_count),
+            pageSize: UInt64(pageSize)
+        )
+    }
+
+    static func reclaimableBytes(
+        freePages: UInt64, fileBackedPages: UInt64, purgeablePages: UInt64, pageSize: UInt64
+    ) -> UInt64 {
+        (freePages + fileBackedPages + purgeablePages) * pageSize
+    }
+}

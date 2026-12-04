@@ -150,7 +150,7 @@ final class CoreMLVoiceprintFunctionRouter: @unchecked Sendable {
     func warm(lengths wanted: Set<Int>) {
         let claimed = claimUnwarmed(wanted.filter { functionsByLength[$0] != nil })
         guard !claimed.isEmpty else { return }
-        runTwoAtATime(claimed.sorted(by: >), qos: .userInitiated) { router, length in
+        runTwoAtATime(claimed.sorted(by: >), qos: .utility) { router, length in
             guard case .success(let run) = router.predictor(forLength: length) else { return }
             router.markWarmed(length)
             autoreleasepool { _ = run([Float](repeating: 0, count: length)) }

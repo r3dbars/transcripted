@@ -47,6 +47,7 @@ SOURCES+=(
     "$ROOT_DIR/Sources/Meeting/MeetingTitlesQueue.swift"
     "$ROOT_DIR/Sources/Meeting/MeetingTitlesJob.swift"
     "$ROOT_DIR/Sources/Meeting/MeetingTitlesServer.swift"
+    "$ROOT_DIR/Sources/Support/AutomatedLaunchEnvironment.swift"
     "$ROOT_DIR/Sources/Meeting/MeetingQuickSummaryWriter.swift"
     "$ROOT_DIR/Sources/Meeting/MeetingQuickSummaryExtractor.swift"
     "$ROOT_DIR/Sources/TranscriptedCore/Utilities/FilePermissions.swift"

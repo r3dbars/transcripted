@@ -162,6 +162,8 @@ final class MeetingTitlesLlamaServer: MeetingTitlesEngineHost, MeetingTitlesEngi
         }
         child.environment = environment
         child.standardInput = model
+        // Background work: the person's apps and the window server go first.
+        child.qualityOfService = .utility
         child.standardOutput = FileHandle.nullDevice
         child.standardError = FileHandle.nullDevice
         let lockFD = Self.acquireActiveLock(at: configuration.activeLockURL)

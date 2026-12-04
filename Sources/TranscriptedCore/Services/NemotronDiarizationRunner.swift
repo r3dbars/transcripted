@@ -57,7 +57,9 @@ final class NemotronDiarizationRunner: @unchecked Sendable {
     /// Temp symlink folder from `directoryForLocalLoad`, if one was created.
     /// The originals stay in the cache; this is only the flat staging copy.
     private let stagedLocalDirectory: URL?
-    private let queue = DispatchQueue(label: "com.transcripted.diarization.nemotron", qos: .userInitiated)
+    /// Utility, like the rest of the post-meeting pipeline: it runs after Stop,
+    /// while the person is back in their other apps.
+    private let queue = DispatchQueue(label: "com.transcripted.diarization.nemotron", qos: .utility)
 
     /// Internal so model-gated tests can hand in preloaded models.
     init(

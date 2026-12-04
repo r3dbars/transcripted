@@ -435,6 +435,98 @@ func testMeetingTitlesQueue() async {
         assertEqual(controller.modelStatus, .notDownloaded)
     }
 
+    await runSuite("A new meeting's titles helper waits while memory is tight, then starts once it frees up") {
+        let directory = MeetingTitlesFixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let suite = "meeting-titles-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = MeetingTitlesModelStore(
+            asset: tinyInstalledAsset, rootDirectory: directory.appendingPathComponent("models", isDirectory: true),
+            fetcher: NeverFetcher()
+        )
+        try? FileManager.default.createDirectory(at: store.modelDirectory, withIntermediateDirectories: true)
+        try? Data("GGUF1234".utf8).write(to: store.modelURL)
+        let meetings = directory.appendingPathComponent("meetings", isDirectory: true)
+        try? FileManager.default.createDirectory(at: meetings, withIntermediateDirectories: true)
+        let gigabyte: UInt64 = 1_073_741_824
+        let clock = TitlesTestClock()
+        let host = FakeTitlesHost(clock: clock)
+        let memory = FreeMemory(3 * gigabyte)
+        let controller = MeetingTitlesController(
+            store: store, host: host, defaults: defaults, meetingsDirectory: { meetings },
+            availableMemoryBytes: { memory.bytes },
+            queueEnvironment: { controller in
+                MeetingTitlesQueue.Environment(
+                    isEnabled: { [weak controller] in controller?.canRunJobs ?? false },
+                    isBusy: { false },
+                    sleep: { interval in
+                        // Memory frees up a while after the call ended.
+                        memory.noteStarts(host.startCount)
+                        if clock.now >= 1_000 + 60 { memory.bytes = 10 * gigabyte }
+                        await clock.sleep(interval)
+                    },
+                    now: { clock.now }
+                )
+            }
+        )
+        let url = MeetingTitlesFixtures.writeMeeting(
+            MeetingTitlesFixtures.meetingMarkdown(title: "Meeting with Priya and Marcus"), named: "call.md", in: meetings
+        )
+        controller.setEnabled(true)
+        controller.noteSavedMeeting(at: url, title: "Meeting with Priya and Marcus")
+        await controller.waitUntilIdle()
+        assertTrue(memory.startsSeenWhileHeld.contains(0), "the queue waited with no helper running")
+        assertTrue((host.startTimes.first ?? 0) >= 1_000 + 60, "no helper start while only 3 GB was free")
+        assertEqual(host.startCount, 1, "the helper starts once memory frees up")
+        controller.setEnabled(false)
+    }
+
+    await runSuite("Memory pressure holds a helper start; a helper that yields first counts as freed") {
+        let directory = MeetingTitlesFixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let suite = "meeting-titles-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = MeetingTitlesModelStore(
+            asset: tinyInstalledAsset, rootDirectory: directory.appendingPathComponent("models", isDirectory: true),
+            fetcher: NeverFetcher()
+        )
+        let gigabyte: UInt64 = 1_073_741_824
+        var free: UInt64 = 10 * gigabyte
+        let controller = MeetingTitlesController(
+            store: store, host: FakeTitlesHost(), defaults: defaults, meetingsDirectory: { directory },
+            availableMemoryBytes: { free }
+        )
+        assertTrue(await controller.prepareHelperStart())
+        await controller.noteMemoryPressure(.warning)
+        assertFalse(await controller.prepareHelperStart(), "a warning holds new starts, not only the rescan")
+        await controller.noteMemoryPressure(.normal)
+        assertTrue(await controller.prepareHelperStart())
+        free = 3 * gigabyte
+        controller.beforeServerStart = {
+            free = 9 * gigabyte  // the idle dictation helper stopped and gave its memory back
+            return true
+        }
+        assertTrue(await controller.prepareHelperStart(), "memory is checked after the other helper yields")
+        controller.beforeServerStart = { false }
+        assertFalse(await controller.prepareHelperStart(), "another helper still running holds the start")
+    }
+
+    runSuite("Free memory counts only what the kernel can hand out without compressing or swapping") {
+        typealias Admission = MeetingTitlesMemoryAdmission
+        let gigabyte: UInt64 = 1_073_741_824
+        assertFalse(Admission.hasRoomToStart(underMemoryPressure: false, availableBytes: 4 * gigabyte),
+                    "4 GB free waits: the helper alone holds about 3.4 GB")
+        assertTrue(Admission.hasRoomToStart(underMemoryPressure: false, availableBytes: 6 * gigabyte))
+        assertFalse(Admission.hasRoomToStart(underMemoryPressure: true, availableBytes: 64 * gigabyte))
+        assertTrue(Admission.hasRoomToStart(underMemoryPressure: false, availableBytes: nil),
+                   "a system that won't say holds nothing")
+        assertEqual(Admission.reclaimableBytes(freePages: 10, fileBackedPages: 20, purgeablePages: 2, pageSize: 16_384),
+                    32 * 16_384)
+        assertNotNil(Admission.availableBytesNow(), "this Mac reports its memory")
+    }
+
     await runSuite("beforeEngineStart returning false keeps the queue waiting instead of starting a second helper") {
         let directory = MeetingTitlesFixtures.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -460,6 +552,20 @@ func testMeetingTitlesQueue() async {
         assertEqual(host.events, ["start", "stop"], "engine starts only after beforeEngineStart returns true")
         assertTrue((host.startTimes.first ?? 0) >= 1_000 + 45, "returning false from beforeEngineStart restarts quiet period")
     }
+}
+
+/// Free memory a test moves; read from the queue's sleep seam.
+private final class FreeMemory: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: UInt64
+    private var starts: [Int] = []
+    init(_ bytes: UInt64) { value = bytes }
+    var bytes: UInt64 {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
+    }
+    var startsSeenWhileHeld: [Int] { lock.withLock { starts } }
+    func noteStarts(_ count: Int) { lock.withLock { starts.append(count) } }
 }
 
 @MainActor
