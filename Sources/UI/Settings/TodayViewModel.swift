@@ -190,7 +190,7 @@ final class TodayViewModel: ObservableObject {
         let meetings = meetingIndex.map(\.item)
 
         let meetingFacts = meetings.map { item in
-            TodayMeetingFact(date: item.date, durationSeconds: durationSeconds(of: item))
+            TodayMeetingFact(date: item.date, durationSeconds: durationSeconds(of: item), recordedAt: item.recordedAt)
         }
 
         let dictationDays = DictationTranscriptStore

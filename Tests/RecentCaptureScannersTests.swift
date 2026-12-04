@@ -50,6 +50,66 @@ func testRecentCaptureScanners() async {
             }
         }
     }
+    await runSuite("A meeting's recorded_at offset survives cold and warm scans; older cache rows reparse") {
+        await withTemporaryRecentCaptureLibrary { captureRoot in
+            let meetingsRoot = captureRoot.appendingPathComponent("meetings", isDirectory: true)
+            for (name, lines) in [("Late Call", ["recorded_at: 2026-06-05T23:30:00-07:00"]), ("Old Call", [])] {
+                try? writeRecentLoaderMeeting(
+                    title: name, date: recentLoaderDate("2026-06-06T06:30:00Z"),
+                    to: meetingsRoot.appendingPathComponent("\(name).md"),
+                    extraFrontmatterLines: lines
+                )
+            }
+            let cache = RecentMeetingMetadataCache(databaseURL: nil)
+            let lateURL = meetingsRoot.appendingPathComponent("Late Call.md")
+            // A whole-second stamp survives being set again exactly.
+            let modified = Date(timeIntervalSince1970: 1_780_000_000)
+            try? FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: lateURL.path)
+            for pass in ["cold", "warm"] {
+                let rows = RecentMeetingsScanner.loadTodayIndex(cache: cache)?.map(\.item) ?? []
+                let late = rows.first { $0.title == "Late Call" }?.recordedAt
+                assertEqual(late?.utcOffsetSeconds, -25_200, "\(pass) scan keeps the saved offset")
+                assertEqual(late?.instant, recentLoaderDate("2026-06-06T06:30:00Z"), "\(pass) scan keeps the instant")
+                assertNil(rows.first { $0.title == "Old Call" }?.recordedAt, "\(pass) scan: no recorded_at, no offset")
+                guard pass == "cold" else { continue }
+                // Same size and modification date, different offset: only a
+                // row served from the cache still says -07:00.
+                let changed = (try? String(contentsOf: lateURL, encoding: .utf8))?
+                    .replacingOccurrences(of: "23:30:00-07:00", with: "22:30:00-08:00")
+                try? changed?.write(to: lateURL, atomically: false, encoding: .utf8)
+                try? FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: lateURL.path)
+                let uncached = RecentMeetingsScanner.loadTodayIndex(cache: nil)?.map(\.item) ?? []
+                assertEqual(
+                    uncached.first { $0.title == "Late Call" }?.recordedAt?.utcOffsetSeconds, -28_800,
+                    "the uncached control reads the edited offset"
+                )
+            }
+        }
+
+        let item = RecentMeetingItem(
+            title: "Late Call", date: Date(timeIntervalSinceReferenceDate: 0), startDate: nil, endDate: nil,
+            transcriptURL: URL(fileURLWithPath: "/tmp/Late Call.md"), audio: nil, speakerStatus: .ready,
+            recordedAt: CaptureRecordedAt(frontmatterValue: "2026-06-05T23:30:00-07:00")
+        )
+        guard let encoded = try? JSONEncoder().encode(CachedRecentMeetingMetadata(item: item)),
+              var object = (try? JSONSerialization.jsonObject(with: encoded)) as? [String: Any] else {
+            assertTrue(false, "payload should encode")
+            return
+        }
+        let roundTrip = try? JSONDecoder().decode(CachedRecentMeetingMetadata.self, from: encoded)
+        assertEqual(
+            roundTrip?.makeItem(transcriptURL: item.transcriptURL, audio: nil).recordedAt,
+            item.recordedAt,
+            "a cached row keeps recorded_at"
+        )
+        object.removeValue(forKey: "recordedAtSchemaVersion")
+        object.removeValue(forKey: "recordedAt")
+        let legacy = (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
+        assertNil(
+            try? JSONDecoder().decode(CachedRecentMeetingMetadata.self, from: legacy),
+            "a row cached before recorded_at was read must reparse, or travel shifts its Stats day"
+        )
+    }
     runSuite("The Home cache keeps star and capture identity and reparses older identity-free rows") {
         var item = RecentMeetingItem(
             title: "Quarterly Planning",

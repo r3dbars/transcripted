@@ -188,22 +188,31 @@ enum StatsBuilder {
         }
 
         var meetingsByDay: [Date: DayTotals] = [:]
-        var longestMeeting: (seconds: Int, date: Date)?
+        var longestMeeting: (seconds: Int, day: Date)?
         var meetingsWithDuration = 0
         var meetingSeconds = 0
+        var meetingsAheadOfToday = 0
         for meeting in meetings {
             // A meeting stamped later than now (clock skew, a bad import)
             // doesn't count yet, even when it falls on today's date.
-            guard meeting.date <= now else { continue }
-            let day = calendar.startOfDay(for: meeting.date)
+            guard (meeting.recordedAt?.instant ?? meeting.date) <= now else { continue }
+            let day = meetingDay(meeting, calendar: calendar)
             let seconds = max(0, meeting.durationSeconds ?? 0)
-            meetingsByDay[day, default: DayTotals()].value += seconds
-            meetingsByDay[day, default: DayTotals()].count += 1
             if seconds > 0 {
                 meetingsWithDuration += 1
                 meetingSeconds += seconds
+            }
+            // Recorded further east on a date still ahead of today here: it
+            // counts in the all-time totals, and on its day once that arrives.
+            guard day <= today else {
+                meetingsAheadOfToday += 1
+                continue
+            }
+            meetingsByDay[day, default: DayTotals()].value += seconds
+            meetingsByDay[day, default: DayTotals()].count += 1
+            if seconds > 0 {
                 if seconds >= (longestMeeting?.seconds ?? 1) {
-                    longestMeeting = (seconds, meeting.date)
+                    longestMeeting = (seconds, day)
                 }
             }
         }
@@ -213,12 +222,20 @@ enum StatsBuilder {
             dictation: dictationSummary(byDay: dictationByDay, context: context),
             meetings: meetingsSummary(
                 byDay: meetingsByDay,
+                meetingsAheadOfToday: meetingsAheadOfToday,
                 recordedSeconds: meetingSeconds,
                 meetingsWithDuration: meetingsWithDuration,
                 longestMeeting: longestMeeting,
                 context: context
             )
         )
+    }
+
+    /// The day a meeting counts on: the calendar day it was recorded on
+    /// where it was recorded (from the offset in `recorded_at`), so travel
+    /// doesn't move it. Files without an offset use the current time zone.
+    static func meetingDay(_ meeting: TodayMeetingFact, calendar: Calendar) -> Date {
+        meeting.recordedAt?.day(in: calendar) ?? calendar.startOfDay(for: meeting.date)
     }
 
     private struct Context {
@@ -291,12 +308,13 @@ enum StatsBuilder {
 
     private static func meetingsSummary(
         byDay: [Date: DayTotals],
+        meetingsAheadOfToday: Int,
         recordedSeconds: Int,
         meetingsWithDuration: Int,
-        longestMeeting: (seconds: Int, date: Date)?,
+        longestMeeting: (seconds: Int, day: Date)?,
         context: Context
     ) -> StatsStreamSummary {
-        let total = byDay.values.reduce(0) { $0 + $1.count }
+        let total = byDay.values.reduce(meetingsAheadOfToday) { $0 + $1.count }
         let streak = streak(activeDays: Set(byDay.keys), today: context.today, calendar: context.calendar)
         let subline: StatsSubline
         if recordedSeconds > 0, meetingsWithDuration > 0 {
@@ -320,7 +338,7 @@ enum StatsBuilder {
             records.append(StatsRecord(
                 title: "Longest meeting",
                 value: TodayCopy.duration(seconds: TimeInterval(longestMeeting.seconds)),
-                detail: recordDate(context.calendar.startOfDay(for: longestMeeting.date), context: context)
+                detail: recordDate(longestMeeting.day, context: context)
             ))
         }
         if let busiest = byDay.filter({ $0.value.count > 0 }).max(by: { ($0.value.count, $0.key) < ($1.value.count, $1.key) }),

@@ -33,6 +33,9 @@ struct RecentMeetingItem: Identifiable, Equatable, Sendable {
     var captureID: UUID? = nil
     /// The opt-in on-device title, line and summary (`ai_*` frontmatter).
     var titles: MeetingTitlesFields = .empty
+    /// `recorded_at` with its UTC offset; nil for files saved without one.
+    /// `date` comes from the offset-free `date:`/`time:` pair instead.
+    var recordedAt: CaptureRecordedAt? = nil
 
     /// What the row shows: a title the person set with Rename, then the
     /// on-device title, then the app's own. `title` stays the saved
@@ -63,6 +66,91 @@ struct RecentMeetingItem: Identifiable, Equatable, Sendable {
         var copy = self
         copy.audio = audio
         return copy
+    }
+}
+
+/// A saved `recorded_at` (`2026-11-26T23:30:00-08:00`): when the capture
+/// started and the UTC offset of the Mac's time zone at that moment. Day
+/// counts use it to keep a capture on the calendar day it happened where it
+/// was recorded, even after the Mac moves to another time zone.
+struct CaptureRecordedAt: Codable, Hashable, Sendable {
+    /// When it started; good to the second, for comparing with now.
+    let instant: Date
+    let utcOffsetSeconds: Int
+    /// The calendar date written in the timestamp, where it was recorded.
+    /// Kept as written: rounding `instant` can't move it across midnight.
+    let year: Int
+    let month: Int
+    let day: Int
+
+    init?(instant: Date, utcOffsetSeconds: Int) {
+        guard let zone = TimeZone(secondsFromGMT: utcOffsetSeconds) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let parts = calendar.dateComponents([.year, .month, .day], from: instant)
+        guard let year = parts.year, let month = parts.month, let day = parts.day else { return nil }
+        self.instant = instant
+        self.utcOffsetSeconds = utcOffsetSeconds
+        self.year = year
+        self.month = month
+        self.day = day
+    }
+
+    private static let shape = try? NSRegularExpression(
+        // ASCII digits only: `\d` would also match other scripts' digits.
+        pattern: #"^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(\.[0-9]+)?(?:(Z)|([+-])([0-9]{2}):?([0-9]{2}))$"#
+    )
+
+    /// Strict: the value must carry an explicit offset (`Z` counts as +00:00)
+    /// and name a real date and time; anything else is nil.
+    init?(frontmatterValue: String) {
+        let text = frontmatterValue.trimmingCharacters(in: .whitespaces)
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        // The whole value: `$` alone would also match before a final newline.
+        guard let match = Self.shape?.firstMatch(in: text, range: range), match.range == range else { return nil }
+        func group(_ index: Int) -> String? {
+            Range(match.range(at: index), in: text).map { String(text[$0]) }
+        }
+        let fields = (1...6).compactMap { group($0).flatMap(Int.init) }
+        guard fields.count == 6 else { return nil }
+        let fraction = group(7).flatMap { Double("0" + $0) } ?? 0
+
+        let offset: Int
+        if group(8) != nil {
+            offset = 0
+        } else {
+            guard let sign = group(9), let hours = group(10).flatMap(Int.init),
+                  let minutes = group(11).flatMap(Int.init), minutes < 60 else { return nil }
+            offset = (hours * 3600 + minutes * 60) * (sign == "-" ? -1 : 1)
+        }
+        guard let zone = TimeZone(secondsFromGMT: offset) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let parts = DateComponents(
+            year: fields[0], month: fields[1], day: fields[2],
+            hour: fields[3], minute: fields[4], second: fields[5]
+        )
+        // Calendar rolls Feb 30 into March; only a round trip proves it real.
+        guard let instant = calendar.date(from: parts) else { return nil }
+        let check = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: instant)
+        guard [check.year, check.month, check.day, check.hour, check.minute, check.second] == fields.map(Optional.some) else {
+            return nil
+        }
+        self.instant = instant.addingTimeInterval(min(fraction, 0.999))
+        self.utcOffsetSeconds = offset
+        self.year = fields[0]
+        self.month = fields[1]
+        self.day = fields[2]
+    }
+
+    /// The calendar day it was recorded on, where it was recorded, as that
+    /// day's start in `calendar`.
+    func day(in calendar: Calendar) -> Date? {
+        var local = Calendar(identifier: .gregorian)
+        local.timeZone = calendar.timeZone
+        // Noon of that date here: daylight-saving changes don't skip it.
+        guard let noon = local.date(from: DateComponents(year: year, month: month, day: day, hour: 12)) else { return nil }
+        return calendar.startOfDay(for: noon)
     }
 }
 

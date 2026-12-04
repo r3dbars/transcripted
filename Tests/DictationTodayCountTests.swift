@@ -250,6 +250,33 @@ func testDictationTodayCount() async {
         }
     }
 
+    runSuite("savedDictationDayCounts — a day file counts on the date in its name, in any time zone") {
+        withTodayCountDirectorySync { dir in
+            // Saved late at night: the day file is named for the date where it
+            // was dictated, so a reader in another time zone keeps that date.
+            // Gregorian in this Mac's zone, like the writer's file name, whatever
+            // calendar the Mac uses.
+            var writer = Calendar(identifier: .gregorian)
+            writer.timeZone = .current
+            let lateNight = writer.date(from: DateComponents(year: 2026, month: 9, day: 21, hour: 23, minute: 30))!
+            saveTodayCountDictation("late night take", at: lateNight, in: dir)
+            DictationTranscriptStore.resetSavedDictationCountsCacheForTesting()
+            defer { DictationTranscriptStore.resetSavedDictationCountsCacheForTesting() }
+
+            for zone in ["Pacific/Kiritimati", "Pacific/Pago_Pago", "America/New_York"] {
+                var calendar = Calendar(identifier: .gregorian)
+                calendar.timeZone = TimeZone(identifier: zone)!
+                let days = DictationTranscriptStore.savedDictationDayCounts(directory: dir, since: nil, calendar: calendar)
+                assertEqual(
+                    days.map { calendar.dateComponents([.year, .month, .day], from: $0.day) },
+                    [DateComponents(year: 2026, month: 9, day: 21)],
+                    "read in \(zone), the take stays on Sep 21"
+                )
+                assertEqual(days.map { calendar.startOfDay(for: $0.day) }, days.map(\.day), "keyed by that zone's day start")
+            }
+        }
+    }
+
     runSuite("savedDictationDayCounts — Stats word counts split on any whitespace, not punctuation") {
         withTodayCountDirectorySync { dir in
             var calendar = Calendar(identifier: .gregorian)

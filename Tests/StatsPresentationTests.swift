@@ -316,6 +316,180 @@ func testStatsPresentation() {
         )
     }
 
+    // Time zones: a meeting counts on the day it was recorded, where it was
+    // recorded, using the offset saved in `recorded_at`.
+    var newYork = Calendar(identifier: .gregorian)
+    newYork.timeZone = TimeZone(identifier: "America/New_York")!
+    newYork.firstWeekday = 1
+    let nowInNewYork = at(2026, 9, 24, 15, calendar: newYork) // Thu, Sep 24, 2026, 19:00 UTC
+    func recorded(_ value: String) -> CaptureRecordedAt {
+        guard let parsed = CaptureRecordedAt(frontmatterValue: value) else {
+            assertTrue(false, "fixture \(value) should parse")
+            return CaptureRecordedAt(instant: Date(timeIntervalSince1970: 0), utcOffsetSeconds: 0)!
+        }
+        return parsed
+    }
+    /// A meeting as Home caches it: an absolute instant plus, when the file has
+    /// one, its `recorded_at`.
+    func meeting(_ recordedAt: String, seconds: Int? = 1800) -> TodayMeetingFact {
+        let value = recorded(recordedAt)
+        return TodayMeetingFact(date: value.instant, durationSeconds: seconds, recordedAt: value)
+    }
+    func countsByDay(_ summary: StatsStreamSummary, calendar: Calendar) -> [String: Int] {
+        var result: [String: Int] = [:]
+        for cell in summary.heatmap.columns.joined().compactMap({ $0 }) where cell.count > 0 {
+            let parts = calendar.dateComponents([.month, .day], from: cell.day)
+            result["\(parts.month!)/\(parts.day!)"] = cell.count
+        }
+        return result
+    }
+
+    runSuite("StatsBuilder - a late-night meeting counts on the day it was recorded, not where the Mac is now") {
+        // 23:30 in California is 02:30 the next morning in New York.
+        let overview = StatsBuilder.build(
+            meetings: [meeting("2026-09-22T23:30:00-07:00"), meeting("2026-09-21T06:00:00+09:00", seconds: 600)],
+            dictationDays: [],
+            now: nowInNewYork,
+            calendar: newYork,
+            locale: locale
+        )
+        assertEqual(
+            countsByDay(overview.meetings, calendar: newYork),
+            ["9/21": 1, "9/22": 1],
+            "California's Sep 22 (Sep 23 here) stays Sep 22; Tokyo's early Sep 21 (Sep 20 here) stays Sep 21"
+        )
+        assertEqual(
+            overview.meetings.records.first,
+            StatsRecord(title: "Longest meeting", value: "30m", detail: "Sep 22"),
+            "the longest meeting's date is its recorded day too"
+        )
+    }
+
+    runSuite("StatsBuilder - a meeting with no saved offset keeps the current time zone's day") {
+        // Sep 22, 23:30 in California, but the file has only date and time.
+        let instant = at(2026, 9, 22, 23, calendar: la).addingTimeInterval(30 * 60)
+        assertNil(CaptureRecordedAt(frontmatterValue: "2026-09-22 23:30:00"), "a value without an offset isn't one")
+        let overview = StatsBuilder.build(
+            meetings: [TodayMeetingFact(date: instant, durationSeconds: 1800)],
+            dictationDays: [],
+            now: nowInNewYork,
+            calendar: newYork,
+            locale: locale
+        )
+        assertEqual(countsByDay(overview.meetings, calendar: newYork), ["9/23": 1], "counted on New York's day, as before")
+        let local = StatsBuilder.build(
+            meetings: [TodayMeetingFact(date: instant, durationSeconds: 1800)],
+            dictationDays: [],
+            now: now,
+            calendar: la,
+            locale: locale
+        )
+        assertEqual(countsByDay(local.meetings, calendar: la), ["9/22": 1], "and on California's day in California")
+    }
+
+    runSuite("StatsBuilder - a meeting streak across a time zone change stays unbroken") {
+        let overview = StatsBuilder.build(
+            meetings: [
+                meeting("2026-09-21T10:00:00-07:00"),
+                meeting("2026-09-22T23:30:00-07:00"), // then a red-eye east
+                meeting("2026-09-23T21:00:00-04:00"),
+                meeting("2026-09-24T09:00:00-04:00"),
+            ],
+            dictationDays: [],
+            now: nowInNewYork,
+            calendar: newYork,
+            locale: locale
+        )
+        assertEqual(overview.meetings.streak.currentDays, 4, "Sep 21-24 in a row, wherever each was recorded")
+        assertEqual(overview.meetings.streak.longestDays, 4, "the longest run is the same four days")
+        assertEqual(overview.meetings.heatmap.activeDays, 4, "four active squares, none doubled up")
+    }
+
+    runSuite("StatsBuilder - a meeting recorded further east keeps its own date, even before that date arrives here") {
+        // 03:00 Sep 25 in Tokyo is 14:00 Sep 24 in New York, an hour before now.
+        let overview = StatsBuilder.build(
+            meetings: [meeting("2026-09-25T03:00:00+09:00"), meeting("2026-09-25T05:00:00+09:00")],
+            dictationDays: [],
+            now: nowInNewYork,
+            calendar: newYork,
+            locale: locale
+        )
+        assertEqual(overview.meetings.headline, 1, "it happened, so it counts; the one that starts after now doesn't yet")
+        assertEqual(overview.meetings.figures.first?.value, "0", "it isn't moved onto today's date")
+        assertEqual(countsByDay(overview.meetings, calendar: newYork), [:], "no square until Sep 25 arrives here")
+        assertEqual(overview.meetings.records, [], "and no record dated Sep 25 yet")
+        assertEqual(overview.meetings.subline.emphasis, "30m", "its length still counts toward time recorded")
+        let tomorrow = StatsBuilder.build(
+            meetings: [meeting("2026-09-25T03:00:00+09:00")],
+            dictationDays: [],
+            now: at(2026, 9, 25, 9, calendar: newYork),
+            calendar: newYork,
+            locale: locale
+        )
+        assertEqual(countsByDay(tomorrow.meetings, calendar: newYork), ["9/25": 1], "then it lands on Sep 25")
+    }
+
+    runSuite("StatsBuilder - whether a meeting has happened yet goes by its recorded instant") {
+        // `date` is what an older parse cached; `recordedAt` is the truth.
+        let started = recorded("2026-09-24T14:00:00-04:00") // an hour before now
+        let upcoming = recorded("2026-09-24T16:00:00-04:00") // an hour after now
+        let overview = StatsBuilder.build(
+            meetings: [
+                TodayMeetingFact(date: nowInNewYork.addingTimeInterval(3 * 3600), durationSeconds: 600, recordedAt: started),
+                TodayMeetingFact(date: nowInNewYork.addingTimeInterval(-3 * 3600), durationSeconds: 600, recordedAt: upcoming),
+            ],
+            dictationDays: [],
+            now: nowInNewYork,
+            calendar: newYork,
+            locale: locale
+        )
+        assertEqual(overview.meetings.headline, 1, "only the meeting that already started counts")
+        assertEqual(overview.meetings.figures.first?.value, "1", "and it counts today")
+    }
+
+    runSuite("CaptureRecordedAt - the recorded day survives daylight-saving nights and far-away readers") {
+        func monthDay(_ value: String, in calendar: Calendar) -> String? {
+            guard let day = recorded(value).day(in: calendar) else { return nil }
+            assertEqual(calendar.startOfDay(for: day), day, "\(value) maps to a day start")
+            let parts = calendar.dateComponents([.month, .day], from: day)
+            return "\(parts.month!)/\(parts.day!)"
+        }
+        var tokyo = Calendar(identifier: .gregorian)
+        tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        assertEqual(monthDay("2026-11-01T01:30:00-07:00", in: la), "11/1", "first 1:30 on the fall-back night")
+        assertEqual(monthDay("2026-11-01T01:30:00-08:00", in: la), "11/1", "the repeated 1:30")
+        assertEqual(monthDay("2026-03-08T00:30:00-08:00", in: la), "3/8", "just before spring-forward")
+        assertEqual(monthDay("2026-03-08T23:59:59-07:00", in: la), "3/8", "the end of the short day")
+        assertEqual(monthDay("2026-11-01T23:30:00-08:00", in: tokyo), "11/1", "Tokyo reads California's date")
+        assertEqual(monthDay("2026-11-02T00:30:00+09:00", in: la), "11/2", "California reads Tokyo's date")
+        assertEqual(monthDay("2026-11-02T03:00:00Z", in: la), "11/2", "Z is a real offset (Nov 1 evening in California)")
+        assertEqual(monthDay("2026-11-26T23:59:59.999999999-08:00", in: la), "11/26", "a long fraction can't round into the next day")
+    }
+
+    runSuite("CaptureRecordedAt - only a real date with an explicit offset parses") {
+        assertEqual(CaptureRecordedAt(frontmatterValue: "2026-11-26T19:58:41-06:00")?.utcOffsetSeconds, -21_600, "the format the app writes")
+        assertEqual(CaptureRecordedAt(frontmatterValue: " 2026-11-26T19:58:41+0530 ")?.utcOffsetSeconds, 19_800, "compact offset")
+        assertEqual(CaptureRecordedAt(frontmatterValue: "2026-11-26T19:58:41Z")?.utcOffsetSeconds, 0, "UTC")
+        assertEqual(
+            CaptureRecordedAt(frontmatterValue: "2026-11-26T19:58:41-06:00")?.instant,
+            CaptureRecordedAt(frontmatterValue: "2026-11-27T01:58:41Z")?.instant,
+            "the instant honors the offset"
+        )
+        assertEqual(
+            CaptureRecordedAt(frontmatterValue: "2026-11-26T19:00:00.900Z")?.instant,
+            CaptureRecordedAt(frontmatterValue: "2026-11-26T19:00:00Z")?.instant.addingTimeInterval(0.9),
+            "fractional seconds are kept, not dropped"
+        )
+        for bad in [
+            "", "2026-11-26T19:58:41", "2026-11-26 19:58:41-06:00", "2026-02-30T10:00:00+01:00",
+            "2026-11-26T24:00:00Z", "2026-11-26T10:00:00+05:75", "2026-11-26T10:00:00+19:00", "yesterday",
+            "2026-11-26T10:00:00-\u{0660}\u{0667}:\u{0660}\u{0660}", "2026-11-26T10:00:00.Z",
+            "2026-11-26T23:30:00-08:00\n",
+        ] {
+            assertNil(CaptureRecordedAt(frontmatterValue: bad), "\(bad) is rejected")
+        }
+    }
+
     runSuite("StatsCopy - heatmap tooltips") {
         let words = StatsHeatmapCell(day: dayKey(sep(14)), value: 412, count: 3, level: 2, isToday: false)
         assertEqual(StatsCopy.tooltip(words, stream: .dictation, locale: locale, calendar: la), "Mon, Sep 14 \u{00B7} 412 words", "dictation day")

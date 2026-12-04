@@ -11,6 +11,10 @@ struct TodayMeetingFact: Equatable, Sendable {
     let date: Date
     /// Recorded length in seconds; nil when the transcript has no duration.
     let durationSeconds: Int?
+    /// `recorded_at` with its offset, when the file has one. Stats counts the
+    /// meeting on the day it was recorded there; without it, `date`'s day in
+    /// the current time zone.
+    var recordedAt: CaptureRecordedAt? = nil
 }
 
 /// Saved dictations on one calendar day, read from that day's file.
