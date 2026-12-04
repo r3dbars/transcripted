@@ -85,7 +85,7 @@ enum NotchIslandDropButtons {
                 .init(title: "Copy", role: .standard, action: .copyLastDictation),
                 .init(title: "Paste again", role: .primary, action: .pasteLastDictation),
             ]
-        case .meetingControls(_, _, let showsTranscript, let recordingID, let micAction, let language):
+        case .meetingControls(_, _, let showsTranscript, let recordingID, let micAction):
             // Call audio's Turn on lives on the warning pill (`meetingWarning`).
             var buttons: [NotchIslandDropButton] = []
             if showsTranscript {
@@ -104,14 +104,6 @@ enum NotchIslandDropButtons {
                                      symbol: muted ? "mic.slash" : "mic",
                                      accessibilityLabel: "\(verb) Transcripted meeting microphone",
                                      look: .icon, toolTip: "\(verb) microphone"))
-            }
-            // The globe sits with Copy and Mute: this meeting's language,
-            // shown only when the recording's model can be told one.
-            if let language, let recordingID {
-                let tip = MeetingLanguageMenu.toolTip(current: language)
-                buttons.append(.init(title: "Language", role: .standard, action: .meetingLanguageMenu(recordingID),
-                                     placement: showsTranscript ? .leading : .trailing, symbol: "globe",
-                                     accessibilityLabel: tip, look: .icon, toolTip: tip))
             }
             // Stop saves and transcribes: the safe primary, not red, drawn as
             // the quiet translucent pill. It names the recording it was drawn
@@ -178,7 +170,7 @@ enum NotchIslandDropButtons {
     /// The recording footer's amber pill, or nil when all is well. One at
     /// most: call audio trouble first, then a muted mic.
     static func meetingWarning(for drop: NotchIslandDrop) -> NotchIslandMeetingWarning? {
-        guard case .meetingControls(let note, let unverified, _, _, let micAction, _) = drop else { return nil }
+        guard case .meetingControls(let note, let unverified, _, _, let micAction) = drop else { return nil }
         if unverified { return .init(text: NotchIslandMeetingCopy.cantConfirmCallAudio) }
         switch note {
         case .off?:

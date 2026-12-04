@@ -151,8 +151,6 @@ struct NotchIslandMeetingContent: Equatable {
     var recordingID: UUID?
     var micMuteControlEnabled = false
     var micMuted = false
-    /// This recording's language ("auto" or a code); nil hides the globe (a model that can't take one).
-    var language: String? = nil
     var systemAudioUnverified = false
     /// The island skipped the "can't hear the other side" question so the
     /// meeting could start at once; ask it now, from the island, once.
@@ -291,8 +289,6 @@ enum NotchIslandAction: Equatable {
     case meetingDismissError
     /// Copy on the live meeting words.
     case meetingCopyTranscript
-    /// The globe: opens this recording's language menu; a pick sends `meetingSetLanguage` (code or "auto").
-    case meetingLanguageMenu(UUID), meetingSetLanguage(UUID, String)
     case callRecord
     case callDismiss
     case callRemind
@@ -310,7 +306,7 @@ enum NotchIslandAction: Equatable {
             return .dictation
         case .copyLastDictation, .pasteLastDictation, .meetingCopyTranscript:
             return .island
-        case .meetingPrompt, .meetingMicMute, .meetingMicUnmute, .meetingStop, .meetingLanguageMenu, .meetingSetLanguage,
+        case .meetingPrompt, .meetingMicMute, .meetingMicUnmute, .meetingStop,
              .meetingCallAudio, .meetingCallAudioDismiss, .meetingOpen, .meetingDismissError:
             return .meeting
         case .callRecord, .callDismiss, .callRemind:
@@ -347,7 +343,7 @@ enum NotchIslandDrop: Equatable {
     case dictationNote(String)
     case justInserted(text: String, words: Int)
     case meetingPreparing(title: String, detail: String)
-    case meetingControls(callAudioNote: NotchIslandMeetingContent.CallAudioNote?, systemAudioUnverified: Bool, showsTranscript: Bool = false, recordingID: UUID? = nil, micAction: NotchIslandAction? = nil, language: String? = nil)
+    case meetingControls(callAudioNote: NotchIslandMeetingContent.CallAudioNote?, systemAudioUnverified: Bool, showsTranscript: Bool = false, recordingID: UUID? = nil, micAction: NotchIslandAction? = nil)
     case meetingPrompt(NotchIslandMeetingContent.Prompt)
     case meetingSaved(title: String?)
     case meetingError(
@@ -671,8 +667,8 @@ enum NotchIslandPresentation {
                 recordingID: meeting.recordingID,
                 micAction: meeting.recordingID.flatMap { id in
                     meeting.micMuted ? .meetingMicUnmute(id) : (meeting.micMuteControlEnabled ? .meetingMicMute(id) : nil)
-                },
-                language: meeting.language)
+                }
+            )
         case .preparing(let title, let detail):
             return .meetingPreparing(title: title, detail: detail)
         case .saved(let title):

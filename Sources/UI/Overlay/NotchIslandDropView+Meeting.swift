@@ -22,7 +22,7 @@ extension NotchIslandDropView {
             add(buttonRow(leading: leading + [warning].compactMap { $0 }, trailing: trailing))
         } else {
             var micMuted = false
-            if case .meetingControls(_, _, _, _, .meetingMicUnmute?, _) = drop { micMuted = true }
+            if case .meetingControls(_, _, _, _, .meetingMicUnmute?) = drop { micMuted = true }
             add(buttonRow(leading: [sidesLabel(micMuted: micMuted)] + leading + [warning].compactMap { $0 }, trailing: trailing))
         }
     }
@@ -42,36 +42,6 @@ extension NotchIslandDropView {
                 button?.replaceSymbol(symbol)
                 button?.setAccessibilityLabel(label)
             }
-        }
-        return button
-    }
-
-    /// This recording's language ("auto" or a code), when the globe shows.
-    var meetingLanguage: String? {
-        if case .meetingControls(_, _, _, _, _, let language) = drop { return language }
-        return nil
-    }
-
-    /// The globe: a menu of Auto-detect and every language, the current one
-    /// checked. A pick applies to this recording only (`meetingSetLanguage`).
-    func languageMenuButton(_ spec: NotchIslandDropButton, recordingID: UUID, current: String) -> NotchIslandButton {
-        let button = self.button(spec.title, Self.style(for: spec), spec.action, symbol: spec.symbol,
-                                 accessibilityLabel: spec.accessibilityLabel)
-        button.onPress = { [weak self, weak button] in
-            // Hold the action sink, not this view: the drop-down can fold
-            // once the pointer moves into the menu, and the pick must land.
-            guard let send = self?.onAction, let button else { return }
-            let menu = NSMenu()
-            menu.autoenablesItems = false
-            for item in MeetingLanguageMenu.items(current: current) {
-                if item.separatorBefore { menu.addItem(.separator()) }
-                let menuItem = NotchIslandLanguageMenuItem(title: item.title) {
-                    send(.meetingSetLanguage(recordingID, item.code))
-                }
-                menuItem.state = item.isChecked ? .on : .off
-                menu.addItem(menuItem)
-            }
-            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
         }
         return button
     }
@@ -155,25 +125,5 @@ extension NotchIslandDropView {
         pill.setAccessibilityRole(.staticText)
         pill.setAccessibilityLabel(warning.text)
         return pill
-    }
-}
-
-/// A language line in the globe menu that owns its pick. The handler runs
-/// after the menu's tracking loop ends, like the Home ⋯ menu's items.
-final class NotchIslandLanguageMenuItem: NSMenuItem {
-    private let pick: @MainActor () -> Void
-
-    init(title: String, pick: @escaping @MainActor () -> Void) {
-        self.pick = pick
-        super.init(title: title, action: #selector(choose), keyEquivalent: "")
-        target = self
-    }
-
-    @available(*, unavailable)
-    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    @objc private func choose() {
-        let pick = self.pick
-        Task { @MainActor in pick() }
     }
 }

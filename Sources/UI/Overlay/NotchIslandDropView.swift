@@ -130,7 +130,7 @@ final class NotchIslandDropView: NSView {
             return
         case .meetingPreparing(let title, let detail):
             add(titleBlock(title, detail, wrapsDetail: true))
-        case .meetingControls(_, _, let showsTranscript, _, _, _):
+        case .meetingControls(_, _, let showsTranscript, _, _):
             // No title block: the wing already says it's recording.
             buildMeetingControls(showsTranscript: showsTranscript, live: live)
             return
@@ -175,8 +175,6 @@ final class NotchIslandDropView: NSView {
             let view: NotchIslandButton
             if spec.action == .meetingCopyTranscript {
                 view = copyTranscriptButton(spec)
-            } else if case .meetingLanguageMenu(let recordingID) = spec.action, let current = meetingLanguage {
-                view = languageMenuButton(spec, recordingID: recordingID, current: current)
             } else {
                 view = button(spec.title, Self.style(for: spec), spec.action, symbol: spec.symbol,
                               appIcon: spec.showsTargetAppIcon ? targetIcon() : nil,

@@ -26,6 +26,7 @@ extension TranscriptedSettingsView {
             ),
             showsPermissionsUpTop: permissionsNeedAttention,
             showsModelUpTop: modelNeedsAttention,
+            meetingLanguageModel: preferredTranscriptionModel,
             dictationKeyEditor: { generalDictationKeyEditor },
             microphoneEditor: { generalBluetoothMicEditor },
             autoSendEditor: { generalAutoSendEditor },
@@ -78,7 +79,8 @@ extension TranscriptedSettingsView {
                     title: "Voice model",
                     message: "Every voice model runs on this Mac. Parakeet V3 suits most people; Whisper covers more languages."
                 ),
-                automationIdentifier: "transcripted.settings.general.model"
+                automationIdentifier: "transcripted.settings.general.model",
+                showsDivider: showsModelStatus
             ) {
                 Picker("Voice model", selection: Binding(
                     get: { preferredTranscriptionModel },
@@ -92,8 +94,6 @@ extension TranscriptedSettingsView {
                 .pickerStyle(.menu)
                 .fixedSize()
             }
-
-            MeetingLanguageSettingRow(model: preferredTranscriptionModel, showsDivider: showsModelStatus)
 
             // Only surface model-file state when something needs attention or
             // is in flight; a healthy ready state stays quiet.

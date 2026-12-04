@@ -22,6 +22,9 @@ struct GeneralSettingsPage<
     let showsPermissionsUpTop: Bool
     /// Model files are missing or downloading: the voice model shows first.
     let showsModelUpTop: Bool
+    /// The selected voice model, which decides whether Meeting language
+    /// offers languages (Whisper) or only Auto-detect (Parakeet).
+    let meetingLanguageModel: TranscriptionModelChoice
 
     let dictationKeyEditor: () -> DictationKeyEditor
     let microphoneEditor: () -> MicrophoneEditor
@@ -120,6 +123,10 @@ struct GeneralSettingsPage<
                     ),
                     automationIdentifier: "transcripted.settings.general.auto-detect-calls"
                 )
+
+                // With the meeting settings, not under the voice model, so
+                // people who meet in several languages find it.
+                MeetingLanguageSettingRow(model: meetingLanguageModel)
 
                 MeetingTitlesSettingsRow(showsDivider: false)
             }

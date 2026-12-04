@@ -14,13 +14,13 @@ struct MeetingLanguageSettingRow: View {
                 title: "Meeting language",
                 info: GeneralInfo(
                     title: "Meeting language",
-                    message: "Applies to new meetings and imported files, not dictation. With Whisper, Auto checks speech from across the recording and keeps a language when the checks confidently agree. Mixed or uncertain speech stays automatic. Choose a language when you know which will be spoken. Captures keep the choice they started with."
+                    message: "The language new meetings and imported files are transcribed in, not dictation. With Whisper, Auto-detect checks speech from across the recording and keeps a language when the checks confidently agree; mixed or uncertain speech stays automatic. Parakeet always detects on its own. Pick a language when you know which will be spoken. With Whisper, a meeting whose audio is kept can be fixed with Transcribe again in… in its ⋯ menu."
                 ),
                 automationIdentifier: "transcripted.settings.general.meeting-language",
                 showsDivider: false
             ) {
                 Picker("Meeting language", selection: languageSelection) {
-                    Text("Auto").tag(TranscriptionLanguagePreferences.automaticValue)
+                    Text("Auto-detect").tag(TranscriptionLanguagePreferences.automaticValue)
                     if model.supportsMeetingLanguageChoice {
                         ForEach(TranscriptionLanguagePreferences.supportedLanguages) { language in
                             Text(language.title).tag(language.code)
