@@ -471,6 +471,7 @@ APP_SOURCES=(
     "Sources/Support/OnboardingDictationShortcutPolicy.swift"
     "Sources/Support/PhysicalDictationTriggerPreferences.swift"
     "Sources/Support/DictationShortcutUpgrade.swift"
+    "Sources/Support/CustomDictionaryFormat.swift"
     "Sources/Support/CustomDictionaryPreferences.swift"
     "Sources/Support/SpeakerEmbedderPreferences.swift"
     "Sources/Meeting/SpeakerEmbedderLoadFailureMemory.swift"

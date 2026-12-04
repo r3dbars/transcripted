@@ -1,15 +1,11 @@
 import Foundation
 
-struct CustomDictionaryEntry: Hashable, Sendable {
-    let spoken: String
-    let replacement: String
-}
-
+/// The user's custom dictionary, stored as one preference string. The line
+/// format and parse rules are `CustomDictionaryFormat` (shared with the MCP
+/// helper and CLI, which append words to the same preference).
 enum CustomDictionaryPreferences {
-    private static let rawTextKey = "customDictionaryRawText"
-    private static let maxEntries = 200
-    private static let maxLineLength = 140
-    static let maxRawTextLength = 12_000
+    private static let rawTextKey = CustomDictionaryFormat.preferenceKey
+    static let maxRawTextLength = CustomDictionaryFormat.maxRawTextLength
 
     static func rawText(userDefaults: UserDefaults = .standard) -> String {
         userDefaults.string(forKey: rawTextKey) ?? ""
@@ -22,6 +18,8 @@ enum CustomDictionaryPreferences {
     private static let parsedCacheLock = NSLock()
     private static nonisolated(unsafe) var parsedCache: (raw: String, entries: [CustomDictionaryEntry])?
 
+    /// Read on every call, so words another process (the MCP helper, the CLI)
+    /// writes to the preference apply to the next dictation or transcript.
     static func entries(userDefaults: UserDefaults = .standard) -> [CustomDictionaryEntry] {
         let raw = clampedRawText(rawText(userDefaults: userDefaults))
         parsedCacheLock.lock()
@@ -35,77 +33,42 @@ enum CustomDictionaryPreferences {
     }
 
     static func entries(from rawText: String) -> [CustomDictionaryEntry] {
-        var entries: [CustomDictionaryEntry] = []
-        var seenSources = Set<String>()
-
-        for rawLine in clampedRawText(rawText).components(separatedBy: .newlines) {
-            guard let entry = entry(from: rawLine) else { continue }
-            let key = normalizedMatchKey(entry.spoken)
-            guard !seenSources.contains(key) else { continue }
-
-            entries.append(entry)
-            seenSources.insert(key)
-
-            if entries.count >= maxEntries {
-                break
-            }
-        }
-
-        return entries
+        CustomDictionaryFormat.entries(from: rawText)
     }
 
     static func clampedRawText(_ rawText: String) -> String {
-        String(rawText.prefix(maxRawTextLength))
+        CustomDictionaryFormat.clampedRawText(rawText)
+    }
+}
+
+/// What changed in the stored dictionary since an editor last saved it, when
+/// another process (the MCP helper, the CLI) wrote in between. The editor
+/// merges this into its rows instead of saving its stale copy over it.
+struct CustomDictionaryOutsideChange: Equatable {
+    /// Rules stored now that the editor's last save didn't have (a new heard
+    /// phrase, or a known one with a different fix).
+    let added: [CustomDictionaryEntry]
+    /// Match keys of rules the editor last saved that are gone or now have a
+    /// different fix.
+    let removedKeys: Set<String>
+
+    init(lastSaved: String, stored: String) {
+        let before = Set(CustomDictionaryFormat.entries(from: lastSaved))
+        let after = CustomDictionaryFormat.entries(from: stored)
+        let afterSet = Set(after)
+        added = after.filter { !before.contains($0) }
+        removedKeys = Set(before.filter { !afterSet.contains($0) }.map { CustomDictionaryFormat.matchKey($0.spoken) })
     }
 
-    private static func entry(from rawLine: String) -> CustomDictionaryEntry? {
-        let line = stripCommonBulletPrefix(rawLine)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+    var isEmpty: Bool { added.isEmpty && removedKeys.isEmpty }
+}
 
-        guard !line.isEmpty else { return nil }
-
-        let limitedLine = String(line.prefix(maxLineLength))
-        let parts = splitCorrection(limitedLine)
-        let spoken = normalizedTerm(parts.spoken)
-        let replacement = normalizedTerm(parts.replacement)
-
-        guard !spoken.isEmpty, !replacement.isEmpty else { return nil }
-        return CustomDictionaryEntry(spoken: spoken, replacement: replacement)
-    }
-
-    private static func splitCorrection(_ line: String) -> (spoken: String, replacement: String) {
-        for delimiter in ["->", "=>", "="] {
-            if let range = line.range(of: delimiter) {
-                return (
-                    String(line[..<range.lowerBound]),
-                    String(line[range.upperBound...])
-                )
-            }
-        }
-
-        return (line, line)
-    }
-
-    private static func stripCommonBulletPrefix(_ line: String) -> String {
-        var result = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        for prefix in ["- ", "* ", "• "] {
-            if result.hasPrefix(prefix) {
-                result.removeFirst(prefix.count)
-                break
-            }
-        }
-        return result
-    }
-
-    private static func normalizedTerm(_ term: String) -> String {
-        term
-            .components(separatedBy: .whitespacesAndNewlines)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-    }
-
-    private static func normalizedMatchKey(_ term: String) -> String {
-        normalizedTerm(term).lowercased()
+extension UserDefaults {
+    /// KVO handle for the dictionary preference. Fires for writes from other
+    /// processes too, so an open Settings editor can reload instead of
+    /// overwriting words an agent just added.
+    @objc dynamic var customDictionaryRawText: String? {
+        string(forKey: CustomDictionaryFormat.preferenceKey)
     }
 }
 

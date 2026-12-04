@@ -20,6 +20,51 @@ func testCustomDictionaryPreferences() {
         assertEqual(CustomDictionaryPreferences.entries(userDefaults: first), [], "clearing preferences must clear cached content")
     }
 
+    runSuite("CustomDictionaryPreferences applies words another process appends") {
+        // The MCP helper and CLI append "heard -> Term" lines to this
+        // preference from their own process (a second UserDefaults instance
+        // stands in for it). The app must use them on the next transcript and
+        // tell an open Settings editor through the KVO property.
+        let (app, suiteName) = makeCustomDictionaryDefaults()
+        defer { app.removePersistentDomain(forName: suiteName) }
+        CustomDictionaryPreferences.setRawText("- PostHog", userDefaults: app)
+        assertEqual(CustomDictionaryTextProcessor.apply(to: "ask tilled line", entries: CustomDictionaryPreferences.entries(userDefaults: app)), "ask tilled line", "not a rule yet")
+
+        final class Observer: NSObject {
+            var changes = 0
+            override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
+                changes += 1
+            }
+        }
+        let observer = Observer()
+        app.addObserver(observer, forKeyPath: "customDictionaryRawText", options: [.new], context: nil)
+        defer { app.removeObserver(observer, forKeyPath: "customDictionaryRawText") }
+
+        let tool = UserDefaults(suiteName: suiteName)!
+        tool.set("- PostHog\nKubernetes\ntilled line -> Tilde Line", forKey: CustomDictionaryFormat.preferenceKey)
+
+        assertEqual(app.customDictionaryRawText, "- PostHog\nKubernetes\ntilled line -> Tilde Line", "the KVO property reads the preference")
+        assertEqual(
+            CustomDictionaryTextProcessor.apply(to: "ask tilled line about kubernetes", entries: CustomDictionaryPreferences.entries(userDefaults: app)),
+            "ask Tilde Line about Kubernetes",
+            "appended rules apply on the next call"
+        )
+        assertTrue(observer.changes > 0, "an open Settings editor hears the change")
+    }
+
+    runSuite("CustomDictionaryOutsideChange finds what another process added, removed or changed") {
+        let change = CustomDictionaryOutsideChange(
+            lastSaved: "PostHog\nokay ours -> OKRs\ngraph ana -> Graphana",
+            stored: "PostHog\ngraph ana -> Grafana\nKubernetes"
+        )
+        assertEqual(change.added, [
+            CustomDictionaryEntry(spoken: "graph ana", replacement: "Grafana"),
+            CustomDictionaryEntry(spoken: "Kubernetes", replacement: "Kubernetes"),
+        ], "a new phrase and a changed fix are additions")
+        assertEqual(change.removedKeys, ["okay ours", "graph ana"], "a gone rule and the old fix are removals")
+        assertTrue(CustomDictionaryOutsideChange(lastSaved: "- PostHog", stored: "PostHog").isEmpty, "the same rules written differently are no change")
+    }
+
     runSuite("CustomDictionaryPreferences defaults to an empty dictionary") {
         let (defaults, suiteName) = makeCustomDictionaryDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }

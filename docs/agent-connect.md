@@ -90,7 +90,13 @@ Agents can read what you wrote, too, if **Capture my writing** is on.
 `kind: "writing"` to get only writing. Writing is searched the same way as
 meetings and dictation.
 
-These tools are read-only, but they are not redacted. `read_meeting`,
+One tool writes: `add_dictionary_words` appends words to your custom
+dictionary (Settings › General) so future transcripts spell names and company
+words right. Agents are told to show you the words and get a yes first, and
+hosts that honor tool hints ask before it runs. It never edits or removes a
+rule and never touches captures.
+
+The read tools are not redacted. `read_meeting`,
 `read_dictation`, and `read_writing` can return local transcript or writing
 text to the agent you connected.
 

@@ -94,12 +94,14 @@ final class InitializeInstructionsProcessTests: XCTestCase {
 
         let list = try XCTUnwrap(replies.reply(2)?["result"] as? [String: Any])
         let tools = try XCTUnwrap(list["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.count, 10)
+        XCTAssertEqual(tools.count, 11)
         for tool in tools {
             let name = tool["name"] as? String ?? "?"
             XCTAssertNotNil(tool["title"] as? String, name)
             let annotations = try XCTUnwrap(tool["annotations"] as? [String: Any], name)
-            XCTAssertEqual(annotations["readOnlyHint"] as? Bool, true, name)
+            XCTAssertEqual(annotations["readOnlyHint"] as? Bool, name != "add_dictionary_words", name)
+            XCTAssertEqual(annotations["destructiveHint"] as? Bool, false, name)
+            XCTAssertEqual(annotations["idempotentHint"] as? Bool, true, name)
             XCTAssertEqual(annotations["openWorldHint"] as? Bool, false, name)
         }
     }

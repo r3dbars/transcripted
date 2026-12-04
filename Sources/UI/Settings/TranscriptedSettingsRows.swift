@@ -55,6 +55,28 @@ struct CorrectionDraftRow: Identifiable, Equatable {
         return rows.isEmpty ? [CorrectionDraftRow()] : rows
     }
 
+    /// `rows` with a change made elsewhere folded in: rows keep their ids
+    /// (and the past-meetings Undo keyed to them), blank and in-progress rows
+    /// stay, rules removed elsewhere go, and rules added elsewhere are
+    /// appended unless a row already has that heard phrase.
+    static func merging(_ rows: [CorrectionDraftRow], outsideChange change: CustomDictionaryOutsideChange) -> [CorrectionDraftRow] {
+        var kept = rows.filter { row in
+            guard let entry = row.dictionaryEntry else { return true }
+            return !change.removedKeys.contains(CustomDictionaryFormat.matchKey(entry.spoken))
+        }
+        var keys = Set(kept.compactMap { $0.dictionaryEntry.map { CustomDictionaryFormat.matchKey($0.spoken) } })
+        for entry in change.added where keys.insert(CustomDictionaryFormat.matchKey(entry.spoken)).inserted {
+            // Fill a trailing blank row first, so the list doesn't grow a gap.
+            if let last = kept.last, last.spoken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               last.replacement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                kept.insert(CorrectionDraftRow(entry: entry), at: kept.count - 1)
+            } else {
+                kept.append(CorrectionDraftRow(entry: entry))
+            }
+        }
+        return kept.isEmpty ? [CorrectionDraftRow()] : kept
+    }
+
     static func rawText(from rows: [CorrectionDraftRow]) -> String {
         rows.compactMap { row in
             let spoken = row.spoken.trimmingCharacters(in: .whitespacesAndNewlines)

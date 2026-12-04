@@ -19,6 +19,7 @@ struct TranscriptedCLI: AsyncParsableCommand {
             ReadDictation.self,
             ListWriting.self,
             ReadWriting.self,
+            AddDictionaryWords.self,
         ]
     )
 }

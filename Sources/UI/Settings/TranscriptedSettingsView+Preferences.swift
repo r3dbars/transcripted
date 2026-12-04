@@ -92,10 +92,36 @@ extension TranscriptedSettingsView {
     }
 
     func updateCustomDictionaryText(_ text: String) {
+        // Same merge as the rows editor: keep rules another process added
+        // since our last save, so typing here doesn't save over them.
+        var text = text
+        let stored = CustomDictionaryPreferences.clampedRawText(CustomDictionaryPreferences.rawText())
+        if stored != customDictionaryText {
+            let change = CustomDictionaryOutsideChange(lastSaved: customDictionaryText, stored: stored)
+            let typedKeys = Set(CustomDictionaryPreferences.entries(from: text).map { CustomDictionaryFormat.matchKey($0.spoken) })
+            let missing = change.added.filter { !typedKeys.contains(CustomDictionaryFormat.matchKey($0.spoken)) }
+            if !missing.isEmpty {
+                let separator = text.isEmpty || text.hasSuffix("\n") ? "" : "\n"
+                text += separator + missing.map(CustomDictionaryFormat.line(for:)).joined(separator: "\n")
+            }
+        }
         let clampedText = CustomDictionaryPreferences.clampedRawText(text)
         customDictionaryText = clampedText
         CustomDictionaryPreferences.setRawText(clampedText)
         customDictionaryRows = CorrectionDraftRow.rows(from: clampedText)
+    }
+
+    /// An agent (through the MCP helper or the CLI) can add words while this
+    /// editor is open. Fold the stored change into the rows, keeping row ids,
+    /// so the next keystroke doesn't save this window's stale copy over it.
+    /// Our own writes also land here and match, so they change nothing.
+    func reloadCustomDictionaryIfChangedElsewhere() {
+        let stored = CustomDictionaryPreferences.clampedRawText(CustomDictionaryPreferences.rawText())
+        guard stored != customDictionaryText else { return }
+        let change = CustomDictionaryOutsideChange(lastSaved: customDictionaryText, stored: stored)
+        customDictionaryText = stored
+        guard !change.isEmpty else { return }
+        customDictionaryRows = CorrectionDraftRow.merging(customDictionaryRows, outsideChange: change)
     }
 
     func addCorrectionRow() {
@@ -139,6 +165,14 @@ extension TranscriptedSettingsView {
     }
 
     private func persistCorrectionRows(_ rows: [CorrectionDraftRow]) {
+        // The change notification from another process can lag a keystroke:
+        // check the store now and merge, so a word an agent just added
+        // survives this save.
+        var rows = rows
+        let stored = CustomDictionaryPreferences.clampedRawText(CustomDictionaryPreferences.rawText())
+        if stored != customDictionaryText {
+            rows = CorrectionDraftRow.merging(rows, outsideChange: CustomDictionaryOutsideChange(lastSaved: customDictionaryText, stored: stored))
+        }
         let normalizedRows = rows.isEmpty ? [CorrectionDraftRow()] : rows
         let rawText = CorrectionDraftRow.rawText(from: normalizedRows)
         let clampedText = CustomDictionaryPreferences.clampedRawText(rawText)

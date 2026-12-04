@@ -207,10 +207,11 @@ final class ProcessStartupTests: XCTestCase {
                 "search",
                 "recent_context",
                 "who_is",
+                "add_dictionary_words",
                 "status",
             ]
         )
-        XCTAssertEqual(names.count, 10)
+        XCTAssertEqual(names.count, 11)
         XCTAssertFalse(names.contains("search_context"), "legacy search_context alias stays hidden from tools/list")
     }
 
@@ -299,7 +300,7 @@ final class ProcessStartupTests: XCTestCase {
         let toolsResponse = try XCTUnwrap(toolsBox.get())
         let toolsResult = try XCTUnwrap(toolsResponse["result"] as? [String: Any])
         let tools = try XCTUnwrap(toolsResult["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.count, 10)
+        XCTAssertEqual(tools.count, 11)
         XCTAssertFalse(tools.compactMap { $0["name"] as? String }.contains("search_context"))
 
         let callResponse = try XCTUnwrap(callBox.get())

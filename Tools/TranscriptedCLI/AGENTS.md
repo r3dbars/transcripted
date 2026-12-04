@@ -45,6 +45,10 @@ Output rules:
 - `context-recent` is a mixed feed. For the latest meeting use `--kind meeting`.
 - Direct file reads go through `CLIPathSecurity` so filenames cannot escape the resolved data roots.
 
+## add-dictionary-words
+
+Parity with the MCP helper's `add_dictionary_words`: `"Term"` or `"heard -> Term"` arguments go through `CustomDictionaryStore` in `Tools/TranscriptedCaptureKit` (validation, append-only idempotent merge, lock, read-back). `DictionaryCommand.swift` only parses arguments and prints. Change rules in the kit, not here. Input errors exit 64 with the kit's message; it refuses to touch the real app preference while a `TRANSCRIPTED_*_DIR` / `TRANSCRIPTED_SUPPORT_ROOT` override is set unless `TRANSCRIPTED_APP_DEFAULTS_DOMAIN` names a test domain. Never print the words to logs.
+
 ## Offline audio commands
 
 - `transcribe <media...>`: plain text (default), `--json`, or `--srt` with the local Parakeet model. Exists so coding agents can use the on-device model on arbitrary files. Audio decodes via `AVAudioFile`; MP4/MOV/M4V fall back to `AVAssetReader` and mix all tracks to mono. WebM/MKV are not decodable; the error suggests `ffmpeg`.

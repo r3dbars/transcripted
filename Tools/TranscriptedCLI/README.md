@@ -251,6 +251,20 @@ Create the receipt/processed parent directories first. This is a simple serializ
 recipe, not a crash-proof queue: after a crash between publication and receipt
 creation, reconcile the output before retrying. The CLI itself never moves input.
 
+## Add dictionary words
+
+`add-dictionary-words` appends words to the app's custom dictionary (Settings ›
+General), the same way the MCP helper's `add_dictionary_words` does:
+
+```sh
+"$CLI" add-dictionary-words Kubernetes "post hog -> PostHog"
+```
+
+Each argument is a spelling or `heard -> Term`. It never edits or removes a rule;
+words already there are reported, and a heard phrase that already has a different
+fix is left alone. Up to 20 words, 60 characters each. `--json` prints the result
+as JSON. The running app uses the new words from the next dictation or meeting.
+
 ## Verification
 
 ```sh

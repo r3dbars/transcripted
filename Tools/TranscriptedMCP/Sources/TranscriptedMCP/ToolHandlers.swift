@@ -18,18 +18,28 @@ func registerToolHandlers(
         .init(tools: ToolCatalog.tools)
     }
     await server.withMethodHandler(CallTool.self) { params in
-        dispatchToolCall(params: params, index: index, directories: directories, time: .live(), sources: sources())
+        dispatchToolCall(
+            params: params,
+            index: index,
+            directories: directories,
+            time: .live(),
+            sources: sources(),
+            dictionaryStorage: liveDictionaryStorage
+        )
     }
 }
 
 /// Routes one `tools/call`. Old names are handled before telemetry so
-/// `search_meetings` counts as the `search` call it now is.
+/// `search_meetings` counts as the `search` call it now is. Only the live
+/// server passes the real `dictionaryStorage`; the default refuses, so a test
+/// that dispatches `add_dictionary_words` can never write the app's preference.
 func dispatchToolCall(
     params incoming: CallTool.Parameters,
     index: TranscriptIndex,
     directories: TranscriptedDataDirectories,
     time: MCPTimeContext,
-    sources: MCPSearchSourcesConfig = .allEnabled
+    sources: MCPSearchSourcesConfig = .allEnabled,
+    dictionaryStorage: DictionaryStorageProvider = noDictionaryStorage
 ) -> CallTool.Result {
     if let guidance = RemovedTools.guidance(for: incoming.name) {
         return invalidAgentCaptureQueryInputResult(guidance)
@@ -104,6 +114,9 @@ func dispatchToolCall(
                     return emptyOrMissingAgentCaptureQueryResult("Meetings are turned off in Transcripted › Agent.")
                 }
                 return try handleWhoIs(params: params, index: index)
+            case "add_dictionary_words":
+                // The one write. Not a capture query, so telemetry skips it.
+                return try handleAddDictionaryWords(params: params, storage: dictionaryStorage)
             case "status":
                 // status takes no arguments and ignores any it is sent:
                 // some clients add a placeholder key to argument-less tools.

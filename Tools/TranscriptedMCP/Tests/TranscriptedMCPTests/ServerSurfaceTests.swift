@@ -3,8 +3,9 @@ import XCTest
 @testable import transcripted_mcp
 
 /// Promise: an agent that has never seen this server is told what it is (the
-/// instructions), and every tool says it is a safe, local, read-only lookup
-/// with a human title and checked argument shapes.
+/// instructions), and every tool says it is a safe, local lookup (read-only,
+/// except the one non-destructive dictionary write) with a human title and
+/// checked argument shapes.
 final class ServerSurfaceTests: XCTestCase {
     func testInstructionsStartWithWhatThisIsAndStayUnderTheCap() {
         let text = ServerInstructions.text
@@ -31,7 +32,7 @@ final class ServerSurfaceTests: XCTestCase {
     func testToolNamesAreUnchanged() {
         XCTAssertEqual(ToolCatalog.tools.map(\.name), [
             "list_meetings", "read_meeting", "list_dictations", "read_dictation", "list_writing",
-            "read_writing", "search", "recent_context", "who_is", "status",
+            "read_writing", "search", "recent_context", "who_is", "add_dictionary_words", "status",
         ])
     }
 
@@ -39,7 +40,8 @@ final class ServerSurfaceTests: XCTestCase {
         for tool in ToolCatalog.tools {
             XCTAssertFalse(tool.title?.isEmpty ?? true, "\(tool.name) needs a title")
             XCTAssertEqual(tool.annotations.title, tool.title, tool.name)
-            XCTAssertEqual(tool.annotations.readOnlyHint, true, tool.name)
+            // add_dictionary_words is the one write: it only appends words.
+            XCTAssertEqual(tool.annotations.readOnlyHint, tool.name != "add_dictionary_words", tool.name)
             XCTAssertEqual(tool.annotations.idempotentHint, true, tool.name)
             XCTAssertEqual(tool.annotations.openWorldHint, false, tool.name)
             XCTAssertEqual(tool.annotations.destructiveHint, false, tool.name)

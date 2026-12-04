@@ -1,9 +1,11 @@
 import Foundation
 import MCP
+import TranscriptedCaptureKit
 
 // MARK: - The tool list agents see
 //
-// Names, titles, descriptions, schemas and annotations for the 10 tools.
+// Names, titles, descriptions, schemas and annotations for the 11 tools:
+// ten reads and one narrow write (`add_dictionary_words`).
 // Descriptions are written for a model that has never seen this server: what
 // the tool is for, when to use another tool instead, what comes back, and an
 // example call. The argument names here are also the allowlist that
@@ -34,6 +36,9 @@ enum ToolCatalog {
         let description: String
         let arguments: [(name: String, schema: Value)]
         let required: [String]
+        /// false only for add_dictionary_words, which appends to the app's
+        /// custom dictionary (never destructive, idempotent).
+        var readOnly: Bool = true
     }
 
     static var tools: [Tool] {
@@ -55,7 +60,7 @@ enum ToolCatalog {
                 inputSchema: .object(schema),
                 annotations: .init(
                     title: spec.title,
-                    readOnlyHint: true,
+                    readOnlyHint: spec.readOnly,
                     destructiveHint: false,
                     idempotentHint: true,
                     openWorldHint: false
@@ -236,6 +241,40 @@ enum ToolCatalog {
                 ("speaker", text("The person's name as it appears in meeting transcripts (variants work: Mike finds Michael).")),
             ],
             required: ["speaker"]
+        ),
+        Spec(
+            name: "add_dictionary_words",
+            title: "Add words to the dictionary",
+            description: """
+            Save words to the user's Transcripted custom dictionary so future dictation and meeting transcripts spell them right: names, company and product words, jargon. The only tool that changes anything: it adds dictionary rules and never edits or removes one. Before calling, show the user the exact words (and what was heard) and get a clear yes; never add words on your own. term is the right spelling. heard is what transcription wrote instead ("post hog"), when you saw it in a transcript; leave it out to just teach the spelling and capitals. Up to \(CustomDictionaryStore.maxAdditionsPerCall) words a call, each up to \(CustomDictionaryStore.maxTermLength) characters; a heard phrase made only of common words ("the", "okay") is refused, since it would rewrite ordinary speech. Safe to repeat: a word already there is already_present; a heard phrase that already has a different fix is a conflict and is left alone. Words apply from the next capture; earlier ones are unchanged. Example: {"words":[{"term":"PostHog","heard":"post hog"},{"term":"Kubernetes"}]}.
+            """,
+            arguments: [
+                ("words", .object([
+                    "type": .string("array"),
+                    "minItems": .int(1),
+                    "maxItems": .int(CustomDictionaryStore.maxAdditionsPerCall),
+                    "description": .string("The words the user approved, each {term, heard?}."),
+                    "items": .object([
+                        "type": .string("object"),
+                        "properties": .object([
+                            "term": .object([
+                                "type": .string("string"),
+                                "maxLength": .int(CustomDictionaryStore.maxTermLength),
+                                "description": .string("The right spelling, e.g. 'PostHog'."),
+                            ]),
+                            "heard": .object([
+                                "type": .string("string"),
+                                "maxLength": .int(CustomDictionaryStore.maxTermLength),
+                                "description": .string("Optional: what transcription wrote instead, e.g. 'post hog'."),
+                            ]),
+                        ]),
+                        "required": .array([.string("term")]),
+                        "additionalProperties": .bool(false),
+                    ]),
+                ])),
+            ],
+            required: ["words"],
+            readOnly: false
         ),
         Spec(
             name: "status",

@@ -278,6 +278,9 @@ struct TranscriptedSettingsView: View {
             showsMicBoostMigrationNote = MicrophoneProcessingPreferences.showsBoostMigrationNote()
             micBoostHintsHiddenThrough = MicrophoneProcessingPreferences.micBoostHintsHiddenThrough()
         }
+        .onReceive(UserDefaults.standard.publisher(for: \.customDictionaryRawText).receive(on: DispatchQueue.main)) { _ in
+            reloadCustomDictionaryIfChangedElsewhere()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .meetingMicrophonePreferenceChanged)) { _ in
             useSystemMeetingMicrophone = MeetingMicrophonePreferences.usesSystemInput()
         }

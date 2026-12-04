@@ -2,7 +2,7 @@
 
 Standalone stdio MCP server (`transcripted-mcp`) for querying saved Transcripted meetings, dictations, and writing from Claude Desktop or any MCP client. Setup and client config are in [README.md](README.md).
 
-It never writes capture data and has no compile-time dependency on the app target. It builds its own SQLite index from the Markdown on disk.
+It never writes capture data and has no compile-time dependency on the app target. It builds its own SQLite index from the Markdown on disk. Its one write is `add_dictionary_words`, which appends words to the app's custom dictionary preference (see "The dictionary write").
 
 ## Where it reads
 
@@ -20,7 +20,7 @@ Overrides: `TRANSCRIPTED_DATA_DIR`, `TRANSCRIPTED_MEETINGS_DIR`, `TRANSCRIPTED_D
 
 ## Tools
 
-All 10 tools are read-only. Names, titles, descriptions, schemas and annotations live in `ToolCatalog.swift`; `ToolHandlers.swift` registers them and dispatches calls; bodies live in `ToolHandlers+*.swift`. `initialize` sends `ServerInstructions.text` (keep it under 1,500 characters, key words first, nothing the tools don't do).
+Ten tools are read-only; `add_dictionary_words` is the one write. Names, titles, descriptions, schemas and annotations live in `ToolCatalog.swift`; `ToolHandlers.swift` registers them and dispatches calls; bodies live in `ToolHandlers+*.swift`. `initialize` sends `ServerInstructions.text` (keep it under 1,500 characters, key words first, nothing the tools don't do).
 
 | Family | Tools |
 |--------|-------|
@@ -28,6 +28,7 @@ All 10 tools are read-only. Names, titles, descriptions, schemas and annotations
 | Dictations | `list_dictations`, `read_dictation` (day, `entry_id`, or `offset`/`limit`) |
 | Writing | `list_writing`, `read_writing` (same shape as dictations) |
 | Search | `search` (one ranked list across `all`/meetings/dictations/writing; `mode` is `hybrid` default (meaning plus words when vectors exist, else words), `lexical`, or `semantic`; `speaker` keeps only that person's own turns), `recent_context`, `who_is` (named meeting speakers only) |
+| Dictionary | `add_dictionary_words` (`words`: 1-20 `{term, heard?}`), the one write |
 | Diagnostics | `status`: `now`, `time_zone`, `today`, `newest_meeting`/`newest_dictation`/`newest_writing`, `semantic_search` (`ready`/`indexing`/`model_not_installed`/`unavailable`) with `semantic_search_detail` and `semantic_progress`, version, resolved dirs and which rule chose them, index location, counts |
 
 Common shapes:
@@ -39,13 +40,23 @@ Common shapes:
 
 Every tool shares these argument rules (`ToolArguments.swift`, `DateExpressions.swift`):
 
-- Every tool's annotations say read-only, idempotent, not destructive, closed world. Schemas carry `enum` for `kind`/`mode`/`section`, `minimum`/`maximum` for `count`/`offset`/`limit`, and `additionalProperties: false`.
+- Every tool's annotations say idempotent, not destructive, closed world, and read-only except `add_dictionary_words` (`readOnlyHint: false`, `Spec.readOnly`). Schemas carry `enum` for `kind`/`mode`/`section`, `minimum`/`maximum` for `count`/`offset`/`limit`, and `additionalProperties: false`.
 - An unknown argument name, an unknown enum value (or a list where one value goes), `count` or `limit` below 1, a negative `offset`, an unreadable date, `date` together with `date_from`/`date_to`, `date_from` after `date_to`, and a `speaker` over 200 characters are input errors (through `invalidAgentCaptureQueryInputResult`) that say what to send instead. Case, surrounding spaces, plurals (`meetings`) and numbers as strings (`"10"`) are accepted; `null` and an empty or blank string both mean "not given". `count` above 50 and `limit` above 1,000 are capped; object replies say so in `notices`.
 - Keys hosts add on their own are ignored: any name starting with `_` (`_meta`) and `random_string`. `status` ignores every argument. On `search`, `recent_context` and the list tools `limit` is another name for `count` (both given and different is an error); the read tools keep their own `limit`.
 - `date`, `date_from`, `date_to` (all list tools, `search`, `recent_context`) take `YYYY-MM-DD`, an ISO date-time (its local day, except that a time of exactly midnight in any zone means the day as written, since clients send plain dates as midnight UTC), `today`, `yesterday`, a weekday name or its three-letter form (the most recent such day, today included), `N days ago`, `last N days`, `this week`/`last week` (Monday to Sunday), `this month`/`last month`. An expression is a day range: `date_from` takes its start, `date_to` its end, `date` both. `recent_context` and empty-result payloads echo the resolved `date_range`.
 - Read tools accept a trailing `.md`; a missing file suggests up to three real filenames (same day, or a filename or meeting title containing the text). A `Dictations_` or `Writing_` name sent to another read tool, or an existing meeting sent to `read_dictation`/`read_writing`, is an input error that names the right tool.
 - JSON replies do not escape slashes (`JSONEncoder.pretty` uses `.withoutEscapingSlashes`).
 - Names removed in 1.1.78 (`RemovedTools.swift`) answer with what to use now, as errors. `search_meetings` runs as `search` with `kind: "meeting"` (its old `range` becomes date arguments), like the hidden `search_context` alias.
+
+## The dictionary write
+
+`add_dictionary_words` (`ToolHandlers+Dictionary.swift`) exists because agents reading transcripts spot misheard names and company words. Keep it narrow:
+
+- It goes through `CustomDictionaryStore` in `Tools/TranscriptedCaptureKit` (shared with the CLI's `add-dictionary-words`): validation, append-only idempotent merge, `already_present` / `conflict` for rules already there (never changed), a lock file for tool writers, and a read-back. Rules and limits are in the kit's `AGENTS.md`; don't re-implement them here.
+- It writes the `customDictionaryRawText` preference in the app's defaults domain (`com.justinbetker.draft`) in the line format of `CustomDictionaryFormat.swift`, a synced copy of the app's. macOS keeps a defaults domain coherent across processes, and the app reads the preference on every dictation and transcript, so words apply from the next capture without a restart. The Settings editor merges stored rules into its rows (keeping row ids) on the KVO change and again right before each save, so a keystroke in the notification's lag doesn't save over them.
+- The description tells the agent to show the user the exact words and get a yes; `ServerInstructions` says it is the only write. No edits, no deletes, no other data. Don't widen it without the owner.
+- Telemetry skips it (no `AgentCaptureQueryDescriptor`), and nothing logs the words.
+- Harness safety: `dispatchToolCall` defaults to `noDictionaryStorage`, so in-process tests can't write the real preference; only `registerToolHandlers` passes `liveDictionaryStorage`. A process with any `TRANSCRIPTED_*_DIR` or `TRANSCRIPTED_SUPPORT_ROOT` override refuses the real domain unless `TRANSCRIPTED_APP_DEFAULTS_DOMAIN` names a test domain. `DictionaryToolTests` use in-memory storage; `DictionaryToolProcessTests` runs the built server against a throwaway `test.` domain and reads it back with `defaults`.
 
 ## Transport compatibility
 
@@ -101,7 +112,7 @@ All under `Sources/TranscriptedMCP/`:
 | `BlockingStdioTransport.swift`, `CompanionTransport.swift` | Stdio transport and SDK 0.12 `initialize` compatibility wrapper |
 | `DataDirectories.swift`, `PathSecurity.swift` | Index-dir resolution over the kit resolver; traversal/symlink guard for direct reads |
 | `ToolCatalog.swift`, `ServerInstructions.swift`, `RemovedTools.swift` | What agents are told: tool list, `initialize` instructions, guidance for old tool names |
-| `ToolHandlers.swift`, `ToolHandlers+*.swift` | Registration and dispatch (`dispatchToolCall`), `status`, and per-family handlers |
+| `ToolHandlers.swift`, `ToolHandlers+*.swift` | Registration and dispatch (`dispatchToolCall`), `status`, and per-family handlers (`+Dictionary` is the one write) |
 | `ToolArguments.swift`, `SearchArguments.swift`, `DateExpressions.swift`, `FileSuggestions.swift` | Argument checks and variants, date expressions, not-found suggestions |
 | `CaptureTime.swift` | `MCPTimeContext` (injectable clock and zone) and the one stored-time to local-ISO-with-offset conversion |
 | `TranscriptIndex.swift`, `TranscriptIndex+*.swift` | Connection lifecycle, schema gate, reconcile, per-kind queries; `+WordSearch` is the search engine, `+Context` runs one `search` |
