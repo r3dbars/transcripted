@@ -4,7 +4,9 @@ import TranscriptedCore
 /// Drives the real review page component with call-app hints (fictional names)
 /// and checks: the name box is never filled by the call app, Done with an
 /// untouched hint saves nothing, a tap on the hint fills the box and then
-/// Done saves it, and guessed rows keep their question. Renders PNGs to
+/// Done saves it, and guessed rows keep their question. Also: a Meetings
+/// popover review with many voices stays under its cap with its header and
+/// Done on screen, the voices scrolling between them. Renders PNGs to
 /// the owned output directory. This is page-component action/render proof,
 /// not island timers, telemetry, physical gestures or whole-app acceptance.
 @main
@@ -59,9 +61,9 @@ struct CallAppHintHarness {
             descendants(view).compactMap { ($0 as? NSTextField)?.stringValue }
                 + descendants(view).compactMap { ($0 as? NSButton)?.title }
         }
-        func render(_ name: String) throws {
+        func render(_ name: String, of shown: NSView? = nil) throws {
             host.layoutSubtreeIfNeeded()
-            let size = view.fittingSize
+            let size = (shown ?? view).fittingSize
             host.setFrameSize(NSSize(width: size.width + 56, height: size.height + 56))
             window.setContentSize(host.frame.size)
             host.layoutSubtreeIfNeeded()
@@ -105,17 +107,54 @@ struct CallAppHintHarness {
         check(updates.count == 1 && updates[0].newName == "Maya Lindqvist", "after a tap, Done saves it like a typed name")
         finishGroup("explicit hint choice creates only its selected update")
         try render("after-tap")
+
+        // The Meetings popover: twelve voices, capped like half a short screen.
+        let manyVoices = (1...12).map { index in
+            SpeakerNamingEntry(id: UUID(), diarizerSpeakerId: "\(index)", clipURL: clip,
+                sampleText: "Synthetic line \(index).", currentName: nil, matchSimilarity: nil,
+                needsNaming: true, needsConfirmation: false)
+        }
+        let manyInput = NotchIslandSpeakerReviewView.Input(id: UUID(), speakers: manyVoices, knownPeople: [])
+        let manyCard = NotchIslandSpeakerReviewView.PageCard(
+            title: "Synthetic all-hands", detail: nil, doneTitle: "Done", skipTitle: "Later", skipHelp: "Synthetic only")
+        let uncapped = NotchIslandSpeakerReviewView(input: manyInput, chrome: .page(manyCard), width: 420)
+        let capped = NotchIslandSpeakerReviewView(input: manyInput, chrome: .page(manyCard), width: 420, scrollsVoices: true)
+        let cap = HomeMeetingWhoSpokeSession.maximumReviewHeight(screenHeight: 800)
+        check(cap == 330 && HomeMeetingWhoSpokeSession.maximumReviewHeight(screenHeight: 400) == 300,
+              "the popover cap is half the screen less its chrome, never under 300: \(cap)")
+        host.subviews.forEach { $0.removeFromSuperview() }
+        for review in [uncapped, capped] {
+            review.onDone = { _, _ in fatalError("Harness never presses Done") }
+            host.addSubview(review)
+            NSLayoutConstraint.activate([review.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 28),
+                                         review.topAnchor.constraint(equalTo: host.topAnchor, constant: 28)])
+        }
+        uncapped.isHidden = true
+        capped.fitVoiceViewport(within: cap)
+        host.layoutSubtreeIfNeeded()
+        check(uncapped.fittingHeight > cap, "twelve voices outgrow the cap without scrolling: \(uncapped.fittingHeight)")
+        check(capped.fittingHeight <= cap, "the popover review stays under its cap: \(capped.fittingHeight) > \(cap)")
+        let pinned = descendants(capped).filter { node in
+            (node as? NSButton)?.title == "Done" || (node as? NSTextField)?.stringValue == "Synthetic all-hands"
+        }
+        check(pinned.count == 2 && pinned.allSatisfy { node in
+            let frame = node.convert(node.bounds, to: capped)
+            return frame.minY >= 0 && frame.maxY <= capped.fittingHeight && node.enclosingScrollView == nil
+        }, "the header and Done stay on screen, outside the scrolling voices")
+        check(capped.rows.allSatisfy { $0.enclosingScrollView != nil }, "every voice sits in the scrolling list")
+        finishGroup("a many-voice popover review scrolls its voices under the cap")
+        try render("many-voices-capped", of: capped)
         window.close()
         let environment = ProcessInfo.processInfo.environment
         guard let completionPath = environment["TRANSCRIPTED_FAST_TEST_COMPLETION_PATH"],
               let runID = environment["TRANSCRIPTED_FAST_TEST_COMPLETION_RUN_ID"],
               let selection = environment["CALL_APP_HINT_SELECTION_DIGEST"] else { fatalError("Missing completion contract") }
         let receipt: [String: Any] = ["version": 1, "run_id": runID, "selection_digest": selection,
-            "selected_functions": 4, "executed_functions": completed, "assertions": assertions,
+            "selected_functions": 5, "executed_functions": completed, "assertions": assertions,
             "passed_assertions": assertions, "failed_assertions": 0, "quarantined_suites": 0]
         let data = try JSONSerialization.data(withJSONObject: receipt, options: [.sortedKeys])
         try data.write(to: URL(fileURLWithPath: completionPath), options: .atomic)
         try data.write(to: isolation.output.appendingPathComponent("completion.json"), options: .atomic)
-        print("PASS: call-app hint page component completed all four checks; two owned PNGs generated.")
+        print("PASS: call-app hint page component completed all five checks; three owned PNGs generated.")
     }
 }

@@ -367,6 +367,14 @@ final class SpeakerWhoSpokeContainer: NSView {
     private var measurement = SpeakerWhoSpokeCardMeasurement()
     /// The review's height changed; reported after the current layout pass.
     var onHeight: ((CGFloat) -> Void)?
+    /// The tallest the review may be; a review that scrolls its voices fits
+    /// them under it so the header and buttons stay on screen. Nil: no cap.
+    var maximumHeight: CGFloat? {
+        didSet {
+            guard maximumHeight != oldValue else { return }
+            reportHeight()
+        }
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -401,7 +409,12 @@ final class SpeakerWhoSpokeContainer: NSView {
         // Out of the current layout pass, so SwiftUI isn't changed mid-update.
         DispatchQueue.main.async { [weak self] in
             guard let self, let review = self.review else { return }
+            // A review that scrolls its voices needs a fit even with no cap,
+            // or its list stays zero high. The others ignore this.
+            review.fitVoiceViewport(within: self.maximumHeight ?? .greatestFiniteMagnitude)
             review.layoutSubtreeIfNeeded()
+            // The row being typed in may have grown past the old viewport.
+            review.revealFocusedNameField()
             if let height = self.measurement.measured(review.fittingHeight) {
                 self.invalidateIntrinsicContentSize()
                 self.onHeight?(height)

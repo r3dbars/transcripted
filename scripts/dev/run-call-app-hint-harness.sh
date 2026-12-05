@@ -68,7 +68,7 @@ env CALL_APP_HINT_RUN_ROOT="$run_root" CALL_APP_HINT_RUN_ID="$run_id" \
     CALL_APP_HINT_SELECTION_DIGEST="$selection_digest" TRANSCRIPTED_CONTAINER_DIR="$fixture_root/container" \
     TRANSCRIPTED_AUTOMATED_HARNESS=1 TRANSCRIPTED_DISABLE_FILE_LOGGER=1 TRANSCRIPTED_DISABLE_RUNTIME_DIAGNOSTICS=1 \
     python3 scripts/entrypoints/lib/fast-test-completion.py \
-    --run-root "$run_root" --expected-functions 4 --selection-digest "$selection_digest" \
+    --run-root "$run_root" --expected-functions 5 --selection-digest "$selection_digest" \
     -- "$harness_build/review-harness"
 printf 'Owned page-component output: %s\n' "$run_root/output"
 completed=true

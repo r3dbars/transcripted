@@ -59,7 +59,8 @@ extension TranscriptedSettingsView {
                     skipTitle: SpeakerMeetingReviewPolicy.laterTitle,
                     skipHelp: SpeakerMeetingReviewPolicy.laterHelp
                 )),
-                width: HomeMeetingWhoSpokeSession.contentWidth
+                width: HomeMeetingWhoSpokeSession.contentWidth,
+                scrollsVoices: true
             )
             review.setMeetingTitle(call.meetingTitle)
             review.onDone = { [weak model, weak review] updates, _ in
@@ -104,7 +105,8 @@ extension TranscriptedSettingsView {
                 skipTitle: SpeakerMeetingReviewPolicy.laterTitle,
                 skipHelp: SpeakerMeetingReviewPolicy.laterHelp
             )),
-            width: HomeMeetingWhoSpokeSession.contentWidth
+            width: HomeMeetingWhoSpokeSession.contentWidth,
+            scrollsVoices: true
         )
         review.setMeetingTitle(card.meetingTitle)
         let session = HomeMeetingWhoSpokeSession(review: review, invitees: [])

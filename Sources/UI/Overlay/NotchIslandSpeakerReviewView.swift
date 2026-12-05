@@ -62,6 +62,10 @@ final class NotchIslandSpeakerReviewView: NSView {
     weak var pageDoneButton: NotchIslandButton?
     /// Content width: the island's, or the page card's.
     let width: CGFloat
+    /// The voices scroll inside a capped viewport (`fitVoiceViewport`) with
+    /// the header and buttons pinned: always on the island; on a page card
+    /// only when its host can't grow (the Meetings popover).
+    let scrollsVoices: Bool
 
     /// The rows changed height; the island should resize around them.
     var onLayoutChange: (() -> Void)?
@@ -187,10 +191,14 @@ final class NotchIslandSpeakerReviewView: NSView {
         ))
     }
 
-    init(input: Input, chrome: Chrome = .island, width: CGFloat = NotchIslandSpeakerReviewView.contentWidth) {
+    init(
+        input: Input, chrome: Chrome = .island, width: CGFloat = NotchIslandSpeakerReviewView.contentWidth,
+        scrollsVoices: Bool? = nil
+    ) {
         self.input = input
         self.chrome = chrome
         self.width = width
+        self.scrollsVoices = scrollsVoices ?? (chrome == .island)
         self.knownPeople = input.knownPeople
         self.requestID = input.id
         self.isRecognizedOnly = input.speakers.isEmpty
@@ -359,13 +367,21 @@ final class NotchIslandSpeakerReviewView: NSView {
     }
 
     func fitVoiceViewport(within maximumHeight: CGFloat) {
-        guard !isPage, voiceScroll.superview === stack else { return }
+        guard scrollsVoices, voiceScroll.superview === stack else { return }
         let fixedHeight = ceil(stack.fittingSize.height - voiceScroll.viewportHeight)
         voiceScroll.fit(within: maximumHeight - fixedHeight)
     }
 
+    /// After a refit, keep the row being typed in on screen.
+    func revealFocusedNameField() {
+        guard let row = displayedRows.first(where: { row in
+            row.nameField.currentEditor().map { $0 === window?.firstResponder } ?? false
+        }) else { return }
+        revealNameField(in: row)
+    }
+
     private func revealNameField(in row: NotchIslandVoiceRowView) {
-        guard !isPage, voiceScroll.superview === stack else { return }
+        guard scrollsVoices, voiceScroll.superview === stack else { return }
         voiceScroll.reveal(row)
     }
 
@@ -374,7 +390,7 @@ final class NotchIslandSpeakerReviewView: NSView {
     private func rebuild() {
         hidePrintTip()
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        if !isPage { voiceScroll.rows.arrangedSubviews.forEach { $0.removeFromSuperview() } }
+        if scrollsVoices { voiceScroll.rows.arrangedSubviews.forEach { $0.removeFromSuperview() } }
         if isFinished { return }
         if confirmingDeletion {
             buildDeleteConfirmation()
@@ -385,7 +401,7 @@ final class NotchIslandSpeakerReviewView: NSView {
         stack.addArrangedSubview(header)
         stack.setCustomSpacing(14, after: header)
 
-        let voiceList = isPage ? stack : voiceScroll.rows
+        let voiceList = scrollsVoices ? voiceScroll.rows : stack
         var lastRow: NSView = header
         for row in recognizedRows {
             voiceList.addArrangedSubview(row)
@@ -411,7 +427,7 @@ final class NotchIslandSpeakerReviewView: NSView {
             voiceList.addArrangedSubview(row)
             lastRow = row
         }
-        if !isPage, !voiceList.arrangedSubviews.isEmpty {
+        if scrollsVoices, !voiceList.arrangedSubviews.isEmpty {
             stack.addArrangedSubview(voiceScroll)
             lastRow = voiceScroll
         }

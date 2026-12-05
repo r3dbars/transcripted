@@ -34,6 +34,19 @@ final class HomeMeetingWhoSpokeSession: ObservableObject, Identifiable {
 
     /// The popover's content width.
     static let contentWidth: CGFloat = 420
+
+    /// The tallest the review may be in a popover on a screen this tall.
+    /// A popover opens above or below its pill, so half the screen fits on
+    /// one side (on very short screens the 300 pt floor wins); the voices
+    /// scroll under that, Later and Done stay.
+    static func maximumReviewHeight(screenHeight: CGFloat) -> CGFloat {
+        max(minimumReviewHeight, floor(screenHeight / 2) - popoverChrome)
+    }
+
+    /// Room for the popover's padding, arrow and a save error.
+    private static let popoverChrome: CGFloat = 70
+    /// Enough for the header, a couple of voices and the buttons.
+    private static let minimumReviewHeight: CGFloat = 300
 }
 
 // MARK: - Trigger
@@ -123,7 +136,8 @@ struct HomeMeetingWhoSpokePopoverContent: View {
     }
 }
 
-/// The review at its own height, following it as rows grow and shrink.
+/// The review at its own height, following it as rows grow and shrink; past
+/// half the screen its voices scroll (`maximumReviewHeight`).
 private struct HomeMeetingWhoSpokeReviewFrame: View {
     let review: NotchIslandSpeakerReviewView
     let invitees: [String]
@@ -157,5 +171,9 @@ private struct HomeMeetingWhoSpokeReviewHost: NSViewRepresentable {
         container.onHeight = onHeight
         container.show(review)
         container.setInvitees(invitees)
+        let screen = container.window?.screen ?? NSScreen.main
+        if let height = screen?.visibleFrame.height {
+            container.maximumHeight = HomeMeetingWhoSpokeSession.maximumReviewHeight(screenHeight: height)
+        }
     }
 }

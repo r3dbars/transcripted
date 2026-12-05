@@ -37,9 +37,9 @@ assert os.environ["TRANSCRIPTED_AUTOMATED_HARNESS"] == "1"
 assert os.environ["TRANSCRIPTED_DISABLE_FILE_LOGGER"] == "1"
 if mode == "zero-exit": raise SystemExit(0)
 if mode == "failure": raise SystemExit(7)
-count = 2 if mode == "partial" else 4
+count = 2 if mode == "partial" else 5
 receipt = dict(version=1, run_id=os.environ["TRANSCRIPTED_FAST_TEST_COMPLETION_RUN_ID"],
-    selection_digest=os.environ["CALL_APP_HINT_SELECTION_DIGEST"], selected_functions=4,
+    selection_digest=os.environ["CALL_APP_HINT_SELECTION_DIGEST"], selected_functions=5,
     executed_functions=count, assertions=10, passed_assertions=10, failed_assertions=0, quarantined_suites=0)
 Path(os.environ["TRANSCRIPTED_FAST_TEST_COMPLETION_PATH"]).write_text(json.dumps(receipt))
 (root / "output/completion.json").write_text(json.dumps(receipt))
@@ -73,10 +73,10 @@ shutil.copy2(os.environ["OWNED_HINT_CHILD"], sys.argv[sys.argv.index("-o") + 1])
             self.assertTrue((run / "owned-run").is_file())
         return result
 
-    def test_complete_child_requires_four_groups_and_retains_owned_output(self):
+    def test_complete_child_requires_five_groups_and_retains_owned_output(self):
         result = self.run_wrapper()
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn("4/4 functions, 10 assertions, 0 failed", result.stdout)
+        self.assertIn("5/5 functions, 10 assertions, 0 failed", result.stdout)
         self.assertEqual(len(list((self.root / "build/call-app-hint-harness").glob("run.*/output/completion.json"))), 1)
 
     def test_zero_exit_without_completion_is_failure(self):
