@@ -477,6 +477,9 @@ mkdir -p "$APP_BUNDLE/Contents/Resources"
 mkdir -p "$APP_BUNDLE/Contents/Frameworks"
 mkdir -p "$APP_BUNDLE/Contents/Helpers"
 
+echo "Bundling Cohere Nano’s local dictation runtime..."
+bash scripts/models/cohere-nano/bundle.sh "$APP_BUNDLE" "$BUILD_DIR/cohere-nano"
+
 # Bundle the Parakeet model directory used by the runtime loader.
 PARAKEET_MODELS_ROOT="$HOME/Library/Application Support/FluidAudio/Models"
 PARAKEET_BUNDLE_DIR="$APP_BUNDLE/Contents/Resources/parakeet-models"

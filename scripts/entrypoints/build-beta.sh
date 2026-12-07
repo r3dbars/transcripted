@@ -233,6 +233,9 @@ mkdir -p "$APP_BUNDLE/Contents/Resources"
 mkdir -p "$APP_BUNDLE/Contents/Frameworks"
 mkdir -p "$APP_BUNDLE/Contents/Helpers"
 
+echo "Bundling Cohere Nano’s local dictation runtime..."
+bash scripts/models/cohere-nano/bundle.sh "$APP_BUNDLE" "$BUILD_DIR/cohere-nano"
+
 # Every model folder copied below is added here as "<id> <source> <bundled>";
 # write-model-manifest.py hashes the bundled copies after the last one.
 MODEL_MANIFEST_ARGS=()

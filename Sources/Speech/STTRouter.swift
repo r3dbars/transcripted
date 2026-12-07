@@ -15,6 +15,7 @@ class STTRouter: ObservableObject {
     let audioLevels: DictationAudioLevels
     let parakeetEngine: ParakeetEngine
     private let whisperEngine = WhisperEngine()
+    private var recordingUsesCohereNano = false
 
     @Published private(set) var selectedModel = TranscriptionModelPreferences.preferredModel()
     @Published private(set) var modelDownloadState: ParakeetModelState = .notLoaded
@@ -57,12 +58,17 @@ class STTRouter: ObservableObject {
         isModelLoaded(for: selectedModel)
     }
 
+    private var wantsCohereNanoForRecording: Bool {
+        if activeRecordingModel != nil { return recordingUsesCohereNano }
+        return CohereNanoEngine.isEnabled
+    }
+
     var isRecordingModelLoaded: Bool {
-        isModelLoaded(for: recordingModel)
+        wantsCohereNanoForRecording || isModelLoaded(for: recordingModel)
     }
 
     var recordingModelDownloadState: ParakeetModelState {
-        modelDownloadState(for: recordingModel)
+        wantsCohereNanoForRecording ? .ready : modelDownloadState(for: recordingModel)
     }
 
     var inputDeviceName: String { parakeetEngine.inputDeviceName }
@@ -255,7 +261,12 @@ class STTRouter: ObservableObject {
             // the leased variant before isRecording protects that identity.
             parakeetEngine.prepareModelVariantForRecording(variant)
         }
+        let usesCohereNano = wantsCohereNanoForRecording
         let replacement = recordingModelOwnership.replace(with: resolvedModel)
+        recordingUsesCohereNano = usesCohereNano
+        if recordingUsesCohereNano {
+            Task { await CohereNanoEngine.shared.prewarm() }
+        }
         if let replacedModel = replacement.replacedModel {
             endForegroundUse(of: replacedModel)
         }
@@ -271,6 +282,7 @@ class STTRouter: ObservableObject {
             model = recordingModelOwnership.takeActiveModel()
         }
         guard let model else { return }
+        recordingUsesCohereNano = false
         endForegroundUse(of: model)
     }
 
@@ -431,6 +443,16 @@ class STTRouter: ObservableObject {
             }
         }
 
+        if recordingUsesCohereNano {
+            return await transcribeUsingExternalEngine(
+                model: model,
+                preparedRecording: preparedRecording,
+                engineOverride: "cohere_nano"
+            ) { recording in
+                try await self.transcribeWithCohereFallback(recording.samples16k, model: model)
+            }
+        }
+
         switch model {
         case .parakeetTDTv3, .parakeetUltraExperimental:
             guard isModelLoaded(for: model) else {
@@ -469,24 +491,29 @@ class STTRouter: ObservableObject {
     private func transcribeUsingExternalEngine(
         model: TranscriptionModelChoice,
         preparedRecording: RecordedSpeechSamples?,
+        engineOverride: String? = nil,
         transcribe: (RecordedSpeechSamples) async throws -> String
     ) async -> String? {
-        await initialize(model: model)
-        guard !Task.isCancelled else { return nil }
-        guard isModelLoaded(for: model) else {
-            lastEmptyTranscriptionReason = .modelFailure
-            EventReporter.shared.capture(
-                level: .error,
-                engine: model.engineName,
-                event: "dictation_model_unavailable",
-                message: "\(model.title) was selected but is not loaded",
-                context: ["model": model.rawValue]
-            )
-            return nil
+        let engineName = engineOverride ?? model.engineName
+        if engineOverride == nil {
+            await initialize(model: model)
+            guard !Task.isCancelled else { return nil }
+            guard isModelLoaded(for: model) else {
+                lastEmptyTranscriptionReason = .modelFailure
+                EventReporter.shared.capture(
+                    level: .error,
+                    engine: engineName,
+                    event: "dictation_model_unavailable",
+                    message: "\(model.title) was selected but is not loaded",
+                    context: ["model": model.rawValue]
+                )
+                return nil
+            }
         }
+        guard !Task.isCancelled else { return nil }
 
         guard let recording = await parakeetEngine.drainRecordedSamplesForExternalTranscription(
-            engineName: model.engineName,
+            engineName: engineName,
             preparedRecording: preparedRecording
         ) else {
             if !Task.isCancelled { lastEmptyTranscriptionReason = parakeetEngine.lastEmptyTranscriptionReason }
@@ -534,10 +561,10 @@ class STTRouter: ObservableObject {
                 lastEmptyTranscriptionReason = failureReason
                 EventReporter.shared.capture(
                     level: .error,
-                    engine: model.engineName,
+                    engine: engineName,
                     event: "dictation_transcription_failed",
                     message: error.localizedDescription,
-                    context: ["model": model.rawValue]
+                    context: ["model": engineOverride ?? model.rawValue]
                 )
             }
         )
@@ -558,12 +585,29 @@ class STTRouter: ObservableObject {
         }
         isTranscribingSavedDictation = true
         defer { isTranscribingSavedDictation = false }
+        if CohereNanoEngine.isEnabled {
+            return try await transcribeWithCohereFallback(samples, model: selectedModel)
+        }
         return try await transcribeSegment(
             samples: samples,
             source: .microphone,
             model: selectedModel,
             language: nil
         )
+    }
+
+    private func transcribeWithCohereFallback(
+        _ samples: [Float], model: TranscriptionModelChoice
+    ) async throws -> String {
+        do {
+            let text = try await CohereNanoEngine.shared.transcribe(
+                samples, cleanText: DictationCleanupPreferences.isEnabled()
+            )
+            return CustomDictionaryTextProcessor.apply(to: text.trimmingCharacters(in: .whitespacesAndNewlines))
+        } catch {
+            try Task.checkCancellation()
+            return try await transcribeSegment(samples: samples, source: .microphone, model: model)
+        }
     }
 
     func transcribeSegment(
