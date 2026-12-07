@@ -65,6 +65,9 @@ private func makeContentHostWindow(_ host: SettingsWindowContentHost) -> NSWindo
     )
     window.isReleasedWhenClosed = false
     window.contentViewController = host
+    // Start inside the visible screen so orderFront does not re-constrain
+    // an edge-aligned test window on the second presentation.
+    window.center()
     return window
 }
 
