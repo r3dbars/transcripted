@@ -71,8 +71,6 @@ struct GeneralSettingsPage<
             SettingsGroup(title: "Dictation", identifier: "transcripted.settings.section.dictation") {
                 dictationKeyEditor()
 
-                CohereNanoSettingsRow()
-
                 // The section id stays the old one so smokes and anchors keep it.
                 VStack(alignment: .leading, spacing: 0) {
                     microphoneEditor()

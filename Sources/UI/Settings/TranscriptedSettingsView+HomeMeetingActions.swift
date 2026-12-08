@@ -14,19 +14,20 @@ extension TranscriptedSettingsView {
     func retranscribeInLanguageMenuItem(
         title: String,
         symbolName: String,
-        explicitLanguages: Bool,
+        languageModel: TranscriptionModelChoice,
         onPick: @escaping (TranscriptionLanguageSelection) -> Void
     ) -> HomeRowMenuItem {
         let isEnabled = RecentMeetingRetranscriptionMenuActionPolicy.isEnabled(
             globalUnavailableReason: savedMeetingRetranscriptionUnavailableReason
         )
-        // A menu drawn before a switch to Parakeet can still offer a language;
-        // say why it can't run instead of the generic "files in use" alert.
+        // A menu drawn before a model switch can still offer a language the
+        // new model can't use; say why it can't run instead of the generic
+        // "files in use" alert.
         func pick(_ selection: TranscriptionLanguageSelection) {
-            if case .explicit = selection, !sttRouter.selectedModel.supportsMeetingLanguageChoice {
+            if case .explicit(let code) = selection, !sttRouter.selectedModel.supportsLanguage(code) {
                 presentHomeActionFailure(
                     title: "Could not re-transcribe meeting",
-                    message: "Choose Whisper in Settings to transcribe in a specific language.",
+                    message: TranscriptionLanguagePreferences.modelGuidance(forLanguage: code),
                     retry: { pick(selection) }
                 )
                 return
@@ -34,7 +35,7 @@ extension TranscriptedSettingsView {
             onPick(selection)
         }
         let lines: () -> [HomeRowMenuItem] = {
-            MeetingLanguageMenu.items(explicitLanguages: explicitLanguages).map { language in
+            MeetingLanguageMenu.items(for: languageModel).map { language in
                 HomeRowMenuItem(title: language.title, symbolName: "", isEnabled: isEnabled) {
                     guard let selection = TranscriptionLanguageSelection(rawValue: language.code) else { return }
                     pick(selection)
@@ -46,7 +47,8 @@ extension TranscriptedSettingsView {
             symbolName: symbolName,
             isEnabled: isEnabled,
             automationIdentifier: "transcripted.home.meeting.retranscribe-language",
-            toolTip: explicitLanguages ? nil : "Choose Whisper in Settings to pick a specific language.",
+            toolTip: languageModel.supportsMeetingLanguageChoice
+                ? nil : "Choose Whisper or Cohere Nano in Settings to pick a specific language.",
             submenu: lines
         ) {
             // A VoiceOver row action has no ⋯ menu to hang off: show the

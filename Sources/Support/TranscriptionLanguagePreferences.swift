@@ -119,14 +119,28 @@ enum TranscriptionLanguagePreferences {
         .init(code: "yo", title: "Yoruba"),
     ]
 
-    private static let supportedCodes = Set(supportedLanguages.map(\.code))
+    static let supportedLanguageCodes = Set(supportedLanguages.map(\.code))
 
     static func isSupportedPreference(_ rawValue: String) -> Bool {
-        rawValue == automaticValue || supportedCodes.contains(rawValue)
+        rawValue == automaticValue || supportedLanguageCodes.contains(rawValue)
+    }
+
+    /// The picker's languages for `model`: all of them for Whisper, the
+    /// pinned subset for Cohere Nano, none for Parakeet.
+    static func languages(for model: TranscriptionModelChoice) -> [TranscriptionLanguageChoice] {
+        guard let codes = model.supportedLanguageCodes else { return [] }
+        return supportedLanguages.filter { codes.contains($0.code) }
     }
 
     static func normalizedLanguageCode(_ rawValue: String) -> String {
         isSupportedPreference(rawValue) ? rawValue : automaticValue
+    }
+
+    /// What to pick when the current Voice model can't transcribe in `code`:
+    /// names Cohere Nano too when it supports that language.
+    static func modelGuidance(forLanguage code: String) -> String {
+        let models = TranscriptionModelChoice.cohereNano.supportsLanguage(code) ? "Whisper or Cohere Nano" : "Whisper"
+        return "Choose \(models) in Settings to transcribe in \(displayName(for: code))."
     }
 
     static func displayName(for rawValue: String) -> String {
@@ -152,8 +166,11 @@ enum TranscriptionLanguagePreferences {
     }
 
     static func effectiveLanguageCode(for model: TranscriptionModelChoice, preferredLanguageCode: String) -> String {
-        // Parakeet cannot enforce an explicit language. Preserve the preference
-        // so returning to Whisper restores it without an implicit model switch.
-        model.supportsMeetingLanguageChoice ? normalizedLanguageCode(preferredLanguageCode) : automaticValue
+        // A model that can't enforce the saved language (Parakeet always, Nano
+        // outside its languages) transcribes automatically. The preference is
+        // kept, so switching back restores it without an implicit model switch,
+        // and Settings says which language is waiting for which model.
+        let code = normalizedLanguageCode(preferredLanguageCode)
+        return model.supportsLanguage(code) ? code : automaticValue
     }
 }

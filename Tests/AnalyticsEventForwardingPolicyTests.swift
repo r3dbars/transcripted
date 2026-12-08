@@ -26,9 +26,10 @@ func testAnalyticsEventForwardingPolicy() {
         }
 
         var produced: Set<String> = []
-        for event in pinnedSourceEvents {
-            let forwarded = AnalyticsEventForwardingPolicy.forwardedEvent(engine: "parakeet", event: event, context: [:])
-            assertNotNil(forwarded, "\(event) should be forwarded")
+        let sources = pinnedSourceEvents.map { ("parakeet", $0) } + [("cohere_nano", "partial_transcript")]
+        for (engine, event) in sources {
+            let forwarded = AnalyticsEventForwardingPolicy.forwardedEvent(engine: engine, event: event, context: [:])
+            assertNotNil(forwarded, "\(engine).\(event) should be forwarded")
             if let forwarded { produced.insert(forwarded.name) }
         }
         assertEqual(
@@ -221,6 +222,92 @@ func testAnalyticsEventForwardingPolicy() {
                 "\(engine).\(event) must not be forwarded"
             )
         }
+    }
+
+    runSuite("A Cohere Nano early stop reaches PostHog as a reason, never anything else") {
+        for reason in ["repetition", "truncated"] {
+            let forwarded = AnalyticsEventForwardingPolicy.forwardedEvent(
+                engine: "cohere_nano",
+                event: "partial_transcript",
+                context: ["reason": reason]
+            )
+            assertEqual(
+                forwarded,
+                AnalyticsEventForwardingPolicy.ForwardedEvent(name: "cohere_nano_partial", properties: ["reason": reason])
+            )
+            guard let forwarded, let policy = AnalyticsEventPolicy.policy(forEvent: forwarded.name) else {
+                assertTrue(false, "cohere_nano_partial must be a registered PostHog event")
+                continue
+            }
+            assertEqual(
+                AnalyticsPayloadSanitizer.sanitizeProperties(forwarded.properties, allowedKeys: policy.allowedProperties),
+                forwarded.properties,
+                "the reason survives the sanitizer unchanged (\(reason))"
+            )
+        }
+
+        let leaky = AnalyticsEventForwardingPolicy.forwardedEvent(
+            engine: "cohere_nano",
+            event: "partial_transcript",
+            context: [
+                "reason": "repetition",
+                "language": "fr",
+                "text": "Bonjour Camille, on se voit demain",
+                "path": "/Users/example/Meetings/standup.md",
+                "duration_ms": "4200",
+            ]
+        )
+        assertEqual(leaky?.properties, ["reason": "repetition"], "only the reason key leaves the Mac")
+    }
+
+    runSuite("A Cohere Nano early-stop reason outside the known set is sent as unknown, not verbatim") {
+        for context in [
+            ["reason": "Bonjour Camille"],
+            ["reason": "REPETITION"],
+            ["reason": ""],
+            [:],
+        ] as [[String: String]] {
+            assertEqual(
+                AnalyticsEventForwardingPolicy.forwardedEvent(engine: "cohere_nano", event: "partial_transcript", context: context),
+                AnalyticsEventForwardingPolicy.ForwardedEvent(name: "cohere_nano_partial", properties: ["reason": "unknown"]),
+                "reason \(context["reason"] ?? "(missing)") becomes unknown"
+            )
+        }
+    }
+
+    runSuite("Only Cohere Nano's early stop is forwarded for Nano") {
+        for (engine, event) in [
+            ("cohere_nano", "transcription_failed"),
+            ("cohere_nano", "model_load_failed"),
+            ("whisper", "partial_transcript"),
+            ("parakeet", "partial_transcript"),
+            ("dictation", "partial_transcript"),
+        ] {
+            assertNil(
+                AnalyticsEventForwardingPolicy.forwardedEvent(engine: engine, event: event, context: ["reason": "repetition"]),
+                "\(engine).\(event) must not be forwarded"
+            )
+        }
+    }
+
+    runSuite("EventReporter forwards a Nano early-stop warning as cohere_nano_partial") {
+        let plan = ObservabilityEventCapturePlan.make(
+            level: .warning,
+            engine: TranscriptionModelChoice.cohereNano.engineName,
+            event: "partial_transcript",
+            message: "stopped early",
+            context: ["reason": "truncated"],
+            engineState: ["selected_input_class": "built_in"],
+            infoDictionary: nil,
+            timestamp: "2026-05-26T12:00:00.000Z",
+            appVersion: "1.2.3",
+            osVersion: "Version 26.0"
+        )
+        assertEqual(
+            plan.forwarded,
+            AnalyticsEventForwardingPolicy.ForwardedEvent(name: "cohere_nano_partial", properties: ["reason": "truncated"]),
+            "engine state never rides along on the forwarded event"
+        )
     }
 
     runSuite("Pinned-mic dictation events are PostHog-only, never Sentry issues") {

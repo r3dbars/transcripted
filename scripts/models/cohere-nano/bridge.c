@@ -1,13 +1,25 @@
 // The app bundle pins the transcribe.cpp header and runtime.
 #include "transcribe.h"
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
 struct cohere_nano {
     struct transcribe_model *model;
     struct transcribe_session *session;
+    // Set from any thread to stop the run in progress between decode steps.
+    atomic_int cancel_requested;
 };
+
+// Set at process exit so a run in progress stops instead of holding the
+// engine lock (and quitting) until it finishes.
+static atomic_int exit_requested;
+
+static bool should_abort(void *user_data) {
+    struct cohere_nano *engine = user_data;
+    return atomic_load(&exit_requested) != 0 || atomic_load(&engine->cancel_requested) != 0;
+}
 
 static pthread_mutex_t engine_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct cohere_nano *active_engine;
@@ -25,6 +37,7 @@ static void free_engine(struct cohere_nano *engine) {
 // Swift's static actor may still own the session when native Metal teardown
 // starts. Close it first, even if macOS exits without unloading the actor.
 static void close_at_exit(void) {
+    atomic_store(&exit_requested, 1);
     pthread_mutex_lock(&engine_lock);
     exiting = true;
     free_engine(active_engine);
@@ -68,6 +81,7 @@ static struct cohere_nano *open_engine(const char *path) {
         free_engine(engine);
         return NULL;
     }
+    transcribe_set_abort_callback(engine->session, should_abort, engine);
     return engine;
 }
 
@@ -79,21 +93,42 @@ struct cohere_nano *transcripted_cohere_nano_open(const char *path) {
     return engine;
 }
 
+// Asks the run in progress, if any, to stop. Safe from any thread while the
+// caller keeps the engine open; the Swift session clears it before each run.
+void transcripted_cohere_nano_cancel(struct cohere_nano *engine) {
+    if (engine) atomic_store(&engine->cancel_requested, 1);
+}
+
+void transcripted_cohere_nano_reset_cancel(struct cohere_nano *engine) {
+    if (engine) atomic_store(&engine->cancel_requested, 0);
+}
+
 // The caller owns the returned copy. Native session text stays inside the lock.
-char *transcripted_cohere_nano_decode(struct cohere_nano *engine, const float *pcm, int count, int clean_text) {
+// `language` NULL lets the model detect it. `style` is a
+// transcribe_transcript_style. `status` gets the transcribe_status of the run
+// (or -1 when the engine was already closed). Truncated or repetitive output
+// still leaves a readable transcript (transcribe.h), so it is returned with
+// its status; NULL means there is no text.
+char *transcripted_cohere_nano_run(struct cohere_nano *engine, const float *pcm, int count,
+                                   int style, const char *language, int *status) {
     struct transcribe_run_params options;
     transcribe_run_params_init(&options);
-    options.language = NULL;
+    options.language = language;
     options.timestamps = TRANSCRIBE_TIMESTAMPS_NONE;
-    options.transcript_style = clean_text
-        ? TRANSCRIBE_TRANSCRIPT_STYLE_CLEAN : TRANSCRIBE_TRANSCRIPT_STYLE_VERBATIM;
+    options.transcript_style = (enum transcribe_transcript_style)style;
 
     pthread_mutex_lock(&engine_lock);
     char *result = NULL;
-    if (engine && engine == active_engine
-        && transcribe_run(engine->session, pcm, count, &options) == TRANSCRIBE_OK) {
-        result = strdup(transcribe_full_text(engine->session));
+    int run_status = -1;
+    if (engine && engine == active_engine) {
+        run_status = transcribe_run(engine->session, pcm, count, &options);
+        if (run_status == TRANSCRIBE_OK || run_status == TRANSCRIBE_ERR_OUTPUT_TRUNCATED
+            || run_status == TRANSCRIBE_ERR_OUTPUT_REPETITION) {
+            const char *text = transcribe_full_text(engine->session);
+            result = strdup(text ? text : "");
+        }
     }
     pthread_mutex_unlock(&engine_lock);
+    if (status) *status = run_status;
     return result;
 }

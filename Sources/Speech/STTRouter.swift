@@ -15,9 +15,9 @@ class STTRouter: ObservableObject {
     let audioLevels: DictationAudioLevels
     let parakeetEngine: ParakeetEngine
     private let whisperEngine = WhisperEngine()
-    private var recordingUsesCohereNano = false
+    let cohereNano = CohereNanoModel()
 
-    @Published private(set) var selectedModel = TranscriptionModelPreferences.preferredModel()
+    @Published private(set) var selectedModel: TranscriptionModelChoice
     @Published private(set) var modelDownloadState: ParakeetModelState = .notLoaded
     @Published var isRecording = false
     /// True while the engine finishes a take or while Transcribe again runs
@@ -35,7 +35,7 @@ class STTRouter: ObservableObject {
 
     private var cancellables: Set<AnyCancellable> = []
     private var recordingModelOwnership = TranscriptionRecordingModelOwnership()
-    private var warmupOwnership = TranscriptionModelWarmupOwnership()
+    private(set) var warmupOwnership = TranscriptionModelWarmupOwnership()
     private var backgroundWarmupTask: Task<Void, Never>?
     private var backgroundWarmupGeneration = SupersessionEpoch()
     private var isShuttingDown = false
@@ -58,18 +58,14 @@ class STTRouter: ObservableObject {
         isModelLoaded(for: selectedModel)
     }
 
-    private var wantsCohereNanoForRecording: Bool {
-        if activeRecordingModel != nil { return recordingUsesCohereNano }
-        return CohereNanoEngine.isEnabled
-    }
-
     var isRecordingModelLoaded: Bool {
-        wantsCohereNanoForRecording || isModelLoaded(for: recordingModel)
+        isModelLoaded(for: recordingModel)
     }
 
     var recordingModelDownloadState: ParakeetModelState {
-        wantsCohereNanoForRecording ? .ready : modelDownloadState(for: recordingModel)
+        modelDownloadState(for: recordingModel)
     }
+
 
     var inputDeviceName: String { parakeetEngine.inputDeviceName }
     var lastRecordingWasDigitalSilence: Bool { parakeetEngine.lastRecordingWasDigitalSilence }
@@ -89,6 +85,12 @@ class STTRouter: ObservableObject {
     }
 
     init() {
+        // 1.1.83's separate Nano dictation switch becomes the Voice model
+        // before anything reads the selection.
+        TranscriptionModelPreferences.migrateLegacyCohereNanoSwitch(
+            cohereNanoIsDownloaded: { CohereNanoEngine.shared.isDownloaded }
+        )
+        selectedModel = TranscriptionModelPreferences.preferredModel()
         let audioLevels = DictationAudioLevels()
         self.audioLevels = audioLevels
         parakeetEngine = ParakeetEngine(audioLevels: audioLevels)
@@ -125,6 +127,13 @@ class STTRouter: ObservableObject {
             }
             .store(in: &cancellables)
 
+        cohereNano.$modelDownloadState
+            .sink { [weak self] state in
+                guard let self else { return }
+                self.refreshModelDownloadState(publishedState: self.selectedModel == .cohereNano ? state : nil)
+            }
+            .store(in: &cancellables)
+
         NotificationCenter.default.publisher(for: .transcriptionModelPreferenceDidChange)
             .sink { [weak self] _ in
                 self?.handleModelSelectionChange()
@@ -142,6 +151,8 @@ class STTRouter: ObservableObject {
             return parakeetEngine.isModelLoaded(for: .ultra)
         case .whisperLargeV3Turbo:
             return whisperEngine.isModelLoaded(for: model)
+        case .cohereNano:
+            return cohereNano.isReady()
         }
     }
 
@@ -169,6 +180,8 @@ class STTRouter: ObservableObject {
             parakeetEngine.teardownModel()
         case .whisperLargeV3Turbo:
             whisperEngine.cleanup()
+        case .cohereNano:
+            cohereNano.release()
         }
     }
 
@@ -261,12 +274,7 @@ class STTRouter: ObservableObject {
             // the leased variant before isRecording protects that identity.
             parakeetEngine.prepareModelVariantForRecording(variant)
         }
-        let usesCohereNano = wantsCohereNanoForRecording
         let replacement = recordingModelOwnership.replace(with: resolvedModel)
-        recordingUsesCohereNano = usesCohereNano
-        if recordingUsesCohereNano {
-            Task { await CohereNanoEngine.shared.prewarm() }
-        }
         if let replacedModel = replacement.replacedModel {
             endForegroundUse(of: replacedModel)
         }
@@ -282,7 +290,6 @@ class STTRouter: ObservableObject {
             model = recordingModelOwnership.takeActiveModel()
         }
         guard let model else { return }
-        recordingUsesCohereNano = false
         endForegroundUse(of: model)
     }
 
@@ -311,6 +318,8 @@ class STTRouter: ObservableObject {
             await parakeetEngine.initialize(variant: .ultra)
         case .whisperLargeV3Turbo:
             await whisperEngine.initialize(model: model)
+        case .cohereNano:
+            await cohereNano.initialize()
         }
         refreshModelDownloadState()
     }
@@ -335,6 +344,8 @@ class STTRouter: ObservableObject {
             changes = parakeetEngine.$modelDownloadState.dropFirst().map { _ in () }.eraseToAnyPublisher()
         case .whisper:
             changes = whisperEngine.$modelDownloadState.dropFirst().map { _ in () }.eraseToAnyPublisher()
+        case .cohereNano:
+            changes = cohereNano.$modelDownloadState.dropFirst().map { _ in () }.eraseToAnyPublisher()
         }
         await ModelLoadProgressWaiter.wait(for: changes, until: deadline)
         refreshModelDownloadState()
@@ -443,16 +454,6 @@ class STTRouter: ObservableObject {
             }
         }
 
-        if recordingUsesCohereNano {
-            return await transcribeUsingExternalEngine(
-                model: model,
-                preparedRecording: preparedRecording,
-                engineOverride: "cohere_nano"
-            ) { recording in
-                try await self.transcribeWithCohereFallback(recording.samples16k, model: model)
-            }
-        }
-
         switch model {
         case .parakeetTDTv3, .parakeetUltraExperimental:
             guard isModelLoaded(for: model) else {
@@ -482,35 +483,38 @@ class STTRouter: ObservableObject {
                     model: model
                 )
             }
+        case .cohereNano:
+            return await transcribeUsingExternalEngine(
+                model: model,
+                preparedRecording: preparedRecording
+            ) { [self] recording in
+                try await transcribeDictationWithCohereNano(recording.samples16k)
+            }
         }
     }
 
     /// Shared drain/transcribe/report flow for non-Parakeet dictation
-    /// engines (Whisper), which transcribe already-recorded Parakeet samples
-    /// rather than owning the audio graph themselves.
+    /// engines (Whisper, Cohere Nano), which transcribe already-recorded
+    /// Parakeet samples rather than owning the audio graph themselves.
     private func transcribeUsingExternalEngine(
         model: TranscriptionModelChoice,
         preparedRecording: RecordedSpeechSamples?,
-        engineOverride: String? = nil,
         transcribe: (RecordedSpeechSamples) async throws -> String
     ) async -> String? {
-        let engineName = engineOverride ?? model.engineName
-        if engineOverride == nil {
-            await initialize(model: model)
-            guard !Task.isCancelled else { return nil }
-            guard isModelLoaded(for: model) else {
-                lastEmptyTranscriptionReason = .modelFailure
-                EventReporter.shared.capture(
-                    level: .error,
-                    engine: engineName,
-                    event: "dictation_model_unavailable",
-                    message: "\(model.title) was selected but is not loaded",
-                    context: ["model": model.rawValue]
-                )
-                return nil
-            }
-        }
+        let engineName = model.engineName
+        await initialize(model: model)
         guard !Task.isCancelled else { return nil }
+        guard isModelLoaded(for: model) else {
+            lastEmptyTranscriptionReason = .modelFailure
+            EventReporter.shared.capture(
+                level: .error,
+                engine: engineName,
+                event: "dictation_model_unavailable",
+                message: "\(model.title) was selected but is not loaded",
+                context: ["model": model.rawValue]
+            )
+            return nil
+        }
 
         guard let recording = await parakeetEngine.drainRecordedSamplesForExternalTranscription(
             engineName: engineName,
@@ -564,7 +568,7 @@ class STTRouter: ObservableObject {
                     engine: engineName,
                     event: "dictation_transcription_failed",
                     message: error.localizedDescription,
-                    context: ["model": engineOverride ?? model.rawValue]
+                    context: ["model": model.rawValue]
                 )
             }
         )
@@ -585,30 +589,15 @@ class STTRouter: ObservableObject {
         }
         isTranscribingSavedDictation = true
         defer { isTranscribingSavedDictation = false }
-        if CohereNanoEngine.isEnabled {
-            return try await transcribeWithCohereFallback(samples, model: selectedModel)
+        if selectedModel == .cohereNano {
+            let resolvedModel = beginForegroundUse(of: .cohereNano)
+            defer { endForegroundUse(of: resolvedModel) }
+            await initializeModel(resolvedModel)
+            return try await transcribeDictationWithCohereNano(samples)
         }
-        return try await transcribeSegment(
-            samples: samples,
-            source: .microphone,
-            model: selectedModel,
-            language: nil
-        )
+        return try await transcribeSegment(samples: samples, source: .microphone, model: selectedModel, language: nil)
     }
 
-    private func transcribeWithCohereFallback(
-        _ samples: [Float], model: TranscriptionModelChoice
-    ) async throws -> String {
-        do {
-            let text = try await CohereNanoEngine.shared.transcribe(
-                samples, cleanText: DictationCleanupPreferences.isEnabled()
-            )
-            return CustomDictionaryTextProcessor.apply(to: text.trimmingCharacters(in: .whitespacesAndNewlines))
-        } catch {
-            try Task.checkCancellation()
-            return try await transcribeSegment(samples: samples, source: .microphone, model: model)
-        }
-    }
 
     func transcribeSegment(
         samples: [Float],
@@ -646,6 +635,8 @@ class STTRouter: ObservableObject {
                 model: resolvedModel,
                 languageCode: language?.languageCode
             )
+        case .cohereNano:
+            return try await transcribeCohereNanoSegment(samples, language: language)
         }
     }
 
@@ -660,7 +651,7 @@ class STTRouter: ObservableObject {
             return ASRConstants.maxModelSamples - ASRConstants.samplesPerEncoderFrame
         case .whisperLargeV3Turbo:
             return Self.whisperWindowSamples * WhisperMeetingBatchPolicy.windowsPerBatch
-        case .parakeetUltraExperimental:
+        case .parakeetUltraExperimental, .cohereNano:
             return nil
         }
     }
@@ -716,6 +707,9 @@ class STTRouter: ObservableObject {
         let resolvedModel = beginForegroundUse(of: model)
         defer { endForegroundUse(of: resolvedModel) }
         try Task.checkCancellation()
+        if resolvedModel == .cohereNano {
+            return try await resolveCohereNanoLanguage(representativeSamples: representativeSamples, selection: selection)
+        }
         guard resolvedModel.isWhisper else {
             if case .explicit = selection { throw TranscriptionLanguageModelErrors.savedLanguageNeedsLanguageModel() }
             // Parakeet's native multilingual decoder remains automatic. Its
@@ -748,7 +742,9 @@ class STTRouter: ObservableObject {
         recordingModelOwnership.reset()
         parakeetEngine.cleanup()
         whisperEngine.cleanup()
+        cohereNano.release()
     }
+
 
     private func refreshModelDownloadState(publishedState: ParakeetModelState? = nil) {
         let refreshed = publishedState ?? modelDownloadState(for: selectedModel)
@@ -772,6 +768,8 @@ class STTRouter: ObservableObject {
             return parakeetEngine.modelDownloadState(for: .ultra)
         case .whisperLargeV3Turbo:
             return whisperEngine.modelDownloadState(for: model)
+        case .cohereNano:
+            return cohereNano.modelDownloadState
         }
     }
 

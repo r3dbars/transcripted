@@ -57,6 +57,27 @@ func testSTTRouterPolicy() {
                   "an unknown id shows no label rather than a wrong one")
     }
 
+    runSuite("A meeting saved by Cohere Nano is labeled Cohere Nano, never Parakeet") {
+        let nano = TranscriptionModelChoice.cohereNano
+        assertEqual(nano.transcriptionEngineIdentifier, "cohere_nano_local")
+        assertEqual(nano.transcriptionEngineDisplayName, "Cohere Nano")
+        assertEqual(TranscriptionModelChoice.shortTitle(forTranscriptionEngineIdentifier: "cohere_nano_local"), "Cohere Nano",
+                    "Home shows Cohere Nano for a transcript Nano made")
+        for parakeet in [TranscriptionModelChoice.parakeetTDTv3, .parakeetUltraExperimental] {
+            assertTrue(nano.transcriptionEngineIdentifier != parakeet.transcriptionEngineIdentifier,
+                       "Nano's saved engine id must not be \(parakeet.rawValue)'s")
+        }
+        assertFalse(nano.transcriptionEngineDisplayName.contains("Parakeet"))
+    }
+
+    runSuite("Cohere Nano runs on its own runtime, not Parakeet's or Whisper's") {
+        let nano = TranscriptionModelChoice.cohereNano
+        assertEqual(nano.runtime, .cohereNano, "Nano loads and waits on its own engine")
+        assertNil(nano.parakeetVariant, "Nano has no Parakeet variant, so it never packs meeting segments into Parakeet's window")
+        assertFalse(nano.isWhisper, "Nano is not a Whisper model")
+        assertNil(nano.whisperKitModelName, "Nano never asks WhisperKit for a bundle")
+    }
+
     runSuite("STTRouter policy — Parakeet routes to the parakeet engine") {
         let model: TranscriptionModelChoice = .parakeetTDTv3
 
@@ -93,9 +114,9 @@ func testSTTRouterPolicy() {
 
     runSuite("STTRouter policy — every model classifies to exactly one engine") {
         // Mirror STTRouter's switch: every case must map to exactly one of the
-        // parakeet or whisper engine paths.
+        // parakeet, whisper or Cohere Nano engine paths.
         for model in TranscriptionModelChoice.allCases {
-            let enginePaths = ["parakeet", "whisper"].filter { $0 == model.engineName }
+            let enginePaths = ["parakeet", "whisper", "cohere_nano"].filter { $0 == model.engineName }
             assertEqual(
                 enginePaths.count,
                 1,
@@ -140,6 +161,10 @@ func testSTTRouterPolicy() {
             TranscriptionModelChoice.parakeetUltraExperimental.transcriptionEngineIdentifier,
             "parakeet_ultra_local"
         )
+        assertEqual(
+            TranscriptionModelChoice.cohereNano.transcriptionEngineIdentifier,
+            "cohere_nano_local"
+        )
 
         // Identifiers must be unique across all cases.
         let ids = TranscriptionModelChoice.allCases.map { $0.transcriptionEngineIdentifier }
@@ -171,6 +196,7 @@ func testSTTRouterPolicy() {
         assertEqual(TranscriptionModelChoice.parakeetTDTv3.rawValue, "parakeet-tdt-v3")
         assertEqual(TranscriptionModelChoice.whisperLargeV3Turbo.rawValue, "whisper-large-v3-turbo")
         assertEqual(TranscriptionModelChoice.parakeetUltraExperimental.rawValue, "parakeet-ultra-experimental")
+        assertEqual(TranscriptionModelChoice.cohereNano.rawValue, "cohere-nano")
 
         for model in TranscriptionModelChoice.allCases {
             assertEqual(

@@ -14,17 +14,15 @@ struct MeetingLanguageSettingRow: View {
                 title: "Meeting language",
                 info: GeneralInfo(
                     title: "Meeting language",
-                    message: "The language new meetings and imported files are transcribed in, not dictation. With Whisper, Auto-detect checks speech from across the recording and keeps a language when the checks confidently agree; mixed or uncertain speech stays automatic. Parakeet always detects on its own. Pick a language when you know which will be spoken. With Whisper, a meeting whose audio is kept can be fixed with Transcribe again in… in its ⋯ menu."
+                    message: "The language new meetings and imported files are transcribed in, not dictation. With Whisper, Auto-detect checks speech from across the recording and keeps a language when the checks confidently agree; mixed or uncertain speech stays automatic. Parakeet always detects on its own. Cohere Nano can be set to one of its 14 languages and otherwise detects on its own. Pick a language when you know which will be spoken. With Whisper, a meeting whose audio is kept can be fixed with Transcribe again in… in its ⋯ menu."
                 ),
                 automationIdentifier: "transcripted.settings.general.meeting-language",
                 showsDivider: false
             ) {
                 Picker("Meeting language", selection: languageSelection) {
                     Text("Auto-detect").tag(TranscriptionLanguagePreferences.automaticValue)
-                    if model.supportsMeetingLanguageChoice {
-                        ForEach(TranscriptionLanguagePreferences.supportedLanguages) { language in
-                            Text(language.title).tag(language.code)
-                        }
+                    ForEach(TranscriptionLanguagePreferences.languages(for: model)) { language in
+                        Text(language.title).tag(language.code)
                     }
                 }
                 .labelsHidden()
@@ -58,14 +56,25 @@ struct MeetingLanguageSettingRow: View {
     }
 
     private var captionLines: [String]? {
-        guard !model.isWhisper else { return nil }
-        var lines = [
-            "Choose Whisper to set a language. Parakeet detects languages automatically."
-        ]
-        if preferredLanguageCode != TranscriptionLanguagePreferences.automaticValue {
-            lines.append("\(TranscriptionLanguagePreferences.displayName(for: preferredLanguageCode)) is saved for Whisper.")
+        let saved = preferredLanguageCode
+        let savedIsWaiting = saved != TranscriptionLanguagePreferences.automaticValue && !model.supportsLanguage(saved)
+        switch model {
+        case .whisperLargeV3Turbo:
+            return nil
+        case .cohereNano:
+            guard savedIsWaiting else { return nil }
+            return [
+                "Cohere Nano can't transcribe \(TranscriptionLanguagePreferences.displayName(for: saved)), so it detects languages automatically. It's saved for Whisper."
+            ]
+        case .parakeetTDTv3, .parakeetUltraExperimental:
+            var lines = [
+                "Choose Whisper or Cohere Nano to set a language. Parakeet detects languages automatically."
+            ]
+            if savedIsWaiting {
+                lines.append("\(TranscriptionLanguagePreferences.displayName(for: saved)) is saved for Whisper.")
+            }
+            return lines
         }
-        return lines
     }
 
     private var languageSelection: Binding<String> {
@@ -78,7 +87,7 @@ struct MeetingLanguageSettingRow: View {
             },
             set: { value in
                 guard TranscriptionLanguagePreferences.isSupportedPreference(value),
-                      model.supportsMeetingLanguageChoice || value == TranscriptionLanguagePreferences.automaticValue else { return }
+                      model.supportsLanguage(value) || value == TranscriptionLanguagePreferences.automaticValue else { return }
                 storedLanguageCode = value
             }
         )

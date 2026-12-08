@@ -50,6 +50,25 @@ func testMeetingFailureKind() {
         )
     }
 
+    runSuite("Cohere Nano's load and transcribe failures get their own failure kinds") {
+        assertEqual(
+            MeetingFailureKind.classify(message: "\(TranscriptionModelChoice.cohereNano.title) model not loaded"),
+            .modelNotLoaded,
+            "a Nano that never loaded is a model problem, not a generic pipeline failure"
+        )
+        assertEqual(MeetingFailureKind.classify(message: "Cohere Nano model not loaded"), .modelNotLoaded)
+        assertEqual(
+            MeetingFailureKind.classify(message: "Cohere Nano failed to transcribe this audio."),
+            .transcriptionInferenceFailed,
+            "a Nano decode failure is an inference failure"
+        )
+        assertEqual(
+            MeetingFailureKind.classify(errorKind: nil, message: "Retry failed: Cohere Nano failed to transcribe this audio."),
+            .transcriptionInferenceFailed,
+            "the retry prefix doesn't hide the kind"
+        )
+    }
+
     runSuite("MeetingFailureKind classifies recording-too-short errors") {
         let kind = MeetingFailureKind.classify(
             message: "Invalid audio data provided. Must be at least 1 second of 16kHz audio."

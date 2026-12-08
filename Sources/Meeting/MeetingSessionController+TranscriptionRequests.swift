@@ -340,9 +340,10 @@ extension MeetingSessionController {
             return false
         }
         // "Transcribe again in <language>" needs a model that can be told the
-        // language; Parakeet can't, and the pipeline would only fail later.
-        if case .explicit = languageSelection, !sttRouter.selectedModel.supportsMeetingLanguageChoice {
-            reportUnrelatedFailure("Choose Whisper in Settings to transcribe in a specific language.",
+        // language; Parakeet can't, Nano only knows 14, and the pipeline would
+        // only fail later.
+        if case .explicit(let code) = languageSelection, !sttRouter.selectedModel.supportsLanguage(code) {
+            reportUnrelatedFailure(TranscriptionLanguagePreferences.modelGuidance(forLanguage: code),
                                    reason: "retranscribe_language_needs_whisper")
             return false
         }

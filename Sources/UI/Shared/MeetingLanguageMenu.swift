@@ -16,8 +16,17 @@ enum MeetingLanguageMenu {
     /// can't be told a language (Parakeet) gets Auto-detect alone, which is
     /// still how a meeting saved with a forced language goes back to Auto.
     static func items(explicitLanguages: Bool) -> [Item] {
+        items(languages: explicitLanguages ? TranscriptionLanguagePreferences.supportedLanguages : [])
+    }
+
+    /// Auto-detect, then only the languages `model` can be told to use
+    /// (Cohere Nano's 14, Whisper's full list, none for Parakeet).
+    static func items(for model: TranscriptionModelChoice) -> [Item] {
+        items(languages: TranscriptionLanguagePreferences.languages(for: model))
+    }
+
+    private static func items(languages: [TranscriptionLanguageChoice]) -> [Item] {
         let auto = Item(code: TranscriptionLanguagePreferences.automaticValue, title: "Auto-detect")
-        guard explicitLanguages else { return [auto] }
-        return [auto] + TranscriptionLanguagePreferences.supportedLanguages.map { Item(code: $0.code, title: $0.title) }
+        return [auto] + languages.map { Item(code: $0.code, title: $0.title) }
     }
 }

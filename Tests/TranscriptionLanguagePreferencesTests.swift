@@ -23,7 +23,8 @@ func testTranscriptionLanguagePreferences() {
             for model in TranscriptionModelChoice.allCases {
                 assertEqual(
                     TranscriptionLanguagePreferences.effectiveLanguageCode(for: model, userDefaults: defaults),
-                    model.supportsMeetingLanguageChoice ? "fi" : "auto"
+                    model.supportsLanguage("fi") ? "fi" : "auto",
+                    "\(model.rawValue) gets Finnish only if it can be told Finnish"
                 )
                 assertEqual(TranscriptionLanguagePreferences.preferredLanguageCode(userDefaults: defaults), "fi")
             }
@@ -34,6 +35,11 @@ func testTranscriptionLanguagePreferences() {
             assertEqual(
                 TranscriptionLanguagePreferences.effectiveLanguageCode(for: .parakeetTDTv3, userDefaults: defaults),
                 "auto"
+            )
+            assertEqual(
+                TranscriptionLanguagePreferences.effectiveLanguageCode(for: .cohereNano, userDefaults: defaults),
+                "auto",
+                "Finnish isn't a Nano language, so Nano detects instead"
             )
             assertEqual(TranscriptionLanguagePreferences.displayName(for: "fi"), "Finnish")
         }
@@ -106,6 +112,134 @@ func testTranscriptionLanguagePreferences() {
                 "de"
             )
         }
+    }
+
+    runSuite("Cohere Nano offers exactly its 14 languages; Whisper offers all; Parakeet none") {
+        let nanoCodes: Set<String> = ["ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"]
+        let nanoLanguages = TranscriptionLanguagePreferences.languages(for: .cohereNano)
+        assertEqual(Set(nanoLanguages.map(\.code)), nanoCodes)
+        assertEqual(nanoLanguages.count, nanoCodes.count, "no Nano language is listed twice")
+        for language in nanoLanguages {
+            assertEqual(language.title, TranscriptionLanguagePreferences.displayName(for: language.code),
+                        "\(language.code) uses the catalog title")
+        }
+        assertEqual(TranscriptionLanguagePreferences.languages(for: .whisperLargeV3Turbo),
+                    TranscriptionLanguagePreferences.supportedLanguages)
+        assertEqual(TranscriptionLanguagePreferences.languages(for: .parakeetTDTv3), [])
+        assertEqual(TranscriptionLanguagePreferences.languages(for: .parakeetUltraExperimental), [])
+    }
+
+    runSuite("A saved meeting language reaches Nano only when Nano can do it") {
+        let effective = TranscriptionLanguagePreferences.effectiveLanguageCode(for:preferredLanguageCode:)
+        assertEqual(effective(.cohereNano, "ja"), "ja")
+        assertEqual(effective(.cohereNano, "hi"), "auto", "Hindi isn't a Nano language, so Nano detects")
+        assertEqual(effective(.whisperLargeV3Turbo, "hi"), "hi", "Whisper keeps Hindi")
+        for parakeet in [TranscriptionModelChoice.parakeetTDTv3, .parakeetUltraExperimental] {
+            for code in ["ja", "hi", "en", "auto"] {
+                assertEqual(effective(parakeet, code), "auto", "Parakeet is always automatic (\(code))")
+            }
+        }
+    }
+
+    runSuite("Transcribe again in… on Nano offers Auto-detect, then only Nano's languages") {
+        let items = MeetingLanguageMenu.items(for: .cohereNano)
+        assertEqual(items.first, MeetingLanguageMenu.Item(code: "auto", title: "Auto-detect"))
+        let nanoCodes = Set(TranscriptionLanguagePreferences.languages(for: .cohereNano).map(\.code))
+        assertEqual(Set(items.dropFirst().map(\.code)), nanoCodes)
+        assertEqual(items.count, nanoCodes.count + 1)
+        assertFalse(items.dropFirst().contains { $0.code == "hi" }, "Hindi is not offered on Nano")
+        assertEqual(MeetingLanguageMenu.items(for: .parakeetTDTv3).map(\.code), ["auto"],
+                    "Parakeet gets Auto-detect alone")
+    }
+
+    runSuite("Nano is told a saved language only when it supports it, and refuses one it doesn't") {
+        func context(_ raw: String) -> TranscriptionLanguageContext {
+            let selection = TranscriptionLanguageSelection(rawValue: raw)!
+            let code: String? = raw == "auto" ? nil : raw
+            return TranscriptionLanguageContext(
+                selection: selection,
+                languageCode: code,
+                resolution: raw == "auto" ? .automaticUncertain : .explicit
+            )
+        }
+        assertEqual(nanoLanguage(nil), .code(nil), "no context, Nano detects")
+        assertEqual(nanoLanguage(context("auto")), .code(nil), "Auto means Nano detects")
+        assertEqual(nanoLanguage(context("fr")), .code("fr"))
+
+        let expected = TranscriptionLanguageModelErrors.savedLanguageNeedsLanguageModel()
+        switch nanoLanguage(context("hi")) {
+        case .code(let code):
+            assertTrue(false, "Hindi must throw, not transcribe as \(String(describing: code))")
+        case .error(let error):
+            let nsError = error as NSError
+            assertEqual(nsError.domain, expected.domain)
+            assertEqual(nsError.code, expected.code)
+            assertEqual(nsError.localizedDescription, expected.localizedDescription,
+                        "the person sees the same settings fix as Parakeet")
+        }
+    }
+
+    runSuite("Nano's language: saved choice, then the meeting's detected language, then the person's one language") {
+        let auto = TranscriptionLanguageSelection.automatic
+        func detected(_ code: String) -> TranscriptionLanguageContext {
+            TranscriptionLanguageContext(selection: auto, languageCode: code, resolution: .detected)
+        }
+        let uncertain = TranscriptionLanguageContext(selection: auto, languageCode: nil, resolution: .automaticUncertain)
+        let mixed = TranscriptionLanguageContext(selection: auto, languageCode: nil, resolution: .multilingual)
+        let savedFrench = TranscriptionLanguageContext(selection: .explicit(code: "fr"), languageCode: "fr", resolution: .explicit)
+        let savedRussian = TranscriptionLanguageContext(selection: .explicit(code: "ru"), languageCode: "ru", resolution: .explicit)
+
+        assertEqual(nanoLanguage(savedFrench, hint: "de"), .code("fr"), "a saved language beats the person's hint")
+        assertEqual(nanoLanguage(detected("ja"), hint: "en"), .code("ja"), "the meeting's detected language beats the hint")
+        assertEqual(nanoLanguage(detected("ja")), .code("ja"))
+        assertEqual(nanoLanguage(detected("ru"), hint: "en"), .code(nil), "a detected language Nano can't write is never replaced by the hint")
+        assertEqual(nanoLanguage(mixed, hint: "en"), .code(nil), "a mixed-language meeting lets Nano detect per turn")
+        assertEqual(nanoLanguage(mixed), .code(nil))
+        assertEqual(nanoLanguage(uncertain, hint: "en"), .code("en"), "no agreed language, so the hint fills in")
+        assertEqual(nanoLanguage(nil, hint: "es"), .code("es"), "no context at all, so the hint fills in")
+        assertEqual(nanoLanguage(uncertain, hint: "ru"), .code(nil), "an unsupported hint is never sent to Nano")
+        assertEqual(nanoLanguage(nil, hint: "ru"), .code(nil))
+        assertEqual(nanoLanguage(uncertain), .code(nil))
+
+        let expected = TranscriptionLanguageModelErrors.savedLanguageNeedsLanguageModel()
+        for hint in [nil, "en"] as [String?] {
+            switch nanoLanguage(savedRussian, hint: hint) {
+            case .code(let code):
+                assertTrue(false, "saved Russian must throw, not transcribe as \(String(describing: code))")
+            case .error(let error):
+                assertEqual(error.domain, expected.domain)
+                assertEqual(error.code, expected.code)
+                assertEqual(error.localizedDescription, expected.localizedDescription,
+                            "a hint never papers over a saved language Nano can't do")
+            }
+        }
+    }
+
+    runSuite("The pick-a-model message names Cohere Nano only for languages Nano can do") {
+        let french = TranscriptionLanguagePreferences.modelGuidance(forLanguage: "fr")
+        assertTrue(french.contains("Whisper"), french)
+        assertTrue(french.contains("Cohere Nano"), french)
+        assertTrue(french.contains(TranscriptionLanguagePreferences.displayName(for: "fr")), french)
+        assertTrue(french.contains("French"), french)
+
+        let russian = TranscriptionLanguagePreferences.modelGuidance(forLanguage: "ru")
+        assertTrue(russian.contains("Whisper"), russian)
+        assertFalse(russian.contains("Cohere Nano"), "Nano can't do Russian, so it isn't offered: \(russian)")
+        assertFalse(russian.contains("Nano"), russian)
+        assertTrue(russian.contains("Russian"), russian)
+    }
+}
+
+private enum NanoLanguageOutcome: Equatable {
+    case code(String?)
+    case error(NSError)
+}
+
+private func nanoLanguage(_ context: TranscriptionLanguageContext?, hint: String? = nil) -> NanoLanguageOutcome {
+    do {
+        return .code(try CohereNanoLanguagePolicy.languageCode(for: context, userHint: hint))
+    } catch {
+        return .error(error as NSError)
     }
 }
 

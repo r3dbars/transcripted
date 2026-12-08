@@ -113,6 +113,7 @@ enum AnalyticsEventForwardingPolicy {
     /// `Resources/analytics-events.psv`, because the emitter check cannot see
     /// a name dispatched through a variable.
     static let forwardedEventNames: [String] = [
+        "cohere_nano_partial",
         "dictation_pinned_microphone_device_switched",
         "dictation_pinned_microphone_fell_back_to_engine",
         "dictation_pinned_microphone_recording_started",
@@ -135,12 +136,21 @@ enum AnalyticsEventForwardingPolicy {
         8_000, 11_025, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000, 88_200, 96_000, 176_400, 192_000,
     ]
     static let pinnedMicrophoneSilentInputActions: Set<String> = ["kept", "switched"]
+    /// `CohereNanoEngine.PartialReason` raw values: why Nano stopped early.
+    static let cohereNanoPartialReasons: Set<String> = ["repetition", "truncated"]
 
     static func forwardedEvent(
         engine: String,
         event: String,
         context: [String: String]
     ) -> ForwardedEvent? {
+        if engine == "cohere_nano", event == "partial_transcript" {
+            // A rate, never the text: how often Nano's decode stops early.
+            return ForwardedEvent(
+                name: "cohere_nano_partial",
+                properties: ["reason": bounded(context["reason"], to: cohereNanoPartialReasons)]
+            )
+        }
         guard engine == "parakeet" else { return nil }
 
         switch event {

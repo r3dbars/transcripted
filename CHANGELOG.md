@@ -120,6 +120,14 @@ force-installed by Sparkle so existing users recover from a regression.
   tooltip. Existing recordable dictation/meeting triggers are unchanged.
 
 ### Changed
+- Cohere Nano is now a Voice model next to Parakeet and Whisper (Settings ›
+  Voice model) instead of a separate dictation switch. The one choice covers
+  dictation, Transcribe again, meetings, retries and imported files. Nano can
+  be set to one of its 14 languages for meetings. With a saved language it
+  can't use, Settings says to pick Whisper, and a recording that kept that
+  language asks for Whisper instead of guessing. A Nano that fails is reported as
+  Nano, never quietly redone by another model. If the old switch was on and
+  the download is still there, Nano is selected for you once.
 - Updates now come from a feed attached to each GitHub release instead of
   `docs/appcast.xml` on main, and the release workflow builds and signs in
   separate jobs. Installed apps move to the new feed with the first release

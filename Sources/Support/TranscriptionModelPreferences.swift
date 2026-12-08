@@ -51,6 +51,9 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
     case parakeetTDTv3 = "parakeet-tdt-v3"
     case whisperLargeV3Turbo = "whisper-large-v3-turbo"
     case parakeetUltraExperimental = "parakeet-ultra-experimental"
+    /// Cohere Transcribe 2.0 Nano, run by the bundled transcribe.cpp runtime.
+    /// Its weights download only after someone picks it.
+    case cohereNano = "cohere-nano"
 
     var id: String { rawValue }
 
@@ -62,6 +65,8 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
             return "Whisper Large V3 Turbo"
         case .parakeetUltraExperimental:
             return "Parakeet Ultra (Experimental)"
+        case .cohereNano:
+            return "Cohere Nano"
         }
     }
 
@@ -73,6 +78,8 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
             return "Whisper Turbo"
         case .parakeetUltraExperimental:
             return "Parakeet Ultra"
+        case .cohereNano:
+            return "Cohere Nano"
         }
     }
 
@@ -85,23 +92,51 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
         case .parakeetUltraExperimental:
             // CC-BY-4.0 attribution for Moondream's weights.
             return "Experimental. Moondream's retrained Parakeet V3 (Parakeet Ultra, CC-BY-4.0), converted to run on this Mac."
+        case .cohereNano:
+            return "Cohere Labs' Transcribe 2.0 Nano (Apache-2.0), run on this Mac in 14 languages."
         }
     }
 
     var isWhisper: Bool {
         switch self {
-        case .parakeetTDTv3, .parakeetUltraExperimental:
+        case .parakeetTDTv3, .parakeetUltraExperimental, .cohereNano:
             return false
         case .whisperLargeV3Turbo:
             return true
         }
     }
 
-    /// Whisper can transcribe a meeting in a chosen language;
-    /// Parakeet is always automatic.
+    /// Whisper and Cohere Nano can transcribe a meeting in a chosen
+    /// language; Parakeet is always automatic.
     var supportsMeetingLanguageChoice: Bool {
-        isWhisper
+        supportedLanguageCodes != nil
     }
+
+    /// Languages this model can be told to transcribe in, or nil when it
+    /// only detects on its own. Whisper takes every code in
+    /// `TranscriptionLanguagePreferences.supportedLanguages`.
+    var supportedLanguageCodes: Set<String>? {
+        switch self {
+        case .parakeetTDTv3, .parakeetUltraExperimental:
+            return nil
+        case .whisperLargeV3Turbo:
+            return TranscriptionLanguagePreferences.supportedLanguageCodes
+        case .cohereNano:
+            return Self.cohereNanoLanguageCodes
+        }
+    }
+
+    /// Whether a saved explicit language can be honored by this model.
+    func supportsLanguage(_ code: String) -> Bool {
+        supportedLanguageCodes?.contains(code) ?? false
+    }
+
+    /// The languages the pinned Cohere Nano GGUF advertises
+    /// (transcribe_capabilities.languages at revision e964315c). The native
+    /// runtime rejects any other hint with TRANSCRIBE_ERR_UNSUPPORTED_LANGUAGE.
+    static let cohereNanoLanguageCodes: Set<String> = [
+        "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh",
+    ]
 
     var engineName: String {
         switch self {
@@ -109,6 +144,8 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
             return "parakeet"
         case .whisperLargeV3Turbo:
             return "whisper"
+        case .cohereNano:
+            return "cohere_nano"
         }
     }
 
@@ -135,6 +172,8 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
             return "whisper_large_v3_turbo_local"
         case .parakeetUltraExperimental:
             return "parakeet_ultra_local"
+        case .cohereNano:
+            return "cohere_nano_local"
         }
     }
 
@@ -146,12 +185,14 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
             return "Whisper Large V3 Turbo"
         case .parakeetUltraExperimental:
             return "Parakeet Ultra"
+        case .cohereNano:
+            return "Cohere Nano"
         }
     }
 
     var whisperKitModelName: String? {
         switch self {
-        case .parakeetTDTv3, .parakeetUltraExperimental:
+        case .parakeetTDTv3, .parakeetUltraExperimental, .cohereNano:
             return nil
         case .whisperLargeV3Turbo:
             return "large-v3-v20240930_turbo_632MB"
@@ -167,6 +208,8 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
         case .parakeetUltraExperimental:
             // Installed locally by the conversion script, never downloaded.
             return "~600 MB"
+        case .cohereNano:
+            return "~528 MB"
         }
     }
 
@@ -174,7 +217,7 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
         switch self {
         case .parakeetTDTv3: return .v3
         case .parakeetUltraExperimental: return .ultra
-        case .whisperLargeV3Turbo: return nil
+        case .whisperLargeV3Turbo, .cohereNano: return nil
         }
     }
 }
@@ -307,6 +350,50 @@ enum TranscriptionModelPreferences {
             }
         }
         return migrated
+    }
+
+    /// 1.1.83 offered Cohere Nano as a separate dictation switch
+    /// (`dictation-cohere-nano-enabled`). Since 1.1.84 Nano is a Voice model,
+    /// so someone who had the switch on gets Nano selected, once. It only
+    /// moves them when the verified download is still there (otherwise they
+    /// keep their model rather than face a surprise 528 MB download), never
+    /// over a profile-forced or launch-argument model, and never when their
+    /// current model honors a saved meeting language Nano can't (that switch
+    /// would quietly turn their meetings to Auto-detect). The old switch is
+    /// removed either way so it can't bring Nano back after they move off it.
+    static let legacyCohereNanoSwitchKey = "dictation-cohere-nano-enabled"
+
+    enum LegacyCohereNanoMigration: Equatable {
+        case notNeeded
+        case selectedCohereNano
+        case keptModel(TranscriptionModelChoice)
+    }
+
+    @discardableResult
+    static func migrateLegacyCohereNanoSwitch(
+        userDefaults: UserDefaults = .standard,
+        cohereNanoIsDownloaded: () -> Bool
+    ) -> LegacyCohereNanoMigration {
+        guard let wasOn = userDefaults.object(forKey: legacyCohereNanoSwitchKey) as? Bool else {
+            return .notNeeded
+        }
+        let isManagedOrArgumentOverride = userDefaults.objectIsForced(forKey: preferredModelKey)
+            || userDefaults.volatileDomain(forName: UserDefaults.argumentDomain)[preferredModelKey] != nil
+        let current = preferredModel(userDefaults: userDefaults)
+        let savedLanguage = TranscriptionLanguagePreferences.preferredLanguageCode(userDefaults: userDefaults)
+        let wouldDropMeetingLanguage = current.supportsLanguage(savedLanguage)
+            && !TranscriptionModelChoice.cohereNano.supportsLanguage(savedLanguage)
+        let result: LegacyCohereNanoMigration
+        if wasOn, !isManagedOrArgumentOverride, !wouldDropMeetingLanguage, cohereNanoIsDownloaded() {
+            userDefaults.set(TranscriptionModelChoice.cohereNano.rawValue, forKey: preferredModelKey)
+            result = .selectedCohereNano
+        } else {
+            result = .keptModel(current)
+        }
+        if !userDefaults.objectIsForced(forKey: legacyCohereNanoSwitchKey) {
+            userDefaults.removeObject(forKey: legacyCohereNanoSwitchKey)
+        }
+        return result
     }
 
     static func setPreferredModel(_ model: TranscriptionModelChoice, userDefaults: UserDefaults = .standard) {

@@ -208,10 +208,11 @@ enum FirstRunExperience {
                 progress: nil,
                 tone: .ready
             )
-        case .failed:
+        case .failed(let message):
             return FirstRunModelCardState(
                 title: "Couldn't load \(model.title)",
-                detail: failedModelSetupDetail,
+                // Cohere Nano says why (offline, disk space, failed check).
+                detail: model == .cohereNano && !message.isEmpty ? message : failedModelSetupDetail,
                 status: "Retry needed",
                 progress: nil,
                 tone: .failed
