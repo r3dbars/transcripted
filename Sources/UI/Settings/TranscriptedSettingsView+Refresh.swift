@@ -368,10 +368,12 @@ extension TranscriptedSettingsView {
     }
 
     func updateLibraryVisibility() {
-        homeViewModel.setShown(
-            navigation.isWindowOpen
-                && SettingsRecentCaptureRefreshPolicy.mode(for: navigation.selectedPage) == .homeDashboard
-        )
+        let shown = navigation.isWindowOpen
+            && SettingsRecentCaptureRefreshPolicy.mode(for: navigation.selectedPage) == .homeDashboard
+        homeViewModel.setShown(shown)
+        // Meetings' and Dictations' header counts read only on a library
+        // change, never on a page switch, an activation or a Writing save.
+        libraryTotals.setShown(shown)
     }
 
     /// Retained hidden pages invalidate lazily; presenting the window refreshes
@@ -380,19 +382,13 @@ extension TranscriptedSettingsView {
         force: Bool = false, reloadDashboard: Bool = true, isLibraryChange: Bool = false,
         preservingVisibleState: Bool = false
     ) {
+        // Saves, deletes, restores and a new presentation can change the
+        // counts; mark them stale before showing reads them.
+        if force || isLibraryChange { libraryTotals.noteLibraryChange() }
         updateLibraryVisibility()
         guard navigation.isWindowOpen else { return }
         if navigation.selectedPage == .today {
             todayViewModel.refresh(force: force)
-        } else if SettingsRecentCaptureRefreshPolicy.mode(for: navigation.selectedPage) == .homeDashboard {
-            // Meetings and Dictations quote the Stats totals in their header.
-            // The read is off-main, throttled and incremental, never forced.
-            todayViewModel.setShown(true)
-            todayViewModel.refresh()
-        } else {
-            // Left Meetings/Dictations for a page that doesn't need the totals:
-            // stop reacting to library changes (an in-flight read may finish).
-            todayViewModel.setShown(false)
         }
         guard reloadDashboard else { return }
         switch SettingsRecentCaptureRefreshPolicy.mode(for: navigation.selectedPage) {

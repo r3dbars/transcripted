@@ -41,9 +41,6 @@ extension TranscriptedSettingsView {
             // A reopen on another page cancels it then
             // (`finishPagesLeftWhileClosed`).
             guard navigation.isWindowOpen else { return }
-            // Meetings and Dictations keep its totals fresh for their headers
-            // (`refreshRecentCaptures`), so going there must not cancel it.
-            guard SettingsRecentCaptureRefreshPolicy.mode(for: navigation.selectedPage) != .homeDashboard else { return }
             todayViewModel.cancel()
         }
         .onReceive(todayViewModel.$snapshot) { snapshot in

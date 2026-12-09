@@ -141,7 +141,7 @@ struct HomeSettingsPage: View {
         PageScaffold(
             title: "Meetings",
             status: PageStatus.make(
-                count: PageCountLine.meetings(libraryTotals),
+                count: PageCountLine.meetings(showsEmptyState ? nil : libraryTotals),
                 attention: attentionTitle
             ),
             onAttention: onAttention,
@@ -215,6 +215,18 @@ struct HomeSettingsPage: View {
             }
         }
         .animation(.easeOut(duration: 0.12), value: isAudioDropTargeted)
+    }
+
+    /// True while the list draws "No meetings yet" (nothing saved, or the
+    /// last meeting's delete is offering Undo). The count never sits on it.
+    private var showsEmptyState: Bool {
+        guard !isSearchingMeetings else { return false }
+        return !meetingDaySections.contains { section in
+            section.items.contains { item in
+                if case .saved(let meeting) = item { return !captureUndo.isPending(meeting.id) }
+                return true
+            }
+        }
     }
 
     private var isSearchingMeetings: Bool {

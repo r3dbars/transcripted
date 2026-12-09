@@ -19,7 +19,9 @@ struct PeopleSettingsPage: View {
             title: "Speakers",
             status: PageStatus.make(
                 count: PageCountLine.people(
-                    speakerPeopleModel.hasLoadedProfiles ? speakerPeopleModel.directoryCount : nil
+                    // Every saved voice, named or not: the "Who spoke?" card
+                    // moving on doesn't change who Transcripted knows.
+                    speakerPeopleModel.hasLoadedProfiles ? speakerPeopleModel.profiles.count : nil
                 ),
                 plain: SpeakerPrintDirectory.headerLine
             ),
