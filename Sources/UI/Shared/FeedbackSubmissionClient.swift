@@ -19,6 +19,14 @@ struct FeedbackDiagnostics: Codable, Equatable, Sendable {
     let osVersion: String
     let buildRevision: String
     var logs: [FeedbackLogEntry]? = nil
+    /// False when Usage stats was off, so no failures were kept and an empty
+    /// log means "not kept", not "none". Local only: it stays out of the
+    /// support payload.
+    var failureLogKept: Bool = true
+
+    private enum CodingKeys: String, CodingKey {
+        case osVersion, buildRevision, logs
+    }
 }
 
 struct FeedbackDraft: Codable, Equatable, Sendable {
@@ -68,7 +76,8 @@ struct FeedbackDraft: Codable, Equatable, Sendable {
         if !replyEmail.isEmpty { lines.append("\nReply to: \(replyEmail)") }
         if let diagnostics {
             lines.append("\nDiagnostics:\nmacOS: \(diagnostics.osVersion)\nBuild: \(diagnostics.buildRevision)")
-            lines.append("\nRecent failure log:\n" + (diagnostics.logs?.map(\.preview).joined(separator: "\n") ?? "No recent failures recorded."))
+            lines.append("\nRecent failure log:\n" + (diagnostics.logs?.map(\.preview).joined(separator: "\n")
+                ?? SupportDiagnosticsBundle.emptyFailuresLine(analyticsEnabled: diagnostics.failureLogKept)))
         }
         if !attachments.isEmpty {
             lines.append("\nScreenshots: \(attachments.count) (attach these separately when emailing)")

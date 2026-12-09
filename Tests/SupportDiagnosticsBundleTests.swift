@@ -62,6 +62,45 @@ func testSupportDiagnosticsBundle() {
         assertFalse(text.contains("Private Customer Call"), "diagnostics should redact runtime transcript titles")
     }
 
+    runSuite("SupportDiagnosticsBundle never reports a clean failure log while Usage stats is off") {
+        func snapshot(analyticsEnabled: Bool) -> SupportDiagnosticsSnapshot {
+            SupportDiagnosticsSnapshot(
+                appVersion: "1.2.3",
+                buildVersion: "456",
+                osVersion: "Version 26.0",
+                crashReportingAvailable: true,
+                crashReportingEnabled: true,
+                analyticsAvailable: true,
+                analyticsEnabled: analyticsEnabled,
+                microphoneStatus: "authorized",
+                systemAudioRecordingGranted: true,
+                pastebackGranted: true,
+                calendarGranted: true,
+                audioRoute: [:],
+                runtime: [:],
+                meetingState: "ready",
+                meetingRecording: false,
+                meetingDurationBucket: "lt_10s",
+                reliabilityPacketCount: 0
+            )
+        }
+
+        let off = snapshot(analyticsEnabled: false)
+        let offText = SupportDiagnosticsBundle.text(snapshot: off, now: Date(timeIntervalSince1970: 100))
+        assertTrue(offText.contains("Recent failures aren't kept while Usage stats is off."), "off: the text says failures aren't kept")
+        assertFalse(offText.contains("No recent failures recorded."), "off: the text does not claim a clean history")
+        let offContext = SupportDiagnosticsBundle.sentryContext(snapshot: off)
+        assertEqual(offContext["last_failure_kind"], "unknown", "off: the last failure kind is unknown, not none")
+        assertEqual(offContext["last_failure_stage"], "unknown", "off: the last failure stage is unknown, not none")
+
+        let on = snapshot(analyticsEnabled: true)
+        let onText = SupportDiagnosticsBundle.text(snapshot: on, now: Date(timeIntervalSince1970: 100))
+        assertTrue(onText.contains("No recent failures recorded."), "on: an empty kept log reads as no failures")
+        let onContext = SupportDiagnosticsBundle.sentryContext(snapshot: on)
+        assertEqual(onContext["last_failure_kind"], "none", "on: an empty kept log is none")
+        assertEqual(onContext["last_failure_stage"], "none", "on: an empty kept log is none")
+    }
+
     runSuite("SupportDiagnosticsBundle Sentry context avoids sanitizer-dropped audio keys") {
         let snapshot = SupportDiagnosticsSnapshot(
             appVersion: "1.2.3",

@@ -16,6 +16,7 @@ final class FeedbackComposerModel: ObservableObject {
         didSet {
             if includeDiagnostics && !oldValue {
                 includedLogs = Array(logsProvider().filter(\.isValid).prefix(3))
+                includedLogsWereKept = failureLogKept()
             } else if !includeDiagnostics {
                 includedLogs = []
             }
@@ -46,7 +47,9 @@ final class FeedbackComposerModel: ObservableObject {
     private let diagnostics: FeedbackDiagnostics
     private let appVersion: String
     private let logsProvider: @MainActor () -> [FeedbackLogEntry]
+    private let failureLogKept: @MainActor () -> Bool
     private var includedLogs: [FeedbackLogEntry] = []
+    private var includedLogsWereKept = true
 
     init(
         appVersion: String = TranscriptedAppVersion.description,
@@ -55,6 +58,7 @@ final class FeedbackComposerModel: ObservableObject {
             buildRevision: AnalyticsRuntimeConfiguration.buildRevision()
         ),
         logsProvider: @escaping @MainActor () -> [FeedbackLogEntry] = { [] },
+        failureLogKept: @escaping @MainActor () -> Bool = { true },
         sender: @escaping @MainActor (FeedbackDraft) async throws -> FeedbackReceipt = {
             try await FeedbackSubmissionClient().send($0)
         }
@@ -63,6 +67,7 @@ final class FeedbackComposerModel: ObservableObject {
         self.diagnostics = diagnostics
         self.sender = sender
         self.logsProvider = logsProvider
+        self.failureLogKept = failureLogKept
     }
 
     var canReview: Bool {
@@ -74,7 +79,9 @@ final class FeedbackComposerModel: ObservableObject {
 
     var diagnosticPreview: String {
         "macOS: \(diagnostics.osVersion)\nBuild: \(diagnostics.buildRevision)\n\nRecent failure log (up to 3):\n"
-            + (includedLogs.isEmpty ? "No recent failures recorded." : includedLogs.map(\.preview).joined(separator: "\n"))
+            + (includedLogs.isEmpty
+                ? SupportDiagnosticsBundle.emptyFailuresLine(analyticsEnabled: includedLogsWereKept)
+                : includedLogs.map(\.preview).joined(separator: "\n"))
     }
 
     func open(area: String) {
@@ -264,7 +271,8 @@ final class FeedbackComposerModel: ObservableObject {
             appVersion: appVersion,
             diagnostics: includeDiagnostics ? FeedbackDiagnostics(
                 osVersion: diagnostics.osVersion, buildRevision: diagnostics.buildRevision,
-                logs: includedLogs.isEmpty ? nil : includedLogs
+                logs: includedLogs.isEmpty ? nil : includedLogs,
+                failureLogKept: includedLogsWereKept
             ) : nil,
             attachments: attachments
         )

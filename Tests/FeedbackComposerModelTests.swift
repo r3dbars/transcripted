@@ -185,6 +185,47 @@ private func feedbackDiagnosticConsentSuites() async {
         assertEqual(sent.last?.diagnostics?.logs, [newer], "the fresh reviewed snapshot is the fresh sent payload")
         assertFalse(sent.last?.id == firstID, "changed diagnostic content gets a new idempotency identity")
     }
+
+    await runSuite("Feedback preview and copied report do not call an unkept failure log clean") {
+        var kept = false
+        var sent: [FeedbackDraft] = []
+        let model = FeedbackComposerModel(
+            appVersion: "synthetic",
+            diagnostics: FeedbackDiagnostics(osVersion: "Synthetic macOS", buildRevision: "synthetic"),
+            logsProvider: { [] },
+            failureLogKept: { kept },
+            sender: { draft in sent.append(draft); throw FeedbackSubmissionError.unavailable }
+        )
+        model.message = "Dictation stopped pasting."
+        model.includeDiagnostics = true
+        assertTrue(model.diagnosticPreview.contains("Recent failures aren't kept while Usage stats is off."),
+                   "with Usage stats off the preview says failures aren't kept")
+        assertFalse(model.diagnosticPreview.contains("No recent failures recorded."),
+                    "with Usage stats off the preview does not claim a clean history")
+        model.review()
+        await model.send()
+        // Copy report puts this same draft's copyText on the pasteboard.
+        let offReport = sent.last?.copyText ?? ""
+        assertTrue(offReport.contains("Recent failures aren't kept while Usage stats is off."),
+                   "with Usage stats off the copied report says failures aren't kept")
+        assertFalse(offReport.contains("No recent failures recorded."),
+                    "with Usage stats off the copied report does not claim a clean history")
+        let offPayload = sent.last.flatMap { try? FeedbackSubmissionClient.request(for: $0).httpBody }
+            .flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        assertTrue(offPayload.contains("osVersion"), "the sent payload carries the reviewed diagnostics")
+        assertFalse(offPayload.contains("failureLogKept"), "the support payload shape does not change")
+
+        kept = true
+        model.edit()
+        model.includeDiagnostics = false
+        model.includeDiagnostics = true
+        assertTrue(model.diagnosticPreview.contains("No recent failures recorded."),
+                   "with Usage stats on an empty log reads as no failures")
+        model.review()
+        await model.send()
+        assertTrue(sent.last?.copyText.contains("No recent failures recorded.") ?? false,
+                   "with Usage stats on the copied report reads as no failures")
+    }
 }
 
 @MainActor

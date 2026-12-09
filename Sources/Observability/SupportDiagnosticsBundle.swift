@@ -76,19 +76,26 @@ enum SupportDiagnosticsBundle {
         Meeting shortcut: \(snapshot.meetingShortcut)
 
         Recent failures
-        \(failures.isEmpty ? "No recent failures recorded." : failures.joined(separator: "\n"))
+        \(failures.isEmpty ? emptyFailuresLine(analyticsEnabled: snapshot.analyticsEnabled) : failures.joined(separator: "\n"))
 
         Privacy
         This diagnostic summary is designed to exclude transcript text, raw audio, file paths, device names, meeting titles, speaker names, emails, tokens, and raw URLs.
         """
     }
 
+    /// `UsageHealthStore` keeps failures only while Usage stats is on, so an
+    /// empty list with it off means "not kept", never "none happened".
+    static func emptyFailuresLine(analyticsEnabled: Bool) -> String {
+        analyticsEnabled ? "No recent failures recorded." : "Recent failures aren't kept while Usage stats is off."
+    }
+
     static func sentryContext(snapshot: SupportDiagnosticsSnapshot) -> [String: String] {
+        let noFailureValue = snapshot.analyticsEnabled ? "none" : "unknown"
         var context: [String: String] = [
             "install_uuid": PayloadSanitizationCore.uuid(snapshot.installUUID) ?? "unknown",
             "build_revision": PayloadSanitizationCore.category(snapshot.buildRevision) ?? "unknown",
-            "last_failure_kind": PayloadSanitizationCore.category(snapshot.recentFailures.first?.kind) ?? "none",
-            "last_failure_stage": PayloadSanitizationCore.category(snapshot.recentFailures.first?.stage) ?? "none",
+            "last_failure_kind": PayloadSanitizationCore.category(snapshot.recentFailures.first?.kind) ?? noFailureValue,
+            "last_failure_stage": PayloadSanitizationCore.category(snapshot.recentFailures.first?.stage) ?? noFailureValue,
             "last_failure_version": PayloadSanitizationCore.category(snapshot.recentFailures.first?.version) ?? "unknown",
             "analytics_available": bool(snapshot.analyticsAvailable),
             "analytics_enabled": bool(snapshot.analyticsEnabled),

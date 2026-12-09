@@ -185,7 +185,7 @@ extension MeetingSessionController {
                     stage: "meeting_transcription",
                     result: .giveUp,
                     failureKind: failureKind.rawValue,
-                    modelState: state.diagnosticName
+                    modelState: frictionModelState
                 )
                 // taskManager runs one job at a time, but that job can be an
                 // earlier meeting's queued transcript finishing in the
@@ -245,7 +245,7 @@ extension MeetingSessionController {
                     stage: "speaker_finalization",
                     result: .failed,
                     failureKind: failureKind.rawValue,
-                    modelState: state.diagnosticName,
+                    modelState: frictionModelState,
                     context: failureTelemetryContext
                 )
                 activeTranscriptionCaptureDiagnostics = nil
@@ -289,7 +289,7 @@ extension MeetingSessionController {
                 stage: "meeting_transcription",
                 result: .failed,
                 failureKind: failureKind.rawValue,
-                modelState: state.diagnosticName,
+                modelState: frictionModelState,
                 context: failureTelemetryContext
             )
             activeTranscriptionCaptureDiagnostics = nil
@@ -395,7 +395,7 @@ extension MeetingSessionController {
             stage: "meeting_transcription",
             result: .cancelled,
             failureKind: failureKind,
-            modelState: state.diagnosticName
+            modelState: frictionModelState
         )
         // An earlier queued meeting can be discarded while a new one is
         // recording; a "cancelled" sound then would sound like the live one.

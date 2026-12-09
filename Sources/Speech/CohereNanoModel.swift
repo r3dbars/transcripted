@@ -222,6 +222,17 @@ final class CohereNanoModel: ObservableObject {
             }
             modelDownloadState = .failed(Self.failureMessage(for: error, variant: variant))
             AppLogger.transcription.error("COHERE | \(variant.rawValue) model preparation failed")
+            // Only a fixed category leaves the Mac; never the raw error.
+            EventReporter.shared.capture(
+                level: .error,
+                engine: variant.modelChoice.engineName,
+                event: "model_init_failed",
+                message: "\(variant.modelChoice.title) model preparation failed",
+                context: [
+                    "model": variant.modelChoice.rawValue,
+                    "failure_kind": Self.failureKind(for: error),
+                ]
+            )
         }
     }
 
@@ -230,6 +241,15 @@ final class CohereNanoModel: ObservableObject {
     private func unloadIfAbandoned(variant: CohereModelVariant) async {
         guard loadedVariant != variant, !(initializationTask != nil && stateOwner == variant) else { return }
         await engine.unload(variant: variant)
+    }
+
+    private static func failureKind(for error: Error) -> String {
+        switch error as? PinnedModelFailure {
+        case .offline?: return "offline"
+        case .insufficientDiskSpace?: return "insufficient_disk_space"
+        case .checksumMismatch?, .invalidModel?: return "verification_failed"
+        default: return "load_failed"
+        }
     }
 
     private static func failureMessage(for error: Error, variant: CohereModelVariant) -> String {

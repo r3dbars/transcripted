@@ -126,7 +126,7 @@ extension MeetingSessionController {
                 stage: "permission_start",
                 result: .blocked,
                 failureKind: startDecision.failureReason ?? "permissions",
-                modelState: state.diagnosticName
+                modelState: frictionModelState
             )
             DiagnosticsTrail.record(
                 level: .warning,
@@ -274,7 +274,7 @@ extension MeetingSessionController {
                 stage: "meeting_start",
                 result: .failed,
                 failureKind: failureProperties["failure_kind"],
-                modelState: state.diagnosticName,
+                modelState: frictionModelState,
                 context: failureProperties
             )
             let startHealth = MeetingCaptureHealthEvidence.make(capture: capture)

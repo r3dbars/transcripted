@@ -192,6 +192,12 @@ extension MeetingSessionController {
             && sttAdapter.isReady
     }
 
+    /// `product_friction_observed.model_state` is speech-model readiness, the
+    /// same vocabulary dictation sends; the session state is a separate thing.
+    var frictionModelState: String {
+        ProductFrictionTelemetry.modelState(isReady: sttAdapter.isReady)
+    }
+
     /// True when both the selected speech model and the speaker models are
     /// loaded, so a meeting can be transcribed without any model loading.
     var areMeetingModelsWarm: Bool {
