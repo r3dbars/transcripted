@@ -128,24 +128,40 @@ final class HomeMeetingTranscriptTextView: NSTextView {
 
     static let fixSpellingTitle = "Fix spelling\u{2026}"
 
+    /// While true, AppKit can't move the selection: `NSTextView.menu(for:)`
+    /// hit-tests the event's location (even for a keyboard event) and snaps
+    /// the selection to the nearest character or word.
+    private var holdsSelectionForMenu = false
+
     override func menu(for event: NSEvent) -> NSMenu? {
-        // Only a real click moves the selection; a menu opened from the
-        // keyboard keeps what the person selected.
-        if event.type == .rightMouseDown || event.type == .leftMouseDown || event.type == .otherMouseDown {
-            selectWordIfOutsideSelection(at: convert(event.locationInWindow, from: nil))
+        // Decide the target before AppKit sees the event. A keyboard menu acts
+        // on what's selected. A click on a word selects that word (or keeps a
+        // selection the click landed inside). A click past a line's end or on
+        // a space keeps the selection but offers no fix, since the person
+        // didn't point at it.
+        let before = selectedRange()
+        let target: NSRange?
+        if Self.isClick(event) {
+            if let word = clickedWord(at: convert(event.locationInWindow, from: nil)) {
+                let insideSelection = before.length > 0
+                    && word.location >= before.location && NSMaxRange(word) <= NSMaxRange(before)
+                target = insideSelection ? before : word
+            } else {
+                target = nil
+            }
+        } else {
+            target = before
         }
-        return addingFixSpelling(to: (super.menu(for: event)?.copy() as? NSMenu) ?? NSMenu())
-    }
+        let shown = target ?? before
+        if shown != before { setSelectedRange(shown) }
 
-    /// The word "Fix spelling…" would act on now, or nil.
-    var fixableWord: String? {
-        guard onFixSpelling != nil else { return nil }
-        return MisheardWordFix.heardWord(inLine: string, selectedRange: selectedRange())
-    }
+        holdsSelectionForMenu = true
+        let systemMenu = super.menu(for: Self.isClick(event) ? event : eventForKeyboardMenu(event))
+        holdsSelectionForMenu = false
+        if selectedRange() != shown { setSelectedRange(shown) }
 
-    /// Puts "Fix spelling…" at the top of `menu` when a fixable word is selected.
-    func addingFixSpelling(to menu: NSMenu) -> NSMenu {
-        guard let word = fixableWord else { return menu }
+        let menu = (systemMenu?.copy() as? NSMenu) ?? NSMenu()
+        guard let target, let word = fixableWord(in: target) else { return menu }
         let item = NSMenuItem(title: Self.fixSpellingTitle, action: #selector(fixSpelling(_:)), keyEquivalent: "")
         item.target = self
         item.representedObject = word
@@ -154,24 +170,60 @@ final class HomeMeetingTranscriptTextView: NSTextView {
         return menu
     }
 
-    /// A right-click on a word that isn't selected selects it first, as text
-    /// views do, so "Fix spelling…" works without a separate double-click.
-    /// `point` is in this view's coordinates. Only a click on a glyph counts
-    /// (anywhere on it, including its trailing half); a click past the end
-    /// of a short line, or on a space, leaves the selection alone.
-    func selectWordIfOutsideSelection(at point: NSPoint) {
-        guard let layoutManager, let textContainer, layoutManager.numberOfGlyphs > 0 else { return }
+    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        guard !holdsSelectionForMenu else { return }
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+    }
+
+    override func setSelectedRange(_ charRange: NSRange, affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        guard !holdsSelectionForMenu else { return }
+        super.setSelectedRange(charRange, affinity: affinity, stillSelecting: stillSelecting)
+    }
+
+    private static func isClick(_ event: NSEvent) -> Bool {
+        event.type == .rightMouseDown || event.type == .leftMouseDown || event.type == .otherMouseDown
+    }
+
+    /// For a keyboard menu with a selection, the system menu ("Look Up",
+    /// "Translate") is built as if the selection's first letter were
+    /// clicked, so its items name the selected word, not the one under the
+    /// pointer. With nothing selected the event goes through as is.
+    private func eventForKeyboardMenu(_ event: NSEvent) -> NSEvent {
+        let selection = selectedRange()
+        guard selection.length > 0, let layoutManager, let textContainer else { return event }
+        let glyphs = layoutManager.glyphRange(forCharacterRange: NSRange(location: selection.location, length: 1), actualCharacterRange: nil)
+        let rect = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+        let origin = textContainerOrigin
+        let point = convert(NSPoint(x: rect.midX + origin.x, y: rect.midY + origin.y), to: nil)
+        return NSEvent.mouseEvent(
+            with: .rightMouseDown, location: point, modifierFlags: [], timestamp: event.timestamp,
+            windowNumber: event.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        ) ?? event
+    }
+
+    /// The word "Fix spelling…" would act on for the current selection, or nil.
+    var fixableWord: String? { fixableWord(in: selectedRange()) }
+
+    private func fixableWord(in range: NSRange) -> String? {
+        guard onFixSpelling != nil else { return nil }
+        return MisheardWordFix.heardWord(inLine: string, selectedRange: range)
+    }
+
+    /// The word whose glyph is under `point` (this view's coordinates), or
+    /// nil. Only a click on a glyph counts (anywhere on it, including its
+    /// trailing half); a click past the end of a short line, or on a space or
+    /// punctuation, hits no word.
+    private func clickedWord(at point: NSPoint) -> NSRange? {
+        guard let layoutManager, let textContainer, layoutManager.numberOfGlyphs > 0 else { return nil }
         let inContainer = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
         let glyph = layoutManager.glyphIndex(for: inContainer, in: textContainer, fractionOfDistanceThroughGlyph: nil)
         let glyphBounds = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer)
-        guard glyphBounds.contains(inContainer) else { return }
+        guard glyphBounds.contains(inContainer) else { return nil }
         let index = layoutManager.characterIndexForGlyph(at: glyph)
-        let selection = selectedRange()
-        if selection.length > 0, index >= selection.location, index < NSMaxRange(selection) { return }
         let word = selectionRange(forProposedRange: NSRange(location: index, length: 0), granularity: .selectByWord)
         guard word.length > 0,
-              (string as NSString).substring(with: word).rangeOfCharacter(from: .alphanumerics) != nil else { return }
-        setSelectedRange(word)
+              (string as NSString).substring(with: word).rangeOfCharacter(from: .alphanumerics) != nil else { return nil }
+        return word
     }
 
     @objc private func fixSpelling(_ sender: NSMenuItem) {

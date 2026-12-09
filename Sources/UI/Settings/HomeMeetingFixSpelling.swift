@@ -46,11 +46,13 @@ struct HomeMeetingFixSpellingPopover: View {
                     .textFieldStyle(.roundedBorder)
                     .focused($isFieldFocused)
                     .onSubmit(save)
+                    .disabled(isWorking)
                 Text(MisheardWordFixCopy.everyOccurrence(word.heard))
                     .font(LibraryTokens.small)
                     .foregroundStyle(LibraryTokens.ink3)
                     .fixedSize(horizontal: false, vertical: true)
                 Toggle("Fix it in past meetings too", isOn: $alsoPast)
+                    .disabled(isWorking)
             }
             if let message {
                 Text(message)
