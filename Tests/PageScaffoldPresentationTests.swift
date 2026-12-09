@@ -41,6 +41,40 @@ func testPageScaffoldPresentation() {
         )
     }
 
+    runSuite("PageCountLine - plural nouns and hours") {
+        func totals(_ meetings: Int, _ seconds: Int = 0, dictations: Int = 0) -> StatsLibraryTotals {
+            StatsLibraryTotals(meetings: meetings, meetingSeconds: seconds, dictations: dictations)
+        }
+        assertEqual(PageCountLine.meetings(totals(142, 61 * 3600)), "142 meetings \u{00B7} 61 hours", "the header example")
+        assertEqual(PageCountLine.meetings(totals(1, 3600)), "1 meeting \u{00B7} 1 hour", "one of each is singular")
+        assertEqual(PageCountLine.meetings(totals(3, 42 * 60)), "3 meetings \u{00B7} 42 min", "under an hour reads in minutes")
+        assertEqual(PageCountLine.meetings(totals(2, 20)), "2 meetings", "no length clause when nothing was timed")
+        assertEqual(PageCountLine.dictations(totals(0, dictations: 1)), "1 dictation", "one dictation")
+        assertEqual(PageCountLine.dictations(totals(0, dictations: 38)), "38 dictations", "many dictations")
+        assertEqual(PageCountLine.people(1), "1 person", "one person")
+        assertEqual(PageCountLine.people(38), "38 people", "many people")
+    }
+
+    runSuite("PageCountLine - nothing while loading or empty") {
+        assertNil(PageCountLine.meetings(nil), "no count while the totals are loading")
+        assertNil(PageCountLine.meetings(StatsLibraryTotals.empty), "no count for an empty library")
+        assertNil(PageCountLine.dictations(nil), "no dictation count while loading")
+        assertNil(PageCountLine.dictations(StatsLibraryTotals.empty), "no dictation count when none")
+        assertNil(PageCountLine.people(nil), "no people count while loading")
+        assertNil(PageCountLine.people(0), "no people count when none")
+        assertNil(PageStatus.make(count: PageCountLine.people(0)), "an empty page has no status line")
+        assertEqual(
+            PageStatus.make(count: "38 people", plain: "Voices stay on this Mac.")?.plainText,
+            "38 people \u{00B7} Voices stay on this Mac.",
+            "the count leads the sentence"
+        )
+        assertEqual(
+            PageStatus.make(count: "3 meetings", attention: "1 to name")?.clauses.map(\.needsAttention),
+            [false, true],
+            "the count is quiet, the ask is amber"
+        )
+    }
+
     runSuite("PageScaffoldLayout — one rhythm for every page") {
         assertEqual(PageScaffoldLayout.contentSpacing, 24, "title block to content")
         assertEqual(PageScaffoldLayout.statusSpacing, 8, "title row to status line")

@@ -17,7 +17,12 @@ struct PeopleSettingsPage: View {
         // The title keeps "Speakers" with the local-only line as its status.
         PageScaffold(
             title: "Speakers",
-            status: PageStatus.make(plain: SpeakerPrintDirectory.headerLine),
+            status: PageStatus.make(
+                count: PageCountLine.people(
+                    speakerPeopleModel.hasLoadedProfiles ? speakerPeopleModel.directoryCount : nil
+                ),
+                plain: SpeakerPrintDirectory.headerLine
+            ),
             search: {
                 if showsSearch {
                     SpeakerPeopleHeaderSearchControl(model: speakerPeopleModel)

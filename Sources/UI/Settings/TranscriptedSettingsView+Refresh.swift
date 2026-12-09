@@ -384,6 +384,15 @@ extension TranscriptedSettingsView {
         guard navigation.isWindowOpen else { return }
         if navigation.selectedPage == .today {
             todayViewModel.refresh(force: force)
+        } else if SettingsRecentCaptureRefreshPolicy.mode(for: navigation.selectedPage) == .homeDashboard {
+            // Meetings and Dictations quote the Stats totals in their header.
+            // The read is off-main, throttled and incremental, never forced.
+            todayViewModel.setShown(true)
+            todayViewModel.refresh()
+        } else {
+            // Left Meetings/Dictations for a page that doesn't need the totals:
+            // stop reacting to library changes (an in-flight read may finish).
+            todayViewModel.setShown(false)
         }
         guard reloadDashboard else { return }
         switch SettingsRecentCaptureRefreshPolicy.mode(for: navigation.selectedPage) {

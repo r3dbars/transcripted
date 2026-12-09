@@ -39,6 +39,11 @@ func testStatsPresentation() {
             ]
         )
         assertTrue(overview.hasAnyCapture, "a library with captures has something to show")
+        assertEqual(
+            overview.totals,
+            StatsLibraryTotals(meetings: 3, meetingSeconds: 5400, dictations: 4),
+            "header totals: every meeting, summed lengths, every dictation entry"
+        )
 
         let words = overview.dictation
         assertEqual(words.headline, 750, "headline is all-time words dictated, never meeting words")

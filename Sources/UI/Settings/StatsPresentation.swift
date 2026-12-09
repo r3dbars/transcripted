@@ -99,6 +99,17 @@ struct StatsStreak: Equatable, Sendable {
     static let empty = StatsStreak(currentDays: 0, longestDays: 0, longestEndedOn: nil)
 }
 
+/// All-time counts the Meetings and Dictations headers quote ("142 meetings
+/// · 61 hours"). Built with the Stats snapshot, so reading them is free.
+struct StatsLibraryTotals: Equatable, Sendable {
+    let meetings: Int
+    /// Summed length of the meetings that have a recorded length.
+    let meetingSeconds: Int
+    let dictations: Int
+
+    static let empty = StatsLibraryTotals(meetings: 0, meetingSeconds: 0, dictations: 0)
+}
+
 /// Everything one stream shows.
 struct StatsStreamSummary: Equatable, Sendable {
     let stream: StatsStream
@@ -122,6 +133,8 @@ struct StatsStreamSummary: Equatable, Sendable {
 struct StatsOverview: Equatable, Sendable {
     let dictation: StatsStreamSummary
     let meetings: StatsStreamSummary
+    /// All-time counts for the Meetings and Dictations page headers.
+    var totals: StatsLibraryTotals = .empty
 
     static let empty = StatsOverview(dictation: .empty(.dictation), meetings: .empty(.meetings))
 
@@ -180,9 +193,11 @@ enum StatsBuilder {
         let today = calendar.startOfDay(for: now)
 
         var dictationByDay: [Date: DayTotals] = [:]
+        var dictationEntries = 0
         for fact in dictationDays where fact.entries > 0 {
             let day = calendar.startOfDay(for: fact.day)
             guard day <= today else { continue }
+            dictationEntries += fact.entries
             dictationByDay[day, default: DayTotals()].value += max(0, fact.words)
             dictationByDay[day, default: DayTotals()].count += fact.entries
         }
@@ -192,10 +207,12 @@ enum StatsBuilder {
         var meetingsWithDuration = 0
         var meetingSeconds = 0
         var meetingsAheadOfToday = 0
+        var meetingTotal = 0
         for meeting in meetings {
             // A meeting stamped later than now (clock skew, a bad import)
             // doesn't count yet, even when it falls on today's date.
             guard (meeting.recordedAt?.instant ?? meeting.date) <= now else { continue }
+            meetingTotal += 1
             let day = meetingDay(meeting, calendar: calendar)
             let seconds = max(0, meeting.durationSeconds ?? 0)
             if seconds > 0 {
@@ -227,6 +244,11 @@ enum StatsBuilder {
                 meetingsWithDuration: meetingsWithDuration,
                 longestMeeting: longestMeeting,
                 context: context
+            ),
+            totals: StatsLibraryTotals(
+                meetings: meetingTotal,
+                meetingSeconds: meetingSeconds,
+                dictations: dictationEntries
             )
         )
     }
