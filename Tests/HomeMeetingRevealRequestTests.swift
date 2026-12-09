@@ -140,6 +140,29 @@ func testHomeMeetingRevealRequest() async {
         }
     }
 
+    await runSuite("Re-entering Home keeps the loaded list on screen instead of flashing Loading") {
+        let fixture = HomeMeetingRevealFixture()
+        defer { fixture.close() }
+        fixture.model.setShown(true)
+        fixture.model.refresh()
+        assertTrue(fixture.model.isLoading, "a cold load with nothing on screen shows Loading")
+        let cold = await fixture.loader.nextRequest()
+        await fixture.accept(cold, batch: "cold", count: 11)
+        assertFalse(fixture.model.isLoading)
+        var loadingFlips: [Bool] = []
+        let watch = fixture.model.$isLoading.dropFirst().sink { loadingFlips.append($0) }
+        defer { watch.cancel() }
+        fixture.model.refresh()
+        assertFalse(fixture.model.isLoading, "a warm refresh must not blank the list to Loading")
+        assertEqual(fixture.model.meetingDaySections.flatMap(\.items).count, 10,
+                    "the previous rows stay visible while the refresh runs")
+        let warm = await fixture.loader.nextRequest()
+        assertEqual(warm.meetingLimit, 11)
+        await fixture.accept(warm, batch: "warm", count: 11)
+        assertFalse(loadingFlips.contains(true), "isLoading never turned on during the warm refresh")
+        assertFalse(fixture.model.isLoadingMore)
+    }
+
     await runSuite("A missing target stays bounded across an explicit artifact refresh") {
         let fixture = HomeMeetingRevealFixture()
         defer { fixture.close() }

@@ -29,6 +29,10 @@ final class HomeViewModel: ObservableObject {
     // retry or re-enter Home (`refresh()`), so a silent background reload does
     // not keep re-raising the same card they just cleared.
     private var scanWarningDismissed = false
+    // Only a cold load (nothing on screen yet) shows the Loading row. Later
+    // refreshes (re-entering Home, a rename, Retry) revalidate in place so
+    // the list never blanks to a spinner and back.
+    private var hasLoadedOnce = false
 
     private var refreshTask: Task<Void, Never>?
     private var refreshState = CoalescedRefreshState(isEnabled: false)
@@ -137,8 +141,8 @@ final class HomeViewModel: ObservableObject {
         dictationLimit = initialDictationLimit
         meetingLimit = initialMeetingLimit
         scanWarningDismissed = false
-        isLoading = true
-        loadCurrentLimits(isInitialLoad: true)
+        if !hasLoadedOnce { isLoading = true }
+        loadCurrentLimits(isInitialLoad: true, isSilent: hasLoadedOnce)
         invalidateMeetingSearchIndex()
     }
 
@@ -337,6 +341,7 @@ final class HomeViewModel: ObservableObject {
                 dictations: visibleDictations,
                 meetings: visibleMeetings
             )
+            self.hasLoadedOnce = true
             self.isLoading = false
             self.isLoadingMore = false
         }
