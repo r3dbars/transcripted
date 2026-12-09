@@ -20,16 +20,24 @@ func testDesignTokens() {
         assertEqual(points, [9, 11, 12, 14], "chevron, glyph, control, large")
     }
 
-    let title = "Weekly planning with the design team"
-    let roleThenTracking = fittedWidth(Text(title).textRole(.heading).tracking(-0.2))
-    let fontThenTracking = fittedWidth(Text(title).font(TextRole.heading.font()).tracking(-0.2))
-    let untracked = fittedWidth(Text(title).textRole(.heading))
-    let label = fittedWidth(Text("today").textRole(.label))
-    let plainLabel = fittedWidth(Text("today").font(TextRole.label.font()))
     runSuite("DesignTokens — a caller's tracking after a text role still applies") {
+        let title = "Weekly planning with the design team"
+        let roleThenTracking = fittedWidth(Text(title).textRole(.heading).tracking(-0.2))
+        let fontThenTracking = fittedWidth(Text(title).font(TextRole.heading.font()).tracking(-0.2))
+        let untracked = fittedWidth(Text(title).textRole(.heading))
         assertEqual(roleThenTracking, fontThenTracking, "textRole doesn't override the caller's tracking")
         assertTrue(roleThenTracking < untracked, "the -0.2 tracking narrows the title (\(roleThenTracking) vs \(untracked))")
-        assertTrue(label > plainLabel, "the label role still adds its tracking and uppercase")
+    }
+
+    runSuite("DesignTokens — the label role applies both uppercase and half-point tracking") {
+        let font = TextRole.label.font()
+        let label = fittedWidth(Text("today").textRole(.label))
+        let upperAndTracked = fittedWidth(Text("TODAY").font(font).tracking(0.5))
+        let upperOnly = fittedWidth(Text("TODAY").font(font))
+        let trackedOnly = fittedWidth(Text("today").font(font).tracking(0.5))
+        assertEqual(label, upperAndTracked, "label renders as uppercase text with 0.5 pt tracking")
+        assertTrue(label > upperOnly, "dropping the tracking would narrow the label (\(label) vs \(upperOnly))")
+        assertTrue(label != trackedOnly, "dropping the uppercase would change the label's width (\(label) vs \(trackedOnly))")
     }
 
     runSuite("DesignTokens — page titles are the system font, semibold") {

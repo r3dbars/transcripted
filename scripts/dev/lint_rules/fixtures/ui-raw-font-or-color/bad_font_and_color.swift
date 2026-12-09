@@ -16,5 +16,13 @@ struct Row: View {
             .overlay(Color(white: 0.5))
             .background(NSColor(red: 0.1, green: 0.1, blue: 0.1, alpha: 1).asColor)
     }
+    // literal arithmetic, hex, casts, ternaries, and role-scale sizes are still raw
+    let a = Color(red: 242 / 255, green: 0.1, blue: 0.1)
+    let b = Color(red: 0xF2 / 255.0, green: 0.1, blue: 0.1)
+    let c = NSColor(srgbRed: CGFloat(0.5), green: 0.1, blue: 0.1, alpha: 1)
+    let d = Font.system(size: flag ? 11 : 12.5)
+    let e = Font.system(size: 28, weight: .semibold)
+    let f = NSFont.systemFont(ofSize: 22)
+    let g = Font.system(size: 6 * 4)
     func field() -> NSFont { NSFont.systemFont(ofSize: 13) }
 }
