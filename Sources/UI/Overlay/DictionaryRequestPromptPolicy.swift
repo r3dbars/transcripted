@@ -71,9 +71,16 @@ enum DictionaryRequestPromptPolicy {
             let skipped = conflicts == 1
                 ? "1 word wasn't added: your dictionary already has a different fix for it."
                 : "\(conflicts) words weren't added: your dictionary already has a different fix for them."
+            let title: String
+            switch added {
+            case 0: title = "No words added"
+            case 1: title = "Added 1 word"
+            default: title = "Added \(added) words"
+            }
+            let change = conflicts == 1 ? "Change it" : "Change them"
             return .doneWithResult(
-                title: added == 1 ? "Added 1 word" : "Added \(added) words",
-                detail: "\(skipped) Change it in Settings › General if you want."
+                title: title,
+                detail: "\(skipped) \(change) in Settings › General if you want."
             )
         case .saved, .gone:
             return .done

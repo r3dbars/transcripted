@@ -603,7 +603,7 @@ extension TranscriptedSettingsView {
 
                 ForEach(pastMeetingsModel.earlierFixes) { fix in
                     DictionaryPastMeetingsLine(
-                        state: .earlierFix(fix),
+                        state: fix.lineState,
                         onFix: {},
                         onUndo: {
                             trackSettingsAction("undo_fix_past_meetings", page: .general)

@@ -39,6 +39,14 @@ func testDictionaryRequestPromptPolicy() {
         } else {
             assertTrue(false, "a partial add says so")
         }
+        assertEqual(
+            DictionaryRequestPromptPolicy.afterAdd(.saved(added: 0, conflicts: 3)),
+            .doneWithResult(
+                title: "No words added",
+                detail: "3 words weren't added: your dictionary already has a different fix for them. Change them in Settings › General if you want."
+            ),
+            "an add where every word conflicted doesn't read as success"
+        )
         assertEqual(DictionaryRequestPromptPolicy.afterAdd(.full("full")), .keep(problem: "full"))
         assertEqual(DictionaryRequestPromptPolicy.afterAdd(.failed("lock")), .keep(problem: "lock"))
     }

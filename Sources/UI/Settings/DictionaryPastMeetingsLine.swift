@@ -10,9 +10,16 @@ struct DictionaryPastMeetingsRow: Equatable {
 /// A recent fix whose correction is no longer in the list.
 struct DictionaryPastMeetingsEarlierFix: Identifiable, Equatable {
     let entry: CustomDictionaryEntry
+    /// Meetings Undo can still put back; 0 once only `note` is left.
     let meetings: Int
+    /// What its last Undo couldn't do, until the sheet closes.
+    var note: String?
 
     var id: CustomDictionaryEntry { entry }
+
+    var lineState: DictionaryPastMeetingsModel.LineState {
+        meetings > 0 ? .earlierFix(self) : .note(note ?? "")
+    }
 }
 
 /// Tracks which Settings corrections still match saved meetings, and runs the
@@ -57,6 +64,9 @@ final class DictionaryPastMeetingsModel: ObservableObject {
     /// Recent fixes loaded from disk (and added this session), by correction.
     @Published private var recentFixes: [CustomDictionaryEntry: [DictionaryPastMeetingFixReceipt]] = [:]
     @Published private var undoingEarlierFixes: Set<CustomDictionaryEntry> = []
+    /// What an earlier fix's Undo couldn't put back, shown in place of its
+    /// line until the sheet closes (like the note a row's Undo leaves).
+    @Published private var earlierFixNotes: [CustomDictionaryEntry: String] = [:]
 
     private var rows: [DictionaryPastMeetingsRow] = []
     private var scanTask: Task<Void, Never>?
@@ -133,13 +143,22 @@ final class DictionaryPastMeetingsModel: ObservableObject {
     var earlierFixes: [DictionaryPastMeetingsEarlierFix] {
         let shownEntries = Set(rows.compactMap(countedEntry(for:)))
         let shownIDs = receiptIDsShownOnRows
-        return recentFixes
-            .filter { entry, _ in !shownEntries.contains(entry) && !undoingEarlierFixes.contains(entry) }
-            .compactMap { entry, receipts -> DictionaryPastMeetingsEarlierFix? in
-                let hidden = receipts.filter { !shownIDs.contains($0.id) }
-                let meetings = hidden.reduce(0) { $0 + $1.fixedCount }
-                return meetings > 0 ? DictionaryPastMeetingsEarlierFix(entry: entry, meetings: meetings) : nil
+        let undoing = undoingEarlierFixes
+        let isListed = { (entry: CustomDictionaryEntry) in
+            !shownEntries.contains(entry) && !undoing.contains(entry)
+        }
+        var fixes: [CustomDictionaryEntry: DictionaryPastMeetingsEarlierFix] = [:]
+        for (entry, receipts) in recentFixes where isListed(entry) {
+            let hidden = receipts.filter { !shownIDs.contains($0.id) }
+            let meetings = hidden.reduce(0) { $0 + $1.fixedCount }
+            if meetings > 0 {
+                fixes[entry] = DictionaryPastMeetingsEarlierFix(entry: entry, meetings: meetings, note: earlierFixNotes[entry])
             }
+        }
+        for (entry, note) in earlierFixNotes where fixes[entry] == nil && isListed(entry) {
+            fixes[entry] = DictionaryPastMeetingsEarlierFix(entry: entry, meetings: 0, note: note)
+        }
+        return fixes.values
             .sorted { $0.entry.spoken.localizedCaseInsensitiveCompare($1.entry.spoken) == .orderedAscending }
     }
 
@@ -148,7 +167,9 @@ final class DictionaryPastMeetingsModel: ObservableObject {
         let shownIDs = receiptIDsShownOnRows
         let receipts = (recentFixes[entry] ?? []).filter { !shownIDs.contains($0.id) }
         guard !receipts.isEmpty, undoingEarlierFixes.insert(entry).inserted else { return }
-        runUndo(receipts, rowID: nil) { [weak self] in
+        earlierFixNotes[entry] = nil
+        runUndo(receipts, rowID: nil) { [weak self] note in
+            self?.earlierFixNotes[entry] = note
             self?.undoingEarlierFixes.remove(entry)
         }
     }
@@ -164,6 +185,7 @@ final class DictionaryPastMeetingsModel: ObservableObject {
             if case .undoing = action { return true }
             return false
         }
+        earlierFixNotes = [:]
         let backups = self.backups
         let meetingsDirectory = self.meetingsDirectory
         Task { [weak self] in
@@ -293,7 +315,7 @@ final class DictionaryPastMeetingsModel: ObservableObject {
     private func runUndo(
         _ receipts: [DictionaryPastMeetingFixReceipt],
         rowID: UUID?,
-        completion: (@MainActor () -> Void)? = nil
+        completion: (@MainActor (_ note: String?) -> Void)? = nil
     ) {
         if let rowID {
             actions[rowID] = .undoing
@@ -326,8 +348,8 @@ final class DictionaryPastMeetingsModel: ObservableObject {
                 .filter { !$0.value.isEmpty }
             // Busy meetings keep their backups, so their Undo stays.
             self.remember(leftovers)
+            let note = DictionaryPastMeetingFixCopy.undone(result)
             if let rowID, self.rows.contains(where: { $0.id == rowID }) {
-                let note = DictionaryPastMeetingFixCopy.undone(result)
                 if !leftovers.isEmpty {
                     self.actions[rowID] = .fixed(leftovers, note: note)
                 } else if let note {
@@ -336,7 +358,7 @@ final class DictionaryPastMeetingsModel: ObservableObject {
                     self.actions[rowID] = nil
                 }
             }
-            completion?()
+            completion?(note)
             if self.isSheetOpen {
                 self.scheduleScan(delay: .zero)
             }
@@ -474,7 +496,7 @@ struct DictionaryPastMeetingsLine: View {
         case .note(let text):
             return text
         case .earlierFix(let fix):
-            return DictionaryPastMeetingFixCopy.earlierFix(fix.entry, meetings: fix.meetings)
+            return fix.note ?? DictionaryPastMeetingFixCopy.earlierFix(fix.entry, meetings: fix.meetings)
         }
     }
 

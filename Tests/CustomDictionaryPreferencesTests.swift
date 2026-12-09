@@ -197,6 +197,48 @@ func testCustomDictionaryPreferences() {
         )
     }
 
+    runSuite("CustomDictionary editor refuses only rows that would read back as a different rule") {
+        for word in ["E=mc2", "a->b", "x => y"] {
+            assertTrue(CustomDictionaryFormat.containsRuleDelimiter(word), "\(word) holds a delimiter")
+            assertTrue(
+                CustomDictionaryFormat.editorRowSplitsAtDelimiter(spoken: word, replacement: ""),
+                "bare \(word) would save as a different rule"
+            )
+            assertEqual(CustomDictionaryFormat.editorLine(spoken: word, replacement: ""), nil, "bare \(word) isn't saved")
+            assertEqual(CustomDictionaryFormat.editorLine(spoken: word, replacement: word), nil, "\(word) fixed to itself isn't saved")
+        }
+        assertEqual(
+            CustomDictionaryFormat.editorLine(spoken: "a->b", replacement: "ab"),
+            nil,
+            "a Mistake holding '->' would split there, so it isn't saved"
+        )
+        for word in ["PostHog", "e-mail", "C++", "a > b"] {
+            assertFalse(CustomDictionaryFormat.containsRuleDelimiter(word), "\(word) saves as written")
+            assertEqual(CustomDictionaryFormat.editorLine(spoken: word, replacement: ""), word, "\(word) saves as written")
+        }
+
+        // Rules whose Fix (or a Mistake with a Fix) holds "=" or "=>" read back
+        // as the same rule, so editing anything else in Settings keeps them.
+        let saved = """
+        equals -> =
+        arrow -> ->
+        fat arrow -> =>
+        E=mc2 -> E=mc²
+        a => b -> a⇒b
+        """
+        let reparsed = CustomDictionaryPreferences.entries(from: saved)
+        assertEqual(reparsed.count, 5, "every saved rule parses")
+        let lines = reparsed.compactMap { CustomDictionaryFormat.editorLine(spoken: $0.spoken, replacement: $0.replacement) }
+        assertEqual(lines.joined(separator: "\n"), saved, "each rule saves back as the same line")
+        assertEqual(CustomDictionaryPreferences.entries(from: lines.joined(separator: "\n")), reparsed, "and reads back as the same rule")
+        assertEqual(
+            CustomDictionarySaveNote.text(saveFailed: false, droppedLocal: false, delimiterRow: true),
+            "A word can't contain \"->\", \"=>\" or \"=\", so that row isn't saved.",
+            "the editor says why the row isn't saved"
+        )
+        assertEqual(CustomDictionarySaveNote.text(saveFailed: false, droppedLocal: false), nil, "no note without a problem")
+    }
+
     runSuite("CustomDictionaryPreferences persists raw text") {
         let (defaults, suiteName) = makeCustomDictionaryDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -247,6 +289,29 @@ func testCustomDictionaryPreferences() {
             corrected,
             "the CAT should not alter concatenate or bobcat",
             "processor should not replace inside larger words"
+        )
+    }
+
+    runSuite("CustomDictionaryTextProcessor applies corrections inside Chinese and Japanese text") {
+        let entries = CustomDictionaryPreferences.entries(from: """
+        とうきょう -> 東京
+        post hog -> PostHog
+        """)
+
+        assertEqual(
+            CustomDictionaryTextProcessor.apply(to: "私はとうきょうに行きます", entries: entries),
+            "私は東京に行きます",
+            "a correction between kana with no spaces still applies"
+        )
+        assertEqual(
+            CustomDictionaryTextProcessor.apply(to: "我们用post hog看数据", entries: entries),
+            "我们用PostHog看数据",
+            "a Latin term next to Han characters still applies"
+        )
+        assertEqual(
+            CustomDictionaryTextProcessor.apply(to: "the post hogs stay", entries: entries),
+            "the post hogs stay",
+            "Latin word boundaries still hold"
         )
     }
 

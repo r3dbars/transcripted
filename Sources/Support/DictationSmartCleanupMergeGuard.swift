@@ -70,6 +70,18 @@ enum DictationSmartCleanupMergeGuard {
         "the", "a", "an", "of", "to", "in", "on", "at", "for",
         "and", "or", "is", "it", "that", "this", "with", "be", "by", "as",
     ]
+    /// Apostrophes are already stripped (`alphanumericCore`), so "don't" is "dont".
+    private static let negationWords: Set<String> = [
+        "not", "no", "never", "nor", "neither", "none", "nothing", "nobody", "nowhere", "without",
+        "cannot", "cant", "dont", "doesnt", "didnt", "wont", "wouldnt", "shouldnt", "couldnt",
+        "isnt", "arent", "wasnt", "werent", "havent", "hasnt", "hadnt", "aint", "mustnt", "neednt",
+    ]
+    private static let numberWords: Set<String> = [
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen",
+        "nineteen", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+        "hundred", "thousand", "million", "billion",
+    ]
     private static let outerSentencePunctuation: Set<Character> = [
         ",", ".", ";", ":", "!", "?", "(", ")", "\"", "'", "’", "“", "”", "‘", "[", "]", "{", "}", "—", "–",
     ]
@@ -311,16 +323,24 @@ enum DictationSmartCleanupMergeGuard {
     }
 
     private static func isAllowedDeletion(deletedWords: [Token], afterIndex: Int, in tokens: [Token]) -> Bool {
-        if deletedWords.count <= defaultMaxDeletionWords { return true }
+        // A dropped "not" or number flips the meaning, so even a short span
+        // that holds one needs the same evidence as a long one.
+        let meaningWords = deletedWords.map(\.alphanumericCore).filter(isMeaningBearingWord)
+        if deletedWords.count <= defaultMaxDeletionWords && meaningWords.isEmpty { return true }
         guard deletedWords.count <= guidedMaxDeletionWords else { return false }
 
-        if hasSelfCorrectionCueAtTail(of: deletedWords) {
+        // A lone "no" is a cue word too, but on its own it's the negation itself.
+        if (meaningWords.isEmpty || deletedWords.count > 1) && hasSelfCorrectionCueAtTail(of: deletedWords) {
             return true
         }
 
         let upcoming = tokens[afterIndex...].lazy.filter(\.isWord).prefix(restartLookaheadWords)
         let upcomingWords = Array(upcoming)
-        if let first = upcomingWords.first {
+        // A lone "not" or number right before "actually", "mean" or "wait" is
+        // usually part of the sentence ("did not mean to"), not an abandoned
+        // phrase, so it only goes when the words after it say it again.
+        let isLoneMeaningWord = !meaningWords.isEmpty && deletedWords.count == 1
+        if !isLoneMeaningWord, let first = upcomingWords.first {
             if selfCorrectionCues.contains(first.alphanumericCore) { return true }
             if selfCorrectionLeadIns.contains(first.alphanumericCore),
                upcomingWords.count >= 2,
@@ -330,11 +350,22 @@ enum DictationSmartCleanupMergeGuard {
             }
         }
 
+        let lookaheadSet = Set(upcomingWords.map(\.alphanumericCore))
+        // A restart may drop a negation or number only when it says it again.
+        guard meaningWords.allSatisfy(lookaheadSet.contains) else { return false }
+        if deletedWords.count <= defaultMaxDeletionWords { return true }
+
         let deletedContent = deletedWords.map(\.alphanumericCore).filter { !glueWords.contains($0) }
         guard !deletedContent.isEmpty else { return false }
-        let lookaheadSet = Set(upcomingWords.map(\.alphanumericCore))
         let repeatedCount = deletedContent.filter { lookaheadSet.contains($0) }.count
         return repeatedCount * 2 >= deletedContent.count
+    }
+
+    /// Negations and numbers: words whose loss changes what was said.
+    private static func isMeaningBearingWord(_ alphanumericCore: String) -> Bool {
+        alphanumericCore.contains(where: \.isNumber)
+            || negationWords.contains(alphanumericCore)
+            || numberWords.contains(alphanumericCore)
     }
 
     private static func hasSelfCorrectionCueAtTail(of deletedWords: [Token]) -> Bool {

@@ -278,6 +278,49 @@ func testDictationSmartCleanupCore() {
         assertEqual(shortDelete.stats.allowedDeletions, 1, "allowed deletion counted")
         assertEqual(shortDelete.text, "Can you check the staging logs and rerun the build today?", "fillers dropped cleanly")
 
+        let droppedNot = DictationSmartCleanupMergeGuard.apply(
+            input: "we should not ship this build until the release notes are done",
+            candidate: "We should ship this build until the release notes are done."
+        )
+        assertEqual(droppedNot.stats.blockedDeletions, 1, "a dropped 'not' is a meaning change, not a filler")
+        assertEqual(droppedNot.text, "We should not ship this build until the release notes are done.", "'not' restored")
+
+        for (input, candidate) in [
+            ("i did not mean to delete the staging branch", "I did mean to delete the staging branch."),
+            ("we should not actually ship this build", "We should actually ship this build."),
+            ("i can not wait to ship the build", "I can wait to ship the build."),
+        ] {
+            let flipped = DictationSmartCleanupMergeGuard.apply(input: input, candidate: candidate)
+            assertEqual(flipped.stats.blockedDeletions, 1, "a lone 'not' before a cue word is kept: \(input)")
+            assertTrue(flipped.text.lowercased().contains(" not "), "'not' restored: \(input)")
+        }
+
+        let droppedLoneNo = DictationSmartCleanupMergeGuard.apply(
+            input: "there is no reason to rerun the staging build tonight",
+            candidate: "There is reason to rerun the staging build tonight."
+        )
+        assertEqual(droppedLoneNo.text, "There is no reason to rerun the staging build tonight.", "a lone 'no' is kept")
+
+        let droppedNumbers = DictationSmartCleanupMergeGuard.apply(
+            input: "we need 12 more seats and two extra monitors for the new office",
+            candidate: "We need more seats and extra monitors for the new office."
+        )
+        assertEqual(droppedNumbers.stats.blockedDeletions, 2, "digits and number words are kept")
+        assertEqual(droppedNumbers.text, "We need 12 more seats and two extra monitors for the new office.", "numbers restored")
+
+        let correctedNumber = DictationSmartCleanupMergeGuard.apply(
+            input: "book the room for three no four people on friday afternoon",
+            candidate: "Book the room for four people on Friday afternoon."
+        )
+        assertFalse(correctedNumber.stats.intervened, "a self-corrected number may still be dropped")
+        assertEqual(correctedNumber.text, "Book the room for four people on Friday afternoon.", "only the corrected number stays")
+
+        let repeatedNot = DictationSmartCleanupMergeGuard.apply(
+            input: "we should not we should not ship this build before the release review",
+            candidate: "We should not ship this build before the release review."
+        )
+        assertFalse(repeatedNot.stats.intervened, "a restart that says 'not' again may drop the first copy")
+
         let cueDelete = DictationSmartCleanupMergeGuard.apply(
             input: "we should deploy the blue banner on tuesday morning actually we should deploy the gray banner on wednesday morning instead of friday",
             candidate: "We should deploy actually we should deploy the gray banner on Wednesday morning instead of Friday."

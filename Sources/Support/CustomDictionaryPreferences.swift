@@ -84,7 +84,12 @@ enum CustomDictionaryPreferences {
 
 /// The line under the dictionary editor after a save, or nil.
 enum CustomDictionarySaveNote {
-    static func text(saveFailed: Bool, droppedLocal: Bool, conflicted: Bool = false) -> String? {
+    static func text(
+        saveFailed: Bool,
+        droppedLocal: Bool,
+        conflicted: Bool = false,
+        delimiterRow: Bool = false
+    ) -> String? {
         if saveFailed { return "Couldn't save the dictionary just now. Your next change will try again." }
         if droppedLocal {
             return "The dictionary is full (\(CustomDictionaryFormat.maxEntries) rules or \(CustomDictionaryFormat.maxRawTextLength.formatted()) characters). Changes past the limit aren't saved; remove some rules to make room."
@@ -92,7 +97,43 @@ enum CustomDictionarySaveNote {
         if conflicted {
             return "A rule for the same words was just saved from outside this window, so it replaced your unsaved row."
         }
+        if delimiterRow {
+            return "A word can't contain \"->\", \"=>\" or \"=\", so that row isn't saved."
+        }
         return nil
+    }
+}
+
+extension CustomDictionaryFormat {
+    /// True when a field holds "->", "=>" or "=".
+    static func containsRuleDelimiter(_ field: String) -> Bool {
+        delimiters.contains { field.contains($0) }
+    }
+
+    /// True when an editor row would read back as a different rule once
+    /// saved. A row saves as "Mistake -> Fix" and reads back split at the
+    /// first "->", so only a Mistake holding "->", or a bare word (no Fix)
+    /// holding "->", "=>" or "=", splits in the wrong place ("E=mc2" alone
+    /// would rewrite every "E"). A Fix like "=" or "E=mc²" reads back fine.
+    static func editorRowSplitsAtDelimiter(spoken: String, replacement: String) -> Bool {
+        let spoken = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let replacement = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isBareWord = replacement.isEmpty || replacement == spoken
+        return spoken.contains("->") || (isBareWord && containsRuleDelimiter(spoken))
+    }
+
+    /// The line an editor row saves as, or nil for a blank row or one that
+    /// would read back as a different rule (it stays on screen unsaved).
+    static func editorLine(spoken: String, replacement: String) -> String? {
+        let spoken = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let replacement = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !spoken.isEmpty, !editorRowSplitsAtDelimiter(spoken: spoken, replacement: replacement) else {
+            return nil
+        }
+        if replacement.isEmpty || replacement == spoken {
+            return spoken
+        }
+        return "\(spoken) -> \(replacement)"
     }
 }
 

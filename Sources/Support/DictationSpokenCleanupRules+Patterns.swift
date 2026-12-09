@@ -127,6 +127,24 @@ extension DictationSpokenCleanupRules {
         "front end": "frontend", "back end": "backend", "drop down": "dropdown", "auto complete": "autocomplete"
     ]
 
+    /// "drop down" after a determiner names the control ("the drop down to the left").
+    static let dropDownNounBefore: Set<String> = [
+        "a", "an", "the", "this", "that", "each", "every", "my", "your", "our", "their", "its",
+        "his", "her", "which", "any", "another", "new",
+    ]
+    /// So does "drop down" before a control noun ("drop down menu").
+    static let dropDownNounAfter: Set<String> = [
+        "menu", "menus", "list", "lists", "box", "boxes", "button", "buttons", "field", "fields",
+        "selector", "selectors", "option", "options", "picker", "control",
+    ]
+    /// Otherwise it's the verb only after a subject, modal or "to"; with no
+    /// such word ("Use drop down to pick the region") it still joins.
+    static let dropDownVerbBefore: Set<String> = [
+        "to", "will", "would", "should", "can", "could", "might", "must", "may", "please", "let's",
+        "i", "we", "you", "they", "he", "she", "it", "don't", "didn't", "won't", "can't", "just", "then",
+        "also", "could've", "should've", "gonna", "wanna",
+    ]
+
     /// Product names and acronyms that are never ordinary lowercase English words.
     static let brands: [String: String] = {
         let words = """
