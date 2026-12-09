@@ -147,6 +147,7 @@ extension TranscriptionTaskManager {
                         healthInfo: Self.retryHealthInfo(for: failed),
                         splitLocalSpeakers: failed.splitLocalSpeakers,
                         meetingTitle: failed.meetingTitle,
+                        sourceApp: failed.sourceApp,
                         recordingDate: failed.recordingDate ?? failed.timestamp,
                         sourceFailedTranscriptionId: failedId,
                         languageSelection: failed.languageSelection

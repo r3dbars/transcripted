@@ -96,6 +96,7 @@ public struct FailedTranscription: Identifiable, Codable, Equatable {
     public var systemAudioURL: URL?
     public var errorMessage: String
     public let meetingTitle: String?
+    public let sourceApp: String?
     public var retryCount: Int
     public var lastRetryDate: Date?
     /// Typed classification captured at the point the original error was thrown.
@@ -123,6 +124,7 @@ public struct FailedTranscription: Identifiable, Codable, Equatable {
         systemAudioURL: URL?,
         errorMessage: String,
         meetingTitle: String? = nil,
+        sourceApp: String? = nil,
         retryCount: Int = 0,
         lastRetryDate: Date? = nil,
         errorKind: PipelineErrorKind? = nil,
@@ -138,6 +140,7 @@ public struct FailedTranscription: Identifiable, Codable, Equatable {
         self.systemAudioURL = systemAudioURL
         self.errorMessage = errorMessage
         self.meetingTitle = meetingTitle
+        self.sourceApp = sourceApp
         self.retryCount = retryCount
         self.lastRetryDate = lastRetryDate
         self.errorKind = errorKind
@@ -155,6 +158,7 @@ public struct FailedTranscription: Identifiable, Codable, Equatable {
         case systemAudioURL
         case errorMessage
         case meetingTitle
+        case sourceApp
         case retryCount
         case lastRetryDate
         case errorKind
@@ -173,6 +177,7 @@ public struct FailedTranscription: Identifiable, Codable, Equatable {
         systemAudioURL = try container.decodeIfPresent(URL.self, forKey: .systemAudioURL)
         errorMessage = try container.decode(String.self, forKey: .errorMessage)
         meetingTitle = try container.decodeIfPresent(String.self, forKey: .meetingTitle)
+        sourceApp = try container.decodeIfPresent(String.self, forKey: .sourceApp)
         retryCount = try container.decodeIfPresent(Int.self, forKey: .retryCount) ?? 0
         lastRetryDate = try container.decodeIfPresent(Date.self, forKey: .lastRetryDate)
         errorKind = try container.decodeIfPresent(PipelineErrorKind.self, forKey: .errorKind)
@@ -191,6 +196,7 @@ public struct FailedTranscription: Identifiable, Codable, Equatable {
         try container.encodeIfPresent(systemAudioURL, forKey: .systemAudioURL)
         try container.encode(errorMessage, forKey: .errorMessage)
         try container.encodeIfPresent(meetingTitle, forKey: .meetingTitle)
+        try container.encodeIfPresent(sourceApp, forKey: .sourceApp)
         try container.encode(retryCount, forKey: .retryCount)
         try container.encodeIfPresent(lastRetryDate, forKey: .lastRetryDate)
         try container.encodeIfPresent(errorKind, forKey: .errorKind)

@@ -1306,6 +1306,10 @@ func testMeetingPromptDetector() async {
         assertEqual(box.candidate?.id, "mic:teams", "a Teams tab shares the Teams candidate id")
         assertEqual(box.candidate?.title, "Teams call detected", "the prompt should name Teams")
         assertEqual(box.candidate?.analyticsAppSignal, "browser_mic", "it still came from a browser")
+        assertEqual(detector.recordingSourceApp(for: box.candidate), "com.microsoft.edgemac",
+                    "accepting a Teams web prompt snapshots the browser, not the Teams app")
+        assertEqual(detector.recordingSourceApp(for: nil), "com.microsoft.edgemac",
+                    "starting with the shortcut during the same call uses the browser too")
     }
 
     await runSuite("MeetingPromptDetector browser evidence — audio playing back shortens the wait") {

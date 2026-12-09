@@ -111,6 +111,7 @@ only some of them in the Markdown; see "Version 2 frontmatter" below.
 | `total_word_count` | `1204` | |
 | `title` | `"Weekly Sync"` | Optional at save (imported audio, detected meetings); the restyle always writes one. |
 | `imported_at` | `2026-09-24T19:34:04Z` | Imported files only: when the file was transcribed, as a UTC ISO 8601 instant. `date`/`time` stay the original recording time; the app lists an import by this key so it shows up where it was just made. Kept when the same file is re-transcribed. |
+| `source_app` | `"us.zoom.xos"` | Optional. Local call app bundle ID determined when recording starts, or `"browser-call"` when the browser cannot be identified. Kept through restyling and re-transcription. Absent for imports and recordings with no known source. |
 | `starred` | `true` | Optional. Set from a meeting's ⋯ menu or its opened card on Home; absent means not starred. Automatic meeting-audio deletion skips starred meetings. Kept when the meeting is re-transcribed. |
 
 The `transcription_engine` value identifies the concrete model used, not a

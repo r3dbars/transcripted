@@ -443,6 +443,7 @@ $test_entries
 EOF
 
 APP_SOURCES=(
+    "Sources/UI/Settings/MeetingSourceAppIcon.swift"
     ${SHARED_TEST_STORAGE_SOURCES[@]+"${SHARED_TEST_STORAGE_SOURCES[@]}"}
     ${SHARED_PASTEBACK_SUPPORT_SOURCES[@]+"${SHARED_PASTEBACK_SUPPORT_SOURCES[@]}"}
     "Sources/Support/ActivationPolicyController.swift"

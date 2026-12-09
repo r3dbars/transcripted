@@ -60,6 +60,7 @@ public struct TranscriptionTask: Identifiable {
     public let healthInfo: RecordingHealthInfo?
     public let splitLocalSpeakers: Bool
     public let meetingTitle: String?
+    public let sourceApp: String?
     public let recordingDate: Date?
     public let languageSelection: TranscriptionLanguageSelection
 
@@ -71,6 +72,7 @@ public struct TranscriptionTask: Identifiable {
         healthInfo: RecordingHealthInfo? = nil,
         splitLocalSpeakers: Bool = false,
         meetingTitle: String? = nil,
+        sourceApp: String? = nil,
         recordingDate: Date? = nil,
         languageSelection: TranscriptionLanguageSelection = .automatic
     ) {
@@ -82,6 +84,7 @@ public struct TranscriptionTask: Identifiable {
         self.healthInfo = healthInfo
         self.splitLocalSpeakers = splitLocalSpeakers
         self.meetingTitle = meetingTitle
+        self.sourceApp = sourceApp
         self.recordingDate = recordingDate
         self.languageSelection = languageSelection
     }

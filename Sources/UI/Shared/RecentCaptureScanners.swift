@@ -36,6 +36,7 @@ struct RecentMeetingItem: Identifiable, Equatable, Sendable {
     /// `recorded_at` with its UTC offset; nil for files saved without one.
     /// `date` comes from the offset-free `date:`/`time:` pair instead.
     var recordedAt: CaptureRecordedAt? = nil
+    var sourceApp: String? = nil
 
     /// What the row shows: a title the person set with Rename, then the
     /// on-device title, then the app's own. `title` stays the saved

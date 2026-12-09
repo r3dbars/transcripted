@@ -169,6 +169,7 @@ final class MeetingCaptureBridge: ObservableObject {
     func startRecording(
         timeout: UInt64 = TranscriptedConstants.meetingStartTimeout,
         languageSelection: TranscriptionLanguageSelection = .automatic,
+        sourceApp: String? = nil,
         capturesSystemAudio: Bool = true
     ) async -> Bool {
         expectedStopGeneration = nil
@@ -178,6 +179,7 @@ final class MeetingCaptureBridge: ObservableObject {
         }
         if audio.isRecording { return true }
         audio.recordingLanguageSelection = languageSelection
+        audio.recordingSourceApp = sourceApp
         audio.capturesSystemAudio = capturesSystemAudio
         audio.recordsSystemAudioTimeline = CallSpeakerNamesPreferences.isEnabled()
         pendingStartRequiresSystemAudio = capturesSystemAudio

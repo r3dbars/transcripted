@@ -1,10 +1,54 @@
 import AppKit
 import Foundation
+#if canImport(TranscriptedCore)
+import TranscriptedCore
+#endif
 
 @available(macOS 14.0, *)
 extension MeetingPromptDetector {
     // Members here that drop `private` do so only because another
     // MeetingPromptDetector file uses them; treat them as private to the type.
+
+    /// Attribute the source from the selected prompt or current call activity.
+    /// Opening a browser or seeing a calendar invite alone doesn't name an app.
+    func recordingSourceApp(for candidate: Candidate?) -> String? {
+        if let sourceApp = candidate?.sourceApp { return sourceApp }
+        guard candidate?.reason.isAdHocCallSignal != true else { return nil }
+
+        let providers = candidate.map { [$0.provider] } ?? MeetingPromptProvider.allCases
+        let nativeSources = providers.compactMap { provider in
+            Self.nativeSourceApp(in: micActiveBundleIDs, provider: provider, frontmostBundleID: nil)
+                ?? Self.nativeSourceApp(in: audioOutputActiveBundleIDs, provider: provider, frontmostBundleID: nil)
+        }
+        let browserProvider = detectedCallSession?.namedBrowserProvider
+        if let browserProvider, providers.contains(browserProvider),
+           micActiveBundleIDs.contains(where: MeetingPromptProvider.isBrowserBundleID) {
+            guard nativeSources.isEmpty else { return nil }
+            return Self.browserSourceApp(in: micActiveBundleIDs)
+                ?? TranscriptFrontmatter.browserCallSourceApp
+        }
+        if nativeSources.count == 1 { return nativeSources.first }
+        return candidate?.provider == .googleMeet ? TranscriptFrontmatter.browserCallSourceApp : nil
+    }
+
+    static func nativeSourceApp(
+        in bundleIDs: Set<String>, provider: MeetingPromptProvider, frontmostBundleID: String?
+    ) -> String? {
+        let matches = provider.activeBundleIdentifiers.filter { family in
+            bundleIDs.contains { $0.matchesBundleFamily(family) }
+        }
+        if let frontmostBundleID, matches.contains(frontmostBundleID) { return frontmostBundleID }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    static func browserSourceApp(in bundleIDs: Set<String>) -> String? {
+        let apps = Set(bundleIDs.compactMap { bundleID -> String? in
+            if bundleID.matchesBundleFamily("com.google.Chrome.canary") { return "com.google.Chrome.canary" }
+            return MeetingPromptProvider.browserFamily(forBundleID: bundleID)
+                .map(MeetingPromptProvider.browserAppFamily(forBundleFamily:))
+        })
+        return apps.count == 1 ? apps.first : nil
+    }
 
     // MARK: - Browser call evidence
 
@@ -68,7 +112,15 @@ extension MeetingPromptDetector {
         // `.googleMeet` from the signal mapping always means "some browser";
         // native apps never map to it.
         guard signal.provider == .googleMeet else {
-            return micInputCandidate(for: signal.provider, reason: signal.reason, evidence: .nativeApp, now: now)
+            let bundleIDs = switch signal.reason {
+            case .micInput: micActiveBundleIDs
+            case .audioOutput: audioOutputActiveBundleIDs
+            default: Set([frontmostBundleID].compactMap { $0 })
+            }
+            return micInputCandidate(
+                for: signal.provider, reason: signal.reason, evidence: .nativeApp, now: now,
+                sourceApp: Self.nativeSourceApp(in: bundleIDs, provider: signal.provider, frontmostBundleID: frontmostBundleID)
+            )
         }
 
         let families = browserFamiliesForEvidence(reason: signal.reason, frontmostBundleID: frontmostBundleID)
@@ -116,11 +168,15 @@ extension MeetingPromptDetector {
 
         switch decision {
         case .prompt(let provider, let evidence):
+            let bundleIDs = signal.reason == .cameraInput
+                ? Set([frontmostBundleID].compactMap { $0 }) : micActiveBundleIDs
             return micInputCandidate(
                 for: provider ?? .googleMeet,
                 reason: signal.reason,
                 evidence: evidence,
-                now: now
+                now: now,
+                sourceApp: Self.browserSourceApp(in: bundleIDs)
+                    ?? TranscriptFrontmatter.browserCallSourceApp
             )
         case .wait(let recheckAt):
             // Keep looking: the user may switch to the Meet tab, or the wait

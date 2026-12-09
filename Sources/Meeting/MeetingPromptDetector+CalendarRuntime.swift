@@ -114,7 +114,8 @@ extension MeetingPromptDetector {
                     for: provider,
                     now: now,
                     title: presentation.title,
-                    detail: presentation.detail
+                    detail: presentation.detail,
+                    sourceApp: Self.nativeSourceApp(in: runningBundleIDs, provider: provider, frontmostBundleID: frontmostBundleID)
                 ),
                 score: presentation.score
             )
@@ -125,7 +126,8 @@ extension MeetingPromptDetector {
         for provider: MeetingPromptProvider,
         now: Date,
         title: String? = nil,
-        detail: String? = nil
+        detail: String? = nil,
+        sourceApp: String? = nil
     ) -> Candidate {
         Candidate(
             id: "runtime:\(provider.rawValue)",
@@ -137,7 +139,8 @@ extension MeetingPromptDetector {
             startDate: now,
             endDate: now.addingTimeInterval(MeetingPromptHeuristics.runtimeReminderSnoozeInterval),
             meetingURL: nil,
-            suggestedTranscriptTitle: nil
+            suggestedTranscriptTitle: nil,
+            sourceApp: sourceApp
         )
     }
 

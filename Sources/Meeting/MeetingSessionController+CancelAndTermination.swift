@@ -74,8 +74,7 @@ extension MeetingSessionController {
             reason: reason.rawValue
         )
         activeRecordingTrigger = .unknown
-        activeRecordingSuggestedTitle = nil
-        activeRecordingStartedAt = nil
+        clearActiveRecordingMetadata()
         restoreStateAfterRecordingEndedWithoutNewWork()
         AppSoundPlayer.shared.play(.dictationCancelled)
         Self.runtimeDiagnosticsRecorder?.clearSession(kind: "meeting", outcome: "cancelled")
@@ -210,10 +209,10 @@ extension MeetingSessionController {
             stoppedFiles = (micURL: files.micURL, systemURL: files.systemURL)
             stopTimedOut = files.didTimeOut
             let meetingTitle = activeRecordingSuggestedTitle
+            let sourceApp = activeRecordingSourceApp
             let recordingDate = activeRecordingStartedAt
             activeRecordingTrigger = .unknown
-            activeRecordingSuggestedTitle = nil
-            activeRecordingStartedAt = nil
+            clearActiveRecordingMetadata()
 
             if files.didTimeOut {
                 // The late completion may already be buffered even when the
@@ -225,6 +224,7 @@ extension MeetingSessionController {
                     systemAudioURL: files.systemURL,
                     errorMessage: "Meeting saved before quit. Audio is safe; finish the transcript from the Meetings page after reopening.",
                     meetingTitle: meetingTitle,
+                    sourceApp: sourceApp,
                     recordingDate: recordingDate,
                     splitLocalSpeakers: LocalSpeakerPreferences.isEnabled(),
                     languageSelection: recordingLanguageSelection,
@@ -237,6 +237,7 @@ extension MeetingSessionController {
                     systemAudioURL: files.systemURL,
                     errorMessage: "Meeting saved before quit. Audio is safe; finish the transcript from the Meetings page after reopening.",
                     meetingTitle: meetingTitle,
+                    sourceApp: sourceApp,
                     recordingDate: recordingDate,
                     splitLocalSpeakers: LocalSpeakerPreferences.isEnabled(),
                     languageSelection: recordingLanguageSelection,

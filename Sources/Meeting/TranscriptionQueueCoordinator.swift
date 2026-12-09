@@ -55,6 +55,7 @@ final class TranscriptionQueueCoordinator {
         /// uses it so short files from a long meeting whose capture broke are
         /// never mistaken for an accidental start. Nil for imports.
         var sessionLength: TimeInterval?
+        var sourceApp: String? = nil
 
         /// Snapshot of People-in-the-room at enqueue for recorded jobs.
         /// Imports stay `false` (system-channel).
@@ -151,6 +152,7 @@ final class TranscriptionQueueCoordinator {
         healthInfo: RecordingHealthInfo,
         captureDiagnostics: [String: String],
         meetingTitle: String?,
+        sourceApp: String? = nil,
         recordingDate: Date,
         startTrigger: MeetingSessionController.StartTrigger,
         languageSelection: TranscriptionLanguageSelection = .automatic,
@@ -163,7 +165,8 @@ final class TranscriptionQueueCoordinator {
             micURL: micURL,
             systemURL: systemURL,
             meetingTitle: meetingTitle,
-            recordingDate: recordingDate
+            recordingDate: recordingDate,
+            sourceApp: sourceApp
         )
         let job = QueuedTranscriptionJob(
             id: UUID(),
@@ -183,7 +186,8 @@ final class TranscriptionQueueCoordinator {
             promptTelemetryProperties: promptTelemetryProperties,
             promptRecordingStartedAt: promptRecordingStartedAt,
             importedRecoverySession: nil,
-            sessionLength: sessionLength
+            sessionLength: sessionLength,
+            sourceApp: request.sourceApp
         )
 
         return enqueue(job)
@@ -418,6 +422,7 @@ final class TranscriptionQueueCoordinator {
                 outputFolder: MeetingStoragePaths.transcriptsFolder,
                 healthInfo: healthInfo,
                 meetingTitle: meetingTitle,
+                sourceApp: job.sourceApp,
                 splitLocalSpeakers: splitLocalSpeakers,
                 recordingDate: recordingDate,
                 languageSelection: job.languageSelection,
@@ -768,6 +773,7 @@ final class TranscriptionQueueCoordinator {
                     systemURL: systemURL,
                     meetingTitle: meetingTitle,
                     recordingDate: recordingDate,
+                    sourceApp: job.sourceApp,
                     options: MeetingTranscriptionOptions(splitLocalSpeakers: splitLocalSpeakers)
                 ),
                 errorMessage: errorMessage,

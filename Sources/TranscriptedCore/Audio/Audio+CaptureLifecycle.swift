@@ -47,9 +47,9 @@ extension Audio {
         writeBackpressureStopAdmission.begin(generation: sessionGeneration)
         beginWriteErrorTracking(generation: sessionGeneration)
         resetMeetingRouteState(forNewRecording: true)
-        recordingLanguageLock.lock()
-        activeRecordingLanguage = requestedRecordingLanguage
-        recordingLanguageLock.unlock()
+        recordingMetadataLock.withLock {
+            activeRecordingMetadata = requestedRecordingMetadata
+        }
         recordVoiceProcessingStartFallback(.none)
 
         // Reset capture artifacts so a previous session cannot make a new start

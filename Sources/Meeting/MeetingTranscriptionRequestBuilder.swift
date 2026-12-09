@@ -40,6 +40,7 @@ struct RecordedMeetingTranscriptionRequest: Equatable {
     let systemURL: URL?
     let meetingTitle: String?
     let recordingDate: Date
+    var sourceApp: String? = nil
     let options: MeetingTranscriptionOptions
 }
 
@@ -54,6 +55,7 @@ struct FailedMeetingRetryRow: Equatable {
     let languageSelection: TranscriptionLanguageSelection
     let micOnlyByChoice: Bool
     var confirmationMeetingId: UUID? = nil
+    var sourceApp: String? = nil
 }
 
 struct MeetingTranscriptionRequestBuilder {
@@ -92,13 +94,15 @@ struct MeetingTranscriptionRequestBuilder {
         micURL: URL?,
         systemURL: URL?,
         meetingTitle: String?,
-        recordingDate: Date
+        recordingDate: Date,
+        sourceApp: String? = nil
     ) -> RecordedMeetingTranscriptionRequest {
         RecordedMeetingTranscriptionRequest(
             micURL: micURL,
             systemURL: systemURL,
             meetingTitle: meetingTitle,
             recordingDate: recordingDate,
+            sourceApp: sourceApp,
             options: currentOptions()
         )
     }
@@ -118,7 +122,8 @@ struct MeetingTranscriptionRequestBuilder {
             recordingDate: request.recordingDate,
             splitLocalSpeakers: request.options.splitLocalSpeakers,
             languageSelection: languageSelection,
-            micOnlyByChoice: micOnlyByChoice
+            micOnlyByChoice: micOnlyByChoice,
+            sourceApp: request.sourceApp
         )
     }
 

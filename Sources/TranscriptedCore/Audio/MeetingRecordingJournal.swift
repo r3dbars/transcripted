@@ -36,6 +36,7 @@ struct MeetingRecordingJournal: Codable, Equatable {
     var finalMicFilename: String?
     /// Optional for journals written before language selection existed.
     var languageSelection: TranscriptionLanguageSelection? = nil
+    var sourceApp: String? = nil
     /// True for a "Record Just My Mic" recording, so crash recovery keeps the
     /// choice on its failed-queue row. Nil (not false) for two-sided ones.
     var micOnlyByChoice: Bool? = nil
@@ -141,6 +142,7 @@ final class MeetingRecordingJournalStore: @unchecked Sendable {
         systemURL: URL? = nil,
         startedAt: Date = Date(),
         languageSelection: TranscriptionLanguageSelection = .automatic,
+        sourceApp: String? = nil,
         micOnlyByChoice: Bool = false,
         publish: (MeetingRecordingJournalSession) throws -> Void = { _ in }
     ) throws -> MeetingRecordingJournalSession {
@@ -169,6 +171,7 @@ final class MeetingRecordingJournalStore: @unchecked Sendable {
                 systemAudioFilename: systemURL?.lastPathComponent,
                 finalMicFilename: nil,
                 languageSelection: languageSelection,
+                sourceApp: TranscriptFrontmatter.validSourceApp(sourceApp),
                 micOnlyByChoice: micOnlyByChoice ? true : nil
             )
             do {

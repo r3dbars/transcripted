@@ -74,6 +74,10 @@ extension TranscriptSaver {
             yaml += "\nimported_at: \(TranscriptFrontmatter.formatImportedAt(importedAt))"
         }
 
+        if let sourceApp = TranscriptFrontmatter.validSourceApp(formatOptions.sourceApp) {
+            yaml += "\n\(TranscriptFrontmatter.sourceAppKey): \"\(sourceApp)\""
+        }
+
         if formatOptions.starred {
             yaml += "\n\(TranscriptFrontmatter.starredKey): true"
         }

@@ -15,6 +15,7 @@ public class TranscriptionTaskManager: ObservableObject {
         let micURL: URL?
         let systemURL: URL?
         let meetingTitle: String?
+        var sourceApp: String? = nil
         let recordingDate: Date?
         let importedRecoverySession: (any ImportedTranscriptionRecoverySession)?
         let splitLocalSpeakers: Bool
@@ -532,6 +533,7 @@ public class TranscriptionTaskManager: ObservableObject {
                     errorMessage: recordedAudioRetryMessage,
                     taskId: taskId,
                     meetingTitle: audio.meetingTitle,
+                    sourceApp: audio.sourceApp,
                     recordingDate: audio.recordingDate,
                     splitLocalSpeakers: audio.splitLocalSpeakers,
                     languageSelection: audio.languageSelection,
@@ -614,6 +616,7 @@ public class TranscriptionTaskManager: ObservableObject {
                 errorMessage: errorMessage,
                 taskId: taskId,
                 meetingTitle: audio.meetingTitle,
+                sourceApp: audio.sourceApp,
                 recordingDate: audio.recordingDate,
                 splitLocalSpeakers: audio.splitLocalSpeakers,
                 languageSelection: audio.languageSelection,

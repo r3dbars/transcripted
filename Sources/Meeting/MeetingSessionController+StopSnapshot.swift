@@ -53,6 +53,7 @@ extension MeetingSessionController {
                 overrideSystemAudioStatus: systemAudioStatus
             ),
             suggestedTitle: activeRecordingSuggestedTitle,
+            sourceApp: activeRecordingSourceApp,
             recordingStartedAt: activeRecordingStartedAt,
             languageSelection: recordingLanguageSelection,
             sttModel: recordingSTTModel,

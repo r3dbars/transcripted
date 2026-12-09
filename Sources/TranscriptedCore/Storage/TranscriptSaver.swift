@@ -389,6 +389,7 @@ public class TranscriptSaver {
             var options = formatOptions
             options.starred = carried.starred
             options.titleSetByUser = carried.titleSetByUser
+            options.sourceApp = carried.sourceApp
             return formatTranscriptMarkdown(
                 result: result,
                 transcriptId: transcriptId,
@@ -406,7 +407,8 @@ public class TranscriptSaver {
         // A replacement reads authoritative metadata inside the write transaction.
         // Unknown metadata must abort before replacing any bytes or publishing success.
         let expectedMarks = ReplacedTranscriptMarks(
-            starred: formatOptions.starred, titleSetByUser: formatOptions.titleSetByUser
+            starred: formatOptions.starred, titleSetByUser: formatOptions.titleSetByUser,
+            sourceApp: formatOptions.sourceApp
         )
         var markdown = render(expectedMarks)
 
@@ -468,6 +470,7 @@ public class TranscriptSaver {
     struct ReplacedTranscriptMarks: Equatable {
         var starred: Bool
         var titleSetByUser: Bool
+        var sourceApp: String?
     }
 
     /// A leased replacement must retain its captured identity and protection.
@@ -503,7 +506,8 @@ public class TranscriptSaver {
         }
         return ReplacedTranscriptMarks(
             starred: TranscriptFrontmatter.isStarred(values: values),
-            titleSetByUser: TranscriptFrontmatter.isTitleSetByUser(values: values)
+            titleSetByUser: TranscriptFrontmatter.isTitleSetByUser(values: values),
+            sourceApp: TranscriptFrontmatter.sourceApp(values: values)
         )
     }
 

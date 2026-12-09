@@ -56,6 +56,7 @@ extension MeetingSessionController {
             observeCallActivity(snapshot ?? .unknown)
         }
         let rejoinFamilies = offer.candidate == nil ? callEndTracking?.families : nil
+        let rejoinSourceApp = offer.candidate == nil ? activeRecordingSourceApp : nil
         var accepted = false
         let started = await MeetingStopSequence.split(
             stopAndEnqueue: {
@@ -74,7 +75,8 @@ extension MeetingSessionController {
             startNext: {
                 await startRecording(trigger: .detectedPrompt,
                                      suggestedTitle: offer.candidate?.suggestedTranscriptTitle,
-                                     detectedCallCandidate: offer.candidate)
+                                     detectedCallCandidate: offer.candidate,
+                                     sourceAppOverride: rejoinSourceApp)
             }
         )
         if accepted, !started, let candidate = offer.candidate { onMeetingSplitDecision?(candidate, .startFailed) }
