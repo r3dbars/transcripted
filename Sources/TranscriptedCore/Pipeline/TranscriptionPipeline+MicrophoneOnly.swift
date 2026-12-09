@@ -14,6 +14,7 @@ extension Transcription {
         micURL: URL,
         splitLocalSpeakers: Bool = false,
         languageSelection: TranscriptionLanguageSelection = .automatic,
+        lowSpeechCheck: LowSpeechSkipCheck? = nil,
         onProgress: ((Double) -> Void)? = nil
     ) async throws -> TranscriptionResult {
         let parakeet = await MainActor.run { self.parakeet }
@@ -110,6 +111,14 @@ extension Transcription {
                 // All throwing/cancellable STT stages and sweeps have now completed. Verify
                 // cancellation before committing split-mic speaker identities to `speakerDB`.
                 try Task.checkCancellation()
+                // "Skip meetings with no real talk" decides here, before any speaker write.
+                try Self.enforceLowSpeechSkip(
+                    lowSpeechCheck,
+                    micUtterances: splitMicUtterances,
+                    micPlan: pendingMicPlan,
+                    outcomes: (.usable, .notProvided),
+                    droppedSegments: droppedSegments
+                )
                 if let micPlan = pendingMicPlan {
                     let micResult = Self.commitMicChannelPlan(
                         micPlan,
@@ -206,6 +215,13 @@ extension Transcription {
             }
 
             micSamples = []
+            try Self.enforceLowSpeechSkip(
+                lowSpeechCheck,
+                micUtterances: micUtterances,
+                micPlan: nil,
+                outcomes: (.usable, .notProvided),
+                droppedSegments: droppedSegments
+            )
             let mergedMicUtterances = Self.mergeConsecutiveUtterances(micUtterances, maxGap: 1.5)
             guard !mergedMicUtterances.isEmpty else {
                 throw PipelineError.noSpeechDetected

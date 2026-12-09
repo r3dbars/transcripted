@@ -30,6 +30,7 @@ extension Transcription {
         splitLocalSpeakers: Bool = false,
         languageSelection: TranscriptionLanguageSelection = .automatic,
         speakerSeparation: SpeakerSeparationOptions? = nil,
+        lowSpeechCheck: LowSpeechSkipCheck? = nil,
         onProgress: ((Double) -> Void)? = nil
     ) async throws -> TranscriptionResult {
 
@@ -669,6 +670,9 @@ extension Transcription {
             // All throwing/cancellable STT stages and sweeps have now completed. Verify
             // cancellation before committing system and split-mic speaker identities to `speakerDB`.
             try Task.checkCancellation()
+            // "Skip meetings with no real talk" decides here, before any speaker write.
+            try Self.enforceLowSpeechSkip(lowSpeechCheck, systemSegments: transcribedSystemSegments, systemUtterances: systemUtterances,
+                micUtterances: micUtterances, micPlan: pendingMicPlan, outcomes: (microphoneAudioOutcome, systemAudioOutcome), droppedSegments: droppedSegments)
 
             if !transcribedSystemSegments.isEmpty {
                 let identityPlan = Self.planSystemSpeakerIdentities(

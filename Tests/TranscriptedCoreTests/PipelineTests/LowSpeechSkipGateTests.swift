@@ -76,8 +76,9 @@ final class LowSpeechSkipGateTests: XCTestCase {
             processingTime: 1,
             droppedSegments: 0
         )
-        XCTAssertEqual(result.speechSeconds, 30, accuracy: 0.0001)
-        XCTAssertFalse(LowSpeechSkipGate.shouldSkip(speechSeconds: result.speechSeconds, minimum: 30))
+        let total = LowSpeechSkipGate.speechSeconds(of: result.micUtterances + result.systemUtterances)
+        XCTAssertEqual(total, 30, accuracy: 0.0001)
+        XCTAssertFalse(LowSpeechSkipGate.shouldSkip(speechSeconds: total, minimum: 30))
     }
 
     func testBackwardsOrNonFiniteRangesAddNothing() {
@@ -88,5 +89,147 @@ final class LowSpeechSkipGateTests: XCTestCase {
             utterance(1, 3)
         ])
         XCTAssertEqual(total, 2, accuracy: 0.0001)
+    }
+
+    func testShortPausesInsideTalkCountAsTalk() {
+        let spans: [(start: TimeInterval, end: TimeInterval)] = [(0, 10), (11, 20), (25, 30)]
+        XCTAssertEqual(LowSpeechSkipGate.speechSeconds(ofSpans: spans), 24, accuracy: 0.0001)
+        XCTAssertEqual(
+            LowSpeechSkipGate.speechSeconds(ofSpans: spans, bridgingPausesUpTo: 1.5), 25, accuracy: 0.0001,
+            "a 1 s pause counts as talk, a 5 s one doesn't"
+        )
+    }
+
+    // MARK: Only a clean capture may be skipped
+
+    private func evidence(
+        mic: TranscriptionResult.MicrophoneAudioOutcome = .usable,
+        system: TranscriptionResult.SystemAudioOutcome = .usable,
+        dropped: Int = 0,
+        micWords: Bool = true,
+        systemWords: Bool = true
+    ) -> LowSpeechSkipGate.Evidence {
+        LowSpeechSkipGate.Evidence(
+            speechSpans: [(start: 0, end: 5)],
+            microphoneOutcome: mic,
+            systemOutcome: system,
+            droppedSegments: dropped,
+            microphoneHasWords: micWords,
+            systemHasWords: systemWords
+        )
+    }
+
+    private func health(
+        quality: RecordingHealthInfo.CaptureQuality = .excellent,
+        gaps: Int = 0,
+        switches: Int = 0,
+        attenuated: Bool? = nil,
+        systemMissing: Bool? = nil,
+        micUnusable: Bool? = nil,
+        micOnlyByChoice: Bool? = nil,
+        unmeasured: Bool? = nil
+    ) -> RecordingHealthInfo {
+        RecordingHealthInfo(
+            captureQuality: quality,
+            audioGaps: gaps,
+            deviceSwitches: switches,
+            gapDescriptions: [],
+            micAttenuatedByCallApp: attenuated,
+            systemAudioMissing: systemMissing,
+            microphoneAudioUnusable: micUnusable,
+            systemAudioSkippedByChoice: micOnlyByChoice,
+            captureGradeUnmeasured: unmeasured
+        )
+    }
+
+    private func allows(
+        _ evidence: LowSpeechSkipGate.Evidence,
+        _ health: RecordingHealthInfo?,
+        mic: Bool = true,
+        system: Bool = true
+    ) -> Bool {
+        LowSpeechSkipGate.captureAllowsSkip(evidence, healthInfo: health, hasMicrophoneTrack: mic, hasSystemTrack: system)
+    }
+
+    func testCleanTwoTrackCaptureMaySkip() {
+        XCTAssertTrue(allows(evidence(), health()))
+        XCTAssertTrue(allows(evidence(), nil), "no health report counts as clean, like the accidental-start gate")
+    }
+
+    func testMicOnlyByChoiceMaySkipWithoutACallTrack() {
+        XCTAssertTrue(allows(evidence(system: .notProvided), health(micOnlyByChoice: true), system: false))
+    }
+
+    func testAnyCaptureTroubleKeepsTheMeeting() {
+        XCTAssertFalse(allows(evidence(), health(gaps: 1)), "gaps")
+        XCTAssertFalse(allows(evidence(), health(switches: 1)), "device switches")
+        XCTAssertFalse(allows(evidence(), health(quality: .degraded)), "degraded grade")
+        XCTAssertFalse(allows(evidence(), health(attenuated: true)), "mic turned down by a call app")
+        XCTAssertFalse(allows(evidence(), health(systemMissing: true)), "call track missing")
+        XCTAssertFalse(allows(evidence(), health(micUnusable: true)), "mic unusable")
+        XCTAssertFalse(allows(evidence(), health(unmeasured: true)), "nobody measured the capture")
+    }
+
+    func testAMissingTrackKeepsTheMeeting() {
+        XCTAssertFalse(allows(evidence(), health(), mic: false), "a live meeting with no mic file")
+        XCTAssertFalse(
+            allows(evidence(system: .notProvided), health(), system: false),
+            "no call track, and the person didn't choose mic-only"
+        )
+    }
+
+    func testAnUnusableTrackKeepsTheMeeting() {
+        XCTAssertFalse(allows(evidence(mic: .unusable), health()), "mic diarizer or STT failed and was dropped")
+        XCTAssertFalse(allows(evidence(system: .unusable), health()), "call track too short or undecodable")
+    }
+
+    func testDroppedSpeechKeepsTheMeeting() {
+        XCTAssertFalse(allows(evidence(dropped: 1), health()))
+    }
+
+    // MARK: The check itself
+
+    private func check(health: RecordingHealthInfo? = nil, mic: URL? = URL(fileURLWithPath: "/scratch/mic.wav"),
+                       system: URL? = URL(fileURLWithPath: "/scratch/system.wav")) -> LowSpeechSkipCheck {
+        LowSpeechSkipCheck(minimumSeconds: 30, healthInfo: health, micURL: mic, systemURL: system)!
+    }
+
+    func testNoMinimumBuildsNoCheck() {
+        XCTAssertNil(LowSpeechSkipCheck(minimumSeconds: nil, healthInfo: nil, micURL: nil, systemURL: nil))
+        XCTAssertNil(LowSpeechSkipCheck(minimumSeconds: 0, healthInfo: nil, micURL: nil, systemURL: nil))
+    }
+
+    func testCleanShortMeetingThrowsTheSkipWithTheMinimumUsed() {
+        XCTAssertThrowsError(try check().enforce(evidence(), tracksHaveSpeechLikeSignal: { _ in false })) { error in
+            XCTAssertEqual((error as? LowSpeechSkip)?.minimumSeconds, 30)
+        }
+    }
+
+    func testEnoughSpeechNeverThrows() {
+        var long = evidence()
+        long.speechSpans = [(start: 0, end: 31)]
+        XCTAssertNoThrow(try check().enforce(long, tracksHaveSpeechLikeSignal: { _ in false }))
+    }
+
+    func testUnhealthyShortMeetingIsKept() {
+        XCTAssertNoThrow(try check().enforce(evidence(mic: .unusable), tracksHaveSpeechLikeSignal: { _ in false }))
+    }
+
+    func testAWordlessTrackThatSoundsLikeSpeechKeepsTheMeeting() {
+        var probed: [URL] = []
+        XCTAssertNoThrow(try check().enforce(evidence(systemWords: false), tracksHaveSpeechLikeSignal: { urls in
+            probed = urls
+            return true
+        }))
+        XCTAssertEqual(probed.map(\.lastPathComponent), ["system.wav"], "only the track with no words is probed")
+    }
+
+    func testTracksWithWordsAreNotProbed() {
+        var probeCalls = 0
+        XCTAssertThrowsError(try check().enforce(evidence(), tracksHaveSpeechLikeSignal: { _ in
+            probeCalls += 1
+            return true
+        }))
+        XCTAssertEqual(probeCalls, 0)
     }
 }

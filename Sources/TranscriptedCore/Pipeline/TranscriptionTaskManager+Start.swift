@@ -155,9 +155,6 @@ extension TranscriptionTaskManager {
 
         activeCount += 1
         backgroundTaskCount += 1
-        if let minimumSpeechSeconds {
-            lowSpeechMinimumByTask[task.id] = minimumSpeechSeconds
-        }
         beginTaskLifecycle(taskId: task.id, audio: ActiveTaskAudio(
             micURL: micURL,
             systemURL: systemURL,
@@ -194,7 +191,8 @@ extension TranscriptionTaskManager {
                             splitLocalSpeakers: task.splitLocalSpeakers,
                             meetingTitle: task.meetingTitle,
                             recordingDate: task.recordingDate,
-                            languageSelection: task.languageSelection
+                            languageSelection: task.languageSelection,
+                            minimumSpeechSeconds: minimumSpeechSeconds
                         )
                     }
                 }
@@ -207,16 +205,28 @@ extension TranscriptionTaskManager {
 
             } catch let skip as LowSpeechSkip {
                 // The person's own "skip meetings with no real talk" setting:
-                // less speech than their minimum. Same ownership checks as the
+                // less speech than their minimum, from a clean capture
+                // (`LowSpeechSkipCheck`). Same ownership checks as the
                 // accidental-start discard below; a shutdown that already
-                // preserved this audio, or a cancellation, wins.
+                // preserved this audio, or a cancellation, wins. The unlink
+                // runs off the main actor, then the outcome is published.
+                let ownsAudio = await MainActor.run { () -> Bool in
+                    if self.consumePreservedForShutdownMarker(taskId: task.id) {
+                        self.handleTaskCompletion(taskId: task.id)
+                        return false
+                    }
+                    return !self.finishCancelledTaskIfNeeded(taskId: task.id, error: skip)
+                }
+                guard ownsAudio else { return }
+                await Task.detached(priority: Self.pipelinePriority) {
+                    self.removeLowSpeechScratch(micURL: micURL, systemURL: systemURL)
+                }.value
                 await MainActor.run {
                     if self.consumePreservedForShutdownMarker(taskId: task.id) {
                         self.handleTaskCompletion(taskId: task.id)
                         return
                     }
-                    guard !self.finishCancelledTaskIfNeeded(taskId: task.id, error: skip) else { return }
-                    self.discardLowSpeechMeeting(micURL: micURL, systemURL: systemURL)
+                    self.publishLowSpeechSkip(minimumSeconds: skip.minimumSeconds)
                     self.handleTaskCompletion(taskId: task.id)
                 }
                 return
