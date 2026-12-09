@@ -36,9 +36,24 @@ enum HomeRootAlertPolicy {
     }
 }
 
+/// Which buttons a Home failure alert shows.
+enum HomeFailureAlertButtons: Equatable {
+    /// One button that only closes the alert: nothing to retry or copy.
+    case acknowledgeOnly
+    /// The action (or OK) plus Dismiss / Copy Details.
+    case actionAndSecondary
+}
+
 enum HomeActionFailureCopy {
     static let retryTitle = "Try again"
     static let detailsTitle = "Copy Details"
+    static let acknowledgeTitle = "OK"
+
+    /// A failure with nothing to retry and no details to copy closes with a
+    /// single OK; a second button would do the same thing.
+    static func buttons(canRetry: Bool, hasDetails: Bool) -> HomeFailureAlertButtons {
+        canRetry || hasDetails ? .actionAndSecondary : .acknowledgeOnly
+    }
 
     static func message(forFailureTitle title: String) -> String {
         let normalized = title.lowercased()

@@ -526,9 +526,10 @@ extension TranscriptedSettingsView {
                 presentHomeActionFailure(
                     title: "Could not transcribe dictation again",
                     message: message,
-                    // Trying again can't bring back missing audio or a deleted entry.
-                    retryTitle: retry == nil ? "OK" : HomeActionFailureCopy.retryTitle,
-                    retry: retry ?? {}
+                    // Trying again can't bring back missing audio or a deleted
+                    // entry, so those close with a single OK.
+                    retryTitle: retry == nil ? HomeActionFailureCopy.acknowledgeTitle : HomeActionFailureCopy.retryTitle,
+                    retry: retry
                 )
             },
             windowIsOpen: { [navigation] in navigation.isWindowOpen }

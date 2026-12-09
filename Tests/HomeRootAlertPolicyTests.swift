@@ -90,4 +90,23 @@ func testHomeRootAlertPolicy() {
             "raw filesystem errors never reach the alert message"
         )
     }
+
+    runSuite("A failure with nothing to retry or copy closes with one OK") {
+        assertEqual(
+            HomeActionFailureCopy.buttons(canRetry: false, hasDetails: false),
+            .acknowledgeOnly,
+            "a non-retryable failure without details must not show OK and Dismiss side by side"
+        )
+        assertEqual(
+            HomeActionFailureCopy.buttons(canRetry: true, hasDetails: false),
+            .actionAndSecondary,
+            "a retryable failure keeps its action and Dismiss"
+        )
+        assertEqual(
+            HomeActionFailureCopy.buttons(canRetry: false, hasDetails: true),
+            .actionAndSecondary,
+            "details stay reachable through Copy Details"
+        )
+        assertEqual(HomeActionFailureCopy.acknowledgeTitle, "OK", "the single button reads OK")
+    }
 }

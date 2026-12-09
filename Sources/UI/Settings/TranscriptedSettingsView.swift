@@ -198,18 +198,7 @@ struct TranscriptedSettingsView: View {
                     }
                 )
             case .deleteFailure(let failure):
-                return Alert(
-                    title: Text(failure.title),
-                    message: Text(failure.message),
-                    primaryButton: .default(Text(failure.retryTitle)) {
-                        failure.retry()
-                    },
-                    secondaryButton: .cancel(Text(failure.details == nil ? "Dismiss" : HomeActionFailureCopy.detailsTitle)) {
-                        if let details = failure.details {
-                            copyHomeFailureDetails(details)
-                        }
-                    }
-                )
+                return failure.alert(copyDetails: copyHomeFailureDetails)
             }
         }
         .task(id: navigation.presentationID) {

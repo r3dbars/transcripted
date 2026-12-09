@@ -490,7 +490,7 @@ extension TranscriptedSettingsView {
         message: String,
         details: String? = nil,
         retryTitle: String = HomeActionFailureCopy.retryTitle,
-        retry: @escaping () -> Void,
+        retry: (() -> Void)?,
         playSound: Bool = true
     ) {
         if playSound {
