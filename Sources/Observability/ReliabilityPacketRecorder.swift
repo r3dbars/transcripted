@@ -231,6 +231,7 @@ enum ReliabilityPacketRecorder {
         let feature: String
         let stage: String
         let defaultOutcome: String
+        var fallbackFailureKind: String? = nil
     }
 
     private static func taxonomy(forEngine engine: String, event: String) -> Taxonomy? {
@@ -262,9 +263,11 @@ enum ReliabilityPacketRecorder {
         case ("dictation", "dictation_delivery_completed"):
             return .init(feature: "dictation", stage: "paste_back", defaultOutcome: "success")
         case ("overlay", "dictation_recording_too_short"):
-            return .init(feature: "dictation", stage: "transcribe", defaultOutcome: "skipped_expected")
+            return .init(feature: "dictation", stage: "transcribe", defaultOutcome: "skipped_expected",
+                         fallbackFailureKind: "recording_too_short")
         case ("overlay", "no_voice_input"):
-            return .init(feature: "dictation", stage: "transcribe", defaultOutcome: "failed_retryable")
+            return .init(feature: "dictation", stage: "transcribe", defaultOutcome: "failed_retryable",
+                         fallbackFailureKind: "no_speech")
         case ("overlay", "dictation_timeout"),
              ("overlay", "session_timeout"):
             // The session cap is an expected, informational stop (the audio
@@ -282,10 +285,12 @@ enum ReliabilityPacketRecorder {
             return .init(feature: "dictation", stage: "start", defaultOutcome: "failed_retryable")
         case ("parakeet", "transcription_complete"):
             return .init(feature: "dictation", stage: "transcribe", defaultOutcome: "success")
-        case ("parakeet", "transcription_empty"),
-             ("parakeet", "transcription_failed"),
-             ("parakeet", "asr_manager_unavailable"):
-            return .init(feature: "dictation", stage: "transcribe", defaultOutcome: "failed_retryable")
+        case ("parakeet", "transcription_empty"):
+            return .init(feature: "dictation", stage: "transcribe", defaultOutcome: "failed_retryable",
+                         fallbackFailureKind: "empty_transcript")
+        case ("parakeet", "transcription_failed"), ("parakeet", "asr_manager_unavailable"):
+            return .init(feature: "dictation", stage: "transcribe", defaultOutcome: "failed_retryable",
+                         fallbackFailureKind: event)
         case ("app", "unclean_shutdown_detected"):
             return .init(feature: "app", stage: "shutdown", defaultOutcome: "failed_retryable")
         case ("app", "session_stall_detected"):
@@ -488,7 +493,10 @@ enum ReliabilityPacketRecorder {
         if let systemFilePresent = context["system_file_present"] {
             safe["system_stream_present"] = systemFilePresent == "true" ? "true" : "false"
         }
-        if taxonomy.defaultOutcome.hasPrefix("failed"), safe["failure_kind"] == nil {
+        if let fallback = taxonomy.fallbackFailureKind,
+           TelemetryContext.category(safe["failure_kind"]) == nil || safe["failure_kind"] == "unknown" {
+            safe["failure_kind"] = fallback
+        } else if taxonomy.defaultOutcome.hasPrefix("failed"), safe["failure_kind"] == nil {
             safe["failure_kind"] = "unknown"
         }
 

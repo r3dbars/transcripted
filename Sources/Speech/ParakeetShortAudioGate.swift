@@ -77,6 +77,10 @@ enum DictationEmptyTranscriptionReason: String, Equatable {
         rawValue
     }
 
+    var failureContext: [String: String] {
+        ["reason": rawValue, "failure_kind": rawValue]
+    }
+
     var runtimeOutcome: String {
         switch self {
         case .noSpeech:
@@ -173,6 +177,7 @@ enum ParakeetShortAudioGate {
             event: "recording_too_short",
             message: "Dictation audio too short for transcription",
             context: [
+                "failure_kind": DictationEmptyTranscriptionReason.recordingTooShort.rawValue,
                 "native_samples": "\(nativeSampleCount)",
                 "samples": "\(resampledSampleCount)",
                 "audio_duration_s": String(format: "%.2f", audioDuration),

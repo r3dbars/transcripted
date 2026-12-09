@@ -123,7 +123,8 @@ extension ParakeetEngine {
             lastEmptyTranscriptionReason = .modelFailure
             EventReporter.shared.capture(
                 level: .error, engine: "parakeet", event: "audio_conversion_failed",
-                message: "Recorded audio conversion failed; native samples retained for retry"
+                message: "Recorded audio conversion failed; native samples retained for retry",
+                context: currentAudioRouteAnalyticsContext
             )
             return nil
         }
@@ -141,7 +142,10 @@ extension ParakeetEngine {
                 level: .warning,
                 engine: engineName,
                 event: "transcription_already_active",
-                message: "transcribe() called while transcription already in progress"
+                message: "transcribe() called while transcription already in progress",
+                context: currentAudioRouteAnalyticsContext.merging([
+                    "failure_kind": "transcription_already_active",
+                ]) { _, new in new }
             )
             return nil
         }
@@ -154,7 +158,10 @@ extension ParakeetEngine {
                 level: .warning,
                 engine: engineName,
                 event: "no_audio_samples",
-                message: "No audio samples in buffer when transcribe() called"
+                message: "No audio samples in buffer when transcribe() called",
+                context: currentAudioRouteAnalyticsContext.merging([
+                    "failure_kind": "no_audio_samples",
+                ]) { _, new in new }
             )
             return nil
         }
@@ -191,7 +198,7 @@ extension ParakeetEngine {
                 engine: engineName,
                 event: shortAudioDecision.event ?? "recording_too_short",
                 message: shortAudioDecision.message ?? "Dictation audio too short for transcription",
-                context: shortAudioDecision.context
+                context: currentAudioRouteAnalyticsContext.merging(shortAudioDecision.context) { _, new in new }
             )
             finishTranscription(ownedBy: transcriptionLease)
             return nil
@@ -243,10 +250,11 @@ extension ParakeetEngine {
     func transcribe(preparedRecording: RecordedSpeechSamples? = nil) async -> String? {
         guard !Task.isCancelled else { return nil }
         lastEmptyTranscriptionReason = nil
+        let routeContext = currentAudioRouteAnalyticsContext
         guard let manager = asrManager, asrManagerReady else {
             AppLogger.transcription.error("PARAKEET | ASR manager not available")
             EventReporter.shared.capture(level: .error, engine: "parakeet", event: "asr_manager_unavailable",
-                message: "ASR manager not available for transcription")
+                message: "ASR manager not available for transcription", context: routeContext)
             return nil
         }
 
@@ -365,13 +373,15 @@ extension ParakeetEngine {
                     )
                 }
 
-                emptyContext["retry_outcome"] = "\(retryOutcome)"
-                EventReporter.shared.capture(level: .warning, engine: "parakeet", event: "transcription_empty",
-                    message: "Parakeet returned no text after \(String(format: "%.1f", elapsed))s inference",
-                    context: emptyContext)
-                lastEmptyTranscriptionReason = DictationEmptyInferencePolicy.reason(
+                let reason = DictationEmptyInferencePolicy.reason(
                     hasUsableSpeechSignal: analysis.hasUsableSpeechSignal
                 )
+                emptyContext["retry_outcome"] = "\(retryOutcome)"
+                emptyContext.merge(reason.failureContext) { _, new in new }
+                EventReporter.shared.capture(level: .warning, engine: "parakeet", event: "transcription_empty",
+                    message: "Parakeet returned no text after \(String(format: "%.1f", elapsed))s inference",
+                    context: routeContext.merging(emptyContext) { _, new in new })
+                lastEmptyTranscriptionReason = reason
                 finishTranscription(ownedBy: transcriptionLease)
                 return nil
             }
@@ -404,7 +414,9 @@ extension ParakeetEngine {
             AppLogger.transcription.error("PARAKEET | transcription failed: \(error.localizedDescription)")
             EventReporter.shared.capture(level: .error, engine: "parakeet", event: "transcription_failed",
                 message: error.localizedDescription,
-                context: ["samples": "\(nativeCount)", "elapsed": String(format: "%.2f", elapsed)])
+                context: routeContext.merging([
+                    "samples": "\(nativeCount)", "elapsed": String(format: "%.2f", elapsed),
+                ]) { _, new in new })
             lastEmptyTranscriptionReason = .modelFailure
             finishTranscription(ownedBy: transcriptionLease)
             return nil

@@ -1,6 +1,52 @@
 import Foundation
 
 func testReliabilityPacketRecorder() {
+    runSuite("Each dictation transcription exit identifies the failure even without route data") {
+        let cases = [
+            ("overlay", "dictation_recording_too_short", "recording_too_short", "skipped_expected"),
+            ("overlay", "no_voice_input", "no_speech", "failed_retryable"),
+            ("parakeet", "asr_manager_unavailable", "asr_manager_unavailable", "failed_retryable"),
+            ("parakeet", "transcription_failed", "transcription_failed", "failed_retryable"),
+            ("parakeet", "transcription_empty", "empty_transcript", "failed_retryable"),
+        ]
+        for (engine, event, expectedKind, expectedOutcome) in cases {
+            let packet = ReliabilityPacketRecorder.packet(from: ObservabilityEvent(
+                timestamp: "2026-01-01T00:00:00Z", level: "warning", engine: engine, event: event,
+                message: "Dictation ended without text", context: nil, appVersion: "test", osVersion: "test"
+            ))
+            assertEqual(packet?.feature, "dictation", event)
+            assertEqual(packet?.stage, "transcribe", event)
+            assertEqual(packet?.outcome, expectedOutcome, event)
+            assertEqual(packet?.context["failure_kind"], expectedKind, event)
+        }
+    }
+
+    runSuite("An empty Parakeet result keeps the signal-based cause and known device classes") {
+        for (hasUsableSignal, expectedKind) in [(false, "no_speech"), (true, "audio_needs_recovery")] {
+            let reason = DictationEmptyInferencePolicy.reason(hasUsableSpeechSignal: hasUsableSignal)
+            let plan = ObservabilityEventCapturePlan.make(
+                level: .warning, engine: "parakeet", event: "transcription_empty", message: "Empty result",
+                context: reason.failureContext.merging([
+                    "input_device_class": "usb",
+                    "selected_input_class": "usb",
+                    "output_device_class": "bluetooth",
+                    "default_input_class": "built_in",
+                    "audio_device": "Private Device Name",
+                ]) { current, _ in current },
+                engineState: nil, infoDictionary: nil, timestamp: "2026-01-01T00:00:00Z",
+                appVersion: "test", osVersion: "test", permissions: [:]
+            )
+            let packet = ReliabilityPacketRecorder.packet(from: plan.entry)
+            assertEqual(packet?.context["failure_kind"], expectedKind)
+            assertEqual(packet?.context["reason"], expectedKind)
+            assertEqual(packet?.context["input_device_class"], "usb")
+            assertEqual(packet?.context["selected_input_class"], "usb")
+            assertEqual(packet?.context["output_device_class"], "bluetooth")
+            assertEqual(packet?.context["default_input_class"], "built_in")
+            assertNil(packet?.context["audio_device"], "device names stay out of the packet")
+        }
+    }
+
     runSuite("Support reliability packets retain only fixed native-work diagnostics") {
         let context = WorkCircuitDiagnostics.properties(source: .systemInput, operation: "start_recording", inflight: 2)
         let event = ObservabilityEvent(timestamp: "2026-01-01T00:00:00Z", level: "error", engine: "parakeet", event: "audio_engine_work_circuit_open", message: "Blocked", context: context, appVersion: "test", osVersion: "test")

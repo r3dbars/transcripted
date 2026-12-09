@@ -417,7 +417,8 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
         let enrichedProperties = TelemetryContext.enrich(event: event, properties: properties)
         let sanitizedProperties = AnalyticsPayloadSanitizer.sanitizeProperties(
             enrichedProperties,
-            allowedKeys: policy.allowedProperties.union(TelemetryContext.keys)
+            allowedKeys: policy.allowedProperties.union(TelemetryContext.keys),
+            allowedFailureKind: policy.allowedFailureKind
         )
         usageStore?.record(event: event, properties: sanitizedProperties, durationSeconds: usageDurationSeconds, now: currentDate())
         guard apiKey != nil, let captureHost, normalizedCaptureURL(from: captureHost) != nil else { return }

@@ -475,7 +475,7 @@ class STTRouter: ObservableObject {
                     engine: "parakeet",
                     event: "asr_manager_unavailable",
                     message: "Requested Parakeet model is not available for transcription",
-                    context: ["model": model.rawValue]
+                    context: dictationAudioRouteAnalyticsContext.merging(["model": model.rawValue]) { _, new in new }
                 )
                 return nil
             }
@@ -515,6 +515,7 @@ class STTRouter: ObservableObject {
         transcribe: (RecordedSpeechSamples) async throws -> String
     ) async -> String? {
         let engineName = model.engineName
+        let context = dictationAudioRouteAnalyticsContext.merging(["model": model.rawValue]) { _, new in new }
         await initialize(model: model)
         guard !Task.isCancelled else { return nil }
         guard isModelLoaded(for: model) else {
@@ -524,7 +525,7 @@ class STTRouter: ObservableObject {
                 engine: engineName,
                 event: "dictation_model_unavailable",
                 message: "\(model.title) was selected but is not loaded",
-                context: ["model": model.rawValue]
+                context: context
             )
             return nil
         }
@@ -581,7 +582,7 @@ class STTRouter: ObservableObject {
                     engine: engineName,
                     event: "dictation_transcription_failed",
                     message: error.localizedDescription,
-                    context: ["model": model.rawValue]
+                    context: context
                 )
             }
         )

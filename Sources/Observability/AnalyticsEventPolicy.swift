@@ -12,6 +12,18 @@ struct AnalyticsEventPolicy: Equatable {
     let name: String
     let allowedProperties: Set<String>
 
+    /// The terminal dictation events each describe exactly one failure kind.
+    var allowedFailureKind: String? {
+        switch name {
+        case "dictation_no_speech": return "no_speech"
+        case "dictation_recording_too_short": return "recording_too_short"
+        case "dictation_transcription_failed": return "model_failure"
+        case "dictation_audio_needs_recovery": return "audio_needs_recovery"
+        case "dictation_other_language": return "other_language"
+        default: return nil
+        }
+    }
+
     static func policy(forEvent event: String) -> AnalyticsEventPolicy? {
         allowedPolicies[event]
     }

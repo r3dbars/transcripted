@@ -550,6 +550,12 @@ with their canonical reliability counterparts. Meeting start, transcription,
 speaker finalization, and dictation microphone timeout preserve the same operation
 ID across their existing lifecycle reports too.
 
+Each terminal dictation analytics event accepts one `failure_kind` from this set
+of outcomes. The values are `no_speech`, `recording_too_short`, `model_failure`,
+`audio_needs_recovery`, and `other_language`. Local Parakeet packets distinguish
+an empty result on quiet audio from captured audio that needs recovery. They
+include the cached device classes when the route has been observed.
+
 Capture degradation is a local warning and a PostHog health observation. It is
 never a Sentry error, even if an old producer accidentally requests error level.
 Hard start, transcript, audio-loss, stop-timeout, and engine-loop failures keep
