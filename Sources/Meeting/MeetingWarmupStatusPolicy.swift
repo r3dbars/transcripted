@@ -104,12 +104,12 @@ enum MeetingWarmupStatusPolicy {
             )
         case .failed(let message):
             return MeetingWarmupStatus(
-                title: "Couldn’t start dictation",
+                title: "Couldn't start dictation",
                 subtitle: "The local dictation model failed to load",
                 // Instruction first: the header clips at two lines, and the
                 // raw loader message is the least useful part. A failed model
                 // puts its Voice model card at the top of Settings, out of Advanced.
-                detail: "Try dictation again, or press Retry download in Settings → Voice model. \(message)",
+                detail: "Try dictation again, or press Retry download in Settings › Voice model. \(message)",
                 progress: 0,
                 dictationStatus: "Failed",
                 meetingsStatus: "Waiting"
@@ -142,7 +142,7 @@ enum MeetingWarmupStatusPolicy {
                 return .dictationReadyMeetingsOnDemand
             }
             return MeetingWarmupStatus(
-                title: "Couldn’t load meetings",
+                title: "Couldn't load meetings",
                 subtitle: "Meeting transcription models failed to load",
                 detail: message,
                 progress: 0.72,

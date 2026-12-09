@@ -106,7 +106,7 @@ struct HomeTranscriptionActivityPresentation: Equatable {
             return HomeTranscriptionActivityPresentation(
                 symbolName: "gearshape.2.fill",
                 title: warmupStatus.subtitle,
-                status: "Preparing…",
+                status: "Preparing",
                 detail: detail,
                 tone: .working,
                 progress: max(0.05, min(warmupStatus.progress, 0.92)),

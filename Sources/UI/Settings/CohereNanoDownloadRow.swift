@@ -31,7 +31,7 @@ struct CohereNanoDownloadRow: View {
                     ProgressView("Removing…")
                         .controlSize(.small)
                 } else {
-                    Button("Remove Download") { confirmsRemoval = true }
+                    Button("Remove download") { confirmsRemoval = true }
                         .accessibilityIdentifier("transcripted.settings.general.\(variant.rawValue).remove")
                 }
             }
@@ -47,7 +47,7 @@ struct CohereNanoDownloadRow: View {
         .frame(minHeight: 44)
         .overlay(alignment: .top) { SettingsRowHairline() }
         .confirmationDialog("Remove the \(title) download?", isPresented: $confirmsRemoval) {
-            Button("Remove Download", role: .destructive) { remove() }
+            Button("Remove download", role: .destructive) { remove() }
         } message: {
             Text("Picking \(title) as the Voice model downloads it again.")
         }
@@ -62,7 +62,7 @@ struct CohereNanoDownloadRow: View {
                 try await router.removeCohereDownload(for: variant)
                 onRemoved()
             } catch {
-                failure = "Couldn’t remove the \(title) download. Try again when nothing is being transcribed."
+                failure = "Couldn't remove the \(title) download. Try again when nothing is being transcribed."
             }
         }
     }

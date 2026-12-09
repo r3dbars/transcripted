@@ -165,7 +165,7 @@ struct HomeMeetingSpeakerPicker: View {
             )
 
             if saveFailed {
-                Text("Couldn’t save that name. Nothing else was changed.")
+                Text("Couldn't save that name. Nothing else was changed.")
                     .font(TextRole.small.font())
                     .foregroundStyle(LibraryTokens.attention)
             }

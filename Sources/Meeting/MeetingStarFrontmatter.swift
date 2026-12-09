@@ -24,7 +24,7 @@ enum MeetingStarError: Error, Equatable, LocalizedError {
         case .identityUnresolved:
             return "That meeting moved or its identity is ambiguous. Refresh and try again."
         case .retranscriptionInProgress:
-            return "That meeting is being re-transcribed. Try again when it finishes."
+            return "That meeting is being transcribed again. Try again when it finishes."
         }
     }
 }

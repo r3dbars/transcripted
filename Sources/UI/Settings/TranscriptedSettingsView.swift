@@ -334,7 +334,7 @@ struct TranscriptedSettingsView: View {
                     artifactDate: item.date
                 )
                 presentHomeActionFailure(
-                    title: "Could not copy meeting",
+                    title: "Couldn't copy meeting",
                     message: SettingsArtifactMessage.meetingTranscriptNotFound,
                     retry: {
                         handleCopyMeeting(item)
@@ -346,7 +346,7 @@ struct TranscriptedSettingsView: View {
                     artifactDate: item.date
                 )
                 presentHomeActionFailure(
-                    title: "Could not copy meeting",
+                    title: "Couldn't copy meeting",
                     message: "Transcripted found this meeting's transcript but couldn't read it. The file may be open exclusively elsewhere or corrupted.",
                     retry: {
                         handleCopyMeeting(item)
@@ -372,7 +372,7 @@ struct TranscriptedSettingsView: View {
     private func handleRetranscribeMeeting(_ item: RecentMeetingItem, languageSelection: TranscriptionLanguageSelection? = nil) {
         guard let input = item.audio?.retranscriptionInput else {
             presentHomeActionFailure(
-                title: "Could not re-transcribe meeting",
+                title: "Couldn't transcribe meeting again",
                 message: "Transcripted couldn't find this meeting's audio. It may have been moved, or deleted by the Delete meeting audio after setting.",
                 retry: {
                     handleRetranscribeMeeting(item, languageSelection: languageSelection)
@@ -385,7 +385,7 @@ struct TranscriptedSettingsView: View {
         let micURL = input.micURL.flatMap { OwnFileResolver.resolveExistingFile(candidateURLs: [$0]) }
         guard let systemURL = OwnFileResolver.resolveExistingFile(candidateURLs: [input.systemURL]) else {
             presentHomeActionFailure(
-                title: "Could not re-transcribe meeting",
+                title: "Couldn't transcribe meeting again",
                 message: SettingsArtifactMessage.meetingRetainedAudioNotFound,
                 retry: {
                     handleRetranscribeMeeting(item, languageSelection: languageSelection)
@@ -407,8 +407,8 @@ struct TranscriptedSettingsView: View {
             )
             if !didStart {
                 presentHomeActionFailure(
-                    title: "Could not re-transcribe meeting",
-                    message: "Transcripted couldn't re-transcribe this meeting's audio. The saved files may be incomplete or already in use.",
+                    title: "Couldn't transcribe meeting again",
+                    message: "Transcripted couldn't transcribe this meeting's audio again. The saved files may be incomplete or already in use.",
                     retry: {
                         handleRetranscribeMeeting(item, languageSelection: languageSelection)
                     }
@@ -550,7 +550,7 @@ struct TranscriptedSettingsView: View {
                     trackSettingsAction("open_recent_dictation_file", page: .home)
                     let didOpen = openOwnFile(
                         candidateURLs: [entry.url],
-                        failureTitle: "Could not open dictation",
+                        failureTitle: "Couldn't open dictation",
                         failureMessage: SettingsArtifactMessage.dictationFileNotFound,
                         onComplete: { ProductUsageTelemetry.trackResult(kind: .dictation, action: .openMarkdown, surface: .rowMenu, succeeded: $0, artifactDate: entry.createdAt) }
                     )
@@ -574,7 +574,7 @@ struct TranscriptedSettingsView: View {
                     trackSettingsAction("reveal_dictation_in_finder", page: .home)
                     let didReveal = revealOwnFile(
                         candidateURLs: [entry.url],
-                        failureTitle: "Could not show dictation",
+                        failureTitle: "Couldn't show dictation",
                         failureMessage: SettingsArtifactMessage.dictationFileNotFound
                     )
                     ActivationTelemetry.trackArtifactAction(
@@ -637,7 +637,7 @@ struct TranscriptedSettingsView: View {
                     trackSettingsAction("reveal_meeting_in_finder", page: .home)
                     let didReveal = revealOwnFile(
                         candidateURLs: HomeMeetingRowActionTargets.transcriptRevealURLs(for: item),
-                        failureTitle: "Could not show transcript",
+                        failureTitle: "Couldn't show transcript",
                         failureMessage: SettingsArtifactMessage.meetingTranscriptNotFound
                     )
                     ActivationTelemetry.trackArtifactAction(
@@ -698,7 +698,7 @@ struct TranscriptedSettingsView: View {
                     trackSettingsAction("reveal_meeting_audio_in_finder", page: .home)
                     revealOwnFile(
                         candidateURLs: audioRevealURLs,
-                        failureTitle: "Could not show audio",
+                        failureTitle: "Couldn't show audio",
                         failureMessage: SettingsArtifactMessage.meetingRetainedAudioNotFound
                     )
                 }
@@ -765,14 +765,14 @@ struct TranscriptedSettingsView: View {
             } catch let error as HomeMeetingDeletionError {
                 refreshRecentCaptures(isLibraryChange: true)
                 presentHomeActionFailure(
-                    title: "Could not delete meeting",
+                    title: "Couldn't delete meeting",
                     message: error.localizedDescription,
                     retryTitle: "Refresh meetings",
                     retry: { refreshRecentCaptures(isLibraryChange: true) }
                 )
             } catch {
                 presentHomeDeleteFailure(
-                    title: "Could not delete meeting",
+                    title: "Couldn't delete meeting",
                     error: error,
                     retry: { deleteMeetingWithUndo(item) }
                 )

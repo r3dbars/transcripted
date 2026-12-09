@@ -91,7 +91,7 @@ Agents can read what you wrote, too, if **Capture my writing** is on.
 meetings and dictation.
 
 One tool asks to change something: `add_dictionary_words` lets an agent
-suggest words for your custom dictionary (Settings › General) so future
+suggest words for your custom dictionary (Corrections in Settings › Advanced) so future
 transcripts spell names and company words right. Nothing is added until you
 press Add in the prompt Transcripted shows; Ignore throws the request away, and
 unanswered ones expire after 7 days. It never edits or removes a rule and never

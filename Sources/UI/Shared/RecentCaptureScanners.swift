@@ -431,10 +431,10 @@ enum RecentMeetingRetranscriptionMenuActionPolicy {
 }
 
 enum SavedMeetingRetranscriptionAvailabilityPolicy {
-    static let dictationActiveReason = "Wait for the current dictation to finish before re-transcribing saved audio."
-    static let meetingRecordingReason = "Stop the current recording before re-transcribing saved audio."
-    static let preparingModelsReason = "Preparing models..."
-    static let meetingWorkReason = "Wait for the current meeting to finish saving or transcribing before re-transcribing saved audio."
+    static let dictationActiveReason = "Wait for the current dictation to finish before transcribing saved audio again."
+    static let meetingRecordingReason = "Stop the current recording before transcribing saved audio again."
+    static let preparingModelsReason = "Preparing models…"
+    static let meetingWorkReason = "Wait for the current meeting to finish saving or transcribing before transcribing saved audio again."
 
     static func unavailableReason(
         isDictationActive: Bool,

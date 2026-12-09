@@ -206,7 +206,7 @@ final class TranscriptionPipelineErrorPolicyTests: XCTestCase {
             forDiagnosticMessage: "Pipeline failed"
         )
         XCTAssertTrue(
-            actual.contains("couldn't re-transcribe"),
+            actual.contains("couldn't transcribe that saved audio again"),
             "Generic fallback should suggest re-transcribe, got: \(actual)"
         )
     }

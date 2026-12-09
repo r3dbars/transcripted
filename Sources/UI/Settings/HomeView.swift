@@ -579,7 +579,7 @@ struct HomeFailedMeetingInlineRow: View {
             }
             issueLine(presentation: presentation)
             if presentation.canShowRetryAction {
-                Button(item.isRetrying ? "Retrying" : "Try again", action: onRetry)
+                Button(item.isRetrying ? "Retrying…" : "Try again", action: onRetry)
                     .buttonStyle(.transcriptedSecondary)
                     .controlSize(.small)
                     .disabled(rowActions.retryDisabled)

@@ -678,7 +678,7 @@ extension TranscriptedSettingsView {
                 .disabled(!hasCustomDictionaryContent)
                 .help(hasCustomDictionaryContent ? "" : "No saved corrections to clear yet.")
                 .alert(clearCorrectionsConfirmTitle, isPresented: $showClearCorrectionsConfirm) {
-                    Button("Clear All", role: .destructive) {
+                    Button("Clear all", role: .destructive) {
                         trackSettingsAction("clear_corrections", page: .general)
                         clearCorrectionRows()
                     }

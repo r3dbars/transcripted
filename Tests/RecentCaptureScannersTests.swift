@@ -286,7 +286,7 @@ func testRecentCaptureScanners() async {
     runSuite("RecentMeetingRetranscriptionMenuActionPolicy keeps persisted-review recovery available") {
         assertFalse(
             RecentMeetingRetranscriptionMenuActionPolicy.isEnabled(
-                globalUnavailableReason: "Wait for the current meeting to finish saving or transcribing before re-transcribing saved audio."
+                globalUnavailableReason: "Wait for the current meeting to finish saving or transcribing before transcribing saved audio again."
             ),
             "Global meeting work should still disable the row menu re-transcribe action"
         )
@@ -367,7 +367,7 @@ func testRecentCaptureScanners() async {
                 isPreparingModels: true,
                 hasMeetingWork: false
             ),
-            "Preparing models...",
+            "Preparing models…",
             "saved-meeting re-transcription should not accept duplicate clicks while model prep is in flight"
         )
     }
@@ -380,7 +380,7 @@ func testRecentCaptureScanners() async {
                 isPreparingModels: false,
                 hasMeetingWork: false
             ),
-            "Wait for the current dictation to finish before re-transcribing saved audio.",
+            "Wait for the current dictation to finish before transcribing saved audio again.",
             "saved-meeting re-transcription should not race an active dictation"
         )
         assertEqual(
@@ -390,7 +390,7 @@ func testRecentCaptureScanners() async {
                 isPreparingModels: false,
                 hasMeetingWork: false
             ),
-            "Stop the current recording before re-transcribing saved audio.",
+            "Stop the current recording before transcribing saved audio again.",
             "saved-meeting re-transcription should not start while a meeting is recording"
         )
         assertEqual(
@@ -400,7 +400,7 @@ func testRecentCaptureScanners() async {
                 isPreparingModels: false,
                 hasMeetingWork: true
             ),
-            "Wait for the current meeting to finish saving or transcribing before re-transcribing saved audio.",
+            "Wait for the current meeting to finish saving or transcribing before transcribing saved audio again.",
             "saved-meeting re-transcription should stay single-flight with background meeting work"
         )
         assertNil(

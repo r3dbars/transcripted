@@ -176,7 +176,7 @@ final class FeedbackComposerModel: ObservableObject {
                 }
                 attachments.append(contentsOf: loaded)
             } catch {
-                errorMessage = "Couldn’t attach those images. Try PNG, JPEG, HEIC, or TIFF files, up to 20 MB each. Your existing attachments are still here."
+                errorMessage = "Couldn't attach those images. Try PNG, JPEG, HEIC, or TIFF files, up to 20 MB each. Your existing attachments are still here."
             }
         }
         return true

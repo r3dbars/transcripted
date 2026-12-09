@@ -29,7 +29,7 @@ enum HomeMeetingSpeakerRenameError: Error, Equatable, LocalizedError {
         case .writeFailed:
             return "The meeting transcript could not be updated."
         case .retranscriptionInProgress:
-            return "That meeting is being re-transcribed. Try again when it finishes."
+            return "That meeting is being transcribed again. Try again when it finishes."
         }
     }
 }
@@ -343,7 +343,7 @@ enum HomeMeetingRenameError: Error, Equatable, LocalizedError {
         case .artifactRecoveryRequired:
             return "The meeting title was left unchanged, but its retained audio needs attention."
         case .retranscriptionInProgress:
-            return "That meeting is being re-transcribed. Try again when it finishes."
+            return "That meeting is being transcribed again. Try again when it finishes."
         }
     }
 }

@@ -346,7 +346,7 @@ extension MeetingSessionController {
         // ones through reportUnrelatedFailure so they never stomp a live
         // capture's `state` (see that function's doc comment).
         guard !(sttRouter.isRecording || sttRouter.isTranscribing) else {
-            reportUnrelatedFailure("Wait for the current dictation to finish before re-transcribing saved audio.", reason: "retranscribe_blocked_dictation")
+            reportUnrelatedFailure("Wait for the current dictation to finish before transcribing saved audio again.", reason: "retranscribe_blocked_dictation")
             return false
         }
         guard !isCaptureSessionActive else {
@@ -364,7 +364,7 @@ extension MeetingSessionController {
             return false
         }
         guard !hasBackgroundTranscriptionWork else {
-            reportUnrelatedFailure("Wait for the current meeting to finish saving or transcribing before re-transcribing saved audio.", reason: "retranscribe_blocked_background_work")
+            reportUnrelatedFailure("Wait for the current meeting to finish saving or transcribing before transcribing saved audio again.", reason: "retranscribe_blocked_background_work")
             return false
         }
         // "Transcribe again in <language>" needs a model that can be told the

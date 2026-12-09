@@ -375,10 +375,10 @@ struct CustomDictionaryMergePlan: Equatable {
         let parsed = Set(CustomDictionaryFormat.entries(from: candidate))
         if existing.count + toAdd.count > CustomDictionaryFormat.maxEntries {
             updatedRaw = nil
-            capacityProblem = "The dictionary has \(existing.count) of \(CustomDictionaryFormat.maxEntries) rules, so \(toAdd.count) new ones don't fit. Remove old rules in Transcripted › Settings › General first."
+            capacityProblem = "The dictionary has \(existing.count) of \(CustomDictionaryFormat.maxEntries) rules, so \(toAdd.count) new ones don't fit. Remove old rules under Corrections in Transcripted › Settings › Advanced first."
         } else if candidate.count > CustomDictionaryFormat.maxRawTextLength || !toAdd.allSatisfy(parsed.contains) {
             updatedRaw = nil
-            capacityProblem = "The dictionary text is near its \(CustomDictionaryFormat.maxRawTextLength)-character limit, so these words don't fit. Remove old rules in Transcripted › Settings › General first."
+            capacityProblem = "The dictionary text is near its \(CustomDictionaryFormat.maxRawTextLength)-character limit, so these words don't fit. Remove old rules under Corrections in Transcripted › Settings › Advanced first."
         } else {
             updatedRaw = candidate
             capacityProblem = nil

@@ -333,7 +333,7 @@ extension TranscriptedSettingsView {
     func copyCapturesThenSwitchLibrary(_ choice: PendingCaptureLibraryChoice) {
         guard !captureLibraryMigrationInProgress else { return }
         captureLibraryMigrationInProgress = true
-        captureLibraryMigrationStatus = "Copying captures..."
+        captureLibraryMigrationStatus = "Copying captures…"
         captureLibraryMigrationStatusDetails = nil
 
         Task.detached(priority: .utility) {
@@ -342,7 +342,7 @@ extension TranscriptedSettingsView {
             do {
                 let result = try planner.copy(plan) { copied, total in
                     Task { @MainActor in
-                        captureLibraryMigrationStatus = "Copying captures... \(copied) of \(total)"
+                        captureLibraryMigrationStatus = "Copying captures… \(copied) of \(total)"
                     }
                 }
                 await MainActor.run {
@@ -372,7 +372,7 @@ extension TranscriptedSettingsView {
     func moveCapturesThenSwitchLibrary(_ choice: PendingCaptureLibraryChoice) {
         guard !captureLibraryMigrationInProgress else { return }
         captureLibraryMigrationInProgress = true
-        captureLibraryMigrationStatus = "Moving captures..."
+        captureLibraryMigrationStatus = "Moving captures…"
         captureLibraryMigrationStatusDetails = nil
         trackSettingsAction("move_capture_library", page: .general)
 
@@ -383,7 +383,7 @@ extension TranscriptedSettingsView {
             do {
                 copyResult = try planner.copy(plan) { copied, total in
                     Task { @MainActor in
-                        captureLibraryMigrationStatus = "Moving captures... \(copied) of \(total)"
+                        captureLibraryMigrationStatus = "Moving captures… \(copied) of \(total)"
                     }
                 }
             } catch {
@@ -455,7 +455,7 @@ extension TranscriptedSettingsView {
     /// the Trash, so say so before the user's own notes become captures.
     private func confirmCaptureLibraryWithExistingMarkdown() -> Bool {
         let alert = NSAlert()
-        alert.messageText = "This folder already has Markdown files."
+        alert.messageText = "This folder already has Markdown files"
         alert.informativeText = "Its meetings, dictations, or writing folder already holds Markdown. Transcripted will treat those files as captures, and moving the capture library later will move them too."
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Use This Folder")
@@ -465,7 +465,7 @@ extension TranscriptedSettingsView {
 
     private func showCaptureLibrarySelectionError() {
         let alert = NSAlert()
-        alert.messageText = "Transcripted can't use that folder."
+        alert.messageText = "Transcripted can't use that folder"
         alert.informativeText = "Choose a folder where Transcripted can create meeting and dictation files, or reset to the default capture library."
         alert.alertStyle = .warning
         alert.addButton(withTitle: "OK")

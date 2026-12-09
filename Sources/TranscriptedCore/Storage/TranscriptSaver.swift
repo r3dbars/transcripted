@@ -69,7 +69,7 @@ public enum TranscriptFileUpdateError: Error, LocalizedError, Equatable {
     case replacementInProgress
 
     public var errorDescription: String? {
-        "That meeting is being re-transcribed. Try again when it finishes."
+        "That meeting is being transcribed again. Try again when it finishes."
     }
 }
 

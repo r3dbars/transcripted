@@ -60,20 +60,20 @@ extension TranscriptedSettingsView {
         if model.parakeetVariant?.isLocalInstallOnly == true {
             switch sttRouter.modelDownloadState {
             case .notLoaded, .failed:
-                guard isLocalModelInstalled(model) else { return "Check Again" }
+                guard isLocalModelInstalled(model) else { return "Check again" }
                 if case .failed = sttRouter.modelDownloadState { return "Try again" }
-                return "Load Now"
+                return "Load now"
             case .cached:
-                return "Load Now"
+                return "Load now"
             case .downloading, .loading, .ready:
                 return nil
             }
         }
         switch sttRouter.modelDownloadState {
         case .notLoaded:
-            return "Download Now"
+            return "Download now"
         case .cached:
-            return "Load Now"
+            return "Load now"
         case .failed:
             return "Retry download"
         case .downloading, .loading, .ready:
