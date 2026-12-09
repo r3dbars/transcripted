@@ -89,12 +89,7 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
         appState: appState,
         actions: settingsActions
     )
-    lazy var onboardingWindowController = TranscriptedOnboardingWindowController(
-        makeView: { [unowned self] in self.makeOnboardingView() },
-        onPresent: { [weak self] entrypoint in
-            self?.trackOnboardingShown(entrypoint: entrypoint)
-        }
-    )
+    var onboardingWindowControllerStorage: TranscriptedOnboardingWindowController?
     lazy var menuPanelController = MenuBarPanelController(
         appState: appState,
         preferredSourceAppProvider: { [weak self] in self?.lastExternalApplication },
@@ -351,9 +346,10 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
                 detailOverride: {
                     // Say it before Record: after a remembered Don't Allow, the
                     // meeting records only this person's mic without asking.
+                    guard MeetingMicOnlyChoicePreference.isRemembered() else { return nil }
                     let callAudioOff = MeetingMicOnlyNoticePolicy.detectedCallPromptSaysMicOnly(
                         status: TranscriptedPermissionAccess.refreshSystemAudioRecordingStatusFromSystem(),
-                        micOnlyRemembered: MeetingMicOnlyChoicePreference.isRemembered()
+                        micOnlyRemembered: true
                     )
                     return callAudioOff ? MeetingMicOnlyNoticeCopy.detectedCallPromptDetail : nil
                 },
@@ -558,7 +554,7 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
         // A paste may still be waiting to put the user's clipboard back.
         ClipboardRestoringTextPaster.restorePendingClipboardsBeforeQuit()
 
-        if onboardingWindowController.isVisible {
+        if isOnboardingWindowVisible {
             NotificationCenter.default.post(name: .transcriptedOnboardingWillTerminate, object: nil)
         }
 
