@@ -208,7 +208,7 @@ enum MeaningRanking {
             let coverageShare = Double(word.terms.count) * invTermCount
             let length = word.group.kind == .meeting
                 ? MeaningPassageRules.shortCharacters
-                : (word.entryTextLength ?? word.group.snippets.first?.text.count ?? 0)
+                : Self.entryCharacters(word)
             let score = wordOnlyBase + wordOnlyShareWeight * word.score + coverageWeight * coverageShare
                 - MeaningPassageRules.shortPenalty(characters: length)
             candidates.append(Candidate(
@@ -246,6 +246,14 @@ enum MeaningRanking {
             if first != second { return first > second }
             return a.key < b.key
         }
+    }
+
+    /// An entry's length in Characters for the short-entry penalty. Hydrated
+    /// text is counted the Swift way; SQLite's `length()` (code points) is
+    /// only the fallback for an entry whose text was never loaded.
+    static func entryCharacters(_ word: RankedSearchItem) -> Int {
+        if let text = word.group.snippets.first?.text, !text.isEmpty { return text.count }
+        return word.entryTextLength ?? 0
     }
 
     /// Passage ids whose text the given candidates show.

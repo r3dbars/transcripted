@@ -169,7 +169,7 @@ extension TranscriptIndex {
 
     /// Runs a single FTS5 word search and optionally fuses meaning vectors to
     /// produce both lexical-only and hybrid replies in one pass (avoiding
-    /// duplicate FTS5 scans and unbounded snippet hydration).
+    /// duplicate FTS5 scans).
     func compareSearchContext(
         query: String,
         maxItems: Int = 5,
@@ -178,7 +178,6 @@ extension TranscriptIndex {
         enabledKinds: Set<ContextKind> = [.meeting, .dictation, .writing]
     ) throws -> (lexical: ContextSearchResult, hybrid: ContextSearchResult?, meaningState: MeaningState?, semanticReady: Bool) {
         let parsed = SearchQuery(query)
-        let boundedSnippetItems = max(maxItems * 4, 24)
 
         var state: MeaningState?
         var paused = false
@@ -206,7 +205,9 @@ extension TranscriptIndex {
             dateFrom: nil,
             dateTo: nil,
             snippetsPerItem: snippetsPerItem,
-            snippetItems: vectorRun == nil ? maxItems : boundedSnippetItems,
+            // Meaning ranking can promote any word match into the final
+            // prefix, so every match keeps its text, as in searchContext.
+            snippetItems: vectorRun == nil ? maxItems : nil,
             timeZone: timeZone,
             enabledKinds: enabledKinds
         )

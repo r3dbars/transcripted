@@ -636,7 +636,9 @@ enum CLIContextStore {
             return false
         }
         let headerSlice = content[..<endFence.upperBound]
-        guard headerSlice.contains("capture_type:") else { return true }
+        // The parser trims spaces around keys (`capture_type : writing_day`),
+        // so only skip the parse when the key is absent altogether.
+        guard headerSlice.contains("capture_type") else { return true }
         switch CaptureMarkdownParser.parseFrontmatter(from: String(headerSlice))?.values["capture_type"] {
         case CaptureMarkdownKind.writingDay.rawValue, CaptureMarkdownKind.dictationDay.rawValue:
             return false
