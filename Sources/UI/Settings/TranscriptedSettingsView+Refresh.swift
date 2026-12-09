@@ -264,13 +264,19 @@ extension TranscriptedSettingsView {
     }
 
     func refreshModelCacheSnapshot() {
-        guard !modelCacheLoading else { return }
+        // Free up space publishes its own measure once it's done; one taken
+        // mid-removal would count files that are about to go.
+        guard !modelCacheLoading, !modelCacheCleanupInProgress else { return }
         modelCacheLoading = true
+        let revision = modelCacheSnapshotOrder.beginRead()
 
         Task.detached(priority: .utility) {
             let snapshot = ModelCacheInventory.snapshot()
             await MainActor.run {
-                modelCacheSnapshot = snapshot
+                // A cleanup that started after this read has a newer measure.
+                if modelCacheSnapshotOrder.accept(revision) {
+                    modelCacheSnapshot = snapshot
+                }
                 modelCacheLoading = false
             }
         }
@@ -285,6 +291,7 @@ extension TranscriptedSettingsView {
             $0.modelChoice != effectiveTranscriptionModel
         }
         let router = sttRouter
+        let revision = modelCacheSnapshotOrder.beginRead()
         modelCacheCleanupInProgress = true
         modelCacheCleanupStatus = nil
         modelCacheCleanupStatusDetails = nil
@@ -313,7 +320,9 @@ extension TranscriptedSettingsView {
                     .merging(cohereResult)
                 let snapshot = ModelCacheInventory.snapshot()
                 await MainActor.run {
-                    modelCacheSnapshot = snapshot
+                    if modelCacheSnapshotOrder.accept(revision) {
+                        modelCacheSnapshot = snapshot
+                    }
                     modelCacheCleanupInProgress = false
                     if result.removedNames.isEmpty {
                         modelCacheCleanupStatus = "No reclaimable model cache needed removal."
@@ -327,7 +336,9 @@ extension TranscriptedSettingsView {
                 // measure again rather than keep showing bytes that are gone.
                 let snapshot = ModelCacheInventory.snapshot()
                 await MainActor.run {
-                    modelCacheSnapshot = snapshot
+                    if modelCacheSnapshotOrder.accept(revision) {
+                        modelCacheSnapshot = snapshot
+                    }
                     modelCacheCleanupInProgress = false
                     modelCacheCleanupStatus = SettingsActionFailureCopy.modelCacheRemoval
                     modelCacheCleanupStatusDetails = error.localizedDescription
