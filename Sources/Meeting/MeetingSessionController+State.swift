@@ -178,6 +178,8 @@ final class MeetingSessionController: ObservableObject {
     var activeDetectedPromptTranscriptionTelemetryProperties: [String: String]?
     var activeDetectedPromptTranscriptionRecordingStartedAt: Date?
     var activeRecordingTrigger: StartTrigger = .unknown
+    var activeRecordingWasAutoStarted = false
+    var onAutoStartedRecordingWillEnd: (() -> Void)?
     var activeRecordingIdentity: UUID?
     /// Set while stop/cancel tears down, so a borrowed-mic claim stays current until dictation is handed back.
     var stoppingRecordingIdentity: UUID?
@@ -673,6 +675,7 @@ final class MeetingSessionController: ObservableObject {
             LiveMeetingTranscriptService.shared.finishCapture(sessionID: identity)
         }
         activeRecordingIdentity = nil
+        finishAutoStartedRecording()
         micBoostPromptRecordingIdentity = nil
         audioRouteWarning = nil
         systemAudioDegradationWarning = nil

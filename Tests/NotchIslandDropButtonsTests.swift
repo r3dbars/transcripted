@@ -102,6 +102,15 @@ func testNotchIslandDropButtons() {
         assertEqual(NotchIslandDropButtons.buttons(for: .meetingSaved(title: nil)).map(\.title), ["Open"])
     }
 
+    runSuite("The auto-record note's Discard only asks, so it isn't red") {
+        let id = UUID()
+        var note = MeetingAutoRecordNoteCopy.prompt
+        note.identity = .autoRecord(id)
+        let buttons = NotchIslandDropButtons.buttons(for: .meetingPrompt(note))
+        assertEqual(buttons.map(\.title), ["Discard", "Stop"])
+        assertEqual(buttons.map(\.role), [.standard, .primary], "Stop keeps the recording; Discard opens the question")
+    }
+
     runSuite("The discard question: red Discard far left, Keep primary on the right with the ring") {
         let id = UUID()
         let prompt = MeetingDiscardConfirmCopy.prompt(recordingID: id, secondsLeft: 4)
@@ -169,6 +178,8 @@ func testNotchIslandDropButtons() {
 
     runSuite("No drop-down has more than one primary or a red that isn't a confirm") {
         let id = UUID()
+        var note = MeetingAutoRecordNoteCopy.prompt
+        note.identity = .autoRecord(id)
         let warning = NotchIslandMeetingContent.Prompt(
             title: "Call audio cut out", detail: "Your mic is still recording.", countdown: "",
             primaryTitle: "Stop", secondaryTitle: "Dismiss", tertiaryTitle: "Check access",
@@ -183,6 +194,7 @@ func testNotchIslandDropButtons() {
                              micAction: .meetingMicMute(id)),
             .meetingControls(callAudioNote: nil, systemAudioUnverified: false, showsTranscript: true,
                              recordingID: id, micAction: .meetingMicMute(id)),
+            .meetingPrompt(note),
             .meetingPrompt(warning),
             .meetingPrompt(MeetingDiscardConfirmCopy.prompt(recordingID: id, secondsLeft: 10)),
             .meetingSaved(title: "Weekly sync"),
