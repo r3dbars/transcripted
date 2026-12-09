@@ -27,7 +27,8 @@ extension TranscriptionTaskManager {
         splitLocalSpeakers: Bool = false,
         recordingDate: Date? = nil,
         languageSelection: TranscriptionLanguageSelection = .automatic,
-        sessionLength: TimeInterval? = nil
+        sessionLength: TimeInterval? = nil,
+        minimumSpeechSeconds: TimeInterval? = nil
     ) {
 
         guard micURL != nil || systemURL != nil else {
@@ -154,6 +155,9 @@ extension TranscriptionTaskManager {
 
         activeCount += 1
         backgroundTaskCount += 1
+        if let minimumSpeechSeconds {
+            lowSpeechMinimumByTask[task.id] = minimumSpeechSeconds
+        }
         beginTaskLifecycle(taskId: task.id, audio: ActiveTaskAudio(
             micURL: micURL,
             systemURL: systemURL,
@@ -201,6 +205,21 @@ extension TranscriptionTaskManager {
                     self.handleTaskCompletion(taskId: task.id)
                 }
 
+            } catch let skip as LowSpeechSkip {
+                // The person's own "skip meetings with no real talk" setting:
+                // less speech than their minimum. Same ownership checks as the
+                // accidental-start discard below; a shutdown that already
+                // preserved this audio, or a cancellation, wins.
+                await MainActor.run {
+                    if self.consumePreservedForShutdownMarker(taskId: task.id) {
+                        self.handleTaskCompletion(taskId: task.id)
+                        return
+                    }
+                    guard !self.finishCancelledTaskIfNeeded(taskId: task.id, error: skip) else { return }
+                    self.discardLowSpeechMeeting(micURL: micURL, systemURL: systemURL)
+                    self.handleTaskCompletion(taskId: task.id)
+                }
+                return
             } catch {
                 // Only a short, healthy session whose files hold no sound that
                 // rises and falls like a voice is thrown away. Anything that

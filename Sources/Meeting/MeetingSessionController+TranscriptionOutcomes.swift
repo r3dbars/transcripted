@@ -134,6 +134,8 @@ extension MeetingSessionController {
             activeTranscriptionCaptureDiagnostics = nil
         case .discardedAccidentalStart:
             handleAccidentalStartDiscarded()
+        case .skippedLowSpeech:
+            handleLowSpeechSkipped()
         case .failed(let message):
             lastTerminalTranscriptionOutcome = .failed(message)
             // A failed import keeps its original stopped-audio checkpoint
@@ -406,6 +408,67 @@ extension MeetingSessionController {
         if !isCaptureSessionActive {
             AppSoundPlayer.shared.play(.dictationCancelled)
         }
+        activeTranscriptionCaptureDiagnostics = nil
+        Self.runtimeDiagnosticsRecorder?.clearSession(kind: "meeting", outcome: failureKind)
+        transcriptionQueue.handleBackgroundTranscriptionWorkChanged()
+    }
+
+    /// Core dropped a live meeting that held less speech than the person's
+    /// own minimum ("Skip meetings with no real talk", off by default). Like an
+    /// accidental start it settles as `.discarded`: no "Saved", no failed row,
+    /// no error. The island gets a calm notice instead. Telemetry carries only
+    /// the `failure_kind` category `skipped_low_speech`, nothing about the content.
+    private func handleLowSpeechSkipped() {
+        lastTerminalTranscriptionOutcome = .discarded
+        let minimumSeconds = MeetingLowSpeechPreferences.minimumSeconds()
+        lastLowSpeechSkipSeconds = minimumSeconds
+        if let completedJobID = activeQueuedTranscriptionJobID {
+            _ = stoppedAudioRecoveryRetryRegistry.remove(for: completedJobID)
+        }
+        activeQueuedTranscriptionJobID = nil
+        // Only live recordings are skipped, and those never carry a stopped
+        // dictation checkpoint; leave any file alone rather than delete it.
+        activeStoppedAudioRecovery = nil
+        let transcriptionTrigger = activeTranscriptionTrigger
+        let failureKind = Self.lowSpeechSkippedFailureKind
+        let telemetryContext = TelemetryContext.enrich(
+            event: "meeting_transcript_skipped",
+            properties: (activeTranscriptionCaptureDiagnostics ?? [:]).merging(
+                [
+                    "failure_stage": "transcription",
+                    "failure_kind": failureKind,
+                    "queue_depth_bucket": AnalyticsReporter.queueDepthBucket(transcriptionQueue.queuedTranscriptionJobs.count),
+                    "trigger": transcriptionTrigger.rawValue,
+                ],
+                uniquingKeysWith: { _, new in new }
+            )
+        )
+        DiagnosticsTrail.record(
+            engine: "meeting",
+            event: "meeting_transcript_skipped",
+            message: "Meeting skipped for having less speech than the chosen minimum",
+            context: baseDiagnosticsContext(
+                extra: [
+                    "failure_kind": failureKind,
+                    "queue_depth": "\(transcriptionQueue.queuedTranscriptionJobs.count)",
+                    "trigger": transcriptionTrigger.rawValue
+                ]
+            )
+        )
+        AnalyticsReporter.track("meeting_transcript_skipped", properties: telemetryContext)
+        trackDetectedPromptOutcome(
+            .transcriptSkipped,
+            elapsedSeconds: detectedPromptRecordingElapsedSeconds(),
+            promptProperties: activeDetectedPromptTranscriptionTelemetryProperties
+        )
+        clearDetectedPromptTelemetry()
+        ProductFrictionTelemetry.track(
+            surface: .meeting,
+            stage: "meeting_transcription",
+            result: .cancelled,
+            failureKind: failureKind,
+            modelState: state.diagnosticName
+        )
         activeTranscriptionCaptureDiagnostics = nil
         Self.runtimeDiagnosticsRecorder?.clearSession(kind: "meeting", outcome: failureKind)
         transcriptionQueue.handleBackgroundTranscriptionWorkChanged()

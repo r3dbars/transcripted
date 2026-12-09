@@ -278,6 +278,7 @@ func testRuntimeDiagnosticsStore() {
             "meeting_empty_audio",
             "meeting_no_speech_detected",
             "meeting_recording_too_short",
+            "meeting_skipped_low_speech",
         ] {
             let marker = RuntimeDiagnosticsMarker(
                 launchID: "idle-terminal",

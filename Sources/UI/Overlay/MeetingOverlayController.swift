@@ -25,6 +25,9 @@ final class MeetingOverlayController: NSObject {
         case recording
         case transcribing
         case saved
+        /// "Skip meetings with no real talk" dropped the meeting: nothing was
+        /// saved. Carries the minimum (seconds) it fell under.
+        case skipped(seconds: Int)
         case error(String)
     }
 
@@ -594,7 +597,17 @@ final class MeetingOverlayController: NSObject {
                 scheduleAutoHide(after: MeetingPillFinishPresentation.savedPillDwellSeconds)
                 break
             }
+            // A meeting dropped for too little speech gets a calm, button-less
+            // notice instead of "Saved", then goes away like any finished pill.
+            if case .transcribing = state,
+               let seconds = meetingSession?.lastLowSpeechSkipSeconds {
+                state = .skipped(seconds: seconds)
+                showPanel()
+                scheduleAutoHide(after: MeetingPillFinishPresentation.skippedPillDwellSeconds)
+                break
+            }
             if case .saved = state { break }
+            if case .skipped = state { break }
             if case .error = state { break }
             state = presentationState(session: sessionState, prompt: promptKind)
             hidePanel()

@@ -139,7 +139,7 @@ extension TranscriptedSettingsView {
         switch meetingSession.displayStatus {
         case .gettingReady, .transcribing, .finishing:
             return true
-        case .idle, .transcriptSaved, .discardedAccidentalStart, .failed:
+        case .idle, .transcriptSaved, .discardedAccidentalStart, .skippedLowSpeech, .failed:
             return false
         }
     }

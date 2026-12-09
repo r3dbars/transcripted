@@ -82,6 +82,7 @@ extension TranscriptionTaskManager {
         if let observer = await MainActor.run(body: { self.pipelineResultObserver }) {
             observer(result)
         }
+        try await enforceLowSpeechGate(result: result, taskId: taskId)
 
         // Phase 1.5: Identify speakers from DB knowledge
         var speakerMappings: [String: SpeakerMapping] = [:]

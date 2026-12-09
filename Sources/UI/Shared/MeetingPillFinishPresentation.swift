@@ -11,6 +11,8 @@ enum MeetingPillFinishPresentation {
     static let savedPillDwellSeconds: Double = 6
     /// After the pointer leaves a saved pill it was resting on.
     static let savedPillHoverOutDwellSeconds: Double = 2.5
+    /// The "Skipped" pill after a meeting dropped for too little speech.
+    static let skippedPillDwellSeconds: Double = 5
 
     /// Whole percent for a pipeline progress value, or nil when there is no
     /// meaningful number to show (not started, or already done).

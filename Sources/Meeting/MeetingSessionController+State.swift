@@ -178,6 +178,11 @@ final class MeetingSessionController: ObservableObject {
         didSet { cancelFailureRestore.terminalOutcomeChanged() }
     }
     var cancelFailureRestore = MeetingCancelFailureRestore()
+    /// Set when the last finished job was dropped by "skip meetings with no
+    /// real talk" (it ends as `.discarded`): the minimum, in seconds, that it
+    /// fell under. The island reads it for its notice, "Skipped — under 30 s
+    /// of talk". Cleared when the next job starts.
+    var lastLowSpeechSkipSeconds: Int?
     var activeTranscriptionCaptureDiagnostics: [String: String]?
     var activeDetectedPromptRecordingTelemetryProperties: [String: String]?
     var activeDetectedPromptRecordingStartedAt: Date?
