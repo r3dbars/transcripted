@@ -58,5 +58,33 @@
     "Tests/WakeRecoveryCoordinatorTests.swift": 3,
     "Tools/TranscriptedMCP/Tests/TranscriptedMCPTests/EmbeddingCacheTests.swift": 1,
     "Tools/TranscriptedMCP/Tests/TranscriptedMCPTests/TranscriptIndexTests.swift": 1
+  },
+  "ui-raw-font-or-color": {
+    "Sources/UI/Overlay/NotchIslandButton.swift": 8,
+    "Sources/UI/Overlay/NotchIslandDictationPreviewView.swift": 1,
+    "Sources/UI/Overlay/NotchIslandDropView+Meeting.swift": 3,
+    "Sources/UI/Overlay/NotchIslandLiveTranscriptView.swift": 4,
+    "Sources/UI/Overlay/NotchIslandSpeakerReviewControls.swift": 6,
+    "Sources/UI/Overlay/NotchIslandSpeakerReviewView+Page.swift": 3,
+    "Sources/UI/Overlay/NotchIslandSpeakerReviewView.swift": 3,
+    "Sources/UI/Overlay/NotchIslandView.swift": 7,
+    "Sources/UI/Overlay/NotchIslandVoicePrintControls.swift": 3,
+    "Sources/UI/Overlay/NotchIslandVoiceRowView+Layout.swift": 9,
+    "Sources/UI/Settings/AgentConnectionSettingsPage.swift": 2,
+    "Sources/UI/Settings/AgentWritingCaptureRow.swift": 1,
+    "Sources/UI/Settings/DictationPlaybackBar.swift": 1,
+    "Sources/UI/Settings/HomeCaptureList.swift": 1,
+    "Sources/UI/Settings/HomeMeetingSpeakerNamingViews.swift": 1,
+    "Sources/UI/Settings/HomeMeetingVoicePrints.swift": 1,
+    "Sources/UI/Settings/HomeScanWarningCard.swift": 2,
+    "Sources/UI/Settings/Pages/StorageSettingsPage.swift": 1,
+    "Sources/UI/Settings/Pages/TodaySettingsPage.swift": 8,
+    "Sources/UI/Settings/QuietHomeLibrary.swift": 2,
+    "Sources/UI/Settings/SearchFilesSection.swift": 1,
+    "Sources/UI/Settings/SpeakerNameAutocompleteField.swift": 1,
+    "Sources/UI/Settings/SpeakerWhoSpokeCards.swift": 1,
+    "Sources/UI/Settings/TranscriptedSettingsComponents.swift": 1,
+    "Sources/UI/Shared/MeetingAudioSourceMenu.swift": 1,
+    "Sources/UI/Shared/MenuTokens.swift": 4
   }
 }

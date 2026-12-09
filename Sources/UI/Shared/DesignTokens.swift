@@ -265,15 +265,35 @@ extension DesignTokens {
     static let darkCardSurface = Color(red: 0.043, green: 0.043, blue: 0.047)
     /// Edge of `darkCardSurface`: the same hue, one step lighter.
     static let darkCardEdge = Color(red: 0.07, green: 0.07, blue: 0.075)
+
+    /// Stats heatmap axis labels. Smaller than any `TextRole` on purpose: the
+    /// weekday gutter is a fixed 26 pt and the month row a 13 pt minimum, so
+    /// localized short names have to fit at these sizes.
+    enum HeatmapAxis {
+        /// "Mon", "Wed", "Fri" beside the grid. 9.5.
+        static let weekday = Font.system(size: 9.5)
+        /// "Jan", "Feb" above the grid. 10.
+        static let month = Font.system(size: 10)
+    }
 }
 
 extension View {
-    /// Applies a text role: font, tracking and (for `.label`) uppercase.
+    /// Applies a text role: font, plus tracking and uppercase for `.label`.
+    ///
+    /// Roles with no tracking or case set only the font. Tracking and text
+    /// case flow through the environment, where the modifier nearest the
+    /// text wins, so a neutral `.tracking(0)` here would silently override a
+    /// caller's own `.tracking(-0.2)` chained after it.
+    @ViewBuilder
     func textRole(_ role: TextRole, weight: Font.Weight? = nil) -> some View {
-        self
-            .font(role.font(weight: weight))
-            .tracking(role.tracking)
-            .textCase(role.isUppercased ? .uppercase : nil)
+        if role.tracking != 0 || role.isUppercased {
+            self
+                .font(role.font(weight: weight))
+                .tracking(role.tracking)
+                .textCase(role.isUppercased ? .uppercase : nil)
+        } else {
+            self.font(role.font(weight: weight))
+        }
     }
 }
 

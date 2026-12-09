@@ -72,7 +72,7 @@ struct SearchFilesSection: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: viewModel.detailsExpanded ? "chevron.down" : "chevron.right")
-                    .font(DesignTokens.IconSize.chevron.font(weight: .semibold))
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(LibraryTokens.ink3)
                     .frame(width: 10)
                 Text("Folders & CLI")

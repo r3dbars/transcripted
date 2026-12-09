@@ -32,7 +32,7 @@ struct MeetingAudioSourceMenu: View {
                     Text(Self.title(for: selectedChoice))
                         .lineLimit(1)
                     Image(systemName: "chevron.down")
-                        .font(DesignTokens.IconSize.chevron.font(weight: .medium))
+                        .font(.system(size: 8, weight: .medium))
                 }
                 .font(LibraryTokens.meta)
                 .foregroundStyle(LibraryTokens.ink2)

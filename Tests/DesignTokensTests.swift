@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
+import SwiftUI
 
+@MainActor
 func testDesignTokens() {
     runSuite("DesignTokens — six text roles at the agreed sizes") {
         let sizes = TextRole.allCases.map(\.size)
@@ -11,6 +13,23 @@ func testDesignTokens() {
             TextRole.allCases.filter { $0 != .label }.allSatisfy { !$0.isUppercased && $0.tracking == 0 },
             "only the label role changes case or tracking"
         )
+    }
+
+    runSuite("DesignTokens — SF Symbol sizes are the agreed four") {
+        let points = DesignTokens.IconSize.allCases.map(\.points)
+        assertEqual(points, [9, 11, 12, 14], "chevron, glyph, control, large")
+    }
+
+    let title = "Weekly planning with the design team"
+    let roleThenTracking = fittedWidth(Text(title).textRole(.heading).tracking(-0.2))
+    let fontThenTracking = fittedWidth(Text(title).font(TextRole.heading.font()).tracking(-0.2))
+    let untracked = fittedWidth(Text(title).textRole(.heading))
+    let label = fittedWidth(Text("today").textRole(.label))
+    let plainLabel = fittedWidth(Text("today").font(TextRole.label.font()))
+    runSuite("DesignTokens — a caller's tracking after a text role still applies") {
+        assertEqual(roleThenTracking, fontThenTracking, "textRole doesn't override the caller's tracking")
+        assertTrue(roleThenTracking < untracked, "the -0.2 tracking narrows the title (\(roleThenTracking) vs \(untracked))")
+        assertTrue(label > plainLabel, "the label role still adds its tracking and uppercase")
     }
 
     runSuite("DesignTokens — page titles are the system font, semibold") {
@@ -124,6 +143,12 @@ func testDesignTokens() {
         assertEqual(warning.primaryRole, .primary, "a warning's Stop and transcribe defaults to the primary, not red")
         assertEqual(warning.secondaryRole, .standard, "Dismiss stays the quiet pill")
     }
+}
+
+/// The width SwiftUI lays a view out at, unconstrained.
+@MainActor
+private func fittedWidth<V: View>(_ view: V) -> CGFloat {
+    NSHostingView(rootView: view.fixedSize()).fittingSize.width
 }
 
 private func resolvedTokens(_ tokens: [NSColor], in name: NSAppearance.Name) -> [TokenSRGB]? {
