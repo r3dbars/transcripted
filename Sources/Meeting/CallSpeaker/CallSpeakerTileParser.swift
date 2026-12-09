@@ -66,6 +66,9 @@ struct CallSpeakerWindowRead: Sendable {
     let tree: CallSpeakerAXNode
     /// A node, depth or time cap stopped the walk early.
     let truncated: Bool
+    /// Optional parse already computed during the read plan (e.g. Slack's
+    /// early-stop huddle check), reused by `CallSpeakerSnapshotBuilder`.
+    var precomputedParse: CallSpeakerWindowParse? = nil
 }
 
 /// What one window's tiles say.
@@ -193,11 +196,34 @@ private struct ParticipantList {
 }
 
 private extension CallSpeakerAXNode {
-    /// Pre-order, self first.
-    var subtree: [CallSpeakerAXNode] {
-        var nodes: [CallSpeakerAXNode] = [self]
-        for child in children { nodes.append(contentsOf: child.subtree) }
-        return nodes
+    /// Zero-allocation pre-order traversal, self before children.
+    func forEachNode(_ body: (CallSpeakerAXNode) -> Void) {
+        body(self)
+        for child in children {
+            child.forEachNode(body)
+        }
+    }
+
+    /// Zero-allocation short-circuiting pre-order search, self before children.
+    func firstNode(where predicate: (CallSpeakerAXNode) -> Bool) -> CallSpeakerAXNode? {
+        if predicate(self) { return self }
+        for child in children {
+            if let found = child.firstNode(where: predicate) { return found }
+        }
+        return nil
+    }
+
+    /// Zero-allocation short-circuiting pre-order search returning a mapped value.
+    func firstMapped<T>(_ transform: (CallSpeakerAXNode) -> T?) -> T? {
+        if let result = transform(self) { return result }
+        for child in children {
+            if let result = child.firstMapped(transform) { return result }
+        }
+        return nil
+    }
+
+    func containsNode(where predicate: (CallSpeakerAXNode) -> Bool) -> Bool {
+        firstNode(where: predicate) != nil
     }
 
     func hasClass(where predicate: (String) -> Bool) -> Bool {
@@ -224,7 +250,7 @@ struct CallSpeakerZoomParser: CallSpeakerTileParsing {
     func parse(_ tree: CallSpeakerAXNode) -> CallSpeakerWindowParse {
         var list = ParticipantList()
         var selfName: CallSpeakerNameCleaner.Cleaned?
-        for node in tree.subtree {
+        tree.forEachNode { node in
             if node.labelTexts.contains(where: { $0.lowercased().hasPrefix(CallSpeakerSelectorTable.selfSpeakingPrefix) }) {
                 list.selfSpeaking = true
             }
@@ -232,11 +258,11 @@ struct CallSpeakerZoomParser: CallSpeakerTileParsing {
                let label = node.description, label.lowercased().hasSuffix(S.selfLabelSuffix) {
                 selfName = CallSpeakerNameCleaner.clean(String(label.dropLast(S.selfLabelSuffix.count)))
             }
-            guard node.roleDescription?.lowercased() == S.tileRoleDescription else { continue }
+            guard node.roleDescription?.lowercased() == S.tileRoleDescription else { return }
             let pieces = (node.description ?? "").split(separator: ",").map {
                 $0.trimmingCharacters(in: .whitespacesAndNewlines)
             }
-            guard let first = pieces.first, let cleaned = CallSpeakerNameCleaner.clean(first) else { continue }
+            guard let first = pieces.first, let cleaned = CallSpeakerNameCleaner.clean(first) else { return }
             let lowered = pieces.map { $0.lowercased() }
             list.upsert(
                 cleaned,
@@ -265,11 +291,11 @@ struct CallSpeakerZoomWebParser: CallSpeakerTileParsing {
             node.children.forEach { collect($0, into: &list) }
             return
         }
-        let footer = node.subtree.first { $0.hasClass { $0.contains(S.nameFooterClass) } }
-        let name = footer?.subtree
-            .filter { $0.role == "AXStaticText" }
-            .flatMap(\.labels)
-            .lazy.compactMap(CallSpeakerNameCleaner.clean).first
+        let footer = node.firstNode { $0.hasClass { $0.contains(S.nameFooterClass) } }
+        let name = footer?.firstMapped { descendant -> CallSpeakerNameCleaner.Cleaned? in
+            guard descendant.role == "AXStaticText" else { return nil }
+            return descendant.labels.lazy.compactMap(CallSpeakerNameCleaner.clean).first
+        }
         guard let name else { return }
         list.upsert(name, muted: false, speaking: node.hasClass { $0.hasSuffix(S.speakingFrameClassSuffix) })
     }
@@ -290,24 +316,26 @@ struct CallSpeakerMeetParser: CallSpeakerTileParsing {
             node.children.forEach { collect($0, into: &list) }
             return
         }
-        let nodes = node.subtree
-        var speakingFromLabel = false
-        var name: CallSpeakerNameCleaner.Cleaned?
-
         // 1. "More options for <Name>" (case-sensitive) in value, title or description.
-        let texts = nodes.flatMap { [$0.value, $0.title, $0.description].compactMap { $0 } }
-        for text in texts where text.hasPrefix(S.nameLabelPrefix) {
-            if let cleaned = CallSpeakerNameCleaner.clean(String(text.dropFirst(S.nameLabelPrefix.count))) {
-                name = cleaned
-                break
+        var name: CallSpeakerNameCleaner.Cleaned? = node.firstMapped { descendant in
+            for text in [descendant.value, descendant.title, descendant.description] {
+                guard let text, text.hasPrefix(S.nameLabelPrefix) else { continue }
+                if let cleaned = CallSpeakerNameCleaner.clean(String(text.dropFirst(S.nameLabelPrefix.count))) {
+                    return cleaned
+                }
             }
+            return nil
         }
         // 2. "<Name> is speaking" and friends.
-        for label in nodes.flatMap(\.labelTexts) {
-            guard let stripped = nameBeforeSpeakingSuffix(label) else { continue }
+        var speakingFromLabel = false
+        if let stripped = node.firstMapped({ descendant -> String? in
+            for label in descendant.labelTexts {
+                if let stripped = nameBeforeSpeakingSuffix(label) { return stripped }
+            }
+            return nil
+        }) {
             speakingFromLabel = true
             if name == nil { name = CallSpeakerNameCleaner.clean(stripped) }
-            break
         }
         // No third step. A fallback could take the first static text
         // or group text that cleans to a name, but a tile's controls ("Pin to
@@ -315,7 +343,7 @@ struct CallSpeakerMeetParser: CallSpeakerTileParsing {
         // checked against a live Meet tree; a tile without either label above
         // is skipped.
         guard let name else { return }
-        let speaking = speakingFromLabel || nodes.contains { $0.hasClass { $0 == S.speakingClass } }
+        let speaking = speakingFromLabel || node.containsNode { $0.hasClass { $0 == S.speakingClass } }
         list.upsert(name, muted: false, speaking: speaking)
     }
 }
@@ -335,12 +363,13 @@ struct CallSpeakerSlackParser: CallSpeakerTileParsing {
             node.children.forEach { collect($0, into: &list) }
             return
         }
-        let nodes = node.subtree
-        guard let name = nodes.flatMap(\.labels).lazy.compactMap(Self.profileName).first else { return }
+        guard let name = node.firstMapped({ descendant in
+            descendant.labels.lazy.compactMap(Self.profileName).first
+        }) else { return }
         list.upsert(
             name,
-            muted: nodes.contains { $0.hasClass { $0 == S.mutedClass } },
-            speaking: nodes.contains { $0.hasClass { $0 == S.speakingClass } }
+            muted: node.containsNode { $0.hasClass { $0 == S.mutedClass } },
+            speaking: node.containsNode { $0.hasClass { $0 == S.speakingClass } }
         )
     }
 
@@ -406,27 +435,37 @@ struct CallSpeakerTeamsParser: CallSpeakerTileParsing {
                 && !piece.contains(S.skippedPieceContains)
         }
         guard let candidate, let name = CallSpeakerNameCleaner.clean(pieces[candidate]) else { return nil }
-        let nodes = node.subtree
+        var isSpeaking = false
+        var isSelf = false
+        node.forEachNode { descendant in
+            if !isSpeaking, descendant.hasClass(where: { $0 == S.speakingClass }) { isSpeaking = true }
+            if !isSelf, descendant.hasClass(where: { $0.hasPrefix(S.selfTileClassPrefix) }) { isSelf = true }
+        }
         return Tile(
             name: name,
             muted: lowered.contains(where: S.mutedPieces.contains),
-            speaking: nodes.contains { $0.hasClass { $0 == S.speakingClass } },
-            isSelf: nodes.contains { $0.hasClass { $0.hasPrefix(S.selfTileClassPrefix) } }
+            speaking: isSpeaking,
+            isSelf: isSelf
         )
     }
 
     /// The local user's name from the "Your profile" button's picture.
     private func profilePictureName(_ button: CallSpeakerAXNode) -> CallSpeakerNameCleaner.Cleaned? {
-        let nodes = button.subtree
-        for image in nodes where image.role == "AXImage" {
-            for label in image.labelTexts where label.lowercased().hasPrefix(S.profilePicturePrefix) {
+        if let fromImage = button.firstMapped({ descendant -> CallSpeakerNameCleaner.Cleaned? in
+            guard descendant.role == "AXImage" else { return nil }
+            for label in descendant.labelTexts where label.lowercased().hasPrefix(S.profilePicturePrefix) {
                 var name = String(label.dropFirst(S.profilePicturePrefix.count))
                 if name.hasSuffix(".") { name.removeLast() }
                 if let cleaned = CallSpeakerNameCleaner.clean(name) { return cleaned }
             }
+            return nil
+        }) {
+            return fromImage
         }
-        return nodes.filter { $0.role == "AXStaticText" }.flatMap(\.labels)
-            .lazy.compactMap(CallSpeakerNameCleaner.clean).first
+        return button.firstMapped { descendant -> CallSpeakerNameCleaner.Cleaned? in
+            guard descendant.role == "AXStaticText" else { return nil }
+            return descendant.labels.lazy.compactMap(CallSpeakerNameCleaner.clean).first
+        }
     }
 }
 
@@ -527,7 +566,9 @@ enum CallSpeakerSnapshotBuilder {
     static func build(_ windows: [CallSpeakerWindowRead]) -> CallSpeakerSnapshot {
         guard !windows.isEmpty else { return .empty(.noWindow) }
 
-        let parsed = windows.map { Parsed(window: $0, parse: CallSpeakerSelectorTable.parser(for: $0.match.app).parse($0.tree)) }
+        let parsed = windows.map {
+            Parsed(window: $0, parse: $0.precomputedParse ?? CallSpeakerSelectorTable.parser(for: $0.match.app).parse($0.tree))
+        }
         let appsWithTiles = Set(parsed.filter(\.parse.hasTiles).map(\.window.match.app))
 
         guard appsWithTiles.count <= 1 else { return .empty(.multipleWindows) }

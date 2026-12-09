@@ -275,6 +275,10 @@ extension TranscriptedSettingsView {
         let includeWhisper = !effectiveTranscriptionModel.isWhisper
         let includeMeetingTitles = !MeetingTitlesController.shared.isEnabled
         let includeAgentSearch = !AgentSearchModelController.shared.modelIsInUse
+        let cohereVariants = modelCacheSnapshot?.reclaimableCohereVariants(
+            selected: effectiveTranscriptionModel.cohereVariant
+        ) ?? []
+        let router = sttRouter
         modelCacheCleanupInProgress = true
         modelCacheCleanupStatus = nil
         modelCacheCleanupStatusDetails = nil
@@ -293,7 +297,24 @@ extension TranscriptedSettingsView {
                 let agentSearchResult = includeAgentSearch
                     ? try await AgentSearchModelController.shared.removeModelWhileOff()
                     : .empty
-                let result = cachesResult.merging(titlesResult).merging(agentSearchResult)
+                // Unused Cohere downloads go through the router, which refuses
+                // one that was picked again or that a queued job is using.
+                var cohereResult = ModelCacheCleanupResult.empty
+                for variant in cohereVariants {
+                    do {
+                        // Credit what was actually freed, not the last scan:
+                        // the row's Remove Download may have run since.
+                        let removedBytes = try await router.removeCohereDownload(for: variant)
+                        guard removedBytes > 0 else { continue }
+                        cohereResult = cohereResult.merging(ModelCacheCleanupResult(
+                            removedBytes: removedBytes,
+                            removedNames: [variant.modelChoice.title]
+                        ))
+                    } catch is CohereNanoEngine.Failure {
+                        continue
+                    }
+                }
+                let result = cachesResult.merging(titlesResult).merging(agentSearchResult).merging(cohereResult)
                 let snapshot = ModelCacheInventory.snapshot()
                 await MainActor.run {
                     modelCacheSnapshot = snapshot

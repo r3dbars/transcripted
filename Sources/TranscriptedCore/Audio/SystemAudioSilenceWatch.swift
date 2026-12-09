@@ -188,10 +188,12 @@ extension CoreAudioSystemAudioCapture {
         guard buffer.format.commonFormat == .pcmFormatFloat32 else { return true }
         for item in UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList) {
             guard let data = item.mData else { continue }
-            let samples = data.assumingMemoryBound(to: Float.self)
-            // `!(x < floor)` keeps NaN counting as signal, as before.
-            for index in 0..<(Int(item.mDataByteSize) / MemoryLayout<Float>.size)
-            where !(abs(samples[index]) < signalFloor) {
+            // `!(abs(x) < floor)`: NaN still counts as signal, as before.
+            if PCMSignalScan.containsSample(
+                atOrAbove: signalFloor,
+                in: data.assumingMemoryBound(to: Float.self),
+                count: Int(item.mDataByteSize) / MemoryLayout<Float>.size
+            ) {
                 return true
             }
         }

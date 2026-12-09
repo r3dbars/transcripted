@@ -126,4 +126,90 @@ func testMicActivityMonitorScan() {
         assertEqual(reads.calls, [1, 1])
         assertEqual(cache[1], "us.zoom.xos", "existing labels are not rewritten by row validation")
     }
+
+    runSuite("One mic scan reads each provider-mappable process's input and output flags once, never twice") {
+        var cache: [Int: String] = [:]
+        let reads = ScanIdentityReads([1: ["com.google.Chrome.helper"], 2: ["com.spotify.client"], 3: ["us.zoom.xos"]])
+        var inputCalls: [Int] = []
+        var outputCalls: [Int] = []
+        let first = MicActivityMonitor.processAudioScan(
+            objects: [1, 2, 3], ownBundleID: "app.transcripted", cachedLabels: &cache,
+            rawBundleID: reads.read,
+            input: { id in inputCalls.append(id); return id == 1 },
+            output: { id in outputCalls.append(id); return id == 3 },
+            snapshotReady: { _ in }
+        )
+        assertEqual(first.snapshot.inputUsers, ["com.google.Chrome.helper"])
+        assertEqual(first.snapshot.outputUsers, ["us.zoom.xos"])
+        assertEqual(inputCalls, [1, 3], "pass 2 reuses pass 1's input flag reads within the same scan")
+        assertEqual(outputCalls, [1, 3], "pass 2 reuses pass 1's output flag reads within the same scan")
+        let second = MicActivityMonitor.processAudioScan(
+            objects: [1, 2, 3], ownBundleID: "app.transcripted", cachedLabels: &cache,
+            rawBundleID: reads.read,
+            input: { id in inputCalls.append(id); return false },
+            output: { id in outputCalls.append(id); return false },
+            snapshotReady: { _ in }
+        )
+        assertTrue(second.snapshot.inputUsers.isEmpty && second.snapshot.outputUsers.isEmpty, "memoization never leaks across scans")
+        assertEqual(inputCalls, [1, 3, 1, 3], "each new scan still performs fresh flag reads once per provider process")
+        assertEqual(outputCalls, [1, 3, 1, 3])
+    }
+
+    runSuite("A failed flag read in the snapshot pass gets its own fresh retry in the same scan") {
+        var cache: [Int: String] = [:]
+        let reads = ScanIdentityReads([1: ["us.zoom.xos"], 2: ["com.microsoft.teams2"]])
+        // Object 1's input read fails once; object 2's output read fails once.
+        var inputAnswers: [Int: [Bool?]] = [1: [nil, true], 2: [false]]
+        var outputAnswers: [Int: [Bool?]] = [1: [false], 2: [nil, true]]
+        var inputCalls: [Int] = []
+        var outputCalls: [Int] = []
+        func next(_ answers: inout [Int: [Bool?]], _ id: Int) -> Bool? {
+            guard var queue = answers[id], !queue.isEmpty else { return nil }
+            let value = queue[0]
+            if queue.count > 1 { queue.removeFirst(); answers[id] = queue }
+            return value
+        }
+        let result = MicActivityMonitor.processAudioScan(
+            objects: [1, 2], ownBundleID: "app.transcripted", cachedLabels: &cache,
+            rawBundleID: reads.read,
+            input: { id in inputCalls.append(id); return next(&inputAnswers, id) },
+            output: { id in outputCalls.append(id); return next(&outputAnswers, id) },
+            snapshotReady: { _ in }
+        )
+        assertTrue(!result.snapshot.isReliable, "the failed first read still marks the snapshot unreliable")
+        assertEqual(inputCalls.filter { $0 == 1 }.count, 2, "a nil input read is retried, not remembered as false")
+        assertEqual(outputCalls.filter { $0 == 2 }.count, 2, "a nil output read is retried, not remembered as false")
+        let byID = Dictionary(result.processes.compactMap { row in row.bundleID.map { ($0, row) } }) { first, _ in first }
+        assertEqual(byID["us.zoom.xos"]?.isRunningInput, true, "the input retry's answer reaches the detector")
+        assertEqual(byID["com.microsoft.teams2"]?.isRunningOutput, true, "the output retry's answer reaches the detector")
+    }
+
+    runSuite("Filtered one-shot mic reads skip non-matching processes while agreeing with unfiltered reads") {
+        let rows: [(id: Int, bundleID: String?, input: Bool)] = [
+            (1, "com.google.Chrome.helper", true),
+            (2, "com.tinyspeck.slackmacgap.helper", true),
+            (3, "com.spotify.client", false),
+            (4, "app.transcripted", true),
+            (5, nil, true),
+        ]
+        var probedIDs: [Int] = []
+        let byID = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+        let filtered = MicActivityMonitor.filteredMicUsingBundleIDs(
+            objects: rows.map(\.id),
+            ownBundleID: "app.transcripted",
+            bundleID: { byID[$0]?.bundleID },
+            matching: CallSpeakerReadPlan.isSlackBundleID,
+            isRunningInput: { id in probedIDs.append(id); return byID[id]?.input ?? false }
+        )
+        let unfiltered = MicActivityMonitor.micUsingBundleIDs(
+            from: rows.map { ($0.bundleID, $0.input) },
+            ownBundleID: "app.transcripted"
+        )
+        assertEqual(probedIDs, [2], "only Slack-family processes should have their mic flag queried")
+        assertEqual(
+            !filtered.isEmpty,
+            CallSpeakerReadPlan.isSlackHoldingMicrophone(micInputBundleIDs: unfiltered),
+            "filtered Slack mic detection matches unfiltered detection"
+        )
+    }
 }

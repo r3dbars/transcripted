@@ -60,7 +60,10 @@ struct DictationsSettingsPage: View {
         .onReceive(playback.$session.removeDuplicates()) { playbackSession = $0 }
         .onDisappear {
             // A window close isn't leaving the page: playback keeps going.
-            guard windowIsOpen() else { return }
+            guard windowIsOpen() else {
+                search.releaseLibraryForClosedWindow()
+                return
+            }
             playback.stop()
         }
         .onChange(of: searchQuery) { _, query in

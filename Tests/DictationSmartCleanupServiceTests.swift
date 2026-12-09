@@ -221,6 +221,7 @@ private final class AtomicCounter: @unchecked Sendable {
     private var storage = 0
     var value: Int { lock.withLock { storage } }
     func increment() { lock.withLock { storage += 1 } }
+    func decrement() { lock.withLock { storage -= 1 } }
 }
 
 private final class AsyncLatch: @unchecked Sendable {
@@ -462,6 +463,58 @@ func testDictationSmartCleanupService() async {
 
         assertEqual(engine.stopCalls, 1)
         assertFalse(service.isServerWarm)
+    }
+
+    await runSuite("Turning Smart Cleanup off during a take stops the warm helper when the take ends, without the idle wait") {
+        let clock = SmartCleanupVirtualClock()
+        let engine = MockSmartCleanupEngine()
+        let enabled = AtomicCounter()
+        enabled.increment()
+        let service = DictationSmartCleanupService(
+            engine: engine,
+            environment: DictationSmartCleanupService.Environment(
+                isModelInstalled: { true },
+                isCleanupEnabled: { enabled.value > 0 },
+                physicalMemoryBytes: { memory16GB },
+                thermalState: { .nominal },
+                isLowPowerModeEnabled: { false }
+            ),
+            prewarmDelay: DictationSmartCleanupAdmission.prewarmDelaySeconds,
+            sleep: { try await clock.sleep($0) },
+            now: { clock.now }
+        )
+
+        service.noteRecordingStarted(customDictionaryTerms: [])
+        await clock.waitUntilWaiterCount(atLeast: 1)
+        await clock.advance(by: 4.5)
+        await service.waitForPrewarmIfNeeded()
+        assertTrue(service.isServerWarm, "a long take warms the helper")
+
+        enabled.decrement()
+        // If anything waits on the clock from here, note how many stops had
+        // happened by then and let the wait pass, so a regression fails
+        // instead of hanging.
+        let stopsWhenSomethingWaited = Task { @MainActor in
+            await clock.waitUntilWaiterCount(atLeast: 1)
+            let stops = engine.stopCalls
+            await clock.advance(by: 900.0)
+            return stops
+        }
+        service.noteRecordingEnded()
+        await service.waitForIdleTTLIfNeeded()
+
+        assertEqual(engine.stopCalls, 1, "the helper stops once the take ends")
+        assertFalse(service.isServerWarm)
+        // Nothing waited, so give the watcher a sleeper of its own to finish.
+        let release = Task { try? await clock.sleep(.seconds(0)) }
+        let stopsBeforeAnyWait = await stopsWhenSomethingWaited.value
+        if stopsBeforeAnyWait == 0 {
+            // The watcher already fired on an idle timeout; wake the release sleeper here.
+            await clock.waitUntilWaiterCount(atLeast: 1)
+            await clock.advance(by: 0)
+        }
+        await release.value
+        assertEqual(stopsBeforeAnyWait, 1, "the helper stopped without waiting out an idle timeout")
     }
 
     await runSuite("stopIfIdle skips while refining and stops once idle") {

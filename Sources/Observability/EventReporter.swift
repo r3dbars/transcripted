@@ -14,8 +14,11 @@ final class EventReporter {
 
     private let writer = EventFileWriter()
     private var engineStateSummary: (() -> [String: String])?
-    private var pendingAppendTasks: [Int: Task<Void, Never>] = [:]
-    private var nextAppendTaskID = 0
+    private let pendingAppendTasks = PendingAppendTaskTracker()
+    /// Tail of the append chain: each task sanitizes off main in parallel,
+    /// then waits for the one before it, so lines land in capture order and an
+    /// error's flush covers every info event captured before it.
+    private var lastAppendTask: Task<Void, Never>?
 
     private let appVersion: String = {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
@@ -64,17 +67,19 @@ final class EventReporter {
             osVersion: osVersion,
             forwardToSentry: forwardToSentry
         )
-        let localEntry = plan.localEntry
+        let rawEntry = plan.entry
 
-        let appendTaskID = nextAppendTaskID
-        nextAppendTaskID += 1
-        let appendTask = Task.detached(priority: .utility) { [writer, localEntry] in
+        let appendTaskID = pendingAppendTasks.reserveID()
+        let tracker = pendingAppendTasks
+        let previousAppend = lastAppendTask
+        let appendTask = Task.detached(priority: .utility) { [writer, rawEntry, tracker] in
+            let localEntry = LocalObservabilityPayloadSanitizer.sanitize(rawEntry)
+            await previousAppend?.value
             await writer.append(localEntry)
-            await MainActor.run {
-                EventReporter.shared.markAppendTaskFinished(appendTaskID)
-            }
+            tracker.finish(id: appendTaskID)
         }
-        pendingAppendTasks[appendTaskID] = appendTask
+        pendingAppendTasks.attach(appendTask, id: appendTaskID)
+        lastAppendTask = appendTask
         // Hand the recorder the raw entry, not `localEntry`. The recorder
         // positive-allowlists every key and text-redacts every value itself;
         // feeding it the substring-blanked copy shipped the literal
@@ -82,7 +87,7 @@ final class EventReporter {
         // bundles and blanked the `audio_gaps` / `device_switches` /
         // `system_file_present` inputs its outcome derivation reads, so the
         // `recovered` outcome and `system_stream_present=true` were unreachable.
-        ReliabilityPacketRecorder.record(event: plan.entry)
+        ReliabilityPacketRecorder.record(event: rawEntry)
 
         if let forwarded = plan.forwarded {
             AnalyticsReporter.track(forwarded.name, properties: forwarded.properties)
@@ -108,9 +113,9 @@ final class EventReporter {
     func flushLocalEventsForShutdown() async {
         await LocalEventShutdownFlush.run(
             flushEvents: {
-                while !self.pendingAppendTasks.isEmpty {
-                    let tasks = Array(self.pendingAppendTasks.values)
-                    self.pendingAppendTasks.removeAll(keepingCapacity: true)
+                while true {
+                    let tasks = self.pendingAppendTasks.drainSnapshot()
+                    if tasks.isEmpty { break }
                     for task in tasks {
                         await task.value
                     }
@@ -120,8 +125,51 @@ final class EventReporter {
             flushPackets: { await ReliabilityPacketRecorder.flushForShutdown() }
         )
     }
+}
 
-    private func markAppendTaskFinished(_ id: Int) {
-        pendingAppendTasks[id] = nil
+private final class PendingAppendTaskTracker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tasks: [Int: Task<Void, Never>?] = [:]
+    private var nextID = 0
+
+    func reserveID() -> Int {
+        lock.withLock {
+            let id = nextID
+            nextID += 1
+            tasks[id] = .some(nil)
+            return id
+        }
+    }
+
+    func attach(_ task: Task<Void, Never>, id: Int) {
+        lock.withLock {
+            if tasks.index(forKey: id) != nil {
+                tasks[id] = .some(task)
+            }
+        }
+    }
+
+    func finish(id: Int) {
+        lock.withLock {
+            _ = tasks.removeValue(forKey: id)
+        }
+    }
+
+    func drainSnapshot() -> [Task<Void, Never>] {
+        lock.withLock {
+            var snapshot: [Task<Void, Never>] = []
+            snapshot.reserveCapacity(tasks.count)
+            var keysToRemove: [Int] = []
+            for (id, maybeTask) in tasks {
+                if let task = maybeTask {
+                    snapshot.append(task)
+                    keysToRemove.append(id)
+                }
+            }
+            for id in keysToRemove {
+                tasks.removeValue(forKey: id)
+            }
+            return snapshot
+        }
     }
 }

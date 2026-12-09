@@ -189,6 +189,7 @@ enum DictionaryPastMeetingFix {
         entries: [CustomDictionaryEntry],
         in directory: URL,
         cache: DictionaryPastMeetingTextCache? = nil,
+        cacheGeneration: UInt64? = nil,
         fileManager: FileManager = .default,
         isCancelled: () -> Bool = { Task.isCancelled }
     ) -> [CustomDictionaryEntry: DictionaryPastMeetingScan] {
@@ -202,6 +203,7 @@ enum DictionaryPastMeetingFix {
                 return (matcher, String(firstWord))
             }
         guard !matchers.isEmpty else { return [:] }
+        let generation = cacheGeneration ?? cache?.generation
 
         var urlsByEntry: [CustomDictionaryEntry: [URL]] = [:]
         var spotsByEntry: [CustomDictionaryEntry: Int] = [:]
@@ -217,7 +219,7 @@ enum DictionaryPastMeetingFix {
             }
             let segments: [String]?
             if let cache {
-                segments = cache.segments(for: url, read: read)
+                segments = cache.segments(for: url, generation: generation, read: read)
             } else {
                 segments = read()
             }

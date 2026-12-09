@@ -656,7 +656,11 @@ enum ClaudeDesktopIntegrationInstaller {
             return true
         }
 
-        return fileManager.contentsEqual(atPath: installedBinaryURL.path, andPath: bundledBinaryURL.path)
+        return AgentSearchProgramSync.fileMatchesExactly(
+            source: bundledBinaryURL,
+            destination: installedBinaryURL,
+            fileManager: fileManager
+        )
     }
 
     /// Timestamped sibling copy of a config file. Shared with the Codex TOML

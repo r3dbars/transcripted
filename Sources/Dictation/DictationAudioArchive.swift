@@ -186,15 +186,29 @@ enum DictationAudioArchive {
     private static let backgroundCompression = SerialCompressionQueue()
 
     /// A FIFO that compresses one kept WAV at a time on a background task.
-    /// A file already waiting or compressing isn't queued twice.
+    /// A file already waiting or compressing isn't queued twice. One export
+    /// that never finishes can't hold up the rest: after `itemTimeout` the
+    /// queue cancels it and moves on, and that file simply stays a WAV.
     final class SerialCompressionQueue: @unchecked Sendable {
+        /// Far longer than any real export (a 15-minute take compresses in
+        /// seconds); only a stuck export ever reaches it.
+        static let defaultItemTimeout: Duration = .seconds(600)
+
         private let lock = NSLock()
         private let compressOne: @Sendable (URL) async -> Void
+        private let itemTimeout: Duration
+        private let sleep: @Sendable (Duration) async throws -> Void
         private var pending: [URL] = []
         private var queuedPaths: Set<String> = []
         private var drainTask: Task<Void, Never>?
 
-        init(compressOne: @escaping @Sendable (URL) async -> Void = { _ = await DictationAudioArchive.compress($0) }) {
+        init(
+            itemTimeout: Duration = SerialCompressionQueue.defaultItemTimeout,
+            sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+            compressOne: @escaping @Sendable (URL) async -> Void = { _ = await DictationAudioArchive.compress($0) }
+        ) {
+            self.itemTimeout = itemTimeout
+            self.sleep = sleep
             self.compressOne = compressOne
         }
 
@@ -207,10 +221,34 @@ enum DictationAudioArchive {
             guard drainTask == nil else { return }
             drainTask = Task.detached(priority: .background) { [self] in
                 while let next = self.takeNext() {
-                    await self.compressOne(next)
+                    await self.compressWithinTimeout(next)
                     self.finished(next)
                 }
             }
+        }
+
+        /// Returns when the compression finishes or `itemTimeout` passes,
+        /// whichever comes first. On timeout the compression is cancelled but
+        /// not awaited, so a stuck export can't stall the queue; a cancelled
+        /// `compress` removes its temp file and keeps the WAV.
+        private func compressWithinTimeout(_ wavURL: URL) async {
+            let compressOne = self.compressOne
+            let sleep = self.sleep
+            let timeout = self.itemTimeout
+            var timer: Task<Void, Never>?
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let done = ResumeOnce(continuation)
+                let work = Task.detached(priority: .background) {
+                    await compressOne(wavURL)
+                    done.resume()
+                }
+                timer = Task.detached(priority: .background) {
+                    do { try await sleep(timeout) } catch { return }
+                    work.cancel()
+                    done.resume()
+                }
+            }
+            timer?.cancel()
         }
 
         /// Waits until nothing is waiting or compressing. For tests.
@@ -240,6 +278,19 @@ enum DictationAudioArchive {
             lock.lock()
             defer { lock.unlock() }
             return drainTask
+        }
+
+        private final class ResumeOnce: @unchecked Sendable {
+            private let lock = NSLock()
+            private var continuation: CheckedContinuation<Void, Never>?
+            init(_ continuation: CheckedContinuation<Void, Never>) { self.continuation = continuation }
+            func resume() {
+                lock.lock()
+                let pending = continuation
+                continuation = nil
+                lock.unlock()
+                pending?.resume()
+            }
         }
     }
 

@@ -14,6 +14,7 @@ final class PersonalHistoryCapture: @unchecked Sendable {
     private static let maximumDiscardedStreams = 192
     private static let flushDelay: TimeInterval = 0.75
     private static let retryDelay: TimeInterval = 5
+    private static let maxTransportRetryDelay: TimeInterval = 60
     /// Transcripted: how many times the app may refuse an event before it's
     /// dropped (about a minute of retries at `retryDelay`).
     static let maximumRefusedAttempts = 12
@@ -23,12 +24,15 @@ final class PersonalHistoryCapture: @unchecked Sendable {
     private let policy = PersonalHistoryCapturePolicy()
     private let appScope: WritingAppScopeReader
     private let now: @Sendable () -> Date
-    private let sender: @Sendable ([PersonalHistoryEvent]) async -> GhostBrainResponse
+    private let customSender: (@Sendable ([PersonalHistoryEvent]) async -> GhostBrainResponse)?
     private let maximumBufferedEvents: Int
     private let flushScheduler: FlushScheduler
+    private let excludedCacheLock = NSLock()
+    private var cachedExcludedApps: (raw: [String], lowercased: Set<String>)?
     private var pending: [PersonalHistoryEvent] = []
     private var scheduledFlush: DispatchWorkItem?
     private var sending = false
+    private var consecutiveTransportFailures = 0
     private var attemptedEventIDs: Set<String> = []
     private var sendWaiters: [CheckedContinuation<Void, Never>] = []
     private var discardedStreams: Set<StreamIdentity> = []
@@ -83,21 +87,39 @@ final class PersonalHistoryCapture: @unchecked Sendable {
         now: @escaping @Sendable () -> Date = { Date() },
         maximumBufferedEvents: Int = PersonalHistoryCapture.defaultMaximumBufferedEvents,
         flushScheduler: FlushScheduler = .afterDelay,
-        sender: @escaping @Sendable ([PersonalHistoryEvent]) async -> GhostBrainResponse = {
-            await GhostBrainClient.recordPersonalHistory($0)
-        }
+        sender: (@Sendable ([PersonalHistoryEvent]) async -> GhostBrainResponse)? = nil
     ) {
         self.defaults = defaults
         self.appScope = WritingAppScopeReader(defaults: defaults)
         self.now = now
         self.maximumBufferedEvents = max(1, maximumBufferedEvents)
         self.flushScheduler = flushScheduler
-        self.sender = sender
+        self.customSender = sender
+    }
+
+    func usesDefaults(_ other: UserDefaults) -> Bool {
+        defaults === other
+    }
+
+    private func lowercasedExcludedApps() -> Set<String> {
+        guard let raw = defaults.stringArray(forKey: PersonalHistorySettingsContract.excludedAppsKey),
+              !raw.isEmpty else {
+            return []
+        }
+        excludedCacheLock.lock()
+        defer { excludedCacheLock.unlock() }
+        if let cached = cachedExcludedApps, cached.raw == raw {
+            return cached.lowercased
+        }
+        let lowercased = Set(raw.map { $0.lowercased() })
+        cachedExcludedApps = (raw, lowercased)
+        return lowercased
     }
 
     func permit(
         appBundleIdentifier: String?,
-        secureInput: Bool
+        secureInput: Bool,
+        verifiedEnabledAndUnpausedAt verifiedNow: Date? = nil
     ) -> Permit? {
         // Snapshot consent and generation before leaving the key callback. A
         // delayed pre-deletion key must never be relabeled into a new history.
@@ -108,12 +130,18 @@ final class PersonalHistoryCapture: @unchecked Sendable {
         // Transcripted: a pause is decided when the key is typed. Checking it
         // only when the batch reaches the app let text typed during a pause
         // through whenever the pause had ended by delivery.
-        guard !PersonalHistorySettingsContract.isPaused(
-            pausedUntil: defaults.double(forKey: PersonalHistorySettingsContract.pausedUntilKey),
-            now: now()
-        ) else { return nil }
-        guard defaults.bool(forKey: PersonalHistorySettingsContract.enabledKey),
-              let historyIdentifier = defaults.string(
+        let currentNow: Date
+        if let verifiedNow {
+            currentNow = verifiedNow
+        } else {
+            currentNow = now()
+            guard !PersonalHistorySettingsContract.isPaused(
+                pausedUntil: defaults.double(forKey: PersonalHistorySettingsContract.pausedUntilKey),
+                now: currentNow
+            ) else { return nil }
+            guard defaults.bool(forKey: PersonalHistorySettingsContract.enabledKey) else { return nil }
+        }
+        guard let historyIdentifier = defaults.string(
                 forKey: PersonalHistorySettingsContract.historyIdentifierKey
               ),
               let consentIdentifier = defaults.string(
@@ -123,14 +151,12 @@ final class PersonalHistoryCapture: @unchecked Sendable {
                 enabled: true,
                 secureInput: secureInput,
                 appBundleIdentifier: appBundleIdentifier,
-                excludedApps: Set(defaults.stringArray(
-                    forKey: PersonalHistorySettingsContract.excludedAppsKey
-                ) ?? []),
+                lowercasedExcludedApps: lowercasedExcludedApps(),
                 appScope: appScope.current()
               ) else { return nil }
         return Permit(
             appBundleIdentifier: app,
-            timestampMilliseconds: Int64(now().timeIntervalSince1970 * 1_000),
+            timestampMilliseconds: Int64(currentNow.timeIntervalSince1970 * 1_000),
             historyIdentifier: historyIdentifier,
             consentIdentifier: consentIdentifier
         )
@@ -215,6 +241,7 @@ final class PersonalHistoryCapture: @unchecked Sendable {
             }
             retainAttemptedIDsStillPending()
         }
+        consecutiveTransportFailures = 0
         scheduleFlush(after: Self.flushDelay)
     }
 
@@ -266,24 +293,27 @@ final class PersonalHistoryCapture: @unchecked Sendable {
             attemptedEventIDs.removeAll(keepingCapacity: true)
             return
         }
-        let excluded = Set(defaults.stringArray(
-            forKey: PersonalHistorySettingsContract.excludedAppsKey
-        ) ?? [])
+        let excluded = lowercasedExcludedApps()
         let scope = appScope.current()
         pending.removeAll {
             $0.historyIdentifier != historyIdentifier
                 || $0.consentIdentifier != consentIdentifier
-                || excluded.contains($0.appBundleIdentifier)
+                || DefaultExcludedApps.isExcluded($0.appBundleIdentifier, lowercasedExcludedApps: excluded)
                 || !scope.includes($0.appBundleIdentifier)
         }
         retainAttemptedIDsStillPending()
         guard !pending.isEmpty else { return }
         sending = true
         var batch = PersonalHistoryEvent.boundedBatchPrefix(pending)
-        while !batch.isEmpty, !GhostBrainClient.personalHistoryPayloadFits(batch) {
+        var encodedPayload: Data?
+        while !batch.isEmpty {
+            if let payload = GhostBrainClient.encodePersonalHistoryBatch(batch) {
+                encodedPayload = payload
+                break
+            }
             batch.removeLast()
         }
-        guard !batch.isEmpty else {
+        guard !batch.isEmpty, let encodedPayload else {
             pending.removeFirst()
             retainAttemptedIDsStillPending()
             sending = false
@@ -295,11 +325,17 @@ final class PersonalHistoryCapture: @unchecked Sendable {
 
         Task { [weak self] in
             guard let self else { return }
-            let response = await self.sender(batch)
+            let response: GhostBrainResponse
+            if let customSender = self.customSender {
+                response = await customSender(batch)
+            } else {
+                response = await GhostBrainClient.sendEncodedPersonalHistory(encodedPayload)
+            }
             self.queue.async { [weak self] in
                 guard let self else { return }
                 sending = false
                 if response == .recorded {
+                    consecutiveTransportFailures = 0
                     pending.removeAll { sentIDs.contains($0.id) }
                     attemptedEventIDs.subtract(sentIDs)
                     scheduleFlush(after: pending.isEmpty ? 0 : Self.flushDelay)
@@ -309,10 +345,17 @@ final class PersonalHistoryCapture: @unchecked Sendable {
                     // than this keyboard), or ones it refused 12 times, are
                     // dropped so the text behind them can go. Tilde retried
                     // a refused batch forever. The rest of the batch goes again.
+                    consecutiveTransportFailures = 0
                     pending.removeAll { dropped.contains($0.id) }
                     retainAttemptedIDsStillPending()
                     scheduleFlush(after: pending.isEmpty ? 0 : Self.flushDelay)
+                } else if response.outcome == .unavailable || response.outcome == .timeout {
+                    consecutiveTransportFailures += 1
+                    let shift = min(consecutiveTransportFailures - 1, 4)
+                    let backoff = min(Self.maxTransportRetryDelay, Self.retryDelay * Double(1 << shift))
+                    scheduleFlush(after: backoff)
                 } else {
+                    consecutiveTransportFailures = 0
                     scheduleFlush(after: Self.retryDelay)
                 }
                 refusals = refusals.filter { self.attemptedEventIDs.contains($0.key) }

@@ -183,6 +183,222 @@ func testMeetingTitlesRelabel() async {
         assertFalse(MeetingTitlesLlamaServer.defaultPorts.contains(17_891), "never Writing's port")
         assertFalse(MeetingTitlesLlamaServer.defaultPorts.contains(17_875), "never Writing preview's port")
     }
+
+    await runSuite("A transcript changed while the model read it is labeled again from the new file, keeping its title evidence") {
+        let directory = MeetingTitlesFixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = MeetingTitlesFixtures.writeMeeting(
+            MeetingTitlesFixtures.meetingMarkdown(title: "Meeting with Priya and Marcus"), named: "call.md", in: directory
+        )
+        let engine = FakeTitlesEngine()
+        let edits = TranscriptEdits(url: url)
+        // A speaker rename lands while the first request runs, and nothing
+        // tells the queue (Settings speaker edits post no library change).
+        engine.onChatStarted = { edits.renameOnce(from: "System/Marcus", to: "System/Dana") }
+        let clock = TitlesTestClock()
+        let host = FakeTitlesHost(engine: engine, clock: clock)
+        var queue: MeetingTitlesQueue?
+        queue = MeetingTitlesQueue(host: host, environment: .init(
+            isEnabled: { true },
+            isBusy: { false },
+            sleep: { await clock.queueOnlySleep($0) },
+            now: { clock.now },
+            runningPollInterval: TitlesTestClock.parkedWatcherPoll
+        ))
+        var results: [MeetingTitlesJobResult] = []
+        queue?.onJobFinished = { job, result in
+            results.append(result)
+            // A change notice that does arrive says only "read the file"; it
+            // must not wipe the evidence the save brought.
+            if result == .transcriptChanged {
+                queue?.enqueueBackfill([MeetingTitlesJob(transcriptURL: job.transcriptURL, titleRule: .fromFile)])
+            }
+        }
+        queue?.enqueue(MeetingTitlesJob(transcriptURL: url, titleRule: .appMade("Meeting with Priya and Marcus")))
+        await queue?.waitUntilIdle()
+
+        assertEqual(results, [.transcriptChanged, .written], "the stale label is dropped, then the new file is labeled")
+        assertEqual(engine.chatBodies.count, 2, "one relabel, not one per notice")
+        assertTrue(engine.sentTranscripts.last?.contains("Dana:") ?? false, "the relabel reads the renamed file")
+        let raw = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        let values = TranscriptFrontmatter.values(in: raw) ?? [:]
+        assertEqual(values["ai_summary_speakers"],
+                    MeetingTitlesSpeakers.fingerprint(of: MeetingTitlesTranscript.turns(fromMeetingMarkdown: raw)),
+                    "labeled from the speakers on disk now")
+        // From the file alone the old rule title no longer matches its
+        // speakers, so only the save's evidence lets the label stand in.
+        assertEqual(values["ai_title"], "Vendor contract renewal", "the save's title evidence is kept")
+        assertEqual(host.events.last, "stop", "the helper stops once the queue is empty")
+    }
+
+    await runSuite("A transcript that keeps changing is relabeled only a bounded number of times") {
+        let directory = MeetingTitlesFixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = MeetingTitlesFixtures.writeMeeting(MeetingTitlesFixtures.meetingMarkdown(), named: "busy.md", in: directory)
+        let engine = FakeTitlesEngine()
+        let edits = TranscriptEdits(url: url)
+        engine.onChatStarted = { edits.editEveryTime() }
+        let clock = TitlesTestClock()
+        let host = FakeTitlesHost(engine: engine, clock: clock)
+        let queue = MeetingTitlesQueue(host: host, environment: .init(
+            isEnabled: { true },
+            isBusy: { false },
+            sleep: { await clock.queueOnlySleep($0) },
+            now: { clock.now },
+            runningPollInterval: TitlesTestClock.parkedWatcherPoll,
+            transcriptChangedRetries: 2
+        ))
+        var results: [MeetingTitlesJobResult] = []
+        queue.onJobFinished = { _, result in results.append(result) }
+        queue.enqueue(MeetingTitlesJob(transcriptURL: url, titleRule: .appMade("Meeting with Priya")))
+        await queue.waitUntilIdle()
+
+        assertEqual(results, [.transcriptChanged, .transcriptChanged, .transcriptChanged],
+                    "the first try and two relabels, then the queue lets it go")
+        assertFalse(queue.isDraining, "the queue drained instead of looping")
+        assertTrue(queue.pending.isEmpty)
+        let values = TranscriptFrontmatter.values(in: (try? String(contentsOf: url, encoding: .utf8)) ?? "") ?? [:]
+        assertNil(values["ai_summary_version"], "nothing stale was written, so a later rescan still picks it up")
+    }
+
+    await runSuite("A save while the job runs starts its relabel count over, and the run it replaced costs nothing") {
+        let directory = MeetingTitlesFixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = MeetingTitlesFixtures.writeMeeting(MeetingTitlesFixtures.meetingMarkdown(), named: "saved.md", in: directory)
+        let engine = FakeTitlesEngine()
+        let edits = TranscriptEdits(url: url)
+        engine.onChatStarted = { edits.editEveryTime() }
+        let clock = TitlesTestClock()
+        var queue: MeetingTitlesQueue?
+        var looks = 0
+        queue = MeetingTitlesQueue(host: FakeTitlesHost(engine: engine, clock: clock), environment: .init(
+            isEnabled: { true },
+            isBusy: { false },
+            // Asked once per run, while that run's job is the running one.
+            isAwaitingSpeakerReview: { url, _ in
+                looks += 1
+                // The second run: the meeting is saved again meanwhile.
+                if looks == 2 { queue?.enqueue(MeetingTitlesJob(transcriptURL: url, titleRule: .appMade("Meeting with Priya"))) }
+                return false
+            },
+            sleep: { await clock.queueOnlySleep($0) },
+            now: { clock.now },
+            runningPollInterval: TitlesTestClock.parkedWatcherPoll,
+            transcriptChangedRetries: 2
+        ))
+        var results: [MeetingTitlesJobResult] = []
+        queue?.onJobFinished = { _, result in results.append(result) }
+        queue?.enqueue(MeetingTitlesJob(transcriptURL: url, titleRule: .appMade("Meeting with Priya")))
+        await queue?.waitUntilIdle()
+        // Two runs for the first save (one relabel spent, the second run
+        // replaced by the new save), then the new save's own three.
+        assertEqual(results, Array(repeating: MeetingTitlesJobResult.transcriptChanged, count: 5),
+                    "the new save gets the full count")
+    }
+
+    await runSuite("A labeled meeting clears its relabel count, even with a copy already queued") {
+        let directory = MeetingTitlesFixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = MeetingTitlesFixtures.writeMeeting(MeetingTitlesFixtures.meetingMarkdown(), named: "copy.md", in: directory)
+        let engine = FakeTitlesEngine()
+        let edits = TranscriptEdits(url: url)
+        // Every request but the third sees the file change under it.
+        engine.onChatStarted = { edits.editEveryTime(except: 3) }
+        let clock = TitlesTestClock()
+        var queue: MeetingTitlesQueue?
+        queue = MeetingTitlesQueue(host: FakeTitlesHost(engine: engine, clock: clock), environment: .init(
+            isEnabled: { true },
+            isBusy: { false },
+            sleep: { await clock.queueOnlySleep($0) },
+            now: { clock.now },
+            runningPollInterval: TitlesTestClock.parkedWatcherPoll,
+            transcriptChangedRetries: 2
+        ))
+        var results: [MeetingTitlesJobResult] = []
+        queue?.onJobFinished = { job, result in
+            results.append(result)
+            guard result == .written, results.filter({ $0 == .written }).count == 1 else { return }
+            // Right after the label lands a speaker is renamed and a recheck queued.
+            edits.renameOnce(from: "System/Priya", to: "System/Lena")
+            queue?.enqueueBackfill([MeetingTitlesJob(transcriptURL: job.transcriptURL, titleRule: .fromFile)])
+        }
+        queue?.enqueue(MeetingTitlesJob(transcriptURL: url, titleRule: .appMade("Meeting with Priya")))
+        await queue?.waitUntilIdle()
+        assertEqual(results, [.transcriptChanged, .transcriptChanged, .written, .transcriptChanged, .transcriptChanged, .transcriptChanged],
+                    "the recheck gets its own first try and two relabels")
+    }
+
+    await runSuite("A relabeled saved meeting keeps its place ahead of older ones and never waits for power") {
+        let directory = MeetingTitlesFixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let older = MeetingTitlesFixtures.writeMeeting(MeetingTitlesFixtures.meetingMarkdown(), named: "older.md", in: directory)
+        let newest = MeetingTitlesFixtures.writeMeeting(
+            MeetingTitlesFixtures.meetingMarkdown(title: "Meeting with Priya and Marcus"), named: "newest.md", in: directory
+        )
+        let engine = FakeTitlesEngine()
+        let edits = TranscriptEdits(url: newest)
+        // The first request (the newest meeting's) sees a speaker renamed.
+        engine.onChatStarted = { edits.renameOnce(from: "System/Marcus", to: "System/Dana") }
+        let clock = TitlesTestClock()
+        var queue: MeetingTitlesQueue?
+        var rescanQueued = false
+        queue = MeetingTitlesQueue(host: FakeTitlesHost(engine: engine, clock: clock), environment: .init(
+            isEnabled: { true },
+            isBusy: { false },
+            isAwaitingSpeakerReview: { url, _ in
+                // While the newest meeting runs, the rescan queues it too (at
+                // the back, as a job that waits for power).
+                if url.lastPathComponent == "newest.md", !rescanQueued {
+                    rescanQueued = true
+                    queue?.enqueueBackfill([MeetingTitlesJob(transcriptURL: url, titleRule: .fromFile)], waitsForPower: true)
+                }
+                return false
+            },
+            sleep: { await clock.queueOnlySleep($0) },
+            now: { clock.now },
+            runningPollInterval: TitlesTestClock.parkedWatcherPoll,
+            // On battery for ten virtual minutes.
+            holdsCatchUp: { clock.now < 1_000 + 600 }
+        ))
+        var finished: [String] = []
+        var activities: [MeetingTitlesQueue.Activity] = []
+        queue?.onActivityChange = { activities.append($0) }
+        queue?.onJobFinished = { job, result in finished.append("\(job.transcriptURL.lastPathComponent) \(result)") }
+        queue?.enqueue(MeetingTitlesJob(transcriptURL: older, titleRule: .appMade("Meeting with Priya")))
+        queue?.enqueue(MeetingTitlesJob(transcriptURL: newest, titleRule: .appMade("Meeting with Priya and Marcus")))
+        await queue?.waitUntilIdle()
+        assertEqual(finished, ["newest.md transcriptChanged", "newest.md written", "older.md written"],
+                    "the newest save is relabeled before the older one")
+        assertFalse(activities.contains(.waitingForPower), "a saved meeting never waits for power")
+        assertTrue(clock.now < 1_000 + 600, "nothing waited out the battery hold")
+    }
+}
+
+/// Edits a meeting's transcript from inside the fake engine's chat.
+private final class TranscriptEdits: @unchecked Sendable {
+    private let lock = NSLock()
+    private let url: URL
+    private var renamed = false
+    private var count = 0
+
+    init(url: URL) { self.url = url }
+
+    func renameOnce(from old: String, to new: String) {
+        guard lock.withLock({ defer { renamed = true }; return !renamed }) else { return }
+        rewrite { $0.replacingOccurrences(of: old, with: new) }
+    }
+
+    /// A different text fix on every call (but call `except`), keeping every name.
+    func editEveryTime(except skipped: Int? = nil) {
+        let n = lock.withLock { count += 1; return count }
+        guard n != skipped else { return }
+        rewrite { $0.replacingOccurrences(of: "slow last quarter", with: "slow last quarter (\(n))") }
+    }
+
+    private func rewrite(_ change: (String) -> String) {
+        let raw = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        try? change(raw).write(to: url, atomically: true, encoding: .utf8)
+    }
 }
 
 private let unnamedTurns: [(String, String, String)] = [

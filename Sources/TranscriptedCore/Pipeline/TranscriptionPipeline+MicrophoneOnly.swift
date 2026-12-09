@@ -62,12 +62,13 @@ extension Transcription {
             if shouldSplitLocalSpeakers {
                 let diarization = await MainActor.run { self.diarization }
                 let speakerDB = await MainActor.run { self.speakerDB }
-                let diarizationMicSamples = AudioSignalRecovery.normalizeForSpeech(
-                    samples: micSamples,
+                // In place: same gain and clip as `normalizeForSpeech`, without
+                // holding a second whole-track copy during diarization.
+                AudioSignalRecovery.normalizeForSpeechInPlace(
+                    samples: &micSamples,
                     sampleRate: 16000,
                     analysis: micSignalAnalysis
-                ).samples
-                micSamples = []
+                )
                 var droppedSegments = 0
                 let existingProfiles = speakerDB.allSpeakers()
                 let negativeExemplarsByProfile = speakerDB.negativeExemplarsByProfile()
@@ -75,7 +76,7 @@ extension Transcription {
                 let diarizationRun = await Self.diarizationRunDescriptor(of: diarization)
                 do {
                     let plan = try await Self.planMicChannelWithDiarization(
-                        samples: diarizationMicSamples,
+                        samples: micSamples,
                         diarization: diarization,
                         parakeet: parakeet,
                         existingProfiles: existingProfiles,
@@ -90,6 +91,9 @@ extension Transcription {
                     AppLogger.transcription.info("Mic diarizer found no speech; deferring to the last-chance pass")
                     pendingMicPlan = nil
                 }
+                // Nothing below reads the track; release it before the
+                // last-chance pass reloads the mic from disk.
+                micSamples = []
                 var splitMicUtterances: [TranscriptionUtterance] = []
                 var splitMicSpeakerContexts: [String: ChannelSpeakerContext] = [:]
                 var splitNewlyCreatedProfileIds: Set<UUID> = []

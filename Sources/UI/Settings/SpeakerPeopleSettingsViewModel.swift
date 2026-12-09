@@ -5,12 +5,22 @@ import TranscriptedCore
 
 @MainActor
 final class SpeakerPeopleSettingsViewModel: ObservableObject {
-    @Published var profiles: [SpeakerProfile] = []
+    @Published var profiles: [SpeakerProfile] = [] {
+        didSet { invalidateDirectoryMemo(); whoSpokeSignatureMemo = nil }
+    }
     /// Cached set of saved speaker IDs and monotonic version rebuilt once per
     /// snapshot so the Meetings page never re-maps 400+ people per render.
     private(set) var savedSpeakerIDs: Set<UUID> = []
     private(set) var profilesVersion: UInt64 = 0
-    @Published var searchText: String = ""
+    @Published var searchText: String = "" {
+        didSet { if searchText != oldValue { directoryProfilesMemo = nil } }
+    }
+    /// The Speakers page reads these several times per render; they're worked
+    /// out once and dropped when an input changes (see the `didSet`s).
+    private var directoryProfilesMemo: [SpeakerProfile]?
+    private var directoryCountMemo: Int?
+    /// `whoSpokeInputSignature`, until profiles, standings or duplicates change.
+    var whoSpokeSignatureMemo: Int?
     @Published private(set) var reviewQueueItems: [SpeakerPendingReviewItem] = [] {
         didSet { reviewQueueTranscriptPaths = Self.transcriptPaths(of: reviewQueueItems); rebuildReviewStack() }
     }
@@ -19,7 +29,9 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
     /// The "Who spoke?" cards and what they hide from Everyone, rebuilt only
     /// when the queue, a skip, Later, or the visit's state changes it. The
     /// page, the Everyone list, and Home's attention row all read this one value.
-    @Published private(set) var reviewStack = SpeakerReviewStack.empty
+    @Published private(set) var reviewStack: SpeakerReviewStack = .empty {
+        didSet { invalidateDirectoryMemo() }
+    }
     /// Per saved meeting (transcript path): voices still to name and the card
     /// that holds them, for the Meetings page.
     private(set) var meetingNamingByTranscriptPath: [String: SpeakerReviewStack.MeetingNaming] = [:]
@@ -92,14 +104,20 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
     private let reviewDefaults: UserDefaults
     private let preferredClipsDirectory: URL
     private let legacyClipsDirectory: URL
-    private(set) var duplicateCandidates: [SpeakerDuplicateCandidate] = []
-    private var duplicateProfileIDs: Set<UUID> = []
+    private(set) var duplicateCandidates: [SpeakerDuplicateCandidate] = [] {
+        didSet { whoSpokeSignatureMemo = nil }
+    }
+    private var duplicateProfileIDs: Set<UUID> = [] {
+        didSet { invalidateDirectoryMemo() }
+    }
     private var duplicateCountsByProfileID: [UUID: Int] = [:]
     private var mergeTargetIndex = SpeakerMergeTargetIndex.empty
     private var clipURLsByProfileID: [UUID: URL] = [:]
     private var clipQuotesByProfileID: [UUID: String] = [:]
     private var undoableMergesByTargetID: [UUID: SpeakerSettingsStore.MergeRecord] = [:]
-    private var namingStandingsByProfileID: [UUID: SpeakerNamingStanding] = [:]
+    private var namingStandingsByProfileID: [UUID: SpeakerNamingStanding] = [:] {
+        didSet { whoSpokeSignatureMemo = nil }
+    }
     private var snapshotPublication = RefreshPublicationOrder()
     private var refreshState = CoalescedRefreshState()
     private let snapshotQueue = DispatchQueue(label: "Transcripted.SpeakerPeople.snapshot", qos: .userInitiated)
@@ -248,14 +266,25 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
     /// they can be renamed, merged, or deleted without cycling the stack, and
     /// a search never hides a match. See `SpeakerReviewStack.directory`.
     var directoryProfiles: [SpeakerProfile] {
-        reviewStack.directory(filteredProfiles, isSearching: isSearching)
+        if let directoryProfilesMemo { return directoryProfilesMemo }
+        let result = reviewStack.directory(filteredProfiles, isSearching: isSearching)
+        directoryProfilesMemo = result
+        return result
     }
 
     /// Directory membership count independent of the search filter, used to
     /// decide whether the search field and the voice-print sections render
     /// at all.
     var directoryCount: Int {
-        reviewStack.directory(profiles, isSearching: false).count
+        if let directoryCountMemo { return directoryCountMemo }
+        let result = reviewStack.directory(profiles, isSearching: false).count
+        directoryCountMemo = result
+        return result
+    }
+
+    private func invalidateDirectoryMemo() {
+        directoryProfilesMemo = nil
+        directoryCountMemo = nil
     }
 
     /// Plays `personID`'s match animation in the list (after their new

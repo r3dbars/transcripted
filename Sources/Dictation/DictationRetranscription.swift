@@ -160,6 +160,9 @@ enum DictationRetranscription {
     /// cross threads. The converter asks for the next chunk only after it has
     /// used the last one, so reusing the buffer is safe.
     private final class ChunkedFileInput: @unchecked Sendable {
+        /// `eofErr`: what `AVAudioFile.read` throws when no frames are left.
+        static let endOfFileStatus = -39
+
         let file: AVAudioFile
         let buffer: AVAudioPCMBuffer
         var remainingFrames: AVAudioFramePosition
@@ -171,12 +174,22 @@ enum DictationRetranscription {
             self.remainingFrames = remainingFrames
         }
 
-        /// The next chunk, or nil at the end of the file.
+        /// The next chunk, or nil at the end of the file. A file whose header
+        /// claims more frames than it holds (a cut-off recording) ends where
+        /// its audio ends: `read` throws end-of-file there instead of
+        /// returning zero frames, and that's a normal end, not a bad file.
         func nextChunk() throws -> AVAudioPCMBuffer? {
             guard remainingFrames > 0 else { return nil }
             let wanted = AVAudioFrameCount(min(AVAudioFramePosition(buffer.frameCapacity), remainingFrames))
-            try autoreleasepool {
-                try file.read(into: buffer, frameCount: wanted)
+            buffer.frameLength = 0
+            do {
+                try autoreleasepool {
+                    try file.read(into: buffer, frameCount: wanted)
+                }
+            } catch let error as NSError
+                where error.domain == NSOSStatusErrorDomain && error.code == Self.endOfFileStatus {
+                remainingFrames = 0
+                return nil
             }
             guard buffer.frameLength > 0 else {
                 remainingFrames = 0

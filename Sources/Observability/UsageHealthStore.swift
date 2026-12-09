@@ -243,10 +243,16 @@ final class UsageHealthStore: @unchecked Sendable {
     }
 
     private func prune(now: Date, calendar: Calendar) {
-        guard !state.days.isEmpty else { return }
+        guard !state.days.isEmpty else {
+            seenOutcomeSets.removeAll()
+            cachedDayJSON.removeAll()
+            return
+        }
+        let today = Self.dayKey(now, calendar: calendar)
         let oldest = calendar.date(byAdding: .day, value: -14, to: now) ?? now
         var hasOld = false
         var isSorted = true
+        var hasExpiredSeenOutcomes = false
         for i in state.days.indices {
             if state.days[i].startedAt < oldest {
                 hasOld = true
@@ -254,8 +260,12 @@ final class UsageHealthStore: @unchecked Sendable {
             if i > 0 && state.days[i].startedAt < state.days[i - 1].startedAt {
                 isSorted = false
             }
+            let dayKey = state.days[i].day
+            if dayKey < today && (!state.days[i].seenOutcomes.isEmpty || seenOutcomeSets[dayKey] != nil) {
+                hasExpiredSeenOutcomes = true
+            }
         }
-        guard hasOld || !isSorted || state.days.count > 14 else { return }
+        guard hasOld || !isSorted || state.days.count > 14 || hasExpiredSeenOutcomes else { return }
         if hasOld {
             state.days.removeAll { day in
                 let stale = day.startedAt < oldest
@@ -276,6 +286,26 @@ final class UsageHealthStore: @unchecked Sendable {
                 cachedDayJSON.removeValue(forKey: evicted.day)
             }
             state.days.removeFirst(overflow)
+        }
+        // `record()` always writes into `today`, so past days' `seenOutcomes`
+        // can never deduplicate new events; pruning them drops up to 93% of
+        // in-memory and persisted UserDefaults ledger bloat across 14 days.
+        if hasExpiredSeenOutcomes {
+            for i in state.days.indices where state.days[i].day < today {
+                let dayKey = state.days[i].day
+                if !state.days[i].seenOutcomes.isEmpty {
+                    state.days[i].seenOutcomes.removeAll(keepingCapacity: false)
+                    cachedDayJSON.removeValue(forKey: dayKey)
+                }
+                seenOutcomeSets.removeValue(forKey: dayKey)
+            }
+        }
+        let activeDayKeys = Set(state.days.map(\.day))
+        for key in seenOutcomeSets.keys where !activeDayKeys.contains(key) {
+            seenOutcomeSets.removeValue(forKey: key)
+        }
+        for key in cachedDayJSON.keys where !activeDayKeys.contains(key) {
+            cachedDayJSON.removeValue(forKey: key)
         }
     }
 

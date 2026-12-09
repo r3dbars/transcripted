@@ -143,11 +143,12 @@ final class DictationSmartCleanupService {
                 self?.stopIfWarmAndIdle(outcome: "system_sleep_stop")
             }
         }
-        // Any in-process defaults write lands here, so the check is two bool
-        // reads and only a warm helper with cleanup off goes further.
+        // Every write to the app's standard defaults lands here, so the check
+        // is two bool reads and only a warm helper with cleanup off goes
+        // further. Other suites never hold the Smart Cleanup setting.
         let defaultsToken = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification,
-            object: nil,
+            object: UserDefaults.standard,
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -478,12 +479,18 @@ final class DictationSmartCleanupService {
         cancelIdleTTLTimer()
         idleTTLGeneration &+= 1
         let generation = idleTTLGeneration
-        let ttl = DictationSmartCleanupAdmission.idleTTLSeconds(physicalMemoryBytes: environment.physicalMemoryBytes())
-        guard ttl > 0 else { return }
+        // Smart Cleanup turned off while a take was recording or refining
+        // (the defaults trigger skips busy helpers): nothing will use the
+        // helper again, so let go of it now instead of after the idle wait.
+        let ttl: TimeInterval = environment.isCleanupEnabled()
+            ? DictationSmartCleanupAdmission.idleTTLSeconds(physicalMemoryBytes: environment.physicalMemoryBytes())
+            : 0
         idleTTLTask = Task { @MainActor [weak self] in
             guard let self else { return }
             defer { if self.idleTTLGeneration == generation { self.idleTTLTask = nil } }
-            do { try await self.sleep(.seconds(ttl)) } catch { return }
+            if ttl > 0 {
+                do { try await self.sleep(.seconds(ttl)) } catch { return }
+            }
             guard !Task.isCancelled, self.idleTTLGeneration == generation else { return }
             guard !self.isRefining, !self.isRecording else { return }
             self.stopEpoch &+= 1

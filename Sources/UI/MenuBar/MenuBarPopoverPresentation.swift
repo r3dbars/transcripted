@@ -49,6 +49,13 @@ final class MenuBarPopoverPresentation: NSObject {
         super.init()
     }
 
+    /// Whether a view inside the popover is on screen. A closed `NSPopover`
+    /// keeps its content view in its hidden window, so `view.window != nil`
+    /// stays true after the first open; only a visible window counts.
+    static func isOnScreen(window: NSWindow?) -> Bool {
+        window?.isVisible == true
+    }
+
     /// Returns true only when this call left the popover presented. A click that
     /// dismisses a fallback-anchored popover, or a refused presentation, is false.
     @discardableResult

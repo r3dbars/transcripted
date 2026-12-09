@@ -161,7 +161,7 @@ struct FeedbackComposerView: View {
                 HStack(spacing: 8) {
                     ForEach(model.attachments) { attachment in
                         VStack(spacing: 4) {
-                            if let image = NSImage(data: attachment.data) {
+                            if let image = model.previewImage(for: attachment) {
                                 Image(nsImage: image)
                                     .resizable()
                                     .scaledToFit()
@@ -207,7 +207,7 @@ struct FeedbackComposerView: View {
                     .font(.callout)
                 HStack(spacing: 8) {
                     ForEach(model.attachments) { attachment in
-                        if let image = NSImage(data: attachment.data) {
+                        if let image = model.previewImage(for: attachment) {
                             Image(nsImage: image)
                                 .resizable().scaledToFit()
                                 .frame(width: 112, height: 80)

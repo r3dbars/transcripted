@@ -15,7 +15,9 @@ import TranscriptedCore
 /// When two different saved names compare equal ignoring case ("Alice" and
 /// "alice", or "unknown voice" next to unnamed voices), the old comparator
 /// isn't a consistent order, so the index falls back to sorting per person
-/// exactly as before.
+/// exactly as before. That fallback doesn't keep N lists of N-1 people: it
+/// keeps only each person's first target (what a row's "likely duplicate"
+/// line reads on every body pass) and sorts the whole list when a menu asks.
 struct SpeakerMergeTargetIndex: Sendable {
     private enum Storage: Sendable {
         case shared(
@@ -23,11 +25,25 @@ struct SpeakerMergeTargetIndex: Sendable {
             positionByID: [UUID: Int],
             duplicatePositionsByID: [UUID: [Int]]
         )
-        case perProfile([UUID: [SpeakerProfile]])
+        case perProfile(
+            profiles: [SpeakerProfile],
+            positionByID: [UUID: Int],
+            /// Only ids listed more than once (normally none), so a person's
+            /// list leaves out every copy of themselves, as the sort does.
+            repeatedIDCounts: [UUID: Int],
+            duplicatePeerIDsByProfileID: [UUID: Set<UUID>],
+            firstTargetByID: [UUID: SpeakerProfile]
+        )
     }
 
     static let placeholderName = "Unknown voice"
-    static let empty = SpeakerMergeTargetIndex(storage: .perProfile([:]))
+    static let empty = SpeakerMergeTargetIndex(storage: .perProfile(
+        profiles: [],
+        positionByID: [:],
+        repeatedIDCounts: [:],
+        duplicatePeerIDsByProfileID: [:],
+        firstTargetByID: [:]
+    ))
 
     private let storage: Storage
 
@@ -38,16 +54,34 @@ struct SpeakerMergeTargetIndex: Sendable {
     init(profiles: [SpeakerProfile], duplicatePeerIDsByProfileID: [UUID: Set<UUID>]) {
         let names = profiles.map { $0.displayName ?? Self.placeholderName }
         guard !Self.hasCaseVariantNames(names) else {
-            var table: [UUID: [SpeakerProfile]] = [:]
-            table.reserveCapacity(profiles.count)
-            for profile in profiles {
-                table[profile.id] = Self.perProfileSortedTargets(
-                    for: profile,
-                    in: profiles,
-                    duplicatePeerIds: duplicatePeerIDsByProfileID[profile.id] ?? []
-                )
+            var positionByID: [UUID: Int] = [:]
+            positionByID.reserveCapacity(profiles.count)
+            var repeatedIDCounts: [UUID: Int] = [:]
+            for (position, profile) in profiles.enumerated() {
+                if positionByID[profile.id] == nil {
+                    positionByID[profile.id] = position
+                } else {
+                    repeatedIDCounts[profile.id, default: 1] += 1
+                }
             }
-            storage = .perProfile(table)
+            // Rows only read the first target while the person has possible
+            // duplicates, so only those people are sorted up front.
+            var firstTargetByID: [UUID: SpeakerProfile] = [:]
+            for (profileID, peerIDs) in duplicatePeerIDsByProfileID where !peerIDs.isEmpty {
+                guard let position = positionByID[profileID] else { continue }
+                firstTargetByID[profileID] = Self.perProfileSortedTargets(
+                    for: profiles[position],
+                    in: profiles,
+                    duplicatePeerIds: peerIDs
+                ).first
+            }
+            storage = .perProfile(
+                profiles: profiles,
+                positionByID: positionByID,
+                repeatedIDCounts: repeatedIDCounts,
+                duplicatePeerIDsByProfileID: duplicatePeerIDsByProfileID,
+                firstTargetByID: firstTargetByID
+            )
             return
         }
 
@@ -102,8 +136,17 @@ struct SpeakerMergeTargetIndex: Sendable {
                 selfPosition: selfPosition,
                 duplicatePositions: duplicatePositionsByID[profileID] ?? []
             )
-        case .perProfile(let table):
-            return SpeakerMergeTargetList(explicit: table[profileID] ?? [])
+        case .perProfile(let profiles, let positionByID, let repeatedIDCounts, let peersByID, let firstTargetByID):
+            guard let position = positionByID[profileID] else { return SpeakerMergeTargetList() }
+            let profile = profiles[position]
+            let peerIDs = peersByID[profileID] ?? []
+            return SpeakerMergeTargetList(
+                count: profiles.count - (repeatedIDCounts[profileID] ?? 1),
+                knownFirst: firstTargetByID[profileID],
+                sort: {
+                    Self.perProfileSortedTargets(for: profile, in: profiles, duplicatePeerIds: peerIDs)
+                }
+            )
         }
     }
 
@@ -148,11 +191,17 @@ struct SpeakerMergeTargetIndex: Sendable {
 /// One person's "Merge Into" list: a view over the shared sorted order that
 /// lists their duplicate peers first, then every other position except
 /// themselves. Subscripting costs O(k), where k is their duplicate count.
+///
+/// In the case-variant fallback it is a lazily sorted per-person list instead:
+/// the first target may be known up front, and the full sort runs once, the
+/// first time anything past it is read (a menu being built).
 struct SpeakerMergeTargetList: RandomAccessCollection, Sendable {
     private let order: [SpeakerProfile]
     private let duplicatePositions: [Int]
     /// Sorted positions skipped in the "everyone else" part: self plus duplicates.
     private let excludedPositions: [Int]
+    private let knownFirst: SpeakerProfile?
+    private let lazySort: SpeakerMergeTargetLazySort?
     let endIndex: Int
 
     var startIndex: Int { 0 }
@@ -161,6 +210,8 @@ struct SpeakerMergeTargetList: RandomAccessCollection, Sendable {
         order = []
         duplicatePositions = []
         excludedPositions = []
+        knownFirst = nil
+        lazySort = nil
         endIndex = 0
     }
 
@@ -168,7 +219,18 @@ struct SpeakerMergeTargetList: RandomAccessCollection, Sendable {
         order = targets
         duplicatePositions = []
         excludedPositions = []
+        knownFirst = nil
+        lazySort = nil
         endIndex = targets.count
+    }
+
+    init(count: Int, knownFirst: SpeakerProfile?, sort: @escaping @Sendable () -> [SpeakerProfile]) {
+        order = []
+        duplicatePositions = []
+        excludedPositions = []
+        self.knownFirst = knownFirst
+        lazySort = SpeakerMergeTargetLazySort(sort: sort)
+        endIndex = Swift.max(0, count)
     }
 
     init(order: [SpeakerProfile], selfPosition: Int, duplicatePositions: [Int]) {
@@ -178,11 +240,17 @@ struct SpeakerMergeTargetList: RandomAccessCollection, Sendable {
         let insertAt = excluded.firstIndex { $0 > selfPosition } ?? excluded.count
         excluded.insert(selfPosition, at: insertAt)
         excludedPositions = excluded
+        knownFirst = nil
+        lazySort = nil
         endIndex = order.count - 1
     }
 
     subscript(position: Int) -> SpeakerProfile {
         precondition(position >= 0 && position < endIndex, "merge target index out of range")
+        if let lazySort {
+            if position == 0, let knownFirst { return knownFirst }
+            return lazySort.sorted[position]
+        }
         if position < duplicatePositions.count {
             return order[duplicatePositions[position]]
         }
@@ -192,5 +260,26 @@ struct SpeakerMergeTargetList: RandomAccessCollection, Sendable {
             orderPosition += 1
         }
         return order[orderPosition]
+    }
+}
+
+/// Runs one person's fallback merge sort the first time it's needed and keeps
+/// the result only as long as the list that asked for it.
+private final class SpeakerMergeTargetLazySort: @unchecked Sendable {
+    private let lock = NSLock()
+    private let sort: @Sendable () -> [SpeakerProfile]
+    private var cached: [SpeakerProfile]?
+
+    init(sort: @escaping @Sendable () -> [SpeakerProfile]) {
+        self.sort = sort
+    }
+
+    var sorted: [SpeakerProfile] {
+        lock.lock()
+        defer { lock.unlock() }
+        if let cached { return cached }
+        let result = sort()
+        cached = result
+        return result
     }
 }

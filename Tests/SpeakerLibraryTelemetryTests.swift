@@ -182,14 +182,18 @@ func testSpeakerLibraryTelemetry() {
         box.ready = false
         tick()
         assertEqual(box.sent.count, 1, "not ready (voices moving to a new model, or nothing to read): nothing sent")
+        assertTrue(tasks.runDue(), "a not-ready task stays unsettled, so the reporter keeps ticking")
+        queue.sync {}
         box.ready = true
         tick()
         assertEqual(box.sent.count, 2, "the day wasn't used up, so the next tick sends")
+        assertFalse(tasks.runDue(), "sent for the day: nothing left to tick for")
 
         box.now = calendar.date(byAdding: .day, value: 2, to: noon)!
         box.allowed = false
         tick()
         assertEqual(box.sent.count, 2, "analytics off or no API key: nothing")
+        assertFalse(tasks.runDue(), "analytics off: no reason to keep ticking")
         box.allowed = true
         tick()
         assertEqual(box.sent.count, 3)

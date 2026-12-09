@@ -40,6 +40,9 @@ public final class CoreAudioSystemAudioCapture: SystemAudioCaptureEngine, @unche
     /// The live tap's format. Differs from `format` after the output route
     /// changed rate mid-recording; `converter` then resamples back.
     var tapFormat: AVAudioFormat?
+    /// The last description the HAL reported and the validated format built
+    /// from it. Queue-confined, like the rest of the drain state.
+    private var lastReadTapFormat: (description: AudioStreamBasicDescription, format: AVAudioFormat)?
     private var converter: AVAudioConverter?
     var formatReconnects = 0
     static let maxFormatReconnects = 5
@@ -184,13 +187,26 @@ public final class CoreAudioSystemAudioCapture: SystemAudioCaptureEngine, @unche
         var address = AudioObjectPropertyAddress(mSelector: kAudioTapPropertyFormat, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
         try check(AudioObjectGetPropertyData(tap, &address, 0, nil, &size, &asbd), "format query")
+        // The steady drain polls this every tick. While the HAL reports the
+        // same description, reuse the format already built and checked from
+        // it instead of allocating an identical AVAudioFormat 20 times a second.
+        if let cached = lastReadTapFormat, Self.sameDescription(cached.description, asbd) { return cached.format }
         guard let result = AVAudioFormat(streamDescription: &asbd), result.commonFormat == .pcmFormatFloat32,
               result.channelCount == 2, result.sampleRate.isFinite, result.sampleRate >= 8000,
               result.sampleRate <= 384000 else {
             lastFailure = SystemAudioTapFailure(operation: "unsupported format", status: nil)
             throw NSError(domain: "CoreAudioSystemAudioCapture", code: -1, userInfo: [NSLocalizedDescriptionKey: "Unsupported system audio format."])
         }
+        lastReadTapFormat = (asbd, result)
         return result
+    }
+
+    static func sameDescription(_ lhs: AudioStreamBasicDescription, _ rhs: AudioStreamBasicDescription) -> Bool {
+        lhs.mSampleRate == rhs.mSampleRate && lhs.mFormatID == rhs.mFormatID
+            && lhs.mFormatFlags == rhs.mFormatFlags && lhs.mBytesPerPacket == rhs.mBytesPerPacket
+            && lhs.mFramesPerPacket == rhs.mFramesPerPacket && lhs.mBytesPerFrame == rhs.mBytesPerFrame
+            && lhs.mChannelsPerFrame == rhs.mChannelsPerFrame && lhs.mBitsPerChannel == rhs.mBitsPerChannel
+            && lhs.mReserved == rhs.mReserved
     }
 
     func createHardware() throws {
@@ -490,48 +506,55 @@ public final class CoreAudioSystemAudioCapture: SystemAudioCaptureEngine, @unche
     ) -> Bool {
         // Bound work per tick even if a slow host lets the producer fill again.
         for _ in 0..<ring.capacity {
-            guard let buffer = ring.pop(format: tapFormat) else { break }
-            // Publishers below can reenter drain on this same queue and pop
-            // another slot. Bind provenance to PCM before any such callback.
-            let timestamp = ring.lastPoppedTimestamp
-            let continuityID = ring.continuityID
-            guard !ring.formatInvalidated.load(ordering: .acquiring) else {
-                reconnectAfterFormatChange()
-                return false
-            }
-            // A new buffer size mid-stream hints at a rate change the
-            // listener missed. Confirm now instead of waiting for the poll,
-            // so fewer new-rate samples go out under the old format (M11).
-            if let previous = lastTapBufferFrames, previous != buffer.frameLength {
-                lastFormatCheck = now
-                if let current = try? readTapFormat(), !current.isEqual(tapFormat) {
+            // One pool per buffer: this queue never idles during a meeting,
+            // so pop, converter and write temporaries would otherwise pile up.
+            let step: Bool? = autoreleasepool {
+                guard let buffer = ring.pop(format: tapFormat) else { return nil }
+                // Publishers below can reenter drain on this same queue and pop
+                // another slot. Bind provenance to PCM before any such callback.
+                let timestamp = ring.lastPoppedTimestamp
+                let continuityID = ring.continuityID
+                guard !ring.formatInvalidated.load(ordering: .acquiring) else {
                     reconnectAfterFormatChange()
                     return false
                 }
+                // A new buffer size mid-stream hints at a rate change the
+                // listener missed. Confirm now instead of waiting for the poll,
+                // so fewer new-rate samples go out under the old format (M11).
+                if let previous = lastTapBufferFrames, previous != buffer.frameLength {
+                    lastFormatCheck = now
+                    if let current = try? readTapFormat(), !current.isEqual(tapFormat) {
+                        reconnectAfterFormatChange()
+                        return false
+                    }
+                }
+                lastTapBufferFrames = buffer.frameLength
+                let hostStart = Self.hostSeconds(timestamp.mFlags.contains(.hostTimeValid) ? timestamp.mHostTime : 0)
+                lastBuffer = now
+                rebuildRetries = 0
+                awaitingFirstBuffer = nil
+                let hasSignal = Self.containsSignal(buffer)
+                if hasSignal { signalTracker.noteSignal(at: now) }
+                if signalTelemetry != nil { recordTelemetry(buffer, at: now, hostSeconds: hostStart) }
+                if silenceWatch != nil { noteSilenceWatchBuffer(hasSignal: hasSignal, at: now) }
+                if let started = recoveryStarted {
+                    recoveryStarted = nil
+                    recovery.send(.gap(duration: Self.interruptionGap(
+                        clockGap: max(0, now - started),
+                        lastDeliveredEnd: lastDeliveredEnd,
+                        firstNewStart: hostStart
+                    )))
+                    guard generation == drainGeneration else { return false }
+                    errors.send(nil)
+                    guard generation == drainGeneration else { return false }
+                }
+                lastDeliveredEnd = hostStart.map { $0 + Double(buffer.frameLength) / tapFormat.sampleRate }
+                deliver(buffer, timestamp: timestamp, continuityID: continuityID)
+                guard running, generation == drainGeneration else { return false }
+                return true
             }
-            lastTapBufferFrames = buffer.frameLength
-            let hostStart = Self.hostSeconds(timestamp.mFlags.contains(.hostTimeValid) ? timestamp.mHostTime : 0)
-            lastBuffer = now
-            rebuildRetries = 0
-            awaitingFirstBuffer = nil
-            let hasSignal = Self.containsSignal(buffer)
-            if hasSignal { signalTracker.noteSignal(at: now) }
-            if signalTelemetry != nil { recordTelemetry(buffer, at: now, hostSeconds: hostStart) }
-            if silenceWatch != nil { noteSilenceWatchBuffer(hasSignal: hasSignal, at: now) }
-            if let started = recoveryStarted {
-                recoveryStarted = nil
-                recovery.send(.gap(duration: Self.interruptionGap(
-                    clockGap: max(0, now - started),
-                    lastDeliveredEnd: lastDeliveredEnd,
-                    firstNewStart: hostStart
-                )))
-                guard generation == drainGeneration else { return false }
-                errors.send(nil)
-                guard generation == drainGeneration else { return false }
-            }
-            lastDeliveredEnd = hostStart.map { $0 + Double(buffer.frameLength) / tapFormat.sampleRate }
-            deliver(buffer, timestamp: timestamp, continuityID: continuityID)
-            guard running, generation == drainGeneration else { return false }
+            guard let step else { break }
+            guard step else { return false }
         }
         return true
     }

@@ -128,6 +128,20 @@ final class WritingContextTests: XCTestCase {
         )
     }
 
+    func testRenamedWritingDayWithSpacedCaptureTypeKeyIsNotAMeeting() throws {
+        let flat = root.appendingPathComponent("flat-renamed", isDirectory: true)
+        try FileManager.default.createDirectory(at: flat, withIntermediateDirectories: true)
+        let spacedKey = writingDay.replacingOccurrences(of: "capture_type: writing_day", with: "capture_type : writing_day")
+        XCTAssertNotEqual(spacedKey, writingDay)
+        try spacedKey.write(to: flat.appendingPathComponent("Journal.md"), atomically: true, encoding: .utf8)
+
+        let resolved = CLIContextDirectories.resolve(dataDir: flat.path, meetingsDir: nil, dictationsDir: nil, environment: [:], homeDirectory: root)
+
+        let meetings = CLIContextStore.recent(in: resolved, kind: .meeting, count: 10, dateFrom: nil, dateTo: nil)
+        XCTAssertTrue(meetings.isEmpty, "a writing day never reads as a meeting: \(meetings.map(\.filename))")
+        XCTAssertThrowsError(try CLIContextStore.readMeeting(filename: "Journal", in: resolved))
+    }
+
     func testPerKindOverridesWithoutWritingDirReadNoWriting() {
         let resolved = CLIContextDirectories.resolve(
             dataDir: nil,
