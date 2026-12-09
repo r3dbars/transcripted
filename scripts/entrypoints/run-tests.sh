@@ -500,6 +500,7 @@ APP_SOURCES=(
     "Sources/Support/ExistingInstallModelPrefetchPolicy.swift"
     "Sources/Support/ModelCacheInventory.swift"
     "Sources/Support/ModelCacheInventory+Cohere.swift"
+    "Sources/Support/ModelCacheSnapshot.swift"
     "Sources/Support/SingleInstanceGuard.swift"
     "Sources/Support/SingleInstanceReopenPolicy.swift"
     "Sources/Support/AppLaunchSteps.swift"

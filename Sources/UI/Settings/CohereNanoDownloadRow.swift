@@ -6,6 +6,8 @@ import SwiftUI
 struct CohereNanoDownloadRow: View {
     @ObservedObject var router: STTRouter
     let variant: CohereModelVariant
+    /// Lets Storage measure again once the download is gone.
+    var onRemoved: () -> Void = {}
     @State private var isRemoving = false
     @State private var confirmsRemoval = false
     @State private var failure: String?
@@ -58,6 +60,7 @@ struct CohereNanoDownloadRow: View {
             defer { isRemoving = false }
             do {
                 try await router.removeCohereDownload(for: variant)
+                onRemoved()
             } catch {
                 failure = "Couldn’t remove the \(title) download. Try again when nothing is being transcribed."
             }

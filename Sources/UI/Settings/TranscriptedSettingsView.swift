@@ -80,6 +80,7 @@ struct TranscriptedSettingsView: View {
     @State var lastHomeDashboardRefreshStartedAt: Date?
     @State var modelCacheSnapshot: ModelCacheSnapshot?
     @State var modelCacheLoading = false
+    @State var modelCacheSnapshotOrder = RefreshPublicationOrder()
     @State var modelCacheCleanupInProgress = false
     @State var modelCacheCleanupStatus: String?
     @State var meetingMicProcessingMode = MicrophoneProcessingPreferences.mode()

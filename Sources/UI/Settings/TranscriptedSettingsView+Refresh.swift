@@ -168,6 +168,12 @@ extension TranscriptedSettingsView {
         // keyed to them) survive a refresh.
         reloadCustomDictionaryIfChangedElsewhere()
         preferredTranscriptionModel = TranscriptionModelPreferences.preferredModel()
+        // Sizes measured in an earlier presentation can be stale (a model
+        // downloaded or removed since). The first measure stays lazy: Storage
+        // asks for it when it appears.
+        if modelCacheSnapshot != nil {
+            refreshModelCacheSnapshot()
+        }
         uiSoundsEnabled = UISoundPreferences.isEnabled()
         meetingMicProcessingMode = MicrophoneProcessingPreferences.mode()
         showsMicBoostMigrationNote = MicrophoneProcessingPreferences.showsBoostMigrationNote()
@@ -274,13 +280,19 @@ extension TranscriptedSettingsView {
     }
 
     func refreshModelCacheSnapshot() {
-        guard !modelCacheLoading else { return }
+        // Free up space publishes its own measure once it's done; one taken
+        // mid-removal would count files that are about to go.
+        guard !modelCacheLoading, !modelCacheCleanupInProgress else { return }
         modelCacheLoading = true
+        let revision = modelCacheSnapshotOrder.beginRead()
 
         Task.detached(priority: .utility) {
             let snapshot = ModelCacheInventory.snapshot()
             await MainActor.run {
-                modelCacheSnapshot = snapshot
+                // A cleanup that started after this read has a newer measure.
+                if modelCacheSnapshotOrder.accept(revision) {
+                    modelCacheSnapshot = snapshot
+                }
                 modelCacheLoading = false
             }
         }
@@ -289,12 +301,13 @@ extension TranscriptedSettingsView {
     func removeReclaimableModelCaches() {
         guard !modelCacheCleanupInProgress else { return }
         let includeWhisper = !effectiveTranscriptionModel.isWhisper
-        let includeMeetingTitles = !MeetingTitlesController.shared.isEnabled
+        let includeMeetingTitles = !MeetingTitlesController.shared.sharedModelIsInUse
         let includeAgentSearch = !AgentSearchModelController.shared.modelIsInUse
         let cohereVariants = modelCacheSnapshot?.reclaimableCohereVariants(
             selected: effectiveTranscriptionModel.cohereVariant
         ) ?? []
         let router = sttRouter
+        let revision = modelCacheSnapshotOrder.beginRead()
         modelCacheCleanupInProgress = true
         modelCacheCleanupStatus = nil
         modelCacheCleanupStatusDetails = nil
@@ -333,7 +346,9 @@ extension TranscriptedSettingsView {
                 let result = cachesResult.merging(titlesResult).merging(agentSearchResult).merging(cohereResult)
                 let snapshot = ModelCacheInventory.snapshot()
                 await MainActor.run {
-                    modelCacheSnapshot = snapshot
+                    if modelCacheSnapshotOrder.accept(revision) {
+                        modelCacheSnapshot = snapshot
+                    }
                     modelCacheCleanupInProgress = false
                     if result.removedNames.isEmpty {
                         modelCacheCleanupStatus = "No reclaimable model cache needed removal."
@@ -343,7 +358,13 @@ extension TranscriptedSettingsView {
                     }
                 }
             } catch {
+                // A step may have removed files before a later one threw, so
+                // measure again rather than keep showing bytes that are gone.
+                let snapshot = ModelCacheInventory.snapshot()
                 await MainActor.run {
+                    if modelCacheSnapshotOrder.accept(revision) {
+                        modelCacheSnapshot = snapshot
+                    }
                     modelCacheCleanupInProgress = false
                     modelCacheCleanupStatus = SettingsActionFailureCopy.modelCacheRemoval
                     modelCacheCleanupStatusDetails = error.localizedDescription

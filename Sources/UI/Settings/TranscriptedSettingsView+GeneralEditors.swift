@@ -113,7 +113,7 @@ extension TranscriptedSettingsView {
             // Counts partial downloads too, so a cancelled one can be cleared.
             ForEach(CohereModelVariant.allCases) { variant in
                 if sttRouter.selectedModel != variant.modelChoice, sttRouter.cohereBytesOnDisk(for: variant) > 0 {
-                    CohereNanoDownloadRow(router: sttRouter, variant: variant)
+                    CohereNanoDownloadRow(router: sttRouter, variant: variant, onRemoved: { refreshModelCacheSnapshot() })
                 }
             }
         }

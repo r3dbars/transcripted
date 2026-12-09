@@ -160,6 +160,30 @@ func testMeetingTitlesRelabel() async {
         assertEqual(fixture.log.entries, ["removed", "fetch"], "the new download starts only after the removal")
     }
 
+    await runSuite("Free up space keeps the model while Smarter cleanup uses it") {
+        let fixture = ControllerFixture(installed: true)
+        defer { fixture.tearDown() }
+        let controller = fixture.controller
+        let modelDirectory = fixture.store.modelDirectory
+        fixture.removal.set {
+            try? FileManager.default.removeItem(at: modelDirectory)
+            return ModelCacheCleanupResult(removedBytes: 8, removedNames: ["meeting titles model"])
+        }
+        DictationCleanupPreferences.setEnabled(true, userDefaults: fixture.defaults)
+        DictationCleanupPreferences.setSmartCleanupEnabled(true, userDefaults: fixture.defaults)
+        assertFalse(controller.isEnabled, "Titles and summaries is off")
+        assertTrue(controller.sharedModelIsInUse, "Smarter cleanup still needs the shared model")
+        let kept = try? await controller.removeModelWhileOff()
+        assertEqual(kept?.removedNames, [], "nothing is removed while Smarter cleanup is on")
+        assertTrue(fixture.store.isInstalled)
+
+        DictationCleanupPreferences.setEnabled(false, userDefaults: fixture.defaults)
+        assertFalse(controller.sharedModelIsInUse, "Smarter cleanup only runs while Clean up pasted text is on")
+        let removed = try? await controller.removeModelWhileOff()
+        assertEqual(removed?.removedNames, ["meeting titles model"])
+        assertFalse(fixture.store.isInstalled)
+    }
+
     runSuite("The helper takes the first free port in its range") {
         let descriptor = socket(AF_INET, SOCK_STREAM, 0)
         defer { close(descriptor) }

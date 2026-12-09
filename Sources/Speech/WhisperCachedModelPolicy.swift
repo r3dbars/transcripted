@@ -7,6 +7,9 @@
 //
 // Without this, every Whisper load asked Hugging Face for the file list first
 // (2 API calls + ~22 HEADs), and offline loads failed outright.
+// The first load after an app update still re-checks online once. If that
+// download fails (offline, say), a manifest that matches on everything but the
+// build still loads the folder, so an update never strands an offline Mac.
 // Don't read the hub's private `.cache/huggingface` metadata as the signal: it
 // only lists files that finished, not the full repo listing.
 
@@ -46,20 +49,23 @@ enum WhisperCachedModelPolicy {
 
     /// `filesOnDisk` is the regular-file listing (relative path -> size) of the
     /// folder the manifest names. Extra files on disk are fine; a missing or
-    /// resized recorded file is not.
+    /// resized recorded file is not. `requireCurrentRevision: false` is the
+    /// offline fallback after a failed post-update refresh: the build may
+    /// differ, everything else must still match.
     static func decide(
         manifestData: Data?,
         repo: String,
         variant: String,
         revision: String,
-        filesOnDisk: [String: Int64]
+        filesOnDisk: [String: Int64],
+        requireCurrentRevision: Bool = true
     ) -> WhisperCachedModelDecision {
         guard
             let manifest = decodeManifest(manifestData),
             manifest.schema == WhisperCachedModelManifest.currentSchema,
             manifest.repo == repo,
             manifest.variant == variant,
-            manifest.revision == revision,
+            !requireCurrentRevision || manifest.revision == revision,
             isSafeRelativeFolder(manifest.modelFolder),
             !manifest.files.isEmpty
         else { return .download }
@@ -116,12 +122,14 @@ enum WhisperCachedModelStore {
         return WhisperCachedModelPolicy.isSafeRelativeFolder(relative) ? relative : nil
     }
 
-    /// The cached model folder when the manifest still matches the disk exactly.
+    /// The cached model folder when the manifest still matches the disk exactly
+    /// (or, with `requireCurrentRevision: false`, on everything but the build).
     static func cachedModelFolder(
         downloadBase: URL,
         repo: String,
         variant: String,
         revision: String,
+        requireCurrentRevision: Bool = true,
         fileManager: FileManager = .default
     ) -> URL? {
         let data = try? Data(contentsOf: manifestURL(downloadBase: downloadBase, variant: variant))
@@ -136,7 +144,8 @@ enum WhisperCachedModelStore {
             repo: repo,
             variant: variant,
             revision: revision,
-            filesOnDisk: regularFileSizes(in: folder, fileManager: fileManager)
+            filesOnDisk: regularFileSizes(in: folder, fileManager: fileManager),
+            requireCurrentRevision: requireCurrentRevision
         )
         guard case .useCached = decision else { return nil }
         return folder
@@ -202,13 +211,21 @@ enum WhisperCachedModelLoad {
         download: () async throws -> URL,
         load: (URL) async throws -> Pipe
     ) async throws -> Outcome<Pipe>? {
-        let cachedFolder = await Task.detached(priority: .userInitiated) {
-            WhisperCachedModelStore.cachedModelFolder(
+        let (cachedFolder, olderBuildFolder) = await Task.detached(priority: .userInitiated) {
+            let exact = WhisperCachedModelStore.cachedModelFolder(
                 downloadBase: downloadBase,
                 repo: repo,
                 variant: variant,
                 revision: revision
             )
+            let olderBuild = exact != nil ? nil : WhisperCachedModelStore.cachedModelFolder(
+                downloadBase: downloadBase,
+                repo: repo,
+                variant: variant,
+                revision: revision,
+                requireCurrentRevision: false
+            )
+            return (exact, olderBuild)
         }.value
         guard isCurrent(), !Task.isCancelled else { return nil }
 
@@ -224,17 +241,46 @@ enum WhisperCachedModelLoad {
             }
         }
 
-        // Any manifest left at this point is stale or untrusted. Clear it
-        // before the download so a half-finished refresh never looks complete.
-        await Task.detached(priority: .userInitiated) {
-            WhisperCachedModelStore.removeManifest(downloadBase: downloadBase, variant: variant)
-        }.value
-        guard isCurrent(), !Task.isCancelled else { return nil }
+        // A manifest from an older build that still matches disk stays until
+        // the refresh succeeds: it is the offline fallback if the download
+        // fails. Its build never matches, so it can't pass as a finished
+        // refresh. Any other manifest is stale or untrusted; clear it before
+        // the download so a half-finished refresh never looks complete.
+        let keepsOlderBuildFallback = olderBuildFolder != nil
+        if !keepsOlderBuildFallback {
+            await removeManifest(downloadBase: downloadBase, variant: variant)
+            guard isCurrent(), !Task.isCancelled else { return nil }
+        }
 
-        let folder = try await download()
+        let folder: URL
+        do {
+            folder = try await download()
+        } catch {
+            if error is CancellationError || Task.isCancelled || !isCurrent() { throw error }
+            guard keepsOlderBuildFallback else { throw error }
+            return try await loadOlderBuildFallback(
+                downloadBase: downloadBase,
+                repo: repo,
+                variant: variant,
+                revision: revision,
+                downloadError: error,
+                isCurrent: isCurrent,
+                willLoad: willLoad,
+                load: load
+            )
+        }
         guard isCurrent(), !Task.isCancelled else { return nil }
         willLoad(folder, false)
-        let pipe = try await load(folder)
+        let pipe: Pipe
+        do {
+            pipe = try await load(folder)
+        } catch {
+            // The download may have changed files the old manifest lists.
+            if keepsOlderBuildFallback {
+                await removeManifest(downloadBase: downloadBase, variant: variant)
+            }
+            throw error
+        }
 
         await Task.detached(priority: .utility) {
             try? WhisperCachedModelStore.recordCompletedLoad(
@@ -246,5 +292,47 @@ enum WhisperCachedModelLoad {
             )
         }.value
         return Outcome(pipe: pipe, modelFolder: folder, usedCache: false)
+    }
+
+    /// The post-update refresh failed: load the folder an older build recorded,
+    /// re-checking the files on disk first. Keeps the old manifest on success so
+    /// the next online launch still refreshes; drops it when this load fails too.
+    private static func loadOlderBuildFallback<Pipe>(
+        downloadBase: URL,
+        repo: String,
+        variant: String,
+        revision: String,
+        downloadError: Error,
+        isCurrent: () -> Bool,
+        willLoad: (_ folder: URL, _ cached: Bool) -> Void,
+        load: (URL) async throws -> Pipe
+    ) async throws -> Outcome<Pipe>? {
+        let fallback = await Task.detached(priority: .userInitiated) {
+            WhisperCachedModelStore.cachedModelFolder(
+                downloadBase: downloadBase,
+                repo: repo,
+                variant: variant,
+                revision: revision,
+                requireCurrentRevision: false
+            )
+        }.value
+        guard isCurrent(), !Task.isCancelled else { return nil }
+        guard let fallback else { throw downloadError }
+
+        willLoad(fallback, true)
+        do {
+            let pipe = try await load(fallback)
+            return Outcome(pipe: pipe, modelFolder: fallback, usedCache: true)
+        } catch {
+            if error is CancellationError || Task.isCancelled || !isCurrent() { throw error }
+            await removeManifest(downloadBase: downloadBase, variant: variant)
+            throw downloadError
+        }
+    }
+
+    private static func removeManifest(downloadBase: URL, variant: String) async {
+        await Task.detached(priority: .userInitiated) {
+            WhisperCachedModelStore.removeManifest(downloadBase: downloadBase, variant: variant)
+        }.value
     }
 }

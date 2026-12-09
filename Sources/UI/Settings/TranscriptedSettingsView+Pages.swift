@@ -707,11 +707,10 @@ extension TranscriptedSettingsView {
             modelCacheCleanupInProgress: modelCacheCleanupInProgress,
             modelCacheCleanupStatus: modelCacheCleanupStatus,
             modelCacheCleanupStatusDetails: modelCacheCleanupStatusDetails,
-            effectiveTranscriptionModelIsWhisper: effectiveTranscriptionModel.isWhisper,
-            meetingTitlesModelIsReclaimable: !MeetingTitlesController.shared.isEnabled,
+            effectiveTranscriptionModel: effectiveTranscriptionModel,
+            meetingTitlesModelIsReclaimable: !MeetingTitlesController.shared.sharedModelIsInUse,
             agentSearchIsAvailable: AgentSearchModelController.shared.isFeatureAvailable,
             agentSearchModelIsReclaimable: !AgentSearchModelController.shared.modelIsInUse,
-            selectedCohereVariant: effectiveTranscriptionModel.cohereVariant,
             onChooseCaptureLibrary: {
                 trackSettingsAction("choose_capture_library", page: .general)
                 chooseCaptureLibrary()
