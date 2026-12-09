@@ -702,6 +702,7 @@ APP_SOURCES=(
     "Sources/Meeting/MeetingTitlesJob.swift"
     "Sources/Meeting/MeetingTitlesModelStore.swift"
     "Sources/Meeting/MeetingTitlesServer.swift"
+    "Sources/Meeting/MeetingTitlesLocalEndpoint.swift"
     "Sources/Meeting/MeetingTitlesDefault.swift"
     "Sources/Meeting/MeetingTitlesController.swift"
     "Sources/Meeting/MeetingTitlesController+Memory.swift"

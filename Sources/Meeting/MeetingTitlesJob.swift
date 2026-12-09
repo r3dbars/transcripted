@@ -197,6 +197,9 @@ enum MeetingTitlesJobRunner {
         let requestStartedAt = ProcessInfo.processInfo.systemUptime
         do {
             outcome = try await MeetingTitlesLabeler.label(work.turns, engine: engine)
+        } catch MeetingTitlesEngineError.deferred {
+            // A local endpoint failed and the bundled fallback was held for memory.
+            return flag.isCancelled ? .cancelled : .deferred
         } catch {
             return flag.isCancelled ? .cancelled : .requestFailed
         }

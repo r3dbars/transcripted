@@ -129,6 +129,9 @@ struct GeneralSettingsPage<
                 MeetingLanguageSettingRow(model: meetingLanguageModel)
 
                 MeetingTitlesSettingsRow(showsDivider: false)
+
+                // Shown only while titles are on; observes the controller itself.
+                MeetingTitlesLocalEndpointRow()
             }
             .padding(.top, 16)
 

@@ -140,10 +140,12 @@ final class MeetingTitlesController: ObservableObject {
     static let shared: MeetingTitlesController = {
         let store = MeetingTitlesModelStore.sharedMeetingTitles
         let server = MeetingTitlesLlamaServer(configuration: .bundled, openModel: { try store.openVerifiedModel() })
+        // The person's own local endpoint when set (off by default), else this helper.
+        let host = MeetingTitlesEndpointRoutingHost(bundled: server)
         let memoryBytes = ProcessInfo.processInfo.physicalMemory
         return MeetingTitlesController(
             store: store,
-            host: server,
+            host: host,
             defaults: .standard,
             meetingsDirectory: { MeetingStoragePaths.transcriptsFolder },
             onMeetingChanged: { url in
@@ -212,7 +214,7 @@ final class MeetingTitlesController: ObservableObject {
         queue = MeetingTitlesQueue(host: host, environment: environment)
         // The same check once more right before the spawn: the first start
         // verifies the 3.1 GB model, and memory can fill up meanwhile.
-        (host as? MeetingTitlesLlamaServer)?.setSpawnAdmission { [weak self] in
+        Self.bundledServer(of: host)?.setSpawnAdmission { [weak self] in
             await self?.hasMemoryRoomToStartHelper ?? false
         }
         queue.onActivityChange = { [weak self] activity in
@@ -243,6 +245,19 @@ final class MeetingTitlesController: ObservableObject {
                 break
             }
         }
+    }
+
+    /// The bundled helper, directly or behind the local-endpoint router.
+    private static func bundledServer(of host: any MeetingTitlesEngineHost) -> MeetingTitlesLlamaServer? {
+        (host as? MeetingTitlesLlamaServer)
+            ?? ((host as? MeetingTitlesEndpointRoutingHost)?.bundled as? MeetingTitlesLlamaServer)
+    }
+
+    /// True when jobs go to the person's own local endpoint first. Its
+    /// server already holds its memory, so the helper's memory hold doesn't
+    /// apply; a fallback start still passes the spawn admission.
+    var usesLocalEndpoint: Bool {
+        (host as? MeetingTitlesEndpointRoutingHost)?.usesLocalEndpoint == true
     }
 
     /// Jobs run only with the feature on and the model on disk (and not
@@ -280,7 +295,7 @@ final class MeetingTitlesController: ObservableObject {
         memoryPressureSource = nil
         downloadTask?.cancel()
         queue.cancelAll()
-        (host as? MeetingTitlesLlamaServer)?.stopNow()
+        Self.bundledServer(of: host)?.stopNow()
     }
 
     /// Cancels any running titles job and stops the titles helper so an

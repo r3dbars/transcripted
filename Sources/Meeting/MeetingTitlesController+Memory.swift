@@ -53,6 +53,10 @@ extension MeetingTitlesController {
     /// only then asks it to yield (`beforeServerStart`) and checks again. False
     /// keeps the queue waiting; it asks again after another quiet period.
     func prepareHelperStart() async -> Bool {
+        if usesLocalEndpoint {
+            heldForMemory = false
+            return true
+        }
         // Counting what the other helper would free, so it's only stopped
         // when that makes room.
         guard hasMemoryRoom(adding: memoryFreedByYield()) else {
