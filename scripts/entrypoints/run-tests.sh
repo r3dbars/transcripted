@@ -613,6 +613,7 @@ APP_SOURCES=(
     "Sources/Meeting/MeetingSessionStateMachine.swift"
     "Sources/Meeting/MeetingPipelinePhaseCadence.swift"
     "Sources/Meeting/LiveTranscriptPrewarmPolicy.swift"
+    "Sources/Meeting/LiveDictationIdleBackstop.swift"
     "Sources/Meeting/MeetingRecordingStartGate.swift"
     "Sources/Meeting/MeetingRecordingStartAdmission.swift"
     "Sources/Meeting/MeetingCallAudioAsk.swift"

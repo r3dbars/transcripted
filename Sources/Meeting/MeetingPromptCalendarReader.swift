@@ -37,7 +37,13 @@ final class MeetingPromptCalendarReader: @unchecked Sendable {
         /// `queue` only. Made on `queue`, not by whoever builds the reader:
         /// `EKEventStore()` makes synchronous preference/XPC calls, and building
         /// it on main at launch froze the app for 5 s+ (Sentry APPLE-MACOS-3J).
-        private var eventStore: EKEventStore?
+        /// Rebuilt when calendar access changes: a store made before the
+        /// grant can keep returning no events, and the shared one is made at
+        /// launch, often before onboarding grants access.
+        private let eventStore = AccessScopedStore<EKEventStore, EKAuthorizationStatus>(
+            make: { EKEventStore() },
+            access: { EKEventStore.authorizationStatus(for: .event) }
+        )
 
         func warmUp() {
             queue.async {
@@ -61,10 +67,7 @@ final class MeetingPromptCalendarReader: @unchecked Sendable {
         }
 
         private func storeOnQueue() -> EKEventStore {
-            if let eventStore { return eventStore }
-            let store = EKEventStore()
-            eventStore = store
-            return store
+            eventStore.store()
         }
     }
 
@@ -86,5 +89,26 @@ final class MeetingPromptCalendarReader: @unchecked Sendable {
             return eventStore.events(matching: predicate)
                 .compactMap { MeetingPromptCalendarEventSnapshot(event: $0) }
         }
+    }
+}
+
+/// One value, rebuilt whenever the access it was made under changes. Not
+/// thread-safe by itself: the owner calls it from one serial queue.
+final class AccessScopedStore<Store, Access: Equatable> {
+    private let make: () -> Store
+    private let access: () -> Access
+    private var current: (store: Store, access: Access)?
+
+    init(make: @escaping () -> Store, access: @escaping () -> Access) {
+        self.make = make
+        self.access = access
+    }
+
+    func store() -> Store {
+        let now = access()
+        if let current, current.access == now { return current.store }
+        let store = make()
+        current = (store, now)
+        return store
     }
 }

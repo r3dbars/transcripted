@@ -76,13 +76,39 @@ final class CameraActivityMonitor: @unchecked Sendable {
         backstopTimer?.cancel()
         debounceWorkItem?.cancel()
         sustainWorkItem?.cancel()
-        for var listener in systemListeners {
-            CMIOObjectRemovePropertyListenerBlock(
-                CMIOObjectID(kCMIOObjectSystemObject), &listener.address, queue, listener.block
-            )
+        // The last reference often drops on main (e.g. `stop()` then release,
+        // before the queued stop runs). Removing a listener is CMIO IPC, so it
+        // goes to `queue` like every other CMIO call; the block keeps `queue`
+        // alive and doesn't touch `self`.
+        guard !systemListeners.isEmpty || !deviceListeners.isEmpty else { return }
+        let leftover = LeftoverListeners(system: systemListeners, devices: deviceListeners)
+        let queue = queue
+        queue.async { leftover.remove(queue: queue) }
+    }
+
+    /// The listeners a deinit hands to `queue`. `@unchecked Sendable`: built
+    /// once, then only read on `queue`.
+    private final class LeftoverListeners: @unchecked Sendable {
+        let system: [(address: CMIOObjectPropertyAddress, block: CMIOObjectPropertyListenerBlock)]
+        let devices: [(device: CMIOObjectID, address: CMIOObjectPropertyAddress, block: CMIOObjectPropertyListenerBlock)]
+
+        init(
+            system: [(address: CMIOObjectPropertyAddress, block: CMIOObjectPropertyListenerBlock)],
+            devices: [(device: CMIOObjectID, address: CMIOObjectPropertyAddress, block: CMIOObjectPropertyListenerBlock)]
+        ) {
+            self.system = system
+            self.devices = devices
         }
-        for var listener in deviceListeners {
-            CMIOObjectRemovePropertyListenerBlock(listener.device, &listener.address, queue, listener.block)
+
+        func remove(queue: DispatchQueue) {
+            for var listener in system {
+                CMIOObjectRemovePropertyListenerBlock(
+                    CMIOObjectID(kCMIOObjectSystemObject), &listener.address, queue, listener.block
+                )
+            }
+            for var listener in devices {
+                CMIOObjectRemovePropertyListenerBlock(listener.device, &listener.address, queue, listener.block)
+            }
         }
     }
 
