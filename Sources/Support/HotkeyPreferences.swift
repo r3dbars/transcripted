@@ -369,11 +369,19 @@ enum KeyboardLayoutKeyLabels {
         return String(utf16CodeUnits: characters, count: length)
     }
 
+    /// Whether `currentLabel` reads the Mac's keyboard layout. The fast tests
+    /// turn it off so their labels don't depend on the host's layout; they
+    /// pass a layout explicitly when that's what they check.
+    static var followsCurrentLayout: Bool {
+        get { CurrentLayoutLabelCache.shared.followsCurrentLayout }
+        set { CurrentLayoutLabelCache.shared.followsCurrentLayout = newValue }
+    }
+
     /// The current layout's label for `keyCode`, or nil to keep the fixed
     /// name. Text Input Sources calls belong on the main thread, so other
     /// threads only read what main already looked up.
     static func currentLabel(for keyCode: UInt32) -> String? {
-        guard isLayoutDependent(keyCode) else { return nil }
+        guard isLayoutDependent(keyCode), followsCurrentLayout else { return nil }
         if let cached = CurrentLayoutLabelCache.shared.lookup(keyCode) { return cached }
         guard Thread.isMainThread,
               let inputSource = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else {
@@ -392,6 +400,20 @@ private final class CurrentLayoutLabelCache: @unchecked Sendable { // lock-prote
     private let lock = NSLock()
     private var labels: [UInt32: String?] = [:]
     private var observer: NSObjectProtocol?
+    private var followsLayout = true
+
+    var followsCurrentLayout: Bool {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return followsLayout
+        }
+        set {
+            lock.lock()
+            followsLayout = newValue
+            lock.unlock()
+        }
+    }
 
     /// The stored lookup: `.some(nil)` means the layout has no usable label.
     func lookup(_ keyCode: UInt32) -> String?? {

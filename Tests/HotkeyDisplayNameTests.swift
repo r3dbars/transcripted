@@ -44,6 +44,17 @@ func testHotkeyDisplayName() {
         )
     }
 
+    runSuite("With the host layout turned off, shortcut labels keep their fixed US names") {
+        let saved = KeyboardLayoutKeyLabels.followsCurrentLayout
+        defer { KeyboardLayoutKeyLabels.followsCurrentLayout = saved }
+        KeyboardLayoutKeyLabels.followsCurrentLayout = false
+        assertNil(KeyboardLayoutKeyLabels.currentLabel(for: UInt32(kVK_ANSI_M)), "no lookup of the Mac's layout")
+        assertEqual(
+            PhysicalDictationTriggerPreferences.displayString(for: PhysicalDictationTriggerPreferences.defaultMeetingBinding),
+            "⌥M"
+        )
+    }
+
     runSuite("Layout labels keep fixed names for keys that read the same everywhere or can't be shown") {
         assertFalse(KeyboardLayoutKeyLabels.isLayoutDependent(UInt32(kVK_ANSI_1)), "digits keep their keycap number")
         assertFalse(KeyboardLayoutKeyLabels.isLayoutDependent(UInt32(kVK_F8)))
