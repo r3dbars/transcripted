@@ -50,7 +50,10 @@ struct DictationsSettingsPage: View {
         // reads a recent slice, so it must not scan the library for it.
         PageScaffold(
             title: "Dictations",
-            status: PageStatus.make(count: PageCountLine.dictations(libraryTotals)),
+            // Never a count over "No dictations yet".
+            status: PageStatus.make(count: PageCountLine.dictations(
+                !isSearching && listSections.isEmpty ? nil : libraryTotals
+            )),
             search: {
                 HeaderSearchControl(
                     query: $searchQuery,

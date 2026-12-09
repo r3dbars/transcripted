@@ -9,6 +9,7 @@ final class TranscriptedSettingsWindowController: NSWindowController, NSWindowDe
     /// Owned here, not by the view, so a closed window can hold Today's
     /// rebuilds and hand the newest one over before it shows again.
     private let todayViewModel: TodayViewModel
+    private let libraryTotals: LibraryTotalsModel
     /// Owned here too: closing the window has to turn its library refresh
     /// off right away, not whenever SwiftUI next updates the closed root.
     private let homeViewModel: HomeViewModel
@@ -37,6 +38,8 @@ final class TranscriptedSettingsWindowController: NSWindowController, NSWindowDe
         self.navigationModel = TranscriptedSettingsNavigationModel()
         let todayViewModel = TodayViewModel()
         self.todayViewModel = todayViewModel
+        let libraryTotals = LibraryTotalsModel(loader: { LibraryTotalsModel.scanLibrary(previous: $0) })
+        self.libraryTotals = libraryTotals
         let homeViewModel = HomeViewModel()
         self.homeViewModel = homeViewModel
         self.hostingController = NSHostingController(
@@ -45,6 +48,7 @@ final class TranscriptedSettingsWindowController: NSWindowController, NSWindowDe
                 navigation: navigationModel,
                 speakerPeopleModel: speakerPeopleModel,
                 todayViewModel: todayViewModel,
+                libraryTotals: libraryTotals,
                 homeViewModel: homeViewModel,
                 actions: actions
             )
@@ -187,6 +191,7 @@ final class TranscriptedSettingsWindowController: NSWindowController, NSWindowDe
         // SwiftUI runs its `isWindowOpen` change, and then nothing would turn
         // the library refresh off. The reopen's presentation turns it back on.
         homeViewModel.setShown(false)
+        libraryTotals.setShown(false)
         todayViewModel.windowDidClose()
         // A closed window that keeps its SwiftUI root still re-renders it on
         // every change, activation, wake and appearance change (APPLE-MACOS-3K).

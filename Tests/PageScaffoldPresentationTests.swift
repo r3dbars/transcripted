@@ -1,10 +1,12 @@
 // PageScaffoldPresentationTests.swift
 // The one-line status sentence under every page title: plain words, amber
 // only for a clause that needs the person, nothing when there is nothing to say.
+// Also the header counts: what they count, and when they read the library.
 
 import Foundation
 
-func testPageScaffoldPresentation() {
+@MainActor
+func testPageScaffoldPresentation() async {
     runSuite("PageStatus — one plain sentence") {
         let status = PageStatus.make(plain: "Voices stay on this Mac.")
         assertEqual(status?.plainText, "Voices stay on this Mac.", "a plain status reads as its sentence")
@@ -80,4 +82,193 @@ func testPageScaffoldPresentation() {
         assertEqual(PageScaffoldLayout.statusSpacing, 8, "title row to status line")
         assertEqual(PageScaffoldLayout.controlSpacing, 8, "between the title and its controls")
     }
+
+    runSuite("PageCountLine - length rounds at the minute and hour edges") {
+        assertNil(PageCountLine.length(seconds: 59), "under a minute has no length clause")
+        assertEqual(PageCountLine.length(seconds: 60), "1 min", "one minute")
+        assertEqual(PageCountLine.length(seconds: 3_569), "59 min", "just under 59.5 min stays in minutes")
+        assertEqual(PageCountLine.length(seconds: 3_570), "1 hour", "59.5 min reads as an hour, never \"60 min\"")
+        assertEqual(PageCountLine.length(seconds: 5_399), "1 hour", "just under an hour and a half")
+        assertEqual(PageCountLine.length(seconds: 5_400), "2 hours", "an hour and a half rounds up")
+        assertNil(PageCountLine.length(seconds: -10), "a negative length says nothing")
+        assertNil(PageCountLine.people(-1), "a negative count says nothing")
+    }
+
+    runSuite("LibraryTotalsTally - counts what Stats counts") {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let tally = LibraryTotalsTally.make(
+            meetings: [
+                (id: "/m/a.md", fact: TodayMeetingFact(date: now.addingTimeInterval(-7_200), durationSeconds: 3_600)),
+                (id: "/m/untimed.md", fact: TodayMeetingFact(date: now.addingTimeInterval(-600), durationSeconds: nil)),
+                (id: "/m/negative.md", fact: TodayMeetingFact(date: now.addingTimeInterval(-600), durationSeconds: -50)),
+                (id: "/m/future.md", fact: TodayMeetingFact(date: now.addingTimeInterval(60), durationSeconds: 900)),
+            ],
+            dictationDays: [
+                TodayDictationDayFact(day: now.addingTimeInterval(-86_400 * 3), entries: 4, words: 100),
+                TodayDictationDayFact(day: now, entries: 2, words: 10),
+                TodayDictationDayFact(day: now.addingTimeInterval(86_400 * 2), entries: 9, words: 90),
+                TodayDictationDayFact(day: now, entries: 0, words: 0),
+            ],
+            now: now,
+            calendar: calendar
+        )
+        assertEqual(
+            tally.totals(),
+            StatsLibraryTotals(meetings: 3, meetingSeconds: 3_600, dictations: 6),
+            "a future-stamped meeting and a future dictation day don't count; an untimed meeting still does"
+        )
+        assertEqual(LibraryTotalsTally.empty.totals(), StatsLibraryTotals.empty, "an empty library counts nothing")
+    }
+
+    runSuite("LibraryTotalsTally - a delete waiting on Undo leaves the count with its row") {
+        let tally = LibraryTotalsTally(meetingSecondsByID: ["/m/a.md": 3_600, "/m/b.md": 1_200], dictations: 2)
+        assertEqual(
+            tally.totals(excludingMeetingIDs: ["/m/a.md"]),
+            StatsLibraryTotals(meetings: 1, meetingSeconds: 1_200, dictations: 2),
+            "the pending meeting and its length come off"
+        )
+        assertEqual(
+            tally.totals(excludingMeetingIDs: ["/m/gone-already.md", "dictation-undo:1"]),
+            tally.totals(),
+            "an id the read didn't count (already re-read, or a dictation undo) subtracts nothing"
+        )
+        assertEqual(
+            PageCountLine.meetings(
+                LibraryTotalsTally(meetingSecondsByID: ["/m/a.md": 2_520], dictations: 0)
+                    .totals(excludingMeetingIDs: ["/m/a.md"])
+            ),
+            nil,
+            "deleting the only meeting leaves no count over the empty state"
+        )
+    }
+
+    await runSuite("LibraryTotalsModel - reads only when shown and the library changed") {
+        let probe = LibraryTotalsLoaderProbe()
+        let center = NotificationCenter()
+        let model = LibraryTotalsModel(loader: probe.loader, notificationCenter: center)
+
+        model.noteLibraryChange()
+        await model.settle()
+        assertEqual(probe.loads, 0, "a hidden page never reads")
+        assertNil(model.tally, "no count before the first read")
+
+        model.setShown(true)
+        await model.settle()
+        assertEqual(probe.loads, 1, "showing Meetings reads once")
+        assertEqual(model.tally, probe.tally, "the read's tally is published")
+
+        model.setShown(false)
+        model.setShown(true)
+        await model.settle()
+        assertEqual(probe.loads, 1, "a page switch with no library change reads nothing")
+
+        center.post(name: .dictationTranscriptDidSave, object: nil)
+        await waitForLoads(probe, model: model, atLeast: 2)
+        assertEqual(probe.loads, 2, "a dictation save while shown reads again")
+
+        model.setShown(false)
+        center.post(name: .meetingCaptureArtifactsDidChange, object: nil)
+        await yieldToMainActor()
+        await model.settle()
+        assertEqual(probe.loads, 2, "a change while hidden waits")
+        model.setShown(true)
+        await model.settle()
+        assertEqual(probe.loads, 3, "coming back after a change reads it")
+    }
+
+    await runSuite("LibraryTotalsModel - changes during a read coalesce into one more read") {
+        let probe = LibraryTotalsLoaderProbe()
+        let model = LibraryTotalsModel(loader: probe.loader, notificationCenter: NotificationCenter())
+        probe.hold()
+        model.setShown(true)
+        model.noteLibraryChange()
+        model.noteLibraryChange()
+        probe.release()
+        await model.settle()
+        assertEqual(probe.loads, 2, "two saves during one read cost one trailing read, not two")
+    }
+
+    await runSuite("LibraryTotalsModel - a moved library drops the old counts") {
+        let probe = LibraryTotalsLoaderProbe()
+        let model = LibraryTotalsModel(loader: probe.loader, notificationCenter: NotificationCenter())
+        model.setShown(true)
+        await model.settle()
+        assertEqual(model.tally, probe.tally, "loaded")
+        probe.hold()
+        model.libraryDidMove()
+        assertNil(model.tally, "no old-folder count while the new folder is read")
+        probe.release()
+        await model.settle()
+        assertEqual(probe.loads, 2, "the new folder is read")
+        assertEqual(model.tally, probe.tally, "and its count shows")
+    }
+
+    await runSuite("LibraryTotalsModel - a failed read shows no count and doesn't spin") {
+        let probe = LibraryTotalsLoaderProbe()
+        probe.fails = true
+        let model = LibraryTotalsModel(loader: probe.loader, notificationCenter: NotificationCenter())
+        model.setShown(true)
+        await model.settle()
+        assertEqual(probe.loads, 1, "one attempt")
+        assertNil(model.tally, "no count from a failed read")
+        probe.fails = false
+        model.setShown(false)
+        model.setShown(true)
+        await model.settle()
+        assertEqual(probe.loads, 2, "the next visit tries again")
+        assertEqual(model.tally, probe.tally, "and shows the count")
+    }
+}
+
+/// A fake library read: counts calls, can fail, and can hold a read open.
+private final class LibraryTotalsLoaderProbe: @unchecked Sendable {
+    let tally = LibraryTotalsTally(meetingSecondsByID: ["/m/a.md": 60], dictations: 3)
+    private let lock = NSLock()
+    private var loadCount = 0
+    private var shouldFail = false
+    private var gate: DispatchSemaphore?
+
+    var loads: Int { lock.withLock { loadCount } }
+    var fails: Bool {
+        get { lock.withLock { shouldFail } }
+        set { lock.withLock { shouldFail = newValue } }
+    }
+
+    func hold() { lock.withLock { gate = DispatchSemaphore(value: 0) } }
+    func release() {
+        let held = lock.withLock { () -> DispatchSemaphore? in
+            defer { gate = nil }
+            return gate
+        }
+        held?.signal()
+    }
+
+    var loader: LibraryTotalsModel.Loader {
+        { [self] _ in
+            let (held, fail) = lock.withLock { () -> (DispatchSemaphore?, Bool) in
+                loadCount += 1
+                return (gate, shouldFail)
+            }
+            held?.wait()
+            return fail ? nil : LibraryTotalsScan(tally: tally, meetingIndex: [:])
+        }
+    }
+}
+
+@MainActor
+private func yieldToMainActor() async {
+    for _ in 0..<20 { await Task.yield() }
+}
+
+/// Notifications hop to the main actor before the model reads; wait for that
+/// hop by outcome (a bounded number of yields), never by elapsed time.
+@MainActor
+private func waitForLoads(_ probe: LibraryTotalsLoaderProbe, model: LibraryTotalsModel, atLeast count: Int) async {
+    for _ in 0..<200 where probe.loads < count {
+        await Task.yield()
+        await model.settle()
+    }
+    await model.settle()
 }

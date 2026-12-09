@@ -291,7 +291,7 @@ extension TranscriptedSettingsView {
             recordingElapsed: meetingSession.isRecording
                 ? QuietWorkingRow.formatElapsed(meetingSession.recordingDuration)
                 : nil,
-            libraryTotals: libraryTotals,
+            libraryTotals: headerLibraryTotals,
             homeFindIsVisible: $homeFindIsVisible,
             homeMeetingSearchQuery: $homeMeetingSearchQuery,
             homeFindFieldFocusToken: homeFindFieldFocusToken,
@@ -526,17 +526,18 @@ extension TranscriptedSettingsView {
         toggleHomeMeetingExpansion(item)
     }
 
-    /// The Stats snapshot's all-time counts for the Meetings and Dictations
-    /// headers; nil until its first read finishes (no count while loading).
-    private var libraryTotals: StatsLibraryTotals? {
-        todayViewModel.hasLoaded ? todayViewModel.snapshot.overview.totals : nil
+    /// All-time counts for the Meetings and Dictations headers; nil until the
+    /// first read finishes (no count while loading). A meeting whose delete
+    /// still offers Undo is left out, as the list already hides it.
+    private var headerLibraryTotals: StatsLibraryTotals? {
+        libraryTotals.totals(excludingMeetingIDs: Set(captureUndo.offers.map(\.id)))
     }
 
     private var dictationsPage: some View {
         DictationsSettingsPage(
             homeViewModel: homeViewModel,
             homeCopiedRowID: homeCopiedRowID,
-            libraryTotals: libraryTotals,
+            libraryTotals: headerLibraryTotals,
             onStartDictation: {
                 trackSettingsAction("empty_start_dictation", page: .dictations)
                 actions.startDictation()

@@ -440,6 +440,8 @@ extension TranscriptedSettingsView {
             return false
         }
         refreshStoragePaths()
+        // The header counts belong to the old folder now.
+        libraryTotals.libraryDidMove()
         CaptureLibraryChangeBroadcaster.shared.noteLibraryWideChange()
         AnalyticsReporter.track(
             "settings_capture_library_changed",

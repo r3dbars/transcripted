@@ -95,6 +95,8 @@ struct TranscriptedSettingsView: View {
     /// The window controller owns it, so a close turns its refresh off at once.
     @ObservedObject var homeViewModel: HomeViewModel
     @ObservedObject var todayViewModel: TodayViewModel
+    /// Meetings' and Dictations' header counts.
+    @ObservedObject var libraryTotals: LibraryTotalsModel
     @State var homeCopiedRowID: String?
     @State var homeDeleteConfirmation: HomeDeleteConfirmation?
     @State var homeDeleteFailure: HomeDeleteFailure?
@@ -145,12 +147,14 @@ struct TranscriptedSettingsView: View {
         navigation: TranscriptedSettingsNavigationModel,
         speakerPeopleModel: SpeakerPeopleSettingsViewModel,
         todayViewModel: TodayViewModel,
+        libraryTotals: LibraryTotalsModel,
         homeViewModel: HomeViewModel,
         actions: TranscriptedSettingsActions
     ) {
         self.navigation = navigation
         self.speakerPeopleModel = speakerPeopleModel
         self.todayViewModel = todayViewModel
+        self.libraryTotals = libraryTotals
         self.homeViewModel = homeViewModel
         self.actions = actions
         self.writingController = appState.writingController
@@ -734,6 +738,7 @@ struct TranscriptedSettingsView: View {
                 let payload = try await Task.detached(priority: .userInitiated) {
                     try HomeMeetingDeletion.trash(item)
                 }.value
+                libraryTotals.noteLibraryChange()  // it's in the Trash: recount
                 MeetingAudioPlayback.shared.stopIfActive(attachmentIDs: Set(payload.plan.audioAttachmentIDs))
                 captureUndo.stage(
                     id: item.id,
