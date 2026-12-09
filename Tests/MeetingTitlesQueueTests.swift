@@ -572,7 +572,7 @@ func testMeetingTitlesQueue() async {
                 MeetingTitlesJob(transcriptURL: url, titleRule: .appMade("Meeting with Priya and Marcus")),
                 host: FakeTitlesHost(engine: engine)
             )
-            assertEqual(result, .writeSkipped, "\(edit): the stale label is dropped")
+            assertEqual(result, .transcriptChanged, "\(edit): the stale label is dropped and the job says why")
             let values = TranscriptFrontmatter.values(in: (try? String(contentsOf: url, encoding: .utf8)) ?? "") ?? [:]
             assertNil(values["ai_summary_version"], "\(edit): nothing written, so the recheck still runs")
         }

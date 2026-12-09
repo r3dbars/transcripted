@@ -183,6 +183,115 @@ func testMeetingTitlesRelabel() async {
         assertFalse(MeetingTitlesLlamaServer.defaultPorts.contains(17_891), "never Writing's port")
         assertFalse(MeetingTitlesLlamaServer.defaultPorts.contains(17_875), "never Writing preview's port")
     }
+
+    await runSuite("A transcript changed while the model read it is labeled again from the new file, keeping its title evidence") {
+        let directory = MeetingTitlesFixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = MeetingTitlesFixtures.writeMeeting(
+            MeetingTitlesFixtures.meetingMarkdown(title: "Meeting with Priya and Marcus"), named: "call.md", in: directory
+        )
+        let engine = FakeTitlesEngine()
+        let edits = TranscriptEdits(url: url)
+        // A speaker rename lands while the first request runs, and nothing
+        // tells the queue (Settings speaker edits post no library change).
+        engine.onChatStarted = { edits.renameOnce(from: "System/Marcus", to: "System/Dana") }
+        let clock = TitlesTestClock()
+        let host = FakeTitlesHost(engine: engine, clock: clock)
+        var queue: MeetingTitlesQueue?
+        queue = MeetingTitlesQueue(host: host, environment: .init(
+            isEnabled: { true },
+            isBusy: { false },
+            sleep: { await clock.queueOnlySleep($0) },
+            now: { clock.now },
+            runningPollInterval: TitlesTestClock.parkedWatcherPoll
+        ))
+        var results: [MeetingTitlesJobResult] = []
+        queue?.onJobFinished = { job, result in
+            results.append(result)
+            // A change notice that does arrive says only "read the file"; it
+            // must not wipe the evidence the save brought.
+            if result == .transcriptChanged {
+                queue?.enqueueBackfill([MeetingTitlesJob(transcriptURL: job.transcriptURL, titleRule: .fromFile)])
+            }
+        }
+        queue?.enqueue(MeetingTitlesJob(transcriptURL: url, titleRule: .appMade("Meeting with Priya and Marcus")))
+        await queue?.waitUntilIdle()
+
+        assertEqual(results, [.transcriptChanged, .written], "the stale label is dropped, then the new file is labeled")
+        assertEqual(engine.chatBodies.count, 2, "one relabel, not one per notice")
+        assertTrue(engine.sentTranscripts.last?.contains("Dana:") ?? false, "the relabel reads the renamed file")
+        let raw = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        let values = TranscriptFrontmatter.values(in: raw) ?? [:]
+        assertEqual(values["ai_summary_speakers"],
+                    MeetingTitlesSpeakers.fingerprint(of: MeetingTitlesTranscript.turns(fromMeetingMarkdown: raw)),
+                    "labeled from the speakers on disk now")
+        // From the file alone the old rule title no longer matches its
+        // speakers, so only the save's evidence lets the label stand in.
+        assertEqual(values["ai_title"], "Vendor contract renewal", "the save's title evidence is kept")
+        assertEqual(host.events.last, "stop", "the helper stops once the queue is empty")
+    }
+
+    await runSuite("A transcript that keeps changing is relabeled only a bounded number of times") {
+        let directory = MeetingTitlesFixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = MeetingTitlesFixtures.writeMeeting(MeetingTitlesFixtures.meetingMarkdown(), named: "busy.md", in: directory)
+        let engine = FakeTitlesEngine()
+        let edits = TranscriptEdits(url: url)
+        engine.onChatStarted = { edits.editEveryTime() }
+        let clock = TitlesTestClock()
+        let host = FakeTitlesHost(engine: engine, clock: clock)
+        let queue = MeetingTitlesQueue(host: host, environment: .init(
+            isEnabled: { true },
+            isBusy: { false },
+            sleep: { await clock.queueOnlySleep($0) },
+            now: { clock.now },
+            runningPollInterval: TitlesTestClock.parkedWatcherPoll,
+            transcriptChangedRetries: 2
+        ))
+        var results: [MeetingTitlesJobResult] = []
+        queue.onJobFinished = { _, result in results.append(result) }
+        queue.enqueue(MeetingTitlesJob(transcriptURL: url, titleRule: .appMade("Meeting with Priya")))
+        await queue.waitUntilIdle()
+
+        assertEqual(results, [.transcriptChanged, .transcriptChanged, .transcriptChanged],
+                    "the first try and two relabels, then the queue lets it go")
+        assertFalse(queue.isDraining, "the queue drained instead of looping")
+        assertTrue(queue.pending.isEmpty)
+        let values = TranscriptFrontmatter.values(in: (try? String(contentsOf: url, encoding: .utf8)) ?? "") ?? [:]
+        assertNil(values["ai_summary_version"], "nothing stale was written, so a later rescan still picks it up")
+
+        // A new save of the same meeting is a fresh start, not a fourth retry.
+        engine.onChatStarted = nil
+        queue.enqueue(MeetingTitlesJob(transcriptURL: url, titleRule: .appMade("Meeting with Priya")))
+        await queue.waitUntilIdle()
+        assertEqual(results.last, .written, "a later save labels it")
+    }
+}
+
+/// Edits a meeting's transcript from inside the fake engine's chat.
+private final class TranscriptEdits: @unchecked Sendable {
+    private let lock = NSLock()
+    private let url: URL
+    private var renamed = false
+    private var count = 0
+
+    init(url: URL) { self.url = url }
+
+    func renameOnce(from old: String, to new: String) {
+        guard lock.withLock({ defer { renamed = true }; return !renamed }) else { return }
+        rewrite { $0.replacingOccurrences(of: old, with: new) }
+    }
+
+    /// A different text fix on every call, keeping every name.
+    func editEveryTime() {
+        let n = lock.withLock { count += 1; return count }
+        rewrite { $0.replacingOccurrences(of: "slow last quarter", with: "slow last quarter (\(n))") }
+    }
+
+    private func rewrite(_ change: (String) -> String) {
+        let raw = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        try? change(raw).write(to: url, atomically: true, encoding: .utf8)
+    }
 }
 
 private let unnamedTurns: [(String, String, String)] = [

@@ -12,7 +12,9 @@ import TranscriptedCore
 /// front. The helper (about 3.5 GB) starts again only after `quietPeriod`
 /// with nothing busy, so a burst of dictations doesn't load and kill it each
 /// time. A meeting whose speaker review still waits for answers is held and
-/// tried again later. The rescan's jobs (`waitsForPower`) stay queued while
+/// tried again later. A meeting whose transcript changed while the model
+/// read it goes back to the front (at most `transcriptChangedRetries` times
+/// in a row) with its title evidence. The rescan's jobs (`waitsForPower`) stay queued while
 /// `holdsCatchUp` (on battery); anything else queued goes ahead of them.
 /// Turning the feature off cancels everything for good. The engine stops
 /// whenever the queue runs dry.
@@ -53,6 +55,10 @@ final class MeetingTitlesQueue {
         /// means the other helper is still active, so the queue treats the app
         /// as busy and waits instead of starting the titles helper.
         var beforeEngineStart: (@MainActor () async -> Bool)? = nil
+        /// How many times in a row a meeting whose transcript changed under
+        /// its job (`.transcriptChanged`) is labeled again from the new file.
+        /// Bounded so a file that keeps changing can't hold the queue.
+        var transcriptChangedRetries: Int = 2
     }
 
     enum Activity: Equatable {
@@ -78,6 +84,8 @@ final class MeetingTitlesQueue {
     /// clock), so a deferred job goes back in newest-first order.
     private var saveOrder: [String: Int] = [:]
     private var saveCount = 0
+    /// Relabels in a row per file after `.transcriptChanged`.
+    private var changedRetries: [String: Int] = [:]
     private(set) var activity: Activity = .idle {
         didSet { if activity != oldValue { onActivityChange?(activity) } }
     }
@@ -116,6 +124,7 @@ final class MeetingTitlesQueue {
         pending.removeAll { $0.key == job.key }
         held.removeAll { $0.key == job.key }
         pending.insert(job, at: 0)
+        changedRetries[job.key] = nil
         saveCount += 1
         saveOrder[job.key] = saveCount
         wake()
@@ -172,6 +181,7 @@ final class MeetingTitlesQueue {
         pending.removeAll()
         held.removeAll()
         saveOrder.removeAll()
+        changedRetries.removeAll()
         runningJob?.cancel()
         powerWait?.cancel()
     }
@@ -317,6 +327,7 @@ final class MeetingTitlesQueue {
                 pending.removeAll()
                 held.removeAll()
                 saveOrder.removeAll()
+                changedRetries.removeAll()
                 break
             }
             if pending.isEmpty {
@@ -369,6 +380,7 @@ final class MeetingTitlesQueue {
             defer {
                 if !pending.contains(where: { $0.key == job.key }), !held.contains(where: { $0.key == job.key }) {
                     saveOrder[job.key] = nil
+                    changedRetries[job.key] = nil
                 }
             }
             switch result {
@@ -406,6 +418,24 @@ final class MeetingTitlesQueue {
                 noteDeferred()
                 if environment.isEnabled() { requeueDeferred(job) }
                 await environment.sleep(environment.busyPollInterval)
+            case .transcriptChanged:
+                // The file changed while the model read it. Not every edit
+                // tells the queue (a speaker rename in Settings doesn't), so
+                // the meeting goes back to the front now, with this job's
+                // title evidence, and the next pick reads the new file. A copy
+                // queued meanwhile stays and takes that evidence.
+                let tries = changedRetries[job.key, default: 0]
+                guard tries < environment.transcriptChangedRetries, environment.isEnabled() else { break }
+                changedRetries[job.key] = tries + 1
+                if let index = pending.firstIndex(where: { $0.key == job.key }) {
+                    if pending[index].titleRule == .fromFile {
+                        var kept = job
+                        kept.waitsForPower = job.waitsForPower && pending[index].waitsForPower
+                        pending[index] = kept
+                    }
+                } else if !held.contains(where: { $0.key == job.key }) {
+                    pending.insert(job, at: 0)
+                }
             case .awaitingSpeakerReview:
                 if !held.contains(where: { $0.key == job.key }) { held.append(job) }
             default:
