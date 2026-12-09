@@ -475,6 +475,11 @@ func testHomeMeetingCard() async {
         assertEqual(MeetingAudioPlayback.clockText(3723), "1:02:03")
     }
 
+    runSuite("A line's time button says where it plays from") {
+        assertEqual(P.playFromLabel(MeetingAudioPlayback.clockText(42)), "Play from 0:42")
+        assertEqual(P.playFromLabel(MeetingAudioPlayback.clockText(3723)), "Play from 1:02:03")
+    }
+
     runSuite("Unnamed voices are spotted so subtitles don't list them as people") {
         for name in ["Speaker", "Speaker 2", "speaker 12", "Unknown"] {
             assertTrue(P.isUnnamedVoice(name), "\(name) is a voice nobody named yet")
