@@ -133,6 +133,14 @@ public class TranscriptionTaskManager: ObservableObject {
                 return false
             }
         }
+
+        /// Whether quitting now should offer to save this task's audio. Not
+        /// for a cancelled task, nor a low-speech skip whose audio is already
+        /// being deleted (there is nothing left to save).
+        var requiresQuitConfirmation: Bool {
+            if case .discardingLowSpeech = self { return false }
+            return !isCancelling
+        }
     }
 
     @Published public var activeCount: Int = 0
@@ -268,9 +276,10 @@ public class TranscriptionTaskManager: ObservableObject {
     /// Conversely, `cancelAll()` leaves non-cooperative model work in
     /// `activeTasks` for single-flight occupancy, but marks it intentionally
     /// cancelled after discarding or handing off any owned scratch audio. That cancelled
-    /// occupancy must not revive a misleading save-audio prompt.
+    /// occupancy must not revive a misleading save-audio prompt, and neither
+    /// may a low-speech skip that is already deleting its audio.
     public var hasActiveTranscriptionWorkRequiringQuitConfirmation: Bool {
-        activeTasks.keys.contains { !(tasks[$0]?.isCancelling ?? false) }
+        activeTasks.keys.contains { tasks[$0]?.requiresQuitConfirmation ?? true }
     }
 
     public init(
@@ -616,6 +625,15 @@ public class TranscriptionTaskManager: ObservableObject {
 
     @discardableResult
     public func preserveActiveTranscriptionsForShutdown(errorMessage: String) -> Int {
+        // A skip already deleting its audio ends quietly on quit: nothing to
+        // preserve, and no skip pill. Marked before the early return below,
+        // since a discarding task holds no `audio` of its own.
+        for (taskId, state) in tasks {
+            if case .discardingLowSpeech(let audio, false) = state {
+                activeTasks[taskId]?.cancel()
+                tasks[taskId] = .discardingLowSpeech(audio: audio, cancelled: true)
+            }
+        }
         let activeAudio: [UUID: ActiveTaskAudio] = tasks.reduce(into: [:]) { result, entry in
             if let audio = entry.value.audio {
                 result[entry.key] = audio
@@ -631,12 +649,6 @@ public class TranscriptionTaskManager: ObservableObject {
         }
 
         activeTasks.removeAll()
-        // A skip already deleting its audio ends quietly; nothing to preserve.
-        for (taskId, state) in tasks {
-            if case .discardingLowSpeech(let audio, _) = state {
-                tasks[taskId] = .discardingLowSpeech(audio: audio, cancelled: true)
-            }
-        }
         // Only the audio-bearing entries get a `.preservedForShutdown` marker (matching
         // the old code, which only ever inserted `activeTaskAudio` keys into
         // `preservedTaskIdsForShutdown`). Audio-less retranscription/retry entries are left

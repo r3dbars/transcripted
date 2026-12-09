@@ -2,9 +2,9 @@ import XCTest
 @testable import TranscriptedCore
 
 /// Promise: with "Skip meetings with no real talk" off, no meeting is ever
-/// skipped. With it on, a meeting is skipped only when its detected speech is
-/// strictly under the person's minimum; speech is counted from the utterances'
-/// time ranges, once even where two voices overlap.
+/// skipped. With it on, a meeting is skipped only when the speech its audio
+/// showed is strictly under the person's minimum. Within a track, overlapping
+/// ranges count once; the tracks' totals add up.
 final class LowSpeechSkipGateTests: XCTestCase {
 
     private func utterance(_ start: Double, _ end: Double, channel: Int = 1) -> TranscriptionUtterance {
@@ -106,16 +106,14 @@ final class LowSpeechSkipGateTests: XCTestCase {
         mic: TranscriptionResult.MicrophoneAudioOutcome = .usable,
         system: TranscriptionResult.SystemAudioOutcome = .usable,
         dropped: Int = 0,
-        micWords: Bool = true,
-        systemWords: Bool = true
+        micSpeech: [LowSpeechSkipGate.Span] = [(start: 0, end: 2)],
+        systemSpeech: [LowSpeechSkipGate.Span] = [(start: 0, end: 3)]
     ) -> LowSpeechSkipGate.Evidence {
         LowSpeechSkipGate.Evidence(
-            speechSpans: [(start: 0, end: 5)],
+            speech: LowSpeechSkipGate.DetectedSpeech(mic: micSpeech, system: systemSpeech),
             microphoneOutcome: mic,
             systemOutcome: system,
-            droppedSegments: dropped,
-            microphoneHasWords: micWords,
-            systemHasWords: systemWords
+            droppedSegments: dropped
         )
     }
 
@@ -206,25 +204,52 @@ final class LowSpeechSkipGateTests: XCTestCase {
     }
 
     func testEnoughSpeechNeverThrows() {
-        var long = evidence()
-        long.speechSpans = [(start: 0, end: 31)]
-        XCTAssertNoThrow(try check().enforce(long, tracksHaveSpeechLikeSignal: { _ in false }))
+        XCTAssertNoThrow(try check().enforce(
+            evidence(systemSpeech: [(start: 0, end: 31)]), tracksHaveSpeechLikeSignal: { _ in false }
+        ))
+    }
+
+    func testLowSpeechSkipAddsTheTracksTogether() {
+        // 16 s on the mic and 16 s on the call at the same time: 32 s, over
+        // the minimum, though either track alone is under it.
+        let both = evidence(micSpeech: [(start: 0, end: 16)], systemSpeech: [(start: 0, end: 16)])
+        XCTAssertEqual(both.speechSeconds, 32, accuracy: 0.0001)
+        XCTAssertNoThrow(try check().enforce(both, tracksHaveSpeechLikeSignal: { _ in false }))
+    }
+
+    func testLowSpeechSkipCountsDetectedSpeechEvenWithNoWordsAnywhere() throws {
+        // The diarizer heard 40 s of call speech and STT read none of it.
+        let check = try XCTUnwrap(LowSpeechSkipCheck(minimumSeconds: 30, healthInfo: nil,
+            micURL: URL(fileURLWithPath: "/scratch/mic.wav"), systemURL: URL(fileURLWithPath: "/scratch/system.wav")))
+        let turns = (0..<20).map { turn in
+            SpeakerSegment(speakerId: 1, startTime: Double(turn) * 2.5, endTime: Double(turn) * 2.5 + 2,
+                           embedding: [], qualityScore: 1)
+        }
+        XCTAssertNoThrow(try Transcription.enforceLowSpeechSkip(
+            check,
+            detected: LowSpeechSkipGate.DetectedSpeech(mic: [(start: 0, end: 2)], system: LowSpeechSkipGate.spans(of: turns)),
+            micActivity: nil,
+            micUtterances: [],
+            micPlan: nil,
+            outcomes: (.usable, .usable),
+            droppedSegments: 0
+        ))
     }
 
     func testUnhealthyShortMeetingIsKept() {
         XCTAssertNoThrow(try check().enforce(evidence(mic: .unusable), tracksHaveSpeechLikeSignal: { _ in false }))
     }
 
-    func testAWordlessTrackThatSoundsLikeSpeechKeepsTheMeeting() {
+    func testATrackWithNoDetectedSpeechThatSoundsLikeSpeechKeepsTheMeeting() {
         var probed: [URL] = []
-        XCTAssertNoThrow(try check().enforce(evidence(systemWords: false), tracksHaveSpeechLikeSignal: { urls in
+        XCTAssertNoThrow(try check().enforce(evidence(systemSpeech: []), tracksHaveSpeechLikeSignal: { urls in
             probed = urls
             return true
         }))
-        XCTAssertEqual(probed.map(\.lastPathComponent), ["system.wav"], "only the track with no words is probed")
+        XCTAssertEqual(probed.map(\.lastPathComponent), ["system.wav"], "only the track with no detected speech is probed")
     }
 
-    func testTracksWithWordsAreNotProbed() {
+    func testTracksWithDetectedSpeechAreNotProbed() {
         var probeCalls = 0
         XCTAssertThrowsError(try check().enforce(evidence(), tracksHaveSpeechLikeSignal: { _ in
             probeCalls += 1

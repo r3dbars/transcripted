@@ -1,22 +1,25 @@
 import Foundation
 
-/// Opt-in "skip meetings with no real talk": decides, from what Phase 1
-/// transcription found, whether a live meeting held enough speech to keep.
-/// The rule is "when in doubt, keep": a meeting is dropped only when the
-/// speech is under the person's minimum AND capture and transcription were
-/// healthy, so a short total can't come from a broken track. The decisions
-/// are pure so every case is tested without audio or models.
+/// Opt-in "skip meetings with no real talk": decides whether a live meeting
+/// held enough speech to keep. Speech is measured from the audio itself (the
+/// speech detectors' segments and the mic's loudness frames), never from what
+/// speech-to-text read, so STT returning little or nothing can't cause a
+/// skip. The rule is "when in doubt, keep": a meeting is dropped only when
+/// that detected speech is under the person's minimum AND capture was
+/// healthy. The decisions are pure so every case is tested without audio or
+/// models.
 public enum LowSpeechSkipGate {
+    public typealias Span = (start: TimeInterval, end: TimeInterval)
+
     /// Pauses this short between two stretches of talk count as talk. It
-    /// matches the pipeline's merge of one speaker's turns (1.5 s), applied
-    /// across speakers too, which can only count more speech, never less.
+    /// matches the pipeline's merge of one speaker's turns (1.5 s).
     public static let bridgedPause: TimeInterval = 1.5
 
     /// Seconds with at least one voice talking. Overlapping or touching
     /// ranges count once, so two people talking over each other are not
     /// counted twice; gaps up to `bridgingPausesUpTo` count as talk.
     public static func speechSeconds(
-        ofSpans spans: [(start: TimeInterval, end: TimeInterval)],
+        ofSpans spans: [Span],
         bridgingPausesUpTo gap: TimeInterval = 0
     ) -> TimeInterval {
         let ranges = spans
@@ -47,54 +50,62 @@ public enum LowSpeechSkipGate {
         return speechSeconds < minimum
     }
 
-    /// What Phase 1 knows right before its first speaker-directory write.
-    public struct Evidence: Sendable {
-        public var speechSpans: [(start: TimeInterval, end: TimeInterval)]
-        public var microphoneOutcome: TranscriptionResult.MicrophoneAudioOutcome
-        public var systemOutcome: TranscriptionResult.SystemAudioOutcome
-        /// Speech regions STT dropped (too short, or no words). Any of them
-        /// might be a missed word, so any at all keeps the meeting.
-        public var droppedSegments: Int
-        /// Speech of a second or more that STT returned no words for, on a
-        /// track that may have words elsewhere: a partial STT miss. Any at
-        /// all keeps the meeting.
-        public var unrecognizedSpeechSegments: Int
-        public var microphoneHasWords: Bool
-        public var systemHasWords: Bool
+    /// Where the audio itself showed speech on each track: the diarizers'
+    /// segments (kept even when STT read nothing in them), the last-chance
+    /// pass's speech pieces, and the mic's loud frames. Words STT read are
+    /// added on top, so they can only raise the total.
+    public struct DetectedSpeech: Sendable {
+        public var mic: [Span]
+        public var system: [Span]
 
-        public init(
-            speechSpans: [(start: TimeInterval, end: TimeInterval)],
-            microphoneOutcome: TranscriptionResult.MicrophoneAudioOutcome,
-            systemOutcome: TranscriptionResult.SystemAudioOutcome,
-            droppedSegments: Int,
-            unrecognizedSpeechSegments: Int = 0,
-            microphoneHasWords: Bool,
-            systemHasWords: Bool
-        ) {
-            self.speechSpans = speechSpans
-            self.microphoneOutcome = microphoneOutcome
-            self.systemOutcome = systemOutcome
-            self.droppedSegments = droppedSegments
-            self.unrecognizedSpeechSegments = unrecognizedSpeechSegments
-            self.microphoneHasWords = microphoneHasWords
-            self.systemHasWords = systemHasWords
-        }
-
-        public var speechSeconds: TimeInterval {
-            LowSpeechSkipGate.speechSeconds(ofSpans: speechSpans, bridgingPausesUpTo: LowSpeechSkipGate.bridgedPause)
+        public init(mic: [Span] = [], system: [Span] = []) {
+            self.mic = mic
+            self.system = system
         }
     }
 
-    /// Whether capture and transcription were healthy enough that a short
-    /// speech total can be trusted. Any of these keeps the meeting:
+    /// What Phase 1 knows right before its first speaker-directory write.
+    public struct Evidence: Sendable {
+        public var speech: DetectedSpeech
+        public var microphoneOutcome: TranscriptionResult.MicrophoneAudioOutcome
+        public var systemOutcome: TranscriptionResult.SystemAudioOutcome
+        /// Speech regions STT never got to read (too short or too faint to
+        /// prepare). Any of them might be a missed word, so any at all keeps
+        /// the meeting.
+        public var droppedSegments: Int
+
+        public init(
+            speech: DetectedSpeech,
+            microphoneOutcome: TranscriptionResult.MicrophoneAudioOutcome,
+            systemOutcome: TranscriptionResult.SystemAudioOutcome,
+            droppedSegments: Int
+        ) {
+            self.speech = speech
+            self.microphoneOutcome = microphoneOutcome
+            self.systemOutcome = systemOutcome
+            self.droppedSegments = droppedSegments
+        }
+
+        /// Each track's detected speech, pauses up to `bridgedPause` bridged,
+        /// summed across tracks. Summing (not overlapping the tracks) can
+        /// only count more, so it errs toward keeping.
+        public var speechSeconds: TimeInterval {
+            LowSpeechSkipGate.speechSeconds(ofSpans: speech.mic, bridgingPausesUpTo: LowSpeechSkipGate.bridgedPause)
+                + LowSpeechSkipGate.speechSeconds(ofSpans: speech.system, bridgingPausesUpTo: LowSpeechSkipGate.bridgedPause)
+        }
+    }
+
+    /// Whether capture was healthy enough that a short speech total can be
+    /// trusted. Any of these keeps the meeting:
     /// - a capture report with gaps, device switches, a degraded grade, a
     ///   missing or unusable track, an unmeasured grade, or a mic turned
     ///   down by a call app;
     /// - no call track when the person didn't choose mic-only;
     /// - a track Phase 1 marked unusable (failed to decode, no signal, or a
     ///   mic whose diarizer or STT threw and was dropped);
-    /// - any dropped speech region, or speech STT returned no words for.
-    /// The caller still checks tracks with no words for speech-like sound.
+    /// - any dropped speech region.
+    /// The caller still checks tracks with no detected speech for sound that
+    /// rises and falls like a voice.
     public static func captureAllowsSkip(
         _ evidence: Evidence,
         healthInfo: RecordingHealthInfo?,
@@ -108,7 +119,24 @@ public enum LowSpeechSkipGate {
         guard hasSystemTrack || healthInfo?.systemAudioSkippedByChoice == true else { return false }
         guard evidence.microphoneOutcome == .usable,
               evidence.systemOutcome != .unusable else { return false }
-        return evidence.droppedSegments == 0 && evidence.unrecognizedSpeechSegments == 0
+        return evidence.droppedSegments == 0
+    }
+
+    /// The time ranges of diarizer segments, whatever STT later read in them.
+    static func spans(of segments: [SpeakerSegment]) -> [Span] {
+        segments.map { (start: $0.startTime, end: $0.endTime) }
+    }
+}
+
+extension MeetingMicActivity {
+    /// Every 100 ms frame at or above the mic's speech threshold (the one the
+    /// silence splitter uses), as a time range. Measured on the raw track, so
+    /// it doesn't depend on any speech detector or STT.
+    nonisolated var activeSpans: [LowSpeechSkipGate.Span] {
+        energyPerFrame.indices.compactMap { frame in
+            guard energyPerFrame[frame] >= activeThreshold else { return nil }
+            return (start: Double(frame) * Self.frameDuration, end: Double(frame + 1) * Self.frameDuration)
+        }
     }
 }
 
@@ -129,10 +157,10 @@ struct LowSpeechSkipCheck: Sendable {
         self.systemURL = systemURL
     }
 
-    /// Throws `LowSpeechSkip` only when the meeting is under the minimum,
-    /// capture was healthy, and no track that produced no words holds sound
-    /// that rises and falls like a voice (quiet remote speech the diarizer
-    /// missed, for one). Otherwise returns and the meeting is kept.
+    /// Throws `LowSpeechSkip` only when the detected speech is under the
+    /// minimum, capture was healthy, and no track with no detected speech
+    /// holds sound that rises and falls like a voice (quiet remote speech the
+    /// diarizer missed, for one). Otherwise returns and the meeting is kept.
     func enforce(
         _ evidence: LowSpeechSkipGate.Evidence,
         tracksHaveSpeechLikeSignal: ([URL]) -> Bool = TranscriptionTaskManager.tracksHaveSpeechLikeSignal
@@ -145,14 +173,14 @@ struct LowSpeechSkipCheck: Sendable {
             hasMicrophoneTrack: micURL != nil,
             hasSystemTrack: systemURL != nil
         ) else {
-            AppLogger.pipeline.info("Kept a low-speech meeting: capture or transcription was not clean")
+            AppLogger.pipeline.info("Kept a low-speech meeting: capture was not clean")
             return
         }
         var silentTracks: [URL] = []
-        if let micURL, !evidence.microphoneHasWords { silentTracks.append(micURL) }
-        if let systemURL, !evidence.systemHasWords { silentTracks.append(systemURL) }
+        if let micURL, evidence.speech.mic.isEmpty { silentTracks.append(micURL) }
+        if let systemURL, evidence.speech.system.isEmpty { silentTracks.append(systemURL) }
         guard silentTracks.isEmpty || !tracksHaveSpeechLikeSignal(silentTracks) else {
-            AppLogger.pipeline.info("Kept a low-speech meeting: a track with no words still sounds like speech")
+            AppLogger.pipeline.info("Kept a low-speech meeting: a track with no detected speech still sounds like speech")
             return
         }
         throw LowSpeechSkip(speechSeconds: seconds, minimumSeconds: minimumSeconds)
@@ -171,39 +199,32 @@ extension Transcription {
     /// Phase 1's hook, called after every STT stage and sweep and before the
     /// first speaker-directory write, so a skipped meeting changes no voice
     /// profile. A nil check (switch off, import, retry) does nothing.
+    /// `detected` and `micActivity` decide; the words STT read are only added
+    /// on top, so missing words can never make a meeting look shorter.
     nonisolated static func enforceLowSpeechSkip(
         _ check: LowSpeechSkipCheck?,
+        detected: LowSpeechSkipGate.DetectedSpeech,
+        micActivity: MeetingMicActivity?,
         systemSegments: [(segment: SpeakerSegment, text: String)] = [],
         systemUtterances: [TranscriptionUtterance] = [],
         micUtterances: [TranscriptionUtterance],
         micPlan: MicChannelPlan?,
         outcomes: (TranscriptionResult.MicrophoneAudioOutcome, TranscriptionResult.SystemAudioOutcome),
-        droppedSegments: Int,
-        unrecognizedSpeechSegments: Int = 0
+        droppedSegments: Int
     ) throws {
         guard let check else { return }
-        let micPlanSegments = micPlan?.transcribedSegments.map(\.segment) ?? []
-        let spans = systemSegments.map { (start: $0.segment.startTime, end: $0.segment.endTime) }
-            + micPlanSegments.map { (start: $0.startTime, end: $0.endTime) }
-            + (systemUtterances + micUtterances).map { (start: $0.start, end: $0.end) }
+        var speech = detected
+        speech.mic += (micActivity?.activeSpans ?? [])
+            + LowSpeechSkipGate.spans(of: micPlan?.transcribedSegments.map(\.segment) ?? [])
+            + micUtterances.map { (start: $0.start, end: $0.end) }
+        speech.system += LowSpeechSkipGate.spans(of: systemSegments.map(\.segment))
+            + systemUtterances.map { (start: $0.start, end: $0.end) }
         try check.enforce(LowSpeechSkipGate.Evidence(
-            speechSpans: spans,
+            speech: speech,
             microphoneOutcome: outcomes.0,
             systemOutcome: outcomes.1,
-            droppedSegments: droppedSegments,
-            unrecognizedSpeechSegments: unrecognizedSpeechSegments,
-            microphoneHasWords: !micUtterances.isEmpty || !micPlanSegments.isEmpty,
-            systemHasWords: !systemSegments.isEmpty || !systemUtterances.isEmpty
+            droppedSegments: droppedSegments
         ))
-    }
-}
-
-extension Transcription {
-    /// Whether a mic piece cut on silence (not by the diarizer) that STT
-    /// returned no words for still rises and falls like a voice: a missed
-    /// word, not steady room noise. Only then does it keep the meeting.
-    nonisolated static func isUnrecognizedSpeech(_ samples: [Float]) -> Bool {
-        AudioSignalRecovery.hasSpeechLikeModulation(samples: samples, sampleRate: 16_000)
     }
 }
 
