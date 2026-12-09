@@ -92,9 +92,9 @@ class FloatingOverlayController {
     /// The shown notice's countdown, or nil when it stays (`NotPastedNotice`).
     private var notPastedDismissAfter: Double?
     private var notPastedKeyMonitor: Any?
-    var loadingElapsedSeconds: Int = 0 {
-        didSet { pushStateToIsland() }
-    }
+    /// Seconds in the loading state. The island doesn't show it, so a tick
+    /// doesn't push island state; everything the island reads pushes itself.
+    var loadingElapsedSeconds: Int = 0
     var loadingPresentation: LoadingPresentation = .initial {
         didSet { pushStateToIsland() }
     }
