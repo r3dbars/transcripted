@@ -372,7 +372,11 @@ extension TranscriptedSettingsView {
     /// Stats would stay on their last read. The watch re-arms when the library
     /// moves (the `.task` id); a hidden window only marks the counts stale.
     func watchLibraryFolderForOutsideChanges() async {
-        for await _ in LibraryFolderWatcher.changes(in: MeetingStoragePaths.transcriptsFolder) {
+        // Pure path math from the `.task` id: no disk access on the main actor,
+        // and watching never creates the folders.
+        let library = captureLibraryURL
+        let folders = [FileManager.meetingsDirectory(in: library), FileManager.dictationsDirectory(in: library)]
+        for await _ in LibraryFolderWatcher.changes(in: folders, within: library) {
             refreshRecentCaptures(isLibraryChange: true)
         }
     }

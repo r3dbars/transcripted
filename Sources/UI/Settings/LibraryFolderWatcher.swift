@@ -10,23 +10,27 @@ import Foundation
 /// Costs nothing while the folder is quiet: one kernel vnode source, no
 /// polling, no disk reads. A burst of events (an extraction writes hundreds
 /// of files) comes out as one value after the folder has been still for
-/// `settleInterval`. When the folder doesn't exist yet, its parent is watched
-/// instead, and the watch moves onto the folder once it appears.
+/// `settleInterval`. When a folder doesn't exist (yet), the nearest existing
+/// ancestor inside the library root is watched instead, and the watch moves
+/// down onto the folder once it appears.
 enum LibraryFolderWatcher {
     static let settleInterval: TimeInterval = 0.5
 
     /// One value per settled burst of changes. Ends when the consumer stops
     /// iterating; the descriptors close with it.
-    static func changes(in folder: URL, settleInterval: TimeInterval = settleInterval) -> AsyncStream<Void> {
+    static func changes(
+        in folders: [URL], within root: URL, settleInterval: TimeInterval = settleInterval
+    ) -> AsyncStream<Void> {
         AsyncStream(Void.self, bufferingPolicy: .bufferingNewest(1)) { continuation in
-            let watch = Watch(folder: folder, settleInterval: settleInterval) { continuation.yield(()) }
+            let watch = Watch(folders: folders, root: root, settleInterval: settleInterval) { continuation.yield(()) }
             watch.arm()
             continuation.onTermination = { _ in watch.stop() }
         }
     }
 
     private final class Watch: @unchecked Sendable {
-        private let folder: URL
+        private let folders: [URL]
+        private let root: URL
         private let settleInterval: TimeInterval
         private let onChange: @Sendable () -> Void
         private let queue = DispatchQueue(label: "app.transcripted.library-folder-watch", qos: .utility)
@@ -35,8 +39,9 @@ enum LibraryFolderWatcher {
         private var pending: DispatchWorkItem?
         private var stopped = false
 
-        init(folder: URL, settleInterval: TimeInterval, onChange: @escaping @Sendable () -> Void) {
-            self.folder = folder
+        init(folders: [URL], root: URL, settleInterval: TimeInterval, onChange: @escaping @Sendable () -> Void) {
+            self.folders = folders
+            self.root = root.standardizedFileURL
             self.settleInterval = settleInterval
             self.onChange = onChange
         }
@@ -59,16 +64,28 @@ enum LibraryFolderWatcher {
         private func rearm() {
             guard !stopped else { return }
             cancelSources()
-            let folderSource = makeSource(for: folder)
-            // The folder isn't there (yet): its parent hears it appear.
-            let parentSource = folderSource == nil
-                ? makeSource(for: folder.deletingLastPathComponent())
-                : nil
-            sources = [folderSource, parentSource].compactMap { $0 }
+            var watched = Set<String>()
+            for folder in folders {
+                let target = nearestExistingAncestor(of: folder)
+                // Two folders can resolve to the same ancestor; one fd is enough.
+                guard watched.insert(target.path).inserted, let source = makeSource(for: target) else { continue }
+                sources.append(source)
+            }
+        }
+
+        /// The folder itself when it exists, else the closest parent that does,
+        /// never above the library root (the root is the last resort).
+        private func nearestExistingAncestor(of folder: URL) -> URL {
+            var url = folder.standardizedFileURL
+            while url.path != root.path, url.path.hasPrefix(root.path + "/"),
+                  !FileManager.default.fileExists(atPath: url.path) {
+                url = url.deletingLastPathComponent()
+            }
+            return url
         }
 
         private func makeSource(for url: URL) -> DispatchSourceFileSystemObject? {
-            let fd = open(url.path, O_EVTONLY)
+            let fd = open(url.path, O_EVTONLY | O_CLOEXEC)
             guard fd >= 0 else { return nil }
             let source = DispatchSource.makeFileSystemObjectSource(
                 fileDescriptor: fd,
