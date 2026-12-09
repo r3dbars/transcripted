@@ -566,6 +566,10 @@ final class MeetingSessionController: ObservableObject {
             transcriptFormatOptionsProvider: { TranscriptFormatOptions() },
             statsStore: statsDatabase
         )
+        taskManager.speakerAutoNamingCutoffProvider = {
+            guard !AutomatedLaunchEnvironment.isActive() else { return nil }
+            return SpeakerAutoNamingPreference.cutoff(in: SpeakerVoiceprintSelection.appDefaultsDomain)
+        }
 
         // Model downloader — coordinates selected STT + PyAnnote readiness.
         self.downloader = MeetingModelDownloader(stt: sttAdapter, diarization: diarization)

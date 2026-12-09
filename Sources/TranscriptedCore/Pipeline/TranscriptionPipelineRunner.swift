@@ -5,6 +5,13 @@ import AVFoundation
 
 extension TranscriptionTaskManager {
 
+    nonisolated func namingThresholds(for transcription: Transcription) async -> SpeakerEmbeddingThresholds {
+        let (thresholds, cutoffProvider) = await MainActor.run {
+            (transcription.diarization.activeSpeakerThresholds, self.speakerAutoNamingCutoffProvider)
+        }
+        return thresholds.applyingAutoNamingCutoff(cutoffProvider?())
+    }
+
     /// Local pipeline: selected STT + diarization (Nemotron or pyannote) → Speaker identification → Save.
     /// When `splitLocalSpeakers` is true, mic-channel diarization runs too, and local
     /// speakers thread through the same classification + naming flow as remote speakers.
@@ -90,7 +97,7 @@ extension TranscriptionTaskManager {
         let speakerIds = Array(result.systemSpeakerIds).sorted()
         let speakerDB = await MainActor.run { transcription.speakerDB }
         // The active voiceprint model's cosine bars: the naming ladder and lineup bars below.
-        let speakerThresholds = await MainActor.run { transcription.diarization.activeSpeakerThresholds }
+        let speakerThresholds = await namingThresholds(for: transcription)
         let dbKnowledge = Self.speakerClassificationKnowledge(
             speakerIds: speakerIds,
             utterances: result.systemUtterances,

@@ -58,7 +58,7 @@ public struct SpeakerEmbeddingThresholds: Sendable, Equatable {
     /// capture condition as an existing representative (`SpeakerExemplarPolicy`).
     public let exemplarSameCondition: Double
     /// Naming ladder: silent auto-accept needs similarity above this (`SpeakerNamingPolicy`).
-    public let autoAcceptSimilarity: Double
+    public private(set) var autoAcceptSimilarity: Double
     /// Naming ladder: and at least this margin to the runner-up.
     public let autoAcceptMarginMin: Double
     /// Lineup naming: the lower similarity bar for a person on the meeting's lineup
@@ -120,6 +120,15 @@ public struct SpeakerEmbeddingThresholds: Sendable, Equatable {
         self.highConfidenceSimilarity = highConfidenceSimilarity
         self.duplicateProfileMerge = duplicateProfileMerge
         self.separationMerge = separationMerge
+    }
+
+    /// Adjust only the standard silent-naming bar, keeping the active model's other bars.
+    public func applyingAutoNamingCutoff(_ cutoff: Double?) -> Self {
+        guard let cutoff, SpeakerAutoNamingPreference.allowedRange.contains(cutoff),
+              cutoff >= Double(consolidation) else { return self }
+        var adjusted = self
+        adjusted.autoAcceptSimilarity = cutoff
+        return adjusted
     }
 
     /// Adaptive DB-match threshold for a speaker whose mean embedding came from

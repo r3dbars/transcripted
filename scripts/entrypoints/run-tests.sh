@@ -807,6 +807,7 @@ APP_SOURCES=(
     "Sources/Meeting/SpeakerLibraryEditTelemetry.swift"
     "Sources/Meeting/SpeakerLibrarySnapshotTelemetry.swift"
     "Sources/TranscriptedCore/Speaker/SpeakerEmbeddingThresholds.swift"
+    "Sources/TranscriptedCore/Speaker/SpeakerAutoNamingPreference.swift"
     "Sources/TranscriptedCore/Utilities/LabKnobOverrides.swift"
     "Sources/Meeting/SpeakerPeopleReviewPolicy.swift"
     "Sources/TranscriptedCore/Storage/TranscriptFormatOptions.swift"
