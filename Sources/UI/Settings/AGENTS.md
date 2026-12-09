@@ -145,3 +145,5 @@ Then open Settings and check by hand:
 - Agent page connects detected agents, copies the universal prompt, and reveals and copies the capture folders from Folders
 
 Core engine types stay behind Meeting seams. The module boundary check has no grandfathered crossings.
+
+- `HomeMeetingFixSpelling.swift` - the transcript line's right-click "Fix spelling…" popover (heard word, correct spelling, "Fix it in past meetings too", Save to Corrections) and the selection reader behind it. It lives only in that menu; the work is `MisheardWordFix` in UIShared.
