@@ -56,7 +56,6 @@
     "Tests/TranscriptedCoreTests/PipelineTests/TranscriptionTaskManagerFailedQueueTests.swift": 1,
     "Tests/TranscriptedCoreTests/SpeakerTests/SpeakerNamingCoordinatorTests.swift": 1,
     "Tests/WakeRecoveryCoordinatorTests.swift": 3,
-    "Tools/TranscriptedMCP/Tests/TranscriptedMCPTests/EmbeddingCacheTests.swift": 1,
     "Tools/TranscriptedMCP/Tests/TranscriptedMCPTests/TranscriptIndexTests.swift": 1
   },
   "ui-raw-font-or-color": {
@@ -73,7 +72,6 @@
     "Sources/UI/Settings/AgentConnectionSettingsPage.swift": 2,
     "Sources/UI/Settings/AgentWritingCaptureRow.swift": 1,
     "Sources/UI/Settings/DictationPlaybackBar.swift": 1,
-    "Sources/UI/Settings/HomeCaptureList.swift": 1,
     "Sources/UI/Settings/HomeMeetingSpeakerNamingViews.swift": 1,
     "Sources/UI/Settings/HomeMeetingVoicePrints.swift": 1,
     "Sources/UI/Settings/HomeScanWarningCard.swift": 2,

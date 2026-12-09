@@ -434,6 +434,13 @@ extension TranscriptedSettingsView {
         libraryTotals.setShown(shown)
     }
 
+    /// All-time counts for the Meetings and Dictations headers; nil until the
+    /// first read finishes (no count while loading). A meeting whose delete
+    /// still offers Undo is left out, as the list already hides it.
+    var headerLibraryTotals: StatsLibraryTotals? {
+        libraryTotals.totals(excludingMeetingIDs: Set(captureUndo.offers.map(\.id)))
+    }
+
     /// Retained hidden pages invalidate lazily; presenting the window refreshes
     /// them once, while their last snapshot remains available for the first frame.
     func refreshRecentCaptures(

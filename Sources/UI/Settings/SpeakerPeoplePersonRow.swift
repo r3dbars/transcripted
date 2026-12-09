@@ -553,7 +553,7 @@ struct SpeakerPersonRow: View {
             model.playSample(for: profile.id)
         } label: {
             Image(systemName: isPlaying ? "stop.fill" : "play.fill")
-                .font(.system(size: 11, weight: .semibold))
+                .font(DesignTokens.IconSize.glyph.font(weight: .semibold))
                 .foregroundStyle(LibraryTokens.ink2)
                 .frame(
                     width: SpeakerPeopleSettingsPolishContract.minimumHitTarget,

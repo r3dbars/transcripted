@@ -526,13 +526,6 @@ extension TranscriptedSettingsView {
         toggleHomeMeetingExpansion(item)
     }
 
-    /// All-time counts for the Meetings and Dictations headers; nil until the
-    /// first read finishes (no count while loading). A meeting whose delete
-    /// still offers Undo is left out, as the list already hides it.
-    private var headerLibraryTotals: StatsLibraryTotals? {
-        libraryTotals.totals(excludingMeetingIDs: Set(captureUndo.offers.map(\.id)))
-    }
-
     private var dictationsPage: some View {
         DictationsSettingsPage(
             homeViewModel: homeViewModel,
