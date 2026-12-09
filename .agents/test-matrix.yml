@@ -230,6 +230,13 @@ rules:
       - "bash -n scripts/dev/run-call-app-hint-harness.sh"
 
   - paths:
+      - "scripts/dev/make-many-voices-meeting.sh"
+      - "scripts/dev/test-make-many-voices-meeting.py"
+    checks:
+      - "python3 scripts/dev/test-make-many-voices-meeting.py"
+      - "bash -n scripts/dev/make-many-voices-meeting.sh"
+
+  - paths:
       - "run-tests.sh"
       - "scripts/entrypoints/run-tests.sh"
       - "scripts/entrypoints/lib/fast-test-completion.py"

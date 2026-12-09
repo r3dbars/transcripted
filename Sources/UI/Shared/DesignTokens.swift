@@ -230,13 +230,70 @@ enum TextRole: CaseIterable, Sendable {
     }
 }
 
+/// SF Symbol sizes. Icons are glyphs, not text, so they stay out of `TextRole`;
+/// this is the small set a screen picks from instead of a one-off point size.
+/// Use `Image(systemName:).font(IconSize.chevron.font(weight: .semibold))`.
+extension DesignTokens {
+    enum IconSize: CaseIterable, Sendable {
+        /// Disclosure chevrons and tiny dismiss marks. 9.
+        case chevron
+        /// Inline glyphs beside small text: search, check, clear. 11.
+        case glyph
+        /// Icon buttons and info marks. 12.
+        case control
+        /// Transport controls and alert glyphs. 14.
+        case large
+
+        var points: CGFloat {
+            switch self {
+            case .chevron: return 9
+            case .glyph: return 11
+            case .control: return 12
+            case .large: return 14
+            }
+        }
+
+        func font(weight: Font.Weight = .regular) -> Font {
+            .system(size: points, weight: weight)
+        }
+    }
+
+    /// Always-dark card surface for review cards that sit on the paper
+    /// background but must look like the black island (the Speakers "Who
+    /// spoke?" cards). Near-black, a touch cooler than `NotchIslandPalette`'s
+    /// pure black so the card edge still reads on a dark window.
+    static let darkCardSurface = Color(red: 0.043, green: 0.043, blue: 0.047)
+    /// Edge of `darkCardSurface`: the same hue, one step lighter.
+    static let darkCardEdge = Color(red: 0.07, green: 0.07, blue: 0.075)
+
+    /// Stats heatmap axis labels. Smaller than any `TextRole` on purpose: the
+    /// weekday gutter is a fixed 26 pt and the month row a 13 pt minimum, so
+    /// localized short names have to fit at these sizes.
+    enum HeatmapAxis {
+        /// "Mon", "Wed", "Fri" beside the grid. 9.5.
+        static let weekday = Font.system(size: 9.5)
+        /// "Jan", "Feb" above the grid. 10.
+        static let month = Font.system(size: 10)
+    }
+}
+
 extension View {
-    /// Applies a text role: font, tracking and (for `.label`) uppercase.
+    /// Applies a text role: font, plus tracking and uppercase for `.label`.
+    ///
+    /// Roles with no tracking or case set only the font. Tracking and text
+    /// case flow through the environment, where the modifier nearest the
+    /// text wins, so a neutral `.tracking(0)` here would silently override a
+    /// caller's own `.tracking(-0.2)` chained after it.
+    @ViewBuilder
     func textRole(_ role: TextRole, weight: Font.Weight? = nil) -> some View {
-        self
-            .font(role.font(weight: weight))
-            .tracking(role.tracking)
-            .textCase(role.isUppercased ? .uppercase : nil)
+        if role.tracking != 0 || role.isUppercased {
+            self
+                .font(role.font(weight: weight))
+                .tracking(role.tracking)
+                .textCase(role.isUppercased ? .uppercase : nil)
+        } else {
+            self.font(role.font(weight: weight))
+        }
     }
 }
 

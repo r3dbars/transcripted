@@ -473,11 +473,11 @@ struct DictionaryPastMeetingsLine: View {
             ProgressView().controlSize(.mini)
         case .fixed, .earlierFix:
             Image(systemName: "checkmark")
-                .font(.system(size: 11, weight: .semibold))
+                .font(DesignTokens.IconSize.glyph.font(weight: .semibold))
                 .foregroundStyle(LibraryTokens.ink2)
         case .found, .note:
             Image(systemName: "clock.arrow.circlepath")
-                .font(.system(size: 11))
+                .font(DesignTokens.IconSize.glyph.font())
                 .foregroundStyle(LibraryTokens.ink3)
         }
     }

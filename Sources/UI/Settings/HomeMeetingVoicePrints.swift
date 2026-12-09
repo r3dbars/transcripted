@@ -308,7 +308,7 @@ struct HomeMeetingNameBadge: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 11, weight: .semibold))
+            .textRole(.small, weight: .semibold)
             .monospacedDigit()
             .foregroundStyle(color)
             .lineLimit(1)
@@ -367,7 +367,7 @@ private struct HomeMeetingPeoplePopoverRow: View {
         HStack(spacing: 9) {
             HomeMiniVoicePrint(style: person.style, color: HomeMeetingPersonInk.ring(person.colorIndex), size: 20)
             Text(person.name)
-                .font(.system(size: 12.5, weight: .medium))
+                .textRole(.meta, weight: .medium)
                 .foregroundStyle(LibraryTokens.ink)
                 .lineLimit(1)
             Spacer(minLength: 8)

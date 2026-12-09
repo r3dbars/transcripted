@@ -459,6 +459,13 @@ final class NotchIslandVoiceRowView: NSView, NSTextFieldDelegate {
     }
 
     /// Hands the keyboard back before the name field leaves the row.
+    /// The window's field editor is editing this row's name right now.
+    /// Unlike `titleField.isFocused`, this doesn't wait a main-queue turn.
+    var hasKeyboardNow: Bool {
+        guard let editor = nameField.currentEditor() else { return false }
+        return editor === window?.firstResponder
+    }
+
     func endEditingIfNeeded() {
         if let editor = nameField.currentEditor(), window?.firstResponder === editor {
             window?.makeFirstResponder(nil)

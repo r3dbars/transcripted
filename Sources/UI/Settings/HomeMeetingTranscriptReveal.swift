@@ -363,7 +363,7 @@ struct HomeMeetingTranscriptReveal: View {
         return Button(action: onToggle) {
             HStack(spacing: 6) {
                 Image(systemName: isShown ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(DesignTokens.IconSize.chevron.font(weight: .semibold))
                 Text(isShown ? "Show less" : "Expand transcript")
                     .fontWeight(.medium)
                 if let countText {
@@ -516,7 +516,7 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
                             HomeMeetingLevelIndicator(color: LibraryTokens.ink)
                         } else {
                             Image(systemName: "play.fill")
-                                .font(.system(size: 7, weight: .bold))
+                                .font(DesignTokens.IconSize.chevron.font(weight: .bold))
                                 .opacity(isHovering || isActive ? 1 : 0)
                         }
                     }

@@ -185,7 +185,7 @@ struct GeneralInfoButton: View {
             isPresented.toggle()
         } label: {
             Image(systemName: "info.circle")
-                .font(.system(size: 12, weight: .medium))
+                .font(DesignTokens.IconSize.control.font(weight: .medium))
                 .foregroundStyle(isHovering ? Color.primary : Color.secondary)
                 .frame(width: 18, height: 18)
                 .background(
@@ -358,12 +358,12 @@ struct GeneralActionRow: View {
                 HStack(spacing: 6) {
                     if let systemImage {
                         Image(systemName: systemImage)
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(DesignTokens.IconSize.glyph.font(weight: .semibold))
                     }
                     Text(value)
                         .font(.caption.weight(.semibold))
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(DesignTokens.IconSize.chevron.font(weight: .semibold))
                         .foregroundStyle(.tertiary)
                 }
                 .foregroundStyle(Color.secondary)

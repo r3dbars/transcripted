@@ -195,7 +195,7 @@ struct SearchFilesSection: View {
         if hasItems {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11))
+                    .font(DesignTokens.IconSize.glyph.font())
                     .foregroundStyle(LibraryTokens.ink3)
                     .accessibilityHidden(true)
 
@@ -210,7 +210,7 @@ struct SearchFilesSection: View {
                         viewModel.fileSearchQuery = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 11))
+                            .font(DesignTokens.IconSize.glyph.font())
                             .foregroundStyle(LibraryTokens.ink3)
                     }
                     .buttonStyle(.plain)

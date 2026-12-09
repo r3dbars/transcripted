@@ -85,7 +85,7 @@ struct DictationCardBar: View {
             }
             if item.kind == .app {
                 Text(item.text)
-                    .font(.system(size: 10.5, weight: .medium))
+                    .textRole(.small, weight: .medium)
                     .foregroundStyle(LibraryTokens.ink2)
                     .truncationMode(.tail)
                     .padding(.horizontal, 6)

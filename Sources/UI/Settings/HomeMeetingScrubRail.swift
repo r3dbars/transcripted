@@ -136,7 +136,7 @@ struct HomeMeetingScrubRail: View {
                     .environment(\.colorScheme, .dark)
             }
         }
-        .font(.system(size: 11, weight: .medium))
+        .textRole(.small, weight: .medium)
         .monospacedDigit()
         .lineLimit(1)
         .padding(.horizontal, 8)
