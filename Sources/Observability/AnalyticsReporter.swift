@@ -206,7 +206,8 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
             userDefaults: .standard,
             observePreferenceChanges: true,
             usageStore: .shared,
-            holdsSendsFor: LaunchNetworkQuietPeriod.remaining()
+            holdsSendsFor: LaunchNetworkQuietPeriod.remaining(),
+            runDailyTasks: { AnalyticsDailyTasks.shared.runDue() }
         )
     }
 
@@ -223,9 +224,13 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
         observePreferenceChanges: Bool = false,
         usageStore: UsageHealthStore? = nil,
         holdsSendsFor: TimeInterval? = nil,
-        uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+        uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        runDailyTasks: @escaping () -> Bool = { false },
+        followUpTickInterval: TimeInterval = 60
     ) {
         self.apiKey = apiKey
+        self.runDailyTasks = runDailyTasks
+        self.followUpTickInterval = followUpTickInterval
         self.uptime = uptime
         self.sendsHeldUntilUptime = holdsSendsFor.map { uptime() + max(0, $0) }
         self.usageStore = usageStore
@@ -237,6 +242,7 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
         self.retryDelay = retryDelay
         self.persistDebounceInterval = persistDebounceInterval
         self.analyticsEnabled = analyticsEnabled ?? { AnalyticsPreferences.isEnabled(userDefaults: userDefaults) }
+        self.lastObservedAnalyticsEnabled = self.analyticsEnabled()
         deliveryQueue.setSpecific(key: Self.deliveryQueueSpecificKey, value: true)
 
         if observePreferenceChanges {
@@ -249,8 +255,20 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
                 // Defaults mutations made by the ledger also notify synchronously.
                 // Serialize clearing after the writer releases its ledger lock.
                 self.deliveryQueue.async { [weak self] in
-                    guard let self, !self.analyticsEnabled() else { return }
-                    self.clearPendingCaptures()
+                    guard let self else { return }
+                    let enabled = self.analyticsEnabled()
+                    let wasEnabled = self.lastObservedAnalyticsEnabled
+                    self.lastObservedAnalyticsEnabled = enabled
+                    guard enabled else {
+                        self.clearPendingCaptures()
+                        return
+                    }
+                    // Turned on mid-session: tick now so `app_active_day` and
+                    // the daily tasks don't wait for midnight.
+                    if !wasEnabled, self.usageStore != nil {
+                        self.runMinuteTick()
+                        self.flushPendingCapturesLocked()
+                    }
                 }
             }
         }
@@ -298,6 +316,7 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
 
     deinit {
         startupTickWorkItem?.cancel()
+        followUpTickWorkItem?.cancel()
         digestTimer?.cancel()
         if let preferenceObserver {
             NotificationCenter.default.removeObserver(preferenceObserver)
@@ -333,6 +352,16 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
     private var terminationObserver: NSObjectProtocol?
     private var dayChangeObserver: NSObjectProtocol?
     private var startupTickWorkItem: DispatchWorkItem?
+    /// One-shot retry tick, re-armed by each tick while a daily task is
+    /// unsettled (`.notReady` or still building). Idle once all are settled.
+    private var followUpTickWorkItem: DispatchWorkItem?
+    private let followUpTickInterval: TimeInterval
+    /// Runs the shared `AnalyticsDailyTasks` (shared reporter only) and says
+    /// whether any is still unsettled for today.
+    let runDailyTasks: () -> Bool
+    /// Delivery-queue copy of the preference, so only an off-to-on change
+    /// triggers the opt-in tick.
+    private var lastObservedAnalyticsEnabled = false
     private var digestTimer: DispatchSourceTimer?
     /// Nothing is sent before this point on the monotonic `uptime` clock
     /// (`LaunchNetworkQuietPeriod` for the shared reporter), so a wall-clock
@@ -516,6 +545,29 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
         hasLoadedPendingCaptures = true
         syncDigestTimerLocked()
         bufferStore.remove()
+    }
+
+    /// Keeps the minute-tick retry alive while a daily task is unsettled,
+    /// as the old always-on timer did, without waking when nothing is due.
+    func scheduleFollowUpTickIfNeeded(dailyWorkUnsettled: Bool) {
+        syncOnDeliveryQueue {
+            guard dailyWorkUnsettled, usageStore != nil, analyticsEnabled(),
+                  followUpTickWorkItem == nil else { return }
+            let item = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.followUpTickWorkItem = nil
+                self.runMinuteTick()
+                self.flushPendingCapturesLocked()
+            }
+            followUpTickWorkItem = item
+            deliveryQueue.asyncAfter(deadline: .now() + followUpTickInterval, execute: item)
+        }
+    }
+
+    func hasScheduledFollowUpTickForTesting() -> Bool {
+        var scheduled = false
+        syncOnDeliveryQueue { scheduled = followUpTickWorkItem != nil }
+        return scheduled
     }
 
     /// Keeps the 60s repeating retry/digest timer armed only while

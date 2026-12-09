@@ -96,6 +96,55 @@ func testAnalyticsReporter() {
         assertEqual(fixture.userDefaults.string(forKey: AnalyticsReporter.activeDayStorageKey), storedDay, "opted-out days are not recorded")
     }
 
+    runSuite("A daily task that isn't ready is ticked again the same day, and the ticks stop once it settles") {
+        final class DailyWork: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _runs = 0
+            private var _unsettled = true
+            var runs: Int { lock.withLock { _runs } }
+            var unsettled: Bool {
+                get { lock.withLock { _unsettled } }
+                set { lock.withLock { _unsettled = newValue } }
+            }
+            func run() -> Bool { lock.withLock { _runs += 1; return _unsettled } }
+        }
+        let work = DailyWork()
+        let fixture = makeAnalyticsReporterFixture(
+            responses: Array(repeating: .networkFailure, count: 8),
+            includeUsageStore: true,
+            runDailyTasks: { work.run() },
+            followUpTickInterval: 0.01
+        )
+        defer { fixture.cleanup() }
+
+        fixture.reporter.runMinuteTick()
+        assertTrue(waitUntil { work.runs >= 3 }, "a not-ready task gets more ticks without a day change")
+        work.unsettled = false
+        assertTrue(waitUntil { !fixture.reporter.hasScheduledFollowUpTickForTesting() }, "a settled day leaves no tick armed")
+        let runsAfterSettling = work.runs
+        _ = fixture.reporter.submittedCaptureCountForTesting() // delivery-queue barrier
+        assertEqual(work.runs, runsAfterSettling, "no idle ticks once every task is settled")
+    }
+
+    runSuite("Turning analytics on mid-session sends app_active_day right away, not at midnight") {
+        let fixture = makeAnalyticsReporterFixture(
+            responses: Array(repeating: .networkFailure, count: 8),
+            observePreferenceChanges: true,
+            autostart: false,
+            includeUsageStore: true
+        )
+        defer { fixture.cleanup() }
+        AnalyticsPreferences.setEnabled(false, userDefaults: fixture.userDefaults)
+        fixture.start()
+        assertNil(fixture.userDefaults.string(forKey: AnalyticsReporter.activeDayStorageKey), "nothing recorded while off")
+
+        AnalyticsPreferences.setEnabled(true, userDefaults: fixture.userDefaults)
+        assertTrue(waitUntil {
+            fixture.reporter.persistPendingCapturesNow()
+            return loadBufferedAnalyticsCaptures(from: fixture.bufferURL).contains { $0.event == "app_active_day" }
+        }, "the opt-in ticks at once")
+    }
+
     runSuite("App first launch is sent once, only for a brand-new install") {
         let fixture = makeAnalyticsReporterFixture(responses: Array(repeating: .networkFailure, count: 8))
         defer { fixture.cleanup() }
@@ -957,7 +1006,9 @@ private func makeAnalyticsReporterFixture(
     includeUsageStore: Bool = false,
     clock: (() -> Date)? = nil,
     holdsSendsFor: TimeInterval? = nil,
-    uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+    runDailyTasks: @escaping () -> Bool = { false },
+    followUpTickInterval: TimeInterval = 60
 ) -> AnalyticsReporterFixture {
     AnalyticsReporterTestURLProtocol.reset(responses: responses)
 
@@ -994,7 +1045,9 @@ private func makeAnalyticsReporterFixture(
                 observePreferenceChanges: observePreferenceChanges,
                 usageStore: includeUsageStore ? UsageHealthStore(userDefaults: defaults) : nil,
                 holdsSendsFor: holdsSendsFor,
-                uptime: uptime
+                uptime: uptime,
+                runDailyTasks: runDailyTasks,
+                followUpTickInterval: followUpTickInterval
             )
         }
     )

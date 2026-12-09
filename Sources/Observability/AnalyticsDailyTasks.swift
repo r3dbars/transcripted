@@ -1,15 +1,16 @@
 import Foundation
 
 /// Once-a-day analytics events that other modules build, such as
-/// `speaker_library_snapshot`. They ride the reporter's minute tick (the one
-/// that sends `app_active_day`) and use the same throttle: one per local day,
+/// `speaker_library_snapshot`. They ride the reporter's tick (the one that
+/// sends `app_active_day`) and use the same throttle: one per local day,
 /// remembered as the day key under the task's own `UserDefaults` key, nothing
 /// sent while analytics is off or the build has no API key (harness launches).
 ///
 /// A task's `build` runs on `workQueue`, never on the main actor or the
 /// reporter's delivery queue, so it may read a database. It returns `.send`,
 /// `.nothingToday` (send nothing and use up the day) or `.notReady` (send
-/// nothing and try again next tick). Only the last sent day key is stored. Each task sends its own
+/// nothing and try again next tick; `runDue` reports it as unsettled so the
+/// reporter keeps a 60 s tick going until it settles). Only the last sent day key is stored. Each task sends its own
 /// event through `AnalyticsReporter.track` with a literal name, so the
 /// analytics toggle applies and `check-analytics-emitters.py` sees it.
 final class AnalyticsDailyTasks: @unchecked Sendable { // mutable state is guarded by `lock`
@@ -68,14 +69,16 @@ final class AnalyticsDailyTasks: @unchecked Sendable { // mutable state is guard
         lock.unlock()
     }
 
-    /// Starts every task whose day hasn't been sent yet. Called each minute.
-    func runDue() {
-        guard isAllowed() else { return }
+    /// Starts every task whose day hasn't been sent yet. Returns whether any
+    /// task is still unsettled for today (just started, still building, or
+    /// last answered `.notReady`), so the caller knows to tick again.
+    @discardableResult
+    func runDue() -> Bool {
+        guard isAllowed() else { return false }
         let today = UsageHealthStore.dayKey(currentDate(), calendar: calendar)
         lock.lock()
-        let due = tasks.filter { task in
-            !inFlight.contains(task.storageKey) && userDefaults.string(forKey: task.storageKey) != today
-        }
+        let unsettled = tasks.filter { userDefaults.string(forKey: $0.storageKey) != today }
+        let due = unsettled.filter { !inFlight.contains($0.storageKey) }
         due.forEach { inFlight.insert($0.storageKey) }
         lock.unlock()
 
@@ -97,5 +100,6 @@ final class AnalyticsDailyTasks: @unchecked Sendable { // mutable state is guard
                 if let properties { task.send(properties) }
             }
         }
+        return !unsettled.isEmpty
     }
 }
