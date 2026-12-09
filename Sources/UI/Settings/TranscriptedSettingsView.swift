@@ -102,7 +102,7 @@ struct TranscriptedSettingsView: View {
         UsageHealthStore.shared.snapshot().failures.prefix(3).map {
             FeedbackLogEntry(kind: $0.kind, stage: $0.stage, version: $0.version)
         }
-    })
+    }, failureLogKept: { AnalyticsPreferences.isEnabled() })
     @State var feedbackIsPresented = false
     @State var homeFindIsVisible = false
     /// The footer's own update check; see `SettingsFooterVersionCheck`.

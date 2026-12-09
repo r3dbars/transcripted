@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 func testAnalyticsReporter() {
     runSuite("Install identity survives upgrades and person traits are content-free") {
@@ -855,6 +856,35 @@ func testAnalyticsReporter() {
             "analytics opt-out should delete the retry file"
         )
         assertEqual(AnalyticsReporterTestURLProtocol.requestCount(), 1, "opt-out should prevent new delivery attempts")
+    }
+
+    runSuite("AnalyticsReporter clears once on opt-out and skips buffer work until analytics is back on") {
+        let enabled = Mutex(false)
+        let fixture = makeAnalyticsReporterFixture(
+            responses: [.networkFailure, .networkFailure],
+            analyticsEnabled: { enabled.withLock { $0 } }
+        )
+        defer { fixture.cleanup() }
+
+        // Starting opted out already cleared. Anything found later was not
+        // written by this reporter, so an opted-out event leaves it alone.
+        try? Data("sentinel".utf8).write(to: fixture.bufferURL)
+        fixture.reporter.trackEvent("app_launched")
+        assertTrue(FileManager.default.fileExists(atPath: fixture.bufferURL.path), "an opted-out event after the clear does no file work")
+
+        enabled.withLock { $0 = true }
+        fixture.reporter.trackEvent("app_launched")
+        assertTrue(
+            waitUntil { loadBufferedAnalyticsCaptures(from: fixture.bufferURL).count == 1 },
+            "an opted-in event is buffered"
+        )
+
+        enabled.withLock { $0 = false }
+        fixture.reporter.trackEvent("app_launched")
+        assertTrue(
+            waitUntil { !FileManager.default.fileExists(atPath: fixture.bufferURL.path) },
+            "the first event after a new opt-out clears the buffer again"
+        )
     }
 
     runSuite("AnalyticsReporter buffers events in memory and persists synchronously on demand") {

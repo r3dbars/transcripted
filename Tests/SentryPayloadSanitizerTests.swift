@@ -320,6 +320,46 @@ func testSentryPayloadSanitizer() {
         assertEqual(device?["model"] as? String, "Mac15,6", "coarse hardware model should remain")
     }
 
+    runSuite("SentryPayloadSanitizer drops automatic machine fingerprint contexts") {
+        let sanitized = SentryPayloadSanitizer.sanitizeEventContexts([
+            "app": [
+                "app_version": "1.1.44",
+                "device_app_hash": "6b1f0c2d9e8a7b3c4d5e6f708192a3b4c5d6e7f8",
+            ],
+            "device": [
+                "model": "Mac15,6",
+                "arch": "arm64",
+                "boot_time": "2026-12-01T08:00:00Z",
+                "memory_size": 34_359_738_368,
+                "free_memory": 1_073_741_824,
+                "usable_memory": 30_000_000_000,
+                "storage_size": 994_662_584_320,
+                "free_storage": 120_000_000_000,
+                "timezone": "America/Denver",
+                "locale": "en_US",
+            ],
+            "culture": [
+                "calendar": "Gregorian Calendar",
+                "locale": "en_US",
+                "timezone": "America/Denver",
+                "is_24_hour_format": false,
+            ],
+        ])
+
+        let app = sanitized["app"]
+        assertNil(app?["device_app_hash"], "the hardware-derived app hash should not leave the app")
+        assertEqual(app?["app_version"] as? String, "1.1.44", "coarse app version should remain")
+
+        let device = sanitized["device"]
+        for key in ["boot_time", "memory_size", "free_memory", "usable_memory", "storage_size", "free_storage", "timezone", "locale"] {
+            assertNil(device?[key], "device \(key) should not leave the app")
+        }
+        assertEqual(device?["model"] as? String, "Mac15,6", "coarse hardware model should remain")
+        assertEqual(device?["arch"] as? String, "arm64", "architecture should remain")
+
+        assertNil(sanitized["culture"], "the culture context should not leave the app")
+    }
+
     runSuite("SentryPayloadSanitizer matches the shared regression corpus") {
         for testCase in corpus.cases {
             let sanitized = SentryPayloadSanitizer.sanitizeText(testCase.input)

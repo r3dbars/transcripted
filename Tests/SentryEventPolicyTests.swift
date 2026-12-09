@@ -154,6 +154,44 @@ func testSentryEventPolicy() {
         assertNil(importFailed, "file import preparation failures should stay local/analytics-only unless explicitly allowlisted")
     }
 
+    runSuite("SentryEventPolicy reports Whisper and Cohere hard failures like Parakeet's") {
+        let expected: [(engine: String, event: String, summary: String)] = [
+            ("whisper", "model_init_failed", "Speech model initialization failed."),
+            ("whisper", "asr_manager_unavailable", "Speech transcription manager was unavailable."),
+            ("whisper", "transcription_failed", "Speech transcription failed."),
+            ("whisper", "dictation_model_unavailable", "The selected speech model was not loaded for dictation."),
+            ("cohere_nano", "model_init_failed", "Speech model initialization failed."),
+            ("cohere_nano", "dictation_model_unavailable", "The selected speech model was not loaded for dictation."),
+            ("cohere_nano", "dictation_transcription_failed", "Speech transcription failed."),
+            ("cohere_transcribe_2b", "model_init_failed", "Speech model initialization failed."),
+            ("cohere_transcribe_2b", "dictation_model_unavailable", "The selected speech model was not loaded for dictation."),
+            ("cohere_transcribe_2b", "dictation_transcription_failed", "Speech transcription failed."),
+        ]
+        for item in expected {
+            let policy = SentryEventPolicy.policy(forEngine: item.engine, event: item.event)
+            assertEqual(policy?.engine, item.engine, "\(item.engine).\(item.event) keeps its own engine name")
+            assertEqual(policy?.summary, item.summary, "\(item.engine).\(item.event) uses a fixed summary")
+        }
+        assertNil(
+            SentryEventPolicy.policy(forEngine: "whisper", event: "dictation_transcription_failed"),
+            "Whisper's engine already reports a dictation failure once"
+        )
+        assertNil(
+            SentryEventPolicy.policy(forEngine: "cohere_nano", event: "partial_transcript"),
+            "a partial Nano transcript is a warning, not a hard failure"
+        )
+        for model in [TranscriptionModelChoice.whisperLargeV3Turbo, .cohereNano, .cohereTranscribe2B] {
+            let engine = model.engineName
+            let plan = ObservabilityEventCapturePlan.make(
+                level: .error, engine: engine, event: "model_init_failed", message: "Synthetic failure",
+                context: ["failure_kind": "load_failed"], engineState: nil, infoDictionary: [:],
+                timestamp: "2026-01-01T00:00:00Z", appVersion: "test", osVersion: "test", forwardToSentry: true,
+                permissions: [:]
+            )
+            assertTrue(plan.forwardsToSentry, "\(engine) model init failures reach Sentry and reliability events")
+        }
+    }
+
     runSuite("SentryEventPolicy diagnosticTags keeps timeout triage searchable and safe") {
         let tags = SentryEventPolicy.diagnosticTags(
             forEngine: "dictation",

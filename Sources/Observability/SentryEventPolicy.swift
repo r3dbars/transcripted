@@ -241,6 +241,61 @@ struct SentryEventPolicy: Equatable {
             event: "audio_engine_retirement_limit_reached",
             summary: "Speech audio engine recovery reached its safety limit."
         ),
+        // Whisper and the Cohere models report the same hard failures as Parakeet
+        // under their own engine names, with the same fixed summaries.
+        // Whisper's dictation failures already arrive as
+        // `whisper.transcription_failed` from the engine, so its router-level
+        // `dictation_transcription_failed` stays local to avoid a duplicate.
+        "whisper.model_init_failed": .init(
+            engine: "whisper",
+            event: "model_init_failed",
+            summary: "Speech model initialization failed."
+        ),
+        "whisper.asr_manager_unavailable": .init(
+            engine: "whisper",
+            event: "asr_manager_unavailable",
+            summary: "Speech transcription manager was unavailable."
+        ),
+        "whisper.transcription_failed": .init(
+            engine: "whisper",
+            event: "transcription_failed",
+            summary: "Speech transcription failed."
+        ),
+        "whisper.dictation_model_unavailable": .init(
+            engine: "whisper",
+            event: "dictation_model_unavailable",
+            summary: "The selected speech model was not loaded for dictation."
+        ),
+        "cohere_nano.model_init_failed": .init(
+            engine: "cohere_nano",
+            event: "model_init_failed",
+            summary: "Speech model initialization failed."
+        ),
+        "cohere_nano.dictation_model_unavailable": .init(
+            engine: "cohere_nano",
+            event: "dictation_model_unavailable",
+            summary: "The selected speech model was not loaded for dictation."
+        ),
+        "cohere_nano.dictation_transcription_failed": .init(
+            engine: "cohere_nano",
+            event: "dictation_transcription_failed",
+            summary: "Speech transcription failed."
+        ),
+        "cohere_transcribe_2b.model_init_failed": .init(
+            engine: "cohere_transcribe_2b",
+            event: "model_init_failed",
+            summary: "Speech model initialization failed."
+        ),
+        "cohere_transcribe_2b.dictation_model_unavailable": .init(
+            engine: "cohere_transcribe_2b",
+            event: "dictation_model_unavailable",
+            summary: "The selected speech model was not loaded for dictation."
+        ),
+        "cohere_transcribe_2b.dictation_transcription_failed": .init(
+            engine: "cohere_transcribe_2b",
+            event: "dictation_transcription_failed",
+            summary: "Speech transcription failed."
+        ),
         "dictation.microphone_start_timeout": .init(
             engine: "dictation",
             event: "microphone_start_timeout",

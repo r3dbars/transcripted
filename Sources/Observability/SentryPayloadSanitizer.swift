@@ -23,6 +23,25 @@ enum SentryPayloadSanitizer {
         "identifier",
     ]
 
+    // The SDK fills `app`, `device` and `culture` contexts on its own. Together
+    // the hardware-derived app hash (stable across reinstalls), boot time,
+    // memory and disk sizes, timezone and locale fingerprint a Mac, so only the
+    // coarse device class and versions leave it (docs/threat-model.md).
+    private static let droppedSDKContexts: Set<String> = ["culture"]
+    private static let droppedSDKContextKeys: [String: Set<String>] = [
+        "app": ["device_app_hash"],
+        "device": [
+            "boot_time",
+            "free_memory",
+            "free_storage",
+            "locale",
+            "memory_size",
+            "storage_size",
+            "timezone",
+            "usable_memory",
+        ],
+    ]
+
     /// Native image records require a code file for symbolication. Keep names
     /// from the app and macOS without sending install paths or third-party names.
     static func nativeImageCodeFile(_ path: String?) -> String {
@@ -110,8 +129,13 @@ enum SentryPayloadSanitizer {
 
         for (key, value) in contexts {
             guard !shouldDrop(key: key) else { continue }
+            guard !droppedSDKContexts.contains(key) else { continue }
             guard WorkCircuitDiagnostics.allows(key: key, value: value) else { continue }
             guard StoppedAudioPersistCause.allows(key: key, value: value) else { continue }
+            var value = value
+            for fingerprintKey in droppedSDKContextKeys[key] ?? [] {
+                value[fingerprintKey] = nil
+            }
             let cleaned = sanitizeAnyDictionary(value)
             guard !cleaned.isEmpty else { continue }
             sanitized[key] = cleaned

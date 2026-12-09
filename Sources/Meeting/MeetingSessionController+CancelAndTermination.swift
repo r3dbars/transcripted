@@ -124,7 +124,7 @@ extension MeetingSessionController {
             result: .cancelled,
             failureKind: reason.rawValue,
             elapsedBucket: AnalyticsReporter.durationBucket(seconds: recordingSnapshot.durationSeconds),
-            modelState: state.diagnosticName
+            modelState: frictionModelState
         )
         AnalyticsReporter.track(
             "meeting_capture_health_snapshot",

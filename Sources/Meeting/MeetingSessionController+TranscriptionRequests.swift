@@ -167,7 +167,7 @@ extension MeetingSessionController {
                 stage: "imported_audio_prepare",
                 result: .failed,
                 failureKind: failureKind,
-                modelState: state.diagnosticName
+                modelState: frictionModelState
             )
             // A separate recording can be actively capturing by the time
             // this detached preparation task finishes (this call is not
@@ -464,7 +464,7 @@ extension MeetingSessionController {
             surface: .meeting,
             stage: "meeting_retry",
             result: .started,
-            modelState: state.diagnosticName
+            modelState: frictionModelState
         )
 
         if case .idle = state {

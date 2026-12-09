@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 private enum AnalyticsDeliveryResult {
     case delivered
@@ -265,6 +266,7 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
                         self.clearPendingCaptures()
                         return
                     }
+                    self.clearedWhileOptedOut.withLock { $0 = false }
                     // Turned on mid-session: tick now so `app_active_day` and
                     // the daily tasks don't wait for midnight.
                     if !wasEnabled, self.usageStore != nil {
@@ -382,6 +384,9 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
     private let sendsHeldUntilUptime: TimeInterval?
     private let uptime: () -> TimeInterval
     private var hasScheduledHeldFlush = false
+    /// True once an opt-out clear has run and analytics hasn't been seen on
+    /// since. Any thread reads it, so it has its own lock.
+    private let clearedWhileOptedOut = Mutex(false)
 
     // The in-memory buffer is the source of truth after the first load; disk writes
     // are debounced so a burst of tracked events costs one file write, not one per
@@ -399,9 +404,14 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
 
     func trackEvent(_ event: String, properties: [String: String] = [:], usageDurationSeconds: Double? = nil) {
         guard analyticsEnabled() else {
-            clearPendingCaptures()
+            // Nothing is recorded while opted out, so one clear is enough:
+            // later events skip the queue hop and the file remove.
+            if !clearedWhileOptedOut.withLock({ $0 }) {
+                clearPendingCaptures()
+            }
             return
         }
+        clearedWhileOptedOut.withLock { $0 = false }
 
         guard let policy = AnalyticsEventPolicy.policy(forEvent: event) else { return }
         let enrichedProperties = TelemetryContext.enrich(event: event, properties: properties)
@@ -539,6 +549,7 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
             self.inFlightCaptureIDs.removeAll()
             self.clearBufferedCapturesLocked()
         }
+        clearedWhileOptedOut.withLock { $0 = true }
     }
 
     private func loadPendingCapturesIfNeededLocked(now: Date) {
