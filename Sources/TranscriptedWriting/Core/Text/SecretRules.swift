@@ -233,10 +233,25 @@ public enum SecretRules {
         return list
     }
 
+    /// Exact UTF-8 substring search, used as a cheap gate before a regex.
+    /// `String.contains` compares grapheme clusters, so it misses `sk-` right
+    /// after a scalar that joins the next character into one cluster (U+0600
+    /// and other `Prepend` scalars), while `NSRegularExpression` still matches
+    /// there. A byte search finds every occurrence the regex can see.
+    static func containsLiteral(_ text: String, _ needle: StaticString) -> Bool {
+        let count = needle.utf8CodeUnitCount
+        func search(_ buffer: UnsafeBufferPointer<UInt8>) -> Bool {
+            guard let base = buffer.baseAddress, buffer.count >= count else { return false }
+            return memmem(base, buffer.count, needle.utf8Start, count) != nil
+        }
+        if let found = text.utf8.withContiguousStorageIfAvailable(search) { return found }
+        return Array(text.utf8).withUnsafeBufferPointer(search)
+    }
+
     // MARK: - Individual rules
 
     private static func pemMatches(_ text: String) -> [Range<String.Index>] {
-        guard text.contains("-----BEGIN ") else { return [] }
+        guard containsLiteral(text, "-----BEGIN ") else { return [] }
         return regexMatches(
             text,
             regex: pemRegex
@@ -244,7 +259,7 @@ public enum SecretRules {
     }
 
     private static func jwtMatches(_ text: String) -> [Range<String.Index>] {
-        guard text.contains("eyJ") else { return [] }
+        guard containsLiteral(text, "eyJ") else { return [] }
         return regexMatches(
             text,
             regex: jwtRegex
@@ -375,17 +390,17 @@ public enum SecretRules {
     /// total characters neither is long enough to fall back on the generic
     /// ≥32-char high-entropy rule.
     private static func awsAccessKeyMatches(_ text: String) -> [Range<String.Index>] {
-        guard text.contains("AKIA") || text.contains("ASIA") else { return [] }
+        guard containsLiteral(text, "AKIA") || containsLiteral(text, "ASIA") else { return [] }
         return regexMatches(text, regex: awsAccessKeyRegex)
     }
 
     private static func openAIKeyMatches(_ text: String) -> [Range<String.Index>] {
-        guard text.contains("sk-") else { return [] }
+        guard containsLiteral(text, "sk-") else { return [] }
         return regexMatches(text, regex: openAIKeyRegex)
     }
 
     private static func githubTokenMatches(_ text: String) -> [Range<String.Index>] {
-        guard text.contains("gh") else { return [] }
+        guard containsLiteral(text, "gh") else { return [] }
         return regexMatches(text, regex: githubTokenRegex)
     }
 

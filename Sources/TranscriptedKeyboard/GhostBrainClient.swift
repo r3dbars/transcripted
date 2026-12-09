@@ -51,7 +51,7 @@ enum GhostBrainClient {
                         return
                     }
                     guard cancelState.attach(connection) else {
-                        connection.cancel()
+                        connection.finish()
                         continuation.resume(returning: .unavailable)
                         return
                     }
@@ -317,7 +317,12 @@ enum GhostBrainClient {
             return cancelled
         }
 
-        private func finish() {
+        // A connection dropped without `run` (cancelled before it attached)
+        // must still close its socket; the keyboard process is long-lived.
+        deinit { finish() }
+
+        /// Closes the socket once; safe to call again.
+        func finish() {
             lock.lock()
             if !closed {
                 closed = true

@@ -142,10 +142,19 @@ final class GhostBrainServerHost: @unchecked Sendable {
         setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &noSigpipe, socklen_t(MemoryLayout<Int32>.size))
 
         // Blocking socket I/O and SecCode peer checks run on `connectionQueue`
-        // (capped by `connectionSlots`) so they never block Swift's cooperative pool.
+        // so they never block Swift's cooperative pool. A slot is taken here,
+        // without waiting, before anything is queued: at most four
+        // connections ever occupy `connectionQueue`, so a stalled ingest can't
+        // park worker threads or starve the reply that frees its slot. Past
+        // the cap the keyboard gets `unavailable`, keeps its batch and retries
+        // with backoff.
         let slots = connectionSlots
+        guard slots.wait(timeout: .now()) == .success else {
+            _ = Self.write(.unavailable, to: connection)
+            close(connection)
+            return
+        }
         connectionQueue.async { [weak self] in
-            slots.wait()
             guard let self else {
                 close(connection)
                 slots.signal()

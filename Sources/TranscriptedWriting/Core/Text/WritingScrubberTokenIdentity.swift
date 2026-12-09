@@ -12,7 +12,7 @@ struct WritingScrubberTokenIdentity {
     private let originals: [String: String]
 
     init(_ text: String) {
-        guard text.contains("⟨redacted:") else {
+        guard SecretRules.containsLiteral(text, "⟨redacted:") else {
             markedText = text
             originals = [:]
             return
@@ -62,7 +62,7 @@ struct WritingScrubberTokenIdentity {
     }
 
     func result(from marked: String) -> WritingSecretScrubber.Result {
-        if originals.isEmpty, !marked.contains("⟨redacted:") {
+        if originals.isEmpty, !SecretRules.containsLiteral(marked, "⟨redacted:") {
             return WritingSecretScrubber.Result(clean: marked, kinds: [], isOnlyRedactions: false)
         }
         let matches = Self.pattern.matches(in: marked, range: NSRange(marked.startIndex..., in: marked))

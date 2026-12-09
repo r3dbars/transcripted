@@ -172,9 +172,11 @@ enum WritingDayFileFormatter {
         let kind: UInt8
         let format: String
         let styleRawValue: UInt
-        let timeZoneIdentifier: String
-        let timeZoneSeconds: Int
-        let localeIdentifier: String
+        // The values themselves, not their identifiers: `Locale.current` keeps
+        // the user's format overrides under a plain `en_US` identifier, and an
+        // autoupdating zone must not share a formatter with a fixed one.
+        let timeZone: TimeZone
+        let locale: Locale
     }
 
     /// Locked cache so the static is `Sendable`: `DateFormatter` isn't, so every
@@ -208,9 +210,8 @@ enum WritingDayFileFormatter {
             kind: 0,
             format: format,
             styleRawValue: 0,
-            timeZoneIdentifier: timeZone.identifier,
-            timeZoneSeconds: timeZone.secondsFromGMT(for: date),
-            localeIdentifier: "en_US_POSIX"
+            timeZone: timeZone,
+            locale: posixLocale
         )
         return formatterCache.string(for: key, date: date) {
             let created = DateFormatter()
@@ -227,9 +228,8 @@ enum WritingDayFileFormatter {
             kind: 1,
             format: format,
             styleRawValue: 0,
-            timeZoneIdentifier: timeZone.identifier,
-            timeZoneSeconds: timeZone.secondsFromGMT(for: date),
-            localeIdentifier: locale.identifier
+            timeZone: timeZone,
+            locale: locale
         )
         return formatterCache.string(for: key, date: date) {
             let created = DateFormatter()
@@ -250,9 +250,8 @@ enum WritingDayFileFormatter {
             kind: 2,
             format: "",
             styleRawValue: dateStyle.rawValue,
-            timeZoneIdentifier: timeZone.identifier,
-            timeZoneSeconds: timeZone.secondsFromGMT(for: date),
-            localeIdentifier: locale.identifier
+            timeZone: timeZone,
+            locale: locale
         )
         return formatterCache.string(for: key, date: date) {
             let created = DateFormatter()
