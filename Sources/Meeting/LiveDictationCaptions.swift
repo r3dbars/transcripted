@@ -142,9 +142,12 @@ final class LiveDictationCaptions: ObservableObject {
 
     /// Waits for `isIdle` by waking on the router's state changes instead of
     /// polling. `@Published` emits before the value lands, so each wake
-    /// re-checks on a later main-actor turn. A short bounded backstop covers
-    /// any unpublished transition during startup/warmup, then yields purely to
-    /// the Combine publishers so an unloaded model never polls forever.
+    /// re-checks on a later main-actor turn. A slow backstop re-check
+    /// (`LiveDictationIdleBackstop`) covers the parts of
+    /// `isRecordingModelLoaded` that aren't published (the recording lease,
+    /// the foreground warmup, a non-selected Cohere variant) and a router
+    /// that went away. It runs for as long as the wait does: a lease can be
+    /// released minutes in, with nothing published.
     private func waitUntilIdle() async {
         guard router != nil, !isIdle, !Task.isCancelled else { return }
         let (wakes, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -157,16 +160,16 @@ final class LiveDictationCaptions: ObservableObject {
                 router.$selectedModel.map { _ in () }.eraseToAnyPublisher(),
                 router.parakeetEngine.$modelDownloadState.map { _ in () }.eraseToAnyPublisher(),
             ])
-            .sink { wake.yield() }
+            .sink(receiveCompletion: { _ in wake.yield() }, receiveValue: { wake.yield() })
         }
         let backstop = Task.detached(priority: .utility) {
-            let delays: [Duration] = [.seconds(2), .seconds(5), .seconds(15), .seconds(60)]
-            for delay in delays {
-                guard !Task.isCancelled else { return }
-                try? await Task.sleep(for: delay, tolerance: .seconds(1), clock: .suspending)
-                guard !Task.isCancelled else { return }
-                wake.yield()
-            }
+            await LiveDictationIdleBackstop.run(
+                sleep: { delay in
+                    try? await Task.sleep(for: delay, tolerance: .seconds(1), clock: .suspending)
+                },
+                isCancelled: { Task.isCancelled },
+                wake: { wake.yield() }
+            )
         }
         defer {
             watch?.cancel()
