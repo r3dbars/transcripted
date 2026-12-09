@@ -109,6 +109,35 @@ func testClipboardRestoringTextPaster() async {
             assertFalse(dispatched, "cancelled activation must never send Cmd+V")
             assertEqual(board.string(forType: .string), "original", "cancelled activation must preserve clipboard")
         }
+        runSuite("ClipboardRestoringTextPaster reports a sent paste only once Cmd+V went out") {
+            let board = FakeClipboardPasteboard(initialString: "original")
+            let paster = ClipboardRestoringTextPaster()
+            var events: [String] = []
+            _ = paster.paste("Hello from Robin", pasteboard: board,
+                accessibilityTrusted: { true }, requestAccessibilityTrust: {},
+                pasteDispatcher: { events.append("dispatch"); return true },
+                pasteConfirmed: { events.append("confirm?"); return true },
+                onDispatched: { events.append("sent") })
+            assertEqual(Array(events.prefix(2)), ["dispatch", "sent"], "the sent signal follows Cmd+V and comes before the confirmation wait")
+
+            var failedDispatchSent = false
+            _ = paster.paste("Hello again", pasteboard: board,
+                accessibilityTrusted: { true }, requestAccessibilityTrust: {},
+                pasteDispatcher: { false }, pasteConfirmed: { true },
+                onDispatched: { failedDispatchSent = true })
+            assertFalse(failedDispatchSent, "a Cmd+V that couldn't be posted never counts as sent")
+
+            var cancelledSent = false
+            CFRunLoopPerformBlock(CFRunLoopGetCurrent(), CFRunLoopMode.defaultMode.rawValue) {
+                MainActor.assumeIsolated { paster.restorePendingClipboardNow() }
+            }
+            _ = paster.paste("cancelled dictation",
+                target: DictationPasteTarget(processIdentifier: -1, bundleIdentifier: "invalid.test.target"),
+                activationWait: 0.2, pasteboard: board,
+                pasteDispatcher: { true },
+                onDispatched: { cancelledSent = true })
+            assertFalse(cancelledSent, "a paste cancelled before Cmd+V never counts as sent")
+        }
         runSuite("ClipboardRestoringTextPaster cancellation during confirmation restores without fallback copy") {
             let board = FakeClipboardPasteboard(initialString: "original")
             let paster = ClipboardRestoringTextPaster()

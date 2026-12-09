@@ -35,6 +35,9 @@ class DictationSessionController: ObservableObject {
     private var interruptionSubscription: AnyCancellable?
     private var muffleSubscription: AnyCancellable?
     let textPaster = ClipboardRestoringTextPaster()
+    /// The take whose ⌘V has gone out while its paste is still being
+    /// confirmed. Esc then keeps the take instead of cancelling it.
+    var pasteAwaitingConfirmationSessionID: UUID?
     let autoSender = DictationAutoSender()
     let accessibilityPrimer = DictationTargetAccessibilityPrimer()
     /// Unconfirmed pastes in a row with Accessibility on (a stale grant).
@@ -92,11 +95,17 @@ class DictationSessionController: ObservableObject {
             textPaster.discardPasteRetry()
             overlayController?.onEscapeDuringSession = { [weak self] in
                 guard let self else { return }
-                guard self.isDictating else {
+                switch DictationEscapeCancelPolicy.sessionAction(
+                    isDictating: self.isDictating,
+                    pasteSentForThisTake: self.pasteAwaitingConfirmationSessionID == self.currentDictationSessionID
+                ) {
+                case .dismissMessage:
                     self.overlayController?.dismissError()
-                    return
+                case .keepTake:
+                    self.appState?.logger.log("DICTATION | Esc during paste confirmation; keeping the pasted take")
+                case .cancel:
+                    self.cancelDictation()
                 }
-                self.cancelDictation()
             }
             overlayController?.onStopListening = { [weak self] in
                 guard let self = self, self.isDictating else { return }

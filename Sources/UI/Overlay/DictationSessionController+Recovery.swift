@@ -215,10 +215,21 @@ extension DictationSessionController {
                             readmit: {
                                 // Not a microphone start: the App Nap label
                                 // already says "stop finalization".
+                                // The listening state is an admission input, not a new mic start.
                                 self.isDictating = true
                                 self.overlayController?.state = .listening
                                 self.overlayController?.markRetainedRecordingForEscape()
-                                self.stopDictationAndPaste(trigger: .unknown, autoPaste: autoPaste)
+                            },
+                            stop: { self.stopDictationAndPaste(trigger: .unknown, autoPaste: autoPaste) },
+                            afterStop: {
+                                // Same as Retry saving: the mic is closed, so
+                                // don't show Listening while the kept audio is
+                                // saved and transcribed.
+                                guard let overlayController = self.overlayController,
+                                      self.isDictating,
+                                      overlayController.state == .listening,
+                                      self.stopFinalizationGate.admittedSessionID == interruptedSessionID else { return }
+                                overlayController.state = .drafting
                             }
                         ))
                     }

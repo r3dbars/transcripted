@@ -163,6 +163,7 @@ final class ClipboardRestoringTextPaster {
         pasteConfirmationWait: TimeInterval = TranscriptedConstants.clipboardPasteConfirmationWait,
         endWaitOnLikelyPaste: Bool = false,
         onLateConfirmation: (@MainActor (ClipboardPasteConfirmationDiagnostic) -> Void)? = nil,
+        onDispatched: (@MainActor () -> Void)? = nil,
         snapshotRead: ClipboardSnapshotReadContext = .production(),
         ownWindowTextInput: @MainActor (String) -> Bool = OwnWindowTextDelivery.insertIntoFocusedField
     ) -> TextPasteOutcome {
@@ -370,6 +371,8 @@ final class ClipboardRestoringTextPaster {
             )
         }
         timingDispatchFinishedAt = CFAbsoluteTimeGetCurrent()
+        // ⌘V is out: the words are landing in the target from here on.
+        onDispatched?()
 
         let confirmationUnavailable = pasteConfirmed == nil && accessibilityConfirmation?.canObservePaste != true
         let targetRemainsFrontmost = targetIsFrontmost ?? { target.map(targetIsActiveApp) != false }

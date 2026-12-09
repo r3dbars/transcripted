@@ -375,7 +375,13 @@ enum DictationInterruptedAudioReadmission {
         var hasRecoverableRecording: @MainActor () -> Bool
         var audioGone: @MainActor () -> Void
         var resetStopFence: @MainActor () -> Void
+        /// Puts the take back in the listening state the stop pipeline admits.
         var readmit: @MainActor () -> Void
+        /// The stop pipeline on the kept audio.
+        var stop: @MainActor () -> Void
+        /// The mic is already closed, so leave the listening pill right away
+        /// instead of waiting for the saved copy to finish writing.
+        var afterStop: @MainActor () -> Void
     }
 
     static func run(_ steps: Steps) async -> Outcome {
@@ -387,6 +393,8 @@ enum DictationInterruptedAudioReadmission {
         }
         steps.resetStopFence()
         steps.readmit()
+        steps.stop()
+        steps.afterStop()
         return .readmitted
     }
 }

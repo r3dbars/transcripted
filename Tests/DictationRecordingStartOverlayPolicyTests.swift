@@ -210,8 +210,13 @@ func testDictationRecordingStartOverlayPolicy() async {
         assertEqual(outcome, .readmitted, "the retained recording is readmitted")
         assertEqual(
             events,
-            ["wait for checkpoint", "owner?", "recording?", "reset fence", "readmit"],
+            ["wait for checkpoint", "owner?", "recording?", "reset fence", "readmit", "stop", "after stop"],
             "old checkpoint write/cleanup must finish and session ownership must still hold before readmission"
+        )
+        assertEqual(
+            events.last,
+            "after stop",
+            "the pill leaves Listening right after the kept audio's stop, since the mic is already closed"
         )
 
         events = []
@@ -219,6 +224,7 @@ func testDictationRecordingStartOverlayPolicy() async {
         superseded.stillOwnsRecording = { events.append("owner?"); return false }
         assertEqual(await DictationInterruptedAudioReadmission.run(superseded), .superseded, "a newer take owns the session now")
         assertFalse(events.contains("reset fence"), "the stop fence stays with the newer take")
+        assertFalse(events.contains("stop"), "a superseded retry never stops the newer take")
 
         events = []
         var gone = readmissionSteps(into: { events.append($0) })
@@ -654,6 +660,8 @@ private func readmissionSteps(into record: @escaping @MainActor (String) -> Void
         hasRecoverableRecording: { record("recording?"); return true },
         audioGone: { record("audio gone") },
         resetStopFence: { record("reset fence") },
-        readmit: { record("readmit") }
+        readmit: { record("readmit") },
+        stop: { record("stop") },
+        afterStop: { record("after stop") }
     )
 }

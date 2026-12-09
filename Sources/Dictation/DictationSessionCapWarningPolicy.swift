@@ -35,16 +35,19 @@ enum DictationSessionCapWarningPolicy {
         }
     }
 
-    /// Spoken once when the countdown appears, for VoiceOver.
-    static func announcement(shortcutMode: DictationShortcutMode?) -> String {
-        let seconds = Int(warningWindowSeconds)
+    /// Spoken once when the countdown appears, for VoiceOver. It can appear
+    /// late (an Esc confirm prompt holds the slot), so it speaks the seconds
+    /// actually left, matching the pill.
+    static func announcement(remainingSeconds: Double, shortcutMode: DictationShortcutMode?) -> String {
+        let seconds = displaySeconds(remainingSeconds: remainingSeconds)
+        let unit = seconds == 1 ? "second" : "seconds"
         switch shortcutMode {
         case .pushToTalk:
-            return "Dictation stops in \(seconds) seconds. Let go of the key to finish now."
+            return "Dictation stops in \(seconds) \(unit). Let go of the key to finish now."
         case .handsFree:
-            return "Dictation stops in \(seconds) seconds. Press your dictation shortcut to finish now."
+            return "Dictation stops in \(seconds) \(unit). Press your dictation shortcut to finish now."
         case nil:
-            return "Dictation stops in \(seconds) seconds."
+            return "Dictation stops in \(seconds) \(unit)."
         }
     }
 

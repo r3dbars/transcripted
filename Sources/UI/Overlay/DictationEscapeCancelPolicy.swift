@@ -27,4 +27,20 @@ enum DictationEscapeCancelPolicy {
         }
         return .askToConfirm
     }
+
+    /// What Esc (or the island's cancel) does to the session itself.
+    enum SessionAction: Equatable {
+        /// No take is running: just close the message on screen.
+        case dismissMessage
+        /// ⌘V already went to the target and the paste is being confirmed.
+        /// People press Esc right then to close an autocomplete; the words are
+        /// in, so the take is kept and saved like any other.
+        case keepTake
+        case cancel
+    }
+
+    static func sessionAction(isDictating: Bool, pasteSentForThisTake: Bool) -> SessionAction {
+        guard isDictating else { return .dismissMessage }
+        return pasteSentForThisTake ? .keepTake : .cancel
+    }
 }

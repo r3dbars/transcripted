@@ -160,8 +160,10 @@ extension DictationSessionController {
             endWaitOnLikelyPaste: autoSendRequestDecision.pasteMayEndWaitOnLikelyPaste,
             onLateConfirmation: { diagnostic in
                 Self.recordLateConfirmation(diagnostic, sessionID: sessionID, trigger: trigger)
-            }
+            },
+            onDispatched: { [weak self] in self?.pasteAwaitingConfirmationSessionID = sessionID }
         )
+        pasteAwaitingConfirmationSessionID = nil
         recordPasteAttemptOutcome(outcome, attempt: "initial")
         recordStaleAccessibilityGrantObservation(outcome, target: sessionPasteTarget)
         return outcome

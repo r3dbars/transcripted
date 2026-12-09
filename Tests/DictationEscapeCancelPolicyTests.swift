@@ -39,4 +39,22 @@ func testDictationEscapeCancelPolicy() {
             "the confirm prompt says what the second press does"
         )
     }
+
+    runSuite("DictationEscapeCancelPolicy keeps a take whose paste already went out") {
+        assertEqual(
+            DictationEscapeCancelPolicy.sessionAction(isDictating: true, pasteSentForThisTake: true),
+            .keepTake,
+            "Esc pressed to close an autocomplete after the words were pasted must not drop the take from Dictations"
+        )
+        assertEqual(
+            DictationEscapeCancelPolicy.sessionAction(isDictating: true, pasteSentForThisTake: false),
+            .cancel,
+            "before the paste goes out, Esc still cancels the take"
+        )
+        assertEqual(
+            DictationEscapeCancelPolicy.sessionAction(isDictating: false, pasteSentForThisTake: false),
+            .dismissMessage,
+            "with no take running, Esc only closes the message"
+        )
+    }
 }
