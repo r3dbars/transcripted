@@ -208,7 +208,9 @@ struct SpeakerPersonRow: View {
                     expandedPersonID = nil
                 }
             }
+            // Merge renames past transcripts: Return cancels, like Delete.
             Button("Cancel", role: .cancel) {}
+                .keyboardShortcut(.defaultAction)
         } message: { _ in
             Text("Combines their voices and renames past transcripts. You can undo it from •••; past transcripts keep the merged name.")
         }

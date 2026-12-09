@@ -211,6 +211,8 @@ struct SpeakerMeetingReviewState: Equatable {
         let names: [String]
         let personIDs: [UUID]
         let token: UUID
+        /// Skip, not Done: once saved, the meeting stops asking.
+        var skips = false
     }
 
     private(set) var meetingsDone = 0
@@ -234,8 +236,8 @@ struct SpeakerMeetingReviewState: Equatable {
         focusedCallKey = callKey
     }
 
-    /// Done on a card. Returns the card that was waiting on Undo, if any,
-    /// which must save now.
+    /// Done or Skip on a card. Returns the card that was waiting on Undo, if
+    /// any, which must save now.
     mutating func finish(_ next: Finished) -> Finished? {
         let previous = finished
         if let previous { savingCallKeys.insert(previous.callKey) }
@@ -265,14 +267,6 @@ struct SpeakerMeetingReviewState: Equatable {
     /// Its saves finished; the refreshed queue decides whether it's gone.
     mutating func saved(callKey: String) {
         savingCallKeys.remove(callKey)
-    }
-
-    /// Skip on a card: it counts as done for this visit and stays off the
-    /// stack while its answers save.
-    mutating func skipped(callKey: String) {
-        meetingsDone += 1
-        savingCallKeys.insert(callKey)
-        if focusedCallKey == callKey { focusedCallKey = nil }
     }
 
     /// A skipped card's answers didn't all save: it isn't skipped after all.

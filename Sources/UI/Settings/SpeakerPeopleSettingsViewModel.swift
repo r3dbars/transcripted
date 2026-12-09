@@ -66,7 +66,7 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
         didSet { if meetingReview.heldOutCallKeys != oldValue.heldOutCallKeys || meetingReview.focusedCallKey != oldValue.focusedCallKey { rebuildReviewStack() } }
     }
     /// The finished card's saves, waiting out its Undo.
-    var pendingMeetingSaves: [UUID: (call: SpeakerPendingMeetingGroup, steps: [SpeakerMeetingReviewPolicy.Step], onSaved: (@MainActor () -> Void)?)] = [:]
+    var pendingMeetingSaves: [UUID: (call: SpeakerPendingMeetingGroup, steps: [SpeakerMeetingReviewPolicy.Step], onSaved: (@MainActor () -> Void)?, skips: Bool)] = [:]
     var meetingSaveTask: Task<Void, Never>?
     /// Meeting saves run one meeting at a time, each after the snapshot the
     /// one before it left, so two meetings naming the same new person make

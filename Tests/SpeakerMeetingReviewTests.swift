@@ -178,14 +178,31 @@ func testSpeakerMeetingReview() {
         assertEqual(state.heldOutCallKeys, ["weekly"])
     }
 
+    runSuite("Skip waits out the same Undo as Done, and Undo brings the card back") {
+        var state = SpeakerMeetingReviewState()
+        let retro = finished("retro", skips: true)
+        assertNil(state.finish(retro))
+        assertEqual(state.finished?.skips, true, "the banner knows it is a skip")
+        assertEqual(state.undo(token: retro.token)?.callKey, "retro", "a skip can be undone like a Done")
+        assertEqual(state.meetingsDone, 0)
+        assertEqual(state.focusedCallKey, "retro", "the skipped card comes back on top")
+        assertTrue(state.heldOutCallKeys.isEmpty, "nothing was saved, so nothing is held out")
+        assertEqual(SpeakerReviewCardProgress.doneLine(callTitle: "Retro", namedCount: 1, skipped: true),
+                    "Retro was skipped · 1 voice named")
+        assertEqual(SpeakerReviewCardProgress.doneLine(callTitle: " ", namedCount: 0, skipped: true),
+                    "This meeting was skipped")
+    }
+
     runSuite("Skip and a jump from Meetings move the visit along") {
         var state = SpeakerMeetingReviewState()
         state.focus("retro")
         assertEqual(state.focusedCallKey, "retro")
-        state.skipped(callKey: "retro")
+        let retro = finished("retro", skips: true)
+        _ = state.finish(retro)
         assertEqual(state.meetingsDone, 1, "a skipped meeting counts as done for this visit")
         assertNil(state.focusedCallKey, "the jump is used up once that card is answered")
-        assertEqual(state.heldOutCallKeys, ["retro"], "a skipped card stays off the stack while its answers save")
+        assertEqual(state.heldOutCallKeys, ["retro"], "a skipped card stays off the stack while it can be undone")
+        assertEqual(state.startSaving(token: retro.token)?.skips, true, "its time runs out and it saves as a skip")
         state.saved(callKey: "retro")
 
         state.resetProgressIfIdle(meetingsLeft: 2)
@@ -200,7 +217,9 @@ func testSpeakerMeetingReview() {
 
     runSuite("A Skip whose answers don't save isn't a skip: the card comes back and says so") {
         var state = SpeakerMeetingReviewState()
-        state.skipped(callKey: "standup")
+        let standup = finished("standup", skips: true)
+        _ = state.finish(standup)
+        _ = state.startSaving(token: standup.token)
         state.skipFailed(callKey: "standup")
         assertTrue(state.heldOutCallKeys.isEmpty, "the card goes back on the stack")
         assertEqual(state.meetingsDone, 0, "and doesn't count as done")
@@ -218,8 +237,8 @@ func testSpeakerMeetingReview() {
     }
 }
 
-private func finished(_ key: String) -> SpeakerMeetingReviewState.Finished {
-    .init(callKey: key, title: key, names: ["Rosa Diaz"], personIDs: [UUID()], token: UUID())
+private func finished(_ key: String, skips: Bool = false) -> SpeakerMeetingReviewState.Finished {
+    .init(callKey: key, title: key, names: ["Rosa Diaz"], personIDs: [UUID()], token: UUID(), skips: skips)
 }
 
 private func update(_ id: UUID, _ name: String, _ action: SpeakerReviewUpdate.NamingAction) -> SpeakerReviewUpdate {
