@@ -93,6 +93,13 @@ func testMisheardWordFix() {
             let preview = MisheardWordFix.preview(plan, meetingsDirectory: meetings, storedRules: corrections.entries)
             assertEqual(preview?.meetingURLs.map(\.lastPathComponent), ["2026-09-21 Standup.md"], "the preview lists the meetings still to change")
             assertEqual(preview?.spotCount, 1, "and counts their spots")
+            var cancelChecks = 0
+            let cancelled = MisheardWordFix.preview(
+                plan, meetingsDirectory: meetings, storedRules: corrections.entries,
+                isCancelled: { cancelChecks += 1; return true }
+            )
+            assertTrue(cancelled == nil, "a cancelled count finds nothing, so a closed popover saves nothing")
+            assertTrue(cancelChecks > 0, "the count asks whether it was cancelled")
 
             let both = MisheardWordFix.save(
                 plan, fixingMeetingAt: current, alsoPastMeetings: true,
