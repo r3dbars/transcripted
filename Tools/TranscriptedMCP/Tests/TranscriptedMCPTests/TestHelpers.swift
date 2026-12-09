@@ -361,8 +361,13 @@ private func splitDateTime(_ isoish: String) -> (date: String, time: String) {
     return (date, time.isEmpty ? "00:00:00" : time)
 }
 
+/// Mirrors the app's transcript line times: `MM:SS` under an hour,
+/// `HH:MM:SS` from one hour on.
 private func formatTimestamp(_ seconds: Double) -> String {
     let totalSeconds = Int(seconds.rounded())
+    if totalSeconds >= 3600 {
+        return String(format: "%02d:%02d:%02d", totalSeconds / 3600, (totalSeconds / 60) % 60, totalSeconds % 60)
+    }
     let minutes = totalSeconds / 60
     let remainingSeconds = totalSeconds % 60
     return String(format: "%02d:%02d", minutes, remainingSeconds)

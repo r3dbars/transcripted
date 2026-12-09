@@ -99,7 +99,7 @@ final class SummaryItemIndexTests: XCTestCase {
         XCTAssertEqual(results.results.first?.snippets.first?.speaker, "Summary")
         XCTAssertEqual(results.results.first?.snippets.count, 3)
         XCTAssertTrue(results.results.first?.snippets.contains(where: {
-            $0.speaker == "Jenny" && $0.timestamp == "0:00" && $0.text.contains("transcript evidence")
+            $0.speaker == "Jenny" && $0.timestamp == "00:00" && $0.text.contains("transcript evidence")
         }) == true)
     }
 

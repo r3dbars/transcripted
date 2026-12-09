@@ -10,6 +10,7 @@ final class FileWatcher: @unchecked Sendable {
     /// changed, for retries that must not wait for a file write.
     private let onPeriodicTick: (() -> Void)?
     private var knownModTimes: [String: TimeInterval] = [:]
+    private var loggedOpenFailure = false
     private let watchQueue = DispatchQueue(label: "com.transcripted.mcp.watcher", qos: .utility)
 
     init(directory: URL, onPeriodicTick: (() -> Void)? = nil, onChange: @escaping () -> Void) {
@@ -37,7 +38,10 @@ final class FileWatcher: @unchecked Sendable {
     private func startDirectoryWatcher() {
         let fd = open(directory.path, O_EVTONLY)
         guard fd >= 0 else {
-            log("Failed to open directory fd for watching, relying on reconciliation timer only")
+            if !loggedOpenFailure {
+                loggedOpenFailure = true
+                log("Failed to open directory fd for watching, relying on reconciliation timer until it opens")
+            }
             return
         }
 
@@ -73,8 +77,20 @@ final class FileWatcher: @unchecked Sendable {
     }
 
     func periodicTick() {
+        // A folder missing or unreadable at start (often writing/, which the
+        // app creates later) gets its watcher once it can be opened, so new
+        // files there are seen within the debounce, not the next tick.
+        if source == nil, timer != nil {
+            startDirectoryWatcher()
+        }
         scanForChanges()
         onPeriodicTick?()
+    }
+
+    /// Waits for work already queued on the watch queue (the startup scan,
+    /// a debounced scan) so a caller can tick without racing it.
+    func waitForQueuedWork() {
+        watchQueue.sync {}
     }
 
     func scanForChanges() {

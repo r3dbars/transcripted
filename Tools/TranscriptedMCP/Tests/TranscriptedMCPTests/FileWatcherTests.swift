@@ -37,4 +37,23 @@ final class FileWatcherTests: XCTestCase {
         watcher.scanForChanges()
         XCTAssertEqual(changes, 3, "new files still reconcile")
     }
+
+    func testFolderCreatedAfterStartGetsWatcherOnNextTick() throws {
+        let root = makeTempDir()
+        defer { removeTempDir(root) }
+        let folder = root.appendingPathComponent("writing", isDirectory: true)
+        let changed = expectation(description: "a write in the late folder reconciles without another tick")
+        changed.assertForOverFulfill = false
+        let watcher = FileWatcher(directory: folder) { changed.fulfill() }
+        watcher.start()
+        defer { watcher.stop() }
+        watcher.waitForQueuedWork()
+
+        // The app creates the folder after the helper started.
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        watcher.periodicTick()
+        try writeFixture(makeFixtureJSON(), filename: "new", to: folder)
+
+        wait(for: [changed], timeout: 30)
+    }
 }

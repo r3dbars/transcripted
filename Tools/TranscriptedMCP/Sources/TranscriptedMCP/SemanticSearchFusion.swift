@@ -40,6 +40,9 @@ enum SemanticSearchFusion {
         var queryEmbeddingFailed = false
         /// Meaning was skipped because a recent query went unanswered.
         var meaningPaused = false
+        /// Meetings are a search source (Transcripted › Agent), so the note
+        /// may point a speaker-filtered search at them.
+        var meetingsEnabled = true
     }
 
     /// One meaning run: the ranking and the reply items cut from it.
@@ -119,7 +122,16 @@ enum SemanticSearchFusion {
         missing: [String]
     ) -> String? {
         if !words.searched {
-            let skipped = request.kind == .writing ? "writing" : "dictation"
+            let skipped: String
+            switch request.kind {
+            case .writing: skipped = "writing"
+            case .dictation: skipped = "dictation"
+            case .meeting: skipped = "meeting"
+            case .all: skipped = "dictation or writing"
+            }
+            guard request.meetingsEnabled else {
+                return "The speaker filter applies to meeting turns only, and meetings are turned off in Transcripted › Agent, so no \(skipped) was searched. Drop speaker."
+            }
             return "The speaker filter applies to meeting turns only, so no \(skipped) was searched. Drop speaker, or search meetings."
         }
         var parts: [String] = []
@@ -148,7 +160,7 @@ enum SemanticSearchFusion {
             }
         }
         if modeUsed == .semantic, quality != .strong {
-            parts.append("results are ranked by meaning similarity alone.")
+            parts.append("Results are ranked by meaning similarity alone.")
         }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }

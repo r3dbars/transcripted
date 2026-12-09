@@ -318,10 +318,9 @@ enum MeaningRanking {
         case .meeting:
             let turns = speakerNames.map { matcher in detail.turns.filter { matcher.matches($0.speaker) } } ?? detail.turns
             snippets = pickTurns(turns, limit: limit, queryWords: queryWords).map {
-                let seconds = Int($0.start)
-                return ContextSearchSnippet(
+                ContextSearchSnippet(
                     text: $0.text, speaker: $0.speaker, speakerId: nil,
-                    timestamp: String(format: "%d:%02d", seconds / 60, seconds % 60), sourceAppName: nil, delivery: nil
+                    timestamp: TranscriptTimestamp.format($0.start), sourceAppName: nil, delivery: nil
                 )
             }
         default:

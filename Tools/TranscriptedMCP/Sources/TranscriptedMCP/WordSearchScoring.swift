@@ -290,8 +290,7 @@ struct WordScoringContext {
     }
 
     private static func timestamp(_ turn: MeetingTurnCandidates.Turn) -> String {
-        let seconds = Int(turn.start)
-        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+        TranscriptTimestamp.format(turn.start)
     }
 
     private static func snippet(_ turn: MeetingTurnCandidates.Turn) -> SearchSnippet {

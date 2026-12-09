@@ -74,7 +74,7 @@ captures/*.md -> TranscriptLoader (direct reads: read_meeting/read_dictation/rea
 - Utterance rowids are consecutive within a meeting in transcript order (one insert batch per file), so rowid distance is turn distance. Word search relies on this for passages.
 - `utterances_fts` also indexes `speaker_name`. Word search reads it only for named speakers (never `You`, `Speaker N`, `Unknown`), as one extra row per meeting, so a name finds the meetings that person spoke in. Entry app names are never matched.
 - One `search` runs its lookups inside one deferred read transaction on the index connection (`inReadTransaction` in `TranscriptIndex+WordSearch.swift`), so a reindex by another server process can't split a reply; the transaction ends on every path, including thrown errors.
-- `FileWatcher` debounces 500ms and also scans on a 5-minute timer.
+- `FileWatcher` debounces 500ms and also scans on a 5-minute timer. A folder that could not be opened at start (often `writing/`, which the app creates later) gets its watcher on the first tick after it opens.
 - A capture folder that can't be opened (an ejected drive, a lost permission; `enumerateArtifactsIfReadable` returns nil) is not an empty one: reconcile keeps that kind's rows, and with them their meaning passages, until it can be read again. A folder missing from a parent that exists counts as empty.
 - A corrupt index (`PRAGMA quick_check`) is emptied in place like the schema gate; only if it is still corrupt after that is the file deleted, with its `-wal` and `-shm`.
 
