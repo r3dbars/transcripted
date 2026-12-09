@@ -170,6 +170,7 @@ func testSearchTabContract() async {
         assertNotNil(bridge.environmentOverrides["TRANSCRIPTED_DATA_DIR"], "isolated supportRoot sets TRANSCRIPTED_DATA_DIR")
         assertNotNil(bridge.environmentOverrides["TRANSCRIPTED_INDEX_DIR"], "isolated supportRoot sets TRANSCRIPTED_INDEX_DIR")
         assertEqual(bridge.environmentOverrides["TRANSCRIPTED_MCP_DISABLE_ANALYTICS"], "1")
+        assertEqual(bridge.environmentOverrides["TRANSCRIPTED_MCP_INTERNAL_CALLER"], "1", "the app's own helper runs are not agent activity")
 
         do {
             let result = try await bridge.compareSearch(query: "pricing pushback")

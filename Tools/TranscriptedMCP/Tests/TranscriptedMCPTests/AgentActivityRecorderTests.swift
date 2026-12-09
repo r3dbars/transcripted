@@ -85,21 +85,47 @@ final class AgentActivityRecorderTests: XCTestCase {
         return recorder
     }
 
+    private func call(
+        _ tool: String,
+        _ arguments: [String: Value],
+        sources: MCPSearchSourcesConfig,
+        recorder: AgentActivityRecording
+    ) -> CallTool.Result {
+        let result = dispatchToolCall(
+            params: CallTool.Parameters(name: tool, arguments: arguments),
+            index: index,
+            directories: directories,
+            time: .live(),
+            sources: sources,
+            activity: recorder
+        )
+        recorder.flush()
+        return result
+    }
+
+    private func rawLog() throws -> String {
+        try String(contentsOf: logURL, encoding: .utf8)
+    }
+
     // MARK: - What a call writes
 
-    func testSearchRecordsClientQueryAndTheCapturesReturned() throws {
+    func testSearchRecordsClientAndCountsButNeverTheWordsOrTitles() throws {
         _ = call("search", ["query": .string("annual pricing")], recorder: makeRecorder())
         let entry = try XCTUnwrap(AgentActivityLog.read(from: logURL).first)
         XCTAssertEqual(entry.tool, "search")
         XCTAssertEqual(entry.client, "claude-code")
-        XCTAssertEqual(entry.summary, "annual pricing")
+        XCTAssertNil(entry.summary)
         XCTAssertFalse(entry.failed)
-        let names = Set(entry.captures.map { "\($0.kind):\($0.name)" })
-        XCTAssertEqual(names, ["meeting:Q4 Pricing Sync"])
-        XCTAssertEqual(entry.resultCount, 1)
+        XCTAssertFalse(entry.blocked)
+        XCTAssertEqual(entry.kinds["meeting"], 1)
+        XCTAssertEqual(entry.resultCount, entry.kinds.values.reduce(0, +))
+        let raw = try rawLog().lowercased()
+        for secret in ["annual", "pricing", "q4", "sarah", "2026-11-30_q4"] {
+            XCTAssertFalse(raw.contains(secret), "the log kept \(secret)")
+        }
     }
 
-    func testMixedRepliesNameMeetingsByTitleAndDayFilesByFilenameOnce() {
+    func testMixedRepliesCountEachCaptureOnceByKind() {
         let reply = """
         {"results":[
           {"kind":"meeting","filename":"2026-11-30_Q4-Pricing-Sync","title":"Q4 Pricing Sync","snippets":[]},
@@ -110,7 +136,32 @@ final class AgentActivityRecorderTests: XCTestCase {
         """
         let references = AgentActivityEntryBuilder.references(inReply: reply, tool: "search", arguments: [:])
         XCTAssertEqual(references.map(\.kind), ["meeting", "dictation", "writing"])
-        XCTAssertEqual(references.map(\.name), ["Q4 Pricing Sync", "Dictations_2026-11-30", "Writing_2026-11-29"])
+    }
+
+    func testDayFilesWithoutAKindCountAsTheToolsSourceEvenWhenRenamed() {
+        let page = #"{"filename":"renamed-day","items":[{"text":"x"}],"next_offset":null}"#
+        let references = AgentActivityEntryBuilder.references(
+            inReply: page,
+            tool: "read_dictation",
+            arguments: ["filename": .string("  renamed-day.md \n")]
+        )
+        XCTAssertEqual(references, [.init(kind: "dictation", filename: "renamed-day")], "one dictation day, not a meeting plus a dictation")
+        let list = AgentActivityEntryBuilder.references(
+            inReply: #"{"days":[{"filename":"notes-a"},{"filename":"notes-b"}]}"#,
+            tool: "list_writing",
+            arguments: [:]
+        )
+        XCTAssertEqual(list.map(\.kind), ["writing", "writing"])
+    }
+
+    func testNestedRepliesAreCountedInAStableOrder() {
+        let reply = #"{"zeta":{"kind":"writing","filename":"Writing_2026-11-29"},"alpha":{"kind":"meeting","filename":"m1"},"mid":[{"kind":"dictation","filename":"Dictations_2026-11-30"}]}"#
+        for _ in 0..<5 {
+            XCTAssertEqual(
+                AgentActivityEntryBuilder.references(inReply: reply, tool: "search", arguments: [:]).map(\.kind),
+                ["meeting", "dictation", "writing"]
+            )
+        }
     }
 
     func testARepliesPlainTextIsNotMistakenForCaptures() {
@@ -124,33 +175,86 @@ final class AgentActivityRecorderTests: XCTestCase {
         )
     }
 
-    func testReadMeetingRecordsTheTitleItReturned() throws {
+    func testReadMeetingCountsOneMeetingAndKeepsNoFilenameOrTitle() throws {
         _ = call("read_meeting", ["filename": .string("2026-11-30_Q4-Pricing-Sync.md")], recorder: makeRecorder())
         let entry = try XCTUnwrap(AgentActivityLog.read(from: logURL).first)
         XCTAssertEqual(entry.tool, "read_meeting")
-        XCTAssertEqual(entry.summary, "2026-11-30_Q4-Pricing-Sync")
-        XCTAssertEqual(entry.captures, [.init(kind: "meeting", name: "Q4 Pricing Sync")])
+        XCTAssertNil(entry.summary)
+        XCTAssertEqual(entry.kinds, ["meeting": 1])
         XCTAssertEqual(entry.resultCount, 1)
+        let raw = try rawLog()
+        XCTAssertFalse(raw.contains("Q4"))
+        XCTAssertFalse(raw.contains("Pricing"))
     }
 
-    func testListAndStatusCallsAreRecordedAndStatusHasNoCount() throws {
+    func testWhoIsKeepsNoSpeakerName() throws {
+        _ = call("who_is", ["speaker": .string("Sarah")], recorder: makeRecorder())
+        let entry = try XCTUnwrap(AgentActivityLog.read(from: logURL).first)
+        XCTAssertEqual(entry.tool, "who_is")
+        XCTAssertNil(entry.summary)
+        XCTAssertFalse(try rawLog().contains("Sarah"))
+    }
+
+    func testListNotesKeepOnlyCheckedDays() throws {
         let recorder = makeRecorder()
         _ = call("list_meetings", ["date": .string("2026-11-30")], recorder: recorder)
+        _ = call("list_meetings", ["date_from": .string("sk-live-abc123"), "date_to": .string("2026-12-01")], recorder: recorder)
         _ = call("status", [:], recorder: recorder)
         let entries = AgentActivityLog.read(from: logURL)
-        XCTAssertEqual(entries.map(\.tool), ["status", "list_meetings"])
+        XCTAssertEqual(entries.map(\.tool), ["status", "list_meetings", "list_meetings"])
         XCTAssertNil(entries[0].resultCount)
-        XCTAssertEqual(entries[1].summary, "2026-11-30")
-        XCTAssertEqual(entries[1].captures.map(\.name), ["Q4 Pricing Sync"])
+        XCTAssertEqual(entries[1].summary, "until 2026-12-01")
+        XCTAssertEqual(entries[2].summary, "2026-11-30")
+        XCTAssertEqual(entries[2].kinds, ["meeting": 1])
+        XCTAssertFalse(try rawLog().contains("sk-live"))
     }
 
-    func testAFailedReadIsMarkedFailedAndNamesNoCapture() throws {
-        let result = call("read_meeting", ["filename": .string("nope")], recorder: makeRecorder())
+    func testAFailedReadIsMarkedFailedAndKeepsNothingElse() throws {
+        let result = call("read_meeting", ["filename": .string("../secret-plan")], recorder: makeRecorder())
         XCTAssertEqual(result.isError, true)
         let entry = try XCTUnwrap(AgentActivityLog.read(from: logURL).first)
         XCTAssertTrue(entry.failed)
-        XCTAssertEqual(entry.captures, [])
+        XCTAssertEqual(entry.kinds, [:])
         XCTAssertNil(entry.resultCount)
+        XCTAssertNil(entry.summary)
+        XCTAssertFalse(try rawLog().contains("secret-plan"))
+    }
+
+    // MARK: - Sources that are off
+
+    func testAReadOfASourceThatIsOffIsLoggedAsBlockedNotAsARead() throws {
+        let recorder = makeRecorder()
+        let off = MCPSearchSourcesConfig(meetings: false, dictations: false, writing: false)
+        let cases: [(String, [String: Value])] = [
+            ("read_meeting", ["filename": .string("2026-11-30_Q4-Pricing-Sync.md")]),
+            ("read_dictation", ["filename": .string("Dictations_2026-11-30.md")]),
+            ("read_writing", ["filename": .string("Writing_2026-11-30.md")]),
+            ("list_meetings", [:]),
+            ("who_is", ["speaker": .string("Sarah")]),
+        ]
+        for (tool, arguments) in cases {
+            let result = call(tool, arguments, sources: off, recorder: recorder)
+            XCTAssertNotEqual(result.isError, true, "the reply itself is unchanged")
+        }
+        let entries = AgentActivityLog.read(from: logURL)
+        XCTAssertEqual(entries.count, cases.count)
+        for entry in entries {
+            XCTAssertTrue(entry.blocked, "\(entry.tool) was blocked")
+            XCTAssertEqual(entry.kinds, [:], "\(entry.tool) read nothing")
+            XCTAssertNil(entry.resultCount)
+        }
+        let raw = try rawLog()
+        XCTAssertFalse(raw.contains("Q4"))
+        XCTAssertFalse(raw.contains("Dictations_"))
+        XCTAssertFalse(raw.contains("Sarah"))
+    }
+
+    func testAReadOfASourceThatIsOnIsNotBlocked() throws {
+        let on = MCPSearchSourcesConfig(meetings: true, dictations: false, writing: false)
+        _ = call("read_meeting", ["filename": .string("2026-11-30_Q4-Pricing-Sync.md")], sources: on, recorder: makeRecorder())
+        let entry = try XCTUnwrap(AgentActivityLog.read(from: logURL).first)
+        XCTAssertFalse(entry.blocked)
+        XCTAssertEqual(entry.kinds, ["meeting": 1])
     }
 
     func testDictionaryWordsAreCountedNeverWritten() throws {
@@ -162,9 +266,13 @@ final class AgentActivityRecorderTests: XCTestCase {
         let entry = try XCTUnwrap(AgentActivityLog.read(from: logURL).first)
         XCTAssertEqual(entry.tool, "add_dictionary_words")
         XCTAssertEqual(entry.summary, "2 words")
-        let raw = try String(contentsOf: logURL, encoding: .utf8)
+        let raw = try rawLog()
         XCTAssertFalse(raw.contains("Qwertyuiop"))
         XCTAssertFalse(raw.contains("Zxcvbnm"))
+        XCTAssertEqual(
+            AgentActivityEntryBuilder.summary(tool: "add_dictionary_words", arguments: ["words": .object(["term": .string("Qwertyuiop")])]),
+            "1 word"
+        )
     }
 
     func testOldAliasesLogUnderTheirCurrentNameAndUnknownToolsAreNotLogged() throws {
@@ -187,17 +295,94 @@ final class AgentActivityRecorderTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: logURL.path))
     }
 
-    func testTheSwitchForInternalQueriesTurnsTheLogOff() throws {
-        let support = logURL.deletingLastPathComponent()
+    func testInternalCallersAreNotLoggedButTheAnalyticsOptOutStillIs() throws {
+        let real = root.appendingPathComponent("real-support", isDirectory: true)
+        XCTAssertNil(AgentActivityRecorder.logURL(
+            environment: [AgentActivityRecorder.internalCallerEnvironmentKey: "1"],
+            realSupportRoot: real
+        ))
+        XCTAssertEqual(
+            AgentActivityRecorder.logURL(
+                environment: [AgentCaptureQueryTelemetryConfiguration.disableEnvironmentKey: "1"],
+                realSupportRoot: real
+            ),
+            AgentActivityLog.fileURL(supportRoot: real),
+            "turning analytics off doesn't hide an agent's calls from the Agents page"
+        )
         let off = AgentActivityRecorder.live(
-            supportRoot: support,
-            environment: [AgentActivityRecorder.disableEnvironmentKey: "1"]
+            environment: [AgentActivityRecorder.internalCallerEnvironmentKey: "1"],
+            realSupportRoot: real
         )
         XCTAssertTrue(off is NoAgentActivityRecorder)
-        let on = AgentActivityRecorder.live(supportRoot: support, environment: [:])
-        XCTAssertTrue(on is AgentActivityRecorder)
         _ = call("status", [:], recorder: off)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: logURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: AgentActivityLog.fileURL(supportRoot: real).path))
+    }
+
+    func testAHarnessRunNeverWritesTheRealSupportFolder() throws {
+        let real = root.appendingPathComponent("real-support", isDirectory: true)
+        for key in CustomDictionaryLocation.harnessEnvironmentKeys where key != "TRANSCRIPTED_SUPPORT_ROOT" && key != "TRANSCRIPTED_CONTAINER_DIR" {
+            XCTAssertNil(
+                AgentActivityRecorder.logURL(environment: [key: "/tmp/somewhere"], realSupportRoot: real),
+                "\(key) alone means a harness run, which must not write the real log"
+            )
+        }
+        XCTAssertNil(
+            AgentActivityRecorder.logURL(
+                environment: ["TRANSCRIPTED_SUPPORT_ROOT": real.path + "/", "TRANSCRIPTED_DATA_DIR": "/tmp/x"],
+                realSupportRoot: real
+            ),
+            "a harness can't name the real folder as its own"
+        )
+        let isolated = root.appendingPathComponent("isolated", isDirectory: true)
+        XCTAssertEqual(
+            AgentActivityRecorder.logURL(
+                environment: ["TRANSCRIPTED_SUPPORT_ROOT": isolated.path, "TRANSCRIPTED_DATA_DIR": "/tmp/x"],
+                realSupportRoot: real
+            ),
+            AgentActivityLog.fileURL(supportRoot: isolated)
+        )
+        XCTAssertEqual(
+            AgentActivityRecorder.logURL(environment: [:], realSupportRoot: real),
+            AgentActivityLog.fileURL(supportRoot: real),
+            "a normal run writes the real log"
+        )
+    }
+
+    func testAContainerIsTheWholeSupportFolderAsInTheApp() {
+        let real = root.appendingPathComponent("real-support", isDirectory: true)
+        let container = root.appendingPathComponent("container", isDirectory: true)
+        XCTAssertEqual(
+            TranscriptedMCP.supportRoot(environment: ["TRANSCRIPTED_CONTAINER_DIR": container.path], defaultRoot: real).path,
+            container.standardizedFileURL.path
+        )
+        XCTAssertEqual(
+            AgentActivityRecorder.logURL(environment: ["TRANSCRIPTED_CONTAINER_DIR": container.path], realSupportRoot: real),
+            AgentActivityLog.fileURL(supportRoot: container.standardizedFileURL)
+        )
+        XCTAssertEqual(
+            TranscriptedMCP.supportRoot(environment: ["TRANSCRIPTED_CONTAINER_DIR": "relative/dir"], defaultRoot: real),
+            real,
+            "a relative container is ignored, as in the app"
+        )
+        XCTAssertNil(
+            AgentActivityRecorder.logURL(environment: ["TRANSCRIPTED_CONTAINER_DIR": "relative/dir"], realSupportRoot: real),
+            "and then the run still counts as a harness, so nothing is written"
+        )
+    }
+
+    func testCallsPastThePendingCapAreDroppedNotQueued() throws {
+        let gate = DispatchSemaphore(value: 0)
+        let queue = DispatchQueue(label: "test.capped-activity")
+        queue.async { gate.wait() }
+        let recorder = AgentActivityRecorder(fileURL: logURL, queue: queue)
+        let params = CallTool.Parameters(name: "status", arguments: [:])
+        let reply = textResult("ok")
+        for _ in 0..<(AgentActivityRecorder.maxPendingCalls + 10) {
+            recorder.record(params: params, result: reply, blocked: false)
+        }
+        gate.signal()
+        recorder.flush()
+        XCTAssertEqual(AgentActivityLog.read(from: logURL).count, AgentActivityRecorder.maxPendingCalls)
     }
 
     func testTheClientNameCanArriveAfterTheRecorderStarts() throws {

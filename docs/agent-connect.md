@@ -16,9 +16,11 @@ helper. Agents we cannot configure directly use the universal copy-prompt row.
 The page also says what agents can see (one card per source with its count,
 date range and a Show files action), how Smart search works (what it does, the
 model and its size, that it runs on this Mac), and a recent activity list of
-what each tool asked for and read. That list is a local file
-(`agent-activity.jsonl` in Application Support) written by the helper; it is
-never sent anywhere, holds at most the newest 200 calls, and Clear deletes it.
+which tools called and how many captures of each kind came back. That list is
+a local file (`agent-activity.jsonl` in Application Support) written by the
+helper; it keeps no search words or titles, is never sent anywhere, holds at
+most the newest 200 calls, and Clear deletes it. What a connected tool reads
+goes to that tool and its provider; the search itself runs on this Mac.
 
 ## Claude Desktop
 

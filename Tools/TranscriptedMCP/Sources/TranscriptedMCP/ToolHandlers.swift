@@ -51,28 +51,36 @@ func dispatchToolCall(
     }
     let params = incoming.name == "search_meetings" ? RemovedTools.searchMeetingsAsSearch(incoming) : incoming
 
+    // A source that's turned off answers without reading anything; the
+    // activity log records that call as blocked, never as a read.
+    var blockedBySource = false
+    func turnedOff(_ message: String) -> CallTool.Result {
+        blockedBySource = true
+        return emptyOrMissingAgentCaptureQueryResult(message)
+    }
+
     let result: CallTool.Result
     do {
         result = try withAgentCaptureQueryTelemetry(params: params) {
             switch params.name {
             case "list_meetings":
                 guard sources.meetings else {
-                    return emptyOrMissingAgentCaptureQueryResult("Meetings are turned off in Transcripted › Agent.")
+                    return turnedOff("Meetings are turned off in Transcripted › Agent.")
                 }
                 return try handleListMeetings(params: params, index: index, meetingDirs: directories.meetingDirs, time: time)
             case "read_meeting":
                 guard sources.meetings else {
-                    return emptyOrMissingAgentCaptureQueryResult("Meetings are turned off in Transcripted › Agent.")
+                    return turnedOff("Meetings are turned off in Transcripted › Agent.")
                 }
                 return try handleReadMeeting(params: params, meetingDirs: directories.meetingDirs, time: time)
             case "list_dictations":
                 guard sources.dictations else {
-                    return emptyOrMissingAgentCaptureQueryResult("Dictations are turned off in Transcripted › Agent.")
+                    return turnedOff("Dictations are turned off in Transcripted › Agent.")
                 }
                 return try handleListDictations(params: params, index: index, dictationDirs: directories.dictationDirs, time: time)
             case "read_dictation":
                 guard sources.dictations else {
-                    return emptyOrMissingAgentCaptureQueryResult("Dictations are turned off in Transcripted › Agent.")
+                    return turnedOff("Dictations are turned off in Transcripted › Agent.")
                 }
                 return try handleReadDictation(
                     params: params,
@@ -82,12 +90,12 @@ func dispatchToolCall(
                 )
             case "list_writing":
                 guard sources.writing else {
-                    return emptyOrMissingAgentCaptureQueryResult("Writing is turned off in Transcripted › Agent.")
+                    return turnedOff("Writing is turned off in Transcripted › Agent.")
                 }
                 return try handleListWriting(params: params, index: index, writingDirs: directories.writingDirs, time: time)
             case "read_writing":
                 guard sources.writing else {
-                    return emptyOrMissingAgentCaptureQueryResult("Writing is turned off in Transcripted › Agent.")
+                    return turnedOff("Writing is turned off in Transcripted › Agent.")
                 }
                 return try handleReadWriting(
                     params: params,
@@ -117,7 +125,7 @@ func dispatchToolCall(
                 )
             case "who_is":
                 guard sources.meetings else {
-                    return emptyOrMissingAgentCaptureQueryResult("Meetings are turned off in Transcripted › Agent.")
+                    return turnedOff("Meetings are turned off in Transcripted › Agent.")
                 }
                 return try handleWhoIs(params: params, index: index)
             case "add_dictionary_words":
@@ -136,7 +144,7 @@ func dispatchToolCall(
         result = textResult("Error: \(error.localizedDescription)", isError: true)
     }
     // Hands the reply to a background queue; the reply itself is not delayed.
-    activity.record(params: params, result: result)
+    activity.record(params: params, result: result, blocked: blockedBySource)
     return result
 }
 

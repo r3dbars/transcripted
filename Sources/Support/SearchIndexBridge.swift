@@ -163,6 +163,7 @@ struct SearchIndexBridge: Sendable {
         var overrides: [String: String] = [
             "TRANSCRIPTED_SUPPORT_ROOT": supportRoot.path,
             "TRANSCRIPTED_MCP_DISABLE_ANALYTICS": "1",
+            "TRANSCRIPTED_MCP_INTERNAL_CALLER": "1",
         ]
         let defaultRoot = FileManager.default.transcriptedAppSupportRootURL.standardizedFileURL.path
         let isIsolated = AutomatedLaunchEnvironment.isActive()
@@ -252,6 +253,7 @@ struct SearchIndexBridge: Sendable {
 
         var env = ProcessInfo.processInfo.environment
         env["TRANSCRIPTED_MCP_DISABLE_ANALYTICS"] = "1"
+        env["TRANSCRIPTED_MCP_INTERNAL_CALLER"] = "1"
         for (k, v) in environmentOverrides {
             env[k] = v
         }

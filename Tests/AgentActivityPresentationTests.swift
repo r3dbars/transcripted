@@ -13,8 +13,9 @@ func testAgentActivityPresentation() {
         client: String? = "claude-code",
         summary: String? = nil,
         count: Int? = nil,
-        captures: [AgentActivityEntry.Capture] = [],
+        kinds: [String: Int] = [:],
         failed: Bool = false,
+        blocked: Bool = false,
         minutesAgo: Double = 8
     ) -> AgentActivityEntry {
         AgentActivityEntry(
@@ -23,8 +24,9 @@ func testAgentActivityPresentation() {
             tool: tool,
             summary: summary,
             resultCount: count,
-            captures: captures,
-            failed: failed
+            kinds: kinds,
+            failed: failed,
+            blocked: blocked
         )
     }
 
@@ -63,65 +65,39 @@ func testAgentActivityPresentation() {
         assertEqual(AgentActivityPresentation.usedLabel(since: now.addingTimeInterval(60), now: now), "used just now", "a clock skew never reads as the future")
     }
 
-    runSuite("A search row names what was asked and what came back") {
-        let search = entry(
-            "search",
-            summary: "pricing decision",
-            count: 2,
-            captures: [
-                .init(kind: "meeting", name: "Pricing review"),
-                .init(kind: "meeting", name: "Weekly sync"),
-            ]
-        )
-        assertEqual(AgentActivityPresentation.title(for: search), "Searched “pricing decision”")
-        assertEqual(AgentActivityPresentation.detail(for: search), "Returned 2 meetings · Pricing review, Weekly sync")
+    runSuite("A search row says what kind of call it was and how many of each kind came back") {
+        let search = entry("search", count: 2, kinds: ["meeting": 2])
+        assertEqual(AgentActivityPresentation.title(for: search), "Searched your captures")
+        assertEqual(AgentActivityPresentation.detail(for: search), "Returned 2 meetings")
 
-        let mixed = entry(
-            "search",
-            summary: "dana",
-            count: 5,
-            captures: [
-                .init(kind: "meeting", name: "1:1"),
-                .init(kind: "meeting", name: "Kickoff"),
-                .init(kind: "dictation", name: "Dictations_2026-11-30"),
-            ]
-        )
-        assertEqual(AgentActivityPresentation.detail(for: mixed), "Returned 5 captures · 1:1, Kickoff +3 more",
-                    "past the captures the log kept, the row says how many, not which kinds")
+        let mixed = entry("recent_context", summary: "2026-12-09", count: 3, kinds: ["meeting": 1, "dictation": 2])
+        assertEqual(AgentActivityPresentation.title(for: mixed), "Recent context · 2026-12-09")
+        assertEqual(AgentActivityPresentation.detail(for: mixed), "Returned 1 meeting, 2 dictation days")
 
-        let kinds = entry(
-            "recent_context",
-            summary: "today",
-            count: 3,
-            captures: [
-                .init(kind: "meeting", name: "Standup"),
-                .init(kind: "dictation", name: "Dictations_2026-12-09"),
-                .init(kind: "dictation", name: "Dictations_2026-12-08"),
-            ]
-        )
-        assertEqual(AgentActivityPresentation.title(for: kinds), "Recent context · today")
-        assertEqual(AgentActivityPresentation.detail(for: kinds, calendar: calendar, locale: locale), "Returned 1 meeting, 2 dictation days · Standup, Dec 9 +1 more")
+        let unknownKinds = entry("search", count: 4)
+        assertEqual(AgentActivityPresentation.detail(for: unknownKinds), "Returned 4 captures", "a count without kinds still reads")
     }
 
-    runSuite("A read row names the capture, a miss says nothing matched, a failure says so") {
-        let read = entry("read_meeting", summary: "2026-11-30_Q4-Pricing-Sync", count: 1, captures: [.init(kind: "meeting", name: "Q4 Pricing Sync")])
+    runSuite("A read row says it read, a miss says nothing matched, a failure or a turned-off source says so") {
+        let read = entry("read_meeting", count: 1, kinds: ["meeting": 1])
         assertEqual(AgentActivityPresentation.title(for: read), "Read a meeting")
-        assertEqual(AgentActivityPresentation.detail(for: read), "Q4 Pricing Sync")
+        assertNil(AgentActivityPresentation.detail(for: read), "the title already says what was read")
 
-        let day = entry("read_dictation", count: 1, captures: [.init(kind: "dictation", name: "Dictations_2026-11-30")])
-        assertEqual(AgentActivityPresentation.detail(for: day, calendar: calendar, locale: locale), "Nov 30")
-
-        let miss = entry("search", summary: "zzz", count: 0)
+        let miss = entry("search", count: 0)
         assertEqual(AgentActivityPresentation.detail(for: miss), "Nothing matched")
 
         let failed = entry("read_meeting", failed: true)
+        assertEqual(AgentActivityPresentation.title(for: failed), "Tried to read a meeting")
         assertEqual(AgentActivityPresentation.detail(for: failed), "Didn't go through")
+
+        let blocked = entry("read_writing", blocked: true)
+        assertEqual(AgentActivityPresentation.title(for: blocked), "Tried to read a writing day", "a blocked read never reads as a read")
+        assertEqual(AgentActivityPresentation.detail(for: blocked), "Blocked: that source is off")
 
         assertNil(AgentActivityPresentation.detail(for: entry("status")), "a status check returns no captures")
         assertEqual(AgentActivityPresentation.title(for: entry("status")), "Checked what's available")
-        assertEqual(AgentActivityPresentation.title(for: entry("who_is", summary: "Dana")), "Asked who is “Dana”")
-        assertEqual(AgentActivityPresentation.title(for: entry("list_dictations", summary: "last week")), "Listed dictations · last week")
-        assertEqual(AgentActivityPresentation.title(for: entry("search")), "Searched your captures")
+        assertEqual(AgentActivityPresentation.title(for: entry("who_is")), "Asked who someone is")
+        assertEqual(AgentActivityPresentation.title(for: entry("list_dictations", summary: "from 2026-12-01")), "Listed dictations · from 2026-12-01")
         assertEqual(
             AgentActivityPresentation.title(for: entry("add_dictionary_words", summary: "2 words")),
             "Suggested dictionary words · 2 words"
@@ -129,10 +105,10 @@ func testAgentActivityPresentation() {
     }
 
     runSuite("The page lists the newest ten calls") {
-        let entries = (0..<14).map { entry("search", summary: "q\($0)", minutesAgo: Double($0)) }
+        let entries = (0..<14).map { entry("search", count: $0, minutesAgo: Double($0)) }
         let rows = AgentActivityPresentation.rows(from: entries)
         assertEqual(rows.count, 10)
-        assertEqual(rows.first?.title, "Searched “q0”")
+        assertEqual(rows.first?.detail, "Nothing matched")
         assertEqual(Set(rows.map(\.id)).count, 10, "every row has its own id")
         assertEqual(AgentActivityPresentation.rows(from: []), [])
     }
@@ -152,16 +128,18 @@ func testAgentActivityPresentation() {
         )
     }
 
-    runSuite("The status line counts tools and searchable sources and ends with the promise") {
+    runSuite("The status line counts tools and searchable sources and says search runs here") {
+        // Connected tools send what they read to their own provider, so the
+        // line promises only what's true: the search itself runs on this Mac.
         assertEqual(
             AgentSourcePresentation.statusLine(connectedCount: 2, searchableSourceCount: 3),
-            "2 connected · 3 sources searchable · nothing leaves this Mac"
+            "2 connected · 3 sources searchable · search runs on this Mac"
         )
         assertEqual(
             AgentSourcePresentation.statusLine(connectedCount: 0, searchableSourceCount: 1),
-            "0 connected · 1 source searchable · nothing leaves this Mac"
+            "0 connected · 1 source searchable · search runs on this Mac"
         )
-        assertEqual(AgentSourcePresentation.statusLineWhileLoading, "Nothing leaves this Mac")
+        assertEqual(AgentSourcePresentation.statusLineWhileLoading, "Search runs on this Mac")
     }
 
     runSuite("A source's date range reads as short dates, today, and the year only when it isn't this one") {
@@ -231,14 +209,23 @@ func testAgentActivityPresentation() {
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let url = AgentActivityLog.fileURL(supportRoot: root)
 
-        // A line exactly as transcripted-mcp writes it.
-        let helperLine = #"{"at":"2026-12-09T12:18:11Z","captures":[{"kind":"meeting","name":"Q4 Pricing Sync"}],"client":"claude-code","count":1,"failed":false,"summary":"pricing decision","tool":"search","v":1}"#
-        try? (helperLine + "\nnot a line\n").write(to: url, atomically: true, encoding: .utf8)
+        // A line exactly as transcripted-mcp writes it, and one from the
+        // first format, which kept search words and titles and is not shown.
+        let helperLine = #"{"at":"2026-12-09T12:18:11Z","blocked":false,"client":"claude-code","count":1,"failed":false,"kinds":{"meeting":1},"tool":"search","v":2}"#
+        let oldLine = #"{"at":"2026-12-09T12:18:11Z","captures":[{"kind":"meeting","name":"Q4 Pricing Sync"}],"client":"claude-code","count":1,"failed":false,"summary":"pricing decision","tool":"search","v":1}"#
+        try? (helperLine + "\nnot a line\n" + oldLine + "\n").write(to: url, atomically: true, encoding: .utf8)
         let read = AgentActivityLog.read(from: url)
-        assertEqual(read.count, 1, "a broken line is skipped, not fatal")
+        assertEqual(read.count, 1, "a broken or old-format line is skipped, not fatal")
         assertEqual(read.first?.client, "claude-code")
-        assertEqual(read.first?.captures.first?.name, "Q4 Pricing Sync")
+        assertEqual(read.first?.kinds, ["meeting": 1])
         assertEqual(read.first?.at, Date(timeIntervalSince1970: 1_796_818_691))
+
+        // Turning a source off forgets the calls that read it.
+        try? AgentActivityLog.append(AgentActivityEntry(at: Date(), tool: "read_writing", resultCount: 1, kinds: ["writing": 1]), to: url)
+        try? AgentActivityLog.removeEntries(at: url) { $0.touches(kind: "writing") }
+        assertEqual(AgentActivityLog.read(from: url).map(\.tool), ["search"])
+        let raw = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        assertFalse(raw.contains("Q4 Pricing Sync"), "the next write drops old-format lines")
 
         for index in 0..<(AgentActivityLog.maxEntries + 5) {
             try? AgentActivityLog.append(AgentActivityEntry(at: Date(), tool: "status", summary: "n\(index)"), to: url)

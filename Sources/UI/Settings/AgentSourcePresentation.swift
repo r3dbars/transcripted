@@ -20,14 +20,16 @@ enum AgentSourcePresentation {
 
     // MARK: - Status line
 
-    /// "2 connected · 3 sources searchable · nothing leaves this Mac".
+    /// "2 connected · 3 sources searchable · search runs on this Mac". The
+    /// search runs here; what a connected tool reads goes to that tool, so
+    /// the line doesn't claim nothing leaves.
     static func statusLine(connectedCount: Int, searchableSourceCount: Int) -> String {
         let sources = searchableSourceCount == 1 ? "1 source" : "\(searchableSourceCount) sources"
-        return "\(connectedCount) connected · \(sources) searchable · nothing leaves this Mac"
+        return "\(connectedCount) connected · \(sources) searchable · search runs on this Mac"
     }
 
     /// Before the first load the only claim worth making is the last one.
-    static let statusLineWhileLoading = "Nothing leaves this Mac"
+    static let statusLineWhileLoading = "Search runs on this Mac"
 
     // MARK: - Cards
 
@@ -114,12 +116,9 @@ enum AgentSourcePresentation {
         let lastYear = calendar.component(.year, from: last)
 
         func label(_ date: Date, withYear: Bool) -> String {
-            let formatter = DateFormatter()
-            formatter.locale = locale
-            formatter.calendar = calendar
-            formatter.timeZone = calendar.timeZone
-            formatter.setLocalizedDateFormatFromTemplate(withYear ? "MMMdyyyy" : "MMMd")
-            return formatter.string(from: date)
+            AgentDateFormatters.string(
+                from: date, style: .template(withYear ? "MMMdyyyy" : "MMMd"), calendar: calendar, locale: locale
+            )
         }
 
         let lastIsToday = calendar.isDate(last, inSameDayAs: now) || last > now
@@ -132,12 +131,7 @@ enum AgentSourcePresentation {
     /// "Nov 30" for a `yyyy-MM-dd` day.
     static func shortDay(_ day: String, calendar: Calendar = .current, locale: Locale = .current) -> String? {
         guard isDay(day), let date = date(fromDay: day, calendar: calendar) else { return nil }
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.setLocalizedDateFormatFromTemplate("MMMd")
-        return formatter.string(from: date)
+        return AgentDateFormatters.string(from: date, style: .template("MMMd"), calendar: calendar, locale: locale)
     }
 
     private static func date(fromDay day: String, calendar: Calendar) -> Date? {
