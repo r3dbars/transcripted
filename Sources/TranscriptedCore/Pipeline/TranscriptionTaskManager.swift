@@ -222,6 +222,8 @@ public class TranscriptionTaskManager: ObservableObject {
     /// Called once per transcription run with the meeting's recording date; imported
     /// files never call it (their date can't name a meeting).
     public var lineupNamingProvider: (@Sendable (_ recordingDate: Date?) async -> SpeakerNamingPolicy.LineupRequest?)?
+    /// The host's optional standard silent-naming cutoff. Read once per job off the main actor.
+    public var speakerAutoNamingCutoffProvider: (@Sendable () -> Double?)?
     /// Call-app speaker names: what the call app (Zoom, Meet, Teams, Slack) showed
     /// about who was talking during this recording, read by the app over
     /// Accessibility. After voiceprint classification, call-audio voices that

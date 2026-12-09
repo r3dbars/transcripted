@@ -197,7 +197,7 @@ extension TranscriptionTaskManager {
         ])
 
         let speakerDB = await MainActor.run { transcription.speakerDB }
-        let speakerThresholds = await MainActor.run { transcription.diarization.activeSpeakerThresholds }
+        let speakerThresholds = await namingThresholds(for: transcription)
         let lineupProvider = await MainActor.run { self.lineupNamingProvider }
         let invitedNameKeys: Set<String>
         let lineupIsFromInvite: Bool

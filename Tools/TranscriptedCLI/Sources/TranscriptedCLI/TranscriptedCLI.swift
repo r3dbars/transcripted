@@ -21,6 +21,14 @@ struct TranscriptedCLI: AsyncParsableCommand {
             ListWriting.self,
             ReadWriting.self,
             AddDictionaryWords.self,
-        ]
+        ] + speakerPreferenceCommands
     )
+
+    private static var speakerPreferenceCommands: [ParsableCommand.Type] {
+        #if TRANSCRIPTEDCLI_WITH_MEETING_IMPORT
+        [SpeakerMatchThreshold.self]
+        #else
+        []
+        #endif
+    }
 }

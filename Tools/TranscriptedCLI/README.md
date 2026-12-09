@@ -188,6 +188,20 @@ runner-up by the model's invitee margin (0.106 / 0.10). Written as
 `source: db_pending`, so it never becomes a wiki-link, person page, or
 `speaker/` tag. It never counts as a confirmation; confirm people in the app.
 
+**Adjust the standard automatic naming cutoff.** The bundled CLI saves this
+preference for future meeting transcriptions in the app and CLI imports.
+
+```sh
+"$CLI" speaker-match-threshold
+"$CLI" speaker-match-threshold 0.935
+"$CLI" speaker-match-threshold reset
+```
+
+The allowed range is 0.91 to 1.0. A lower cutoff can name more saved voices
+automatically and increases the chance of assigning the wrong name. The
+confirmation, profile-health, and runner-up checks still apply. Reset restores
+the active model's standard cutoff (0.946 for the default voiceprint model).
+
 **Why a speaker stayed numbered.** stderr names the voiceprint model and the
 database it read, then gives one line per speaker that wasn't named, e.g.:
 

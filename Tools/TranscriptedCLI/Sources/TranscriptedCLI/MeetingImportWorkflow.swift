@@ -160,9 +160,10 @@ enum MeetingImportWorkflow {
         log("Transcribed in \(totalSeconds) s: \(speechStats.0) speech-to-text calls taking \(modelSeconds) s (packing \(speechStats.2 ? "on" : "off")).")
         guard result.systemWordCount > 0 else { throw PipelineError.noSpeechDetected }
 
+        let namingThresholds = voiceprint.thresholds.applyingAutoNamingCutoff(SpeakerMatchThreshold.savedCutoff())
         let identities = MeetingImportSpeakerMapping.resolve(
             result: result, originalProfiles: originalProfiles, store: store,
-            thresholds: voiceprint.thresholds, nameLikelySpeakers: command.nameLikelySpeakers,
+            thresholds: namingThresholds, nameLikelySpeakers: command.nameLikelySpeakers,
             unavailableReason: identificationUnavailable,
             speakerDatabaseFilename: sourceDB.lastPathComponent
         )
