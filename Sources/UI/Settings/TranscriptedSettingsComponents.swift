@@ -353,6 +353,8 @@ struct PermissionStatusRow: View {
     let kind: TranscriptedPermissionKind
     let granted: Bool
     var systemAudioStatusIsLive = false
+    /// From `PermissionSnapshot`, so the calendar title doesn't ask EventKit on every redraw.
+    var calendarAccessBlocked = false
     let action: () -> Void
 
     var body: some View {
@@ -399,11 +401,19 @@ struct PermissionStatusRow: View {
 
             Spacer()
 
-            Button(granted ? "Review" : kind.actionButtonTitle, action: action)
+            Button(actionTitle, action: action)
                 .buttonStyle(.transcriptedSecondary)
                 .controlSize(.small)
                 .accessibilityIdentifier("transcripted.settings.permissions.\(kind.rawValue).action")
         }
+    }
+
+    private var actionTitle: String {
+        if granted { return "Review" }
+        if kind == .calendar {
+            return TranscriptedPermissionKind.calendarActionTitle(accessBlocked: calendarAccessBlocked)
+        }
+        return kind.actionButtonTitle
     }
 
     private var systemAudioMigrationDisclosure: some View {

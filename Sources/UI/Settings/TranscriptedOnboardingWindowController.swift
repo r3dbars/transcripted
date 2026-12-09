@@ -44,7 +44,12 @@ final class TranscriptedOnboardingWindowController: NSWindowController, NSWindow
             hostingController = hosting
             window.contentViewController = hosting
         }
-        window.center()
+        // Reopening setup from the menu bar or Dock while it's already up
+        // brings it forward where the person left it (say, next to System
+        // Settings); only a fresh showing is centered.
+        if !wasVisible {
+            window.center()
+        }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         if !wasVisible {

@@ -101,7 +101,8 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
     private var singleInstanceReopenObserver: NSObjectProtocol?
     private var duplicateInstanceShouldTerminateImmediately = false
 
-    let appState = TranscriptedAppState()
+    /// Lazy: built after the single-instance lock, so a duplicate copy never resets the log or update markers.
+    lazy var appState = TranscriptedAppState()
     let overlayController = FloatingOverlayController()
     /// Carries dictation, meetings and the call prompt.
     let notchIsland = NotchIslandController()
@@ -152,6 +153,7 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
         }
 
         guard acquireSingleInstanceLock() else { return }
+        _ = appState
         // Read before anything else runs: the launch Apple event is only
         // current while this delegate call is handling it.
         let launchedAsLoginItem = Self.wasLaunchedAsLoginItem()
@@ -501,6 +503,7 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
             }
         }
         workspaceObservers.append(wakeRecoveryObserver)
+        workspaceObservers.append(observeExternalAppActivation())
         startOpenScreenDiagnostics()
 
         presentInitialOnboardingIfNeeded()
@@ -541,6 +544,7 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
             return false
         }
 
+        if settingsWindowController.restoreIfMiniaturized() { return false }
         showSettingsWindow(page: .home, source: "dock_icon")
         return false
     }

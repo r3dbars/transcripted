@@ -407,7 +407,8 @@ extension TranscriptedSettingsView {
                 PermissionStatusRow(
                     kind: kind,
                     granted: permissionStates[kind] ?? false,
-                    systemAudioStatusIsLive: permissionStates.systemAudioStatusIsLive
+                    systemAudioStatusIsLive: permissionStates.systemAudioStatusIsLive,
+                    calendarAccessBlocked: permissionStates.calendarAccessBlocked
                 ) {
                     trackPermissionCTA(kind)
                     Task { @MainActor in

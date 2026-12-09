@@ -99,6 +99,16 @@ final class TranscriptedSettingsWindowController: NSWindowController, NSWindowDe
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    /// A Dock click on a minimized main window brings it back as it was, on
+    /// the page it was minimized on, instead of reopening it on Meetings.
+    /// Returns false when the window isn't minimized, so the caller presents.
+    func restoreIfMiniaturized() -> Bool {
+        guard let window, window.isMiniaturized else { return false }
+        window.deminiaturize(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        return true
+    }
+
     private func plannedFrame(for window: NSWindow) -> CGRect {
         let screens = NSScreen.screens
         guard !screens.isEmpty else { return window.frame }

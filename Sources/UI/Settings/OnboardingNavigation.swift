@@ -82,12 +82,32 @@ struct OnboardingNavigation: Equatable {
         steps.firstIndex(of: step) ?? 0
     }
 
+    /// The footer buttons stay put while the step changes under them, so the
+    /// second click of a double-click would act on the next step (finish
+    /// setup before Done is read, or fire a permission prompt early). Clicks
+    /// this soon after a step change are dropped.
+    static let actionSettleInterval: TimeInterval = 0.3
+
+    /// Whether a footer click at `now` (system uptime) may act, given when
+    /// the step last changed.
+    static func acceptsFooterAction(at now: TimeInterval, lastStepChange: TimeInterval?) -> Bool {
+        guard let lastStepChange, now >= lastStepChange else { return true }
+        return now - lastStepChange >= actionSettleInterval
+    }
+
     var hasRequiredPermissions: Bool {
         FirstRunExperience.hasRequiredMeetingSetup(microphoneGranted: microphoneGranted)
     }
 
     var canFinishSetup: Bool {
         hasRequiredPermissions || skippedMicrophone
+    }
+
+    /// A mic skip only hides the later steps while the mic is still off. If
+    /// the person goes Back and grants it after all, setup shows paste access,
+    /// practice and call audio again instead of jumping straight to Done.
+    private var microphoneSkipApplies: Bool {
+        skippedMicrophone && !microphoneGranted
     }
 
     /// Whether a step is part of this run. Practice needs the microphone and
@@ -100,9 +120,9 @@ struct OnboardingNavigation: Equatable {
         case .microphone:
             return true
         case .accessibility, .systemAudio:
-            return !skippedMicrophone
+            return !microphoneSkipApplies
         case .tryIt:
-            return !skippedMicrophone && microphoneGranted && dictationKeyEnabled
+            return !microphoneSkipApplies && microphoneGranted && dictationKeyEnabled
         case .tryHandsFree:
             return isShown(.tryIt) && tryItDone && keyBehavior == .holdOrTap
         }

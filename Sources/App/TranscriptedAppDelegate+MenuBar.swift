@@ -269,6 +269,25 @@ extension TranscriptedAppDelegate {
         return Date().timeIntervalSince(shownAt)
     }
 
+    /// Keeps `lastExternalApplication` on the app the person was last in.
+    /// Without it, ⌘D, Start dictation or Record meeting from the main window
+    /// (reached from the Dock or ⌘-Tab, not the popover) activated whichever
+    /// app was frontmost when the popover last opened, and pasted there.
+    func observeExternalAppActivation() -> NSObjectProtocol {
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            MainActor.assumeIsolated {
+                guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                      app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+                      app.bundleIdentifier != Bundle.main.bundleIdentifier else { return }
+                self?.lastExternalApplication = app
+            }
+        }
+    }
+
     func resolvedSourceApp() -> NSRunningApplication? {
         if let frontmost = NSWorkspace.shared.frontmostApplication,
            frontmost.bundleIdentifier != Bundle.main.bundleIdentifier {

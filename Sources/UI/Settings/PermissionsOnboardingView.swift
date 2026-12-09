@@ -53,6 +53,8 @@ struct PermissionsOnboardingView: View {
     @State private var tryItDone = PermissionsOnboardingPreferences.hasTrackedFirstDictationSaved()
     @State private var tryHandsFreeDone = false
     @State private var didTrackTakeStartForStep: OnboardingStepKind?
+    /// System uptime of the last step change; see `OnboardingNavigation.acceptsFooterAction`.
+    @State private var lastStepChangeUptime: TimeInterval?
 
     init(sttRouter: STTRouter, onComplete: @escaping () -> Void) {
         _sttRouter = ObservedObject(wrappedValue: sttRouter)
@@ -261,6 +263,7 @@ struct PermissionsOnboardingView: View {
 
     private func move(to step: OnboardingStepKind) {
         stopPermissionRevalidation()
+        lastStepChangeUptime = ProcessInfo.processInfo.systemUptime
         let targetIndex = OnboardingNavigation.index(of: step)
         let movingBack = targetIndex < currentStepIndex
         // Reduce Motion still gets the cross-fade; the shell drops the offset.
@@ -286,8 +289,15 @@ struct PermissionsOnboardingView: View {
         move(to: next)
     }
 
+    private var footerActionAllowed: Bool {
+        OnboardingNavigation.acceptsFooterAction(
+            at: ProcessInfo.processInfo.systemUptime,
+            lastStepChange: lastStepChangeUptime
+        )
+    }
+
     private func performPrimaryAction() {
-        guard !navigation.primaryDisabled else { return }
+        guard !navigation.primaryDisabled, footerActionAllowed else { return }
         trackPrimaryCTAClicked()
         switch navigation.primaryAction {
         case .advance:
@@ -304,7 +314,7 @@ struct PermissionsOnboardingView: View {
     }
 
     private func performSecondaryAction() {
-        guard let action = navigation.secondaryAction else { return }
+        guard let action = navigation.secondaryAction, footerActionAllowed else { return }
         switch action {
         case .skipMicrophone:
             skipMicrophone()
@@ -337,7 +347,9 @@ struct PermissionsOnboardingView: View {
         // window activation or polling.
 
         let updatedStatuses = currentPermissionStatuses()
-        if trackChanges && !previousStatuses.isEmpty {
+        // Once setup is finished, a change isn't an onboarding event any more
+        // (the window can still get an activation before it's torn down).
+        if trackChanges && !didTrackCompletion && !previousStatuses.isEmpty {
             trackPermissionStatusChanges(from: previousStatuses, to: updatedStatuses)
         }
         lastPermissionStatuses = updatedStatuses

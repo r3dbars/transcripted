@@ -64,6 +64,18 @@ struct OnboardingPracticePresentation: Equatable {
         return heardNothing ? .heardNothing : .ready
     }
 
+    /// Whether reaching this phase is said aloud to VoiceOver: a take that
+    /// landed (Continue is ready), came back empty, or a model that failed
+    /// (try again or skip). The status line alone changes silently.
+    static func announcesArrival(_ phase: Phase) -> Bool {
+        switch phase {
+        case .heardNothing, .failed, .done:
+            return true
+        case .needsPasteAccess, .keyOff, .downloading, .loading, .ready, .listening, .transcribing:
+            return false
+        }
+    }
+
     static func make(
         kind: Kind,
         phase: Phase,

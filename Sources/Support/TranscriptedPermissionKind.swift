@@ -146,6 +146,13 @@ enum TranscriptedPermissionKind: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The same titles as `calendarActionTitle(for:)`, from the cached
+    /// blocked flag in `PermissionSnapshot`, so a Settings redraw never asks
+    /// EventKit on the main thread. Only called while access isn't granted.
+    static func calendarActionTitle(accessBlocked: Bool) -> String {
+        accessBlocked ? "Open Calendar Settings" : "Allow Calendar Access"
+    }
+
     static func calendarActionTitle(for status: EKAuthorizationStatus) -> String {
         switch status {
         case .fullAccess, .authorized:
