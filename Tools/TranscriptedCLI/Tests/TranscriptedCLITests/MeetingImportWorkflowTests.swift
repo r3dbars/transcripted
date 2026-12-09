@@ -33,6 +33,18 @@ final class MeetingImportWorkflowTests: XCTestCase {
         XCTAssertEqual(try MeetingImportWorkflow.validatedInput(link.path), file.resolvingSymlinksInPath())
     }
 
+    func testDefaultTitleUsesGivenNameNotSymlinkTarget() throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("REC0042.WAV")
+        try Data([1]).write(to: file)
+        let link = root.appendingPathComponent("standup-2026-12-09.m4a")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+        XCTAssertEqual(MeetingImportWorkflow.defaultTitle(forPath: link.path), "standup-2026-12-09")
+        XCTAssertEqual(try MeetingImportWorkflow.validatedInput(link.path), file.resolvingSymlinksInPath())
+        XCTAssertEqual(MeetingImportWorkflow.defaultTitle(forPath: file.path), "REC0042")
+    }
+
     func testIncompleteExplicitModelsFailInsteadOfDownloadingOrFallingBack() throws {
         let root = try temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }

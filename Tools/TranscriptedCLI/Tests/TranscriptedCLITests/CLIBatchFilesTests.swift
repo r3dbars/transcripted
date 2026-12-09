@@ -40,6 +40,18 @@ final class CLIBatchFilesTests: XCTestCase {
         XCTAssertEqual(files.map(\.lastPathComponent), ["REC0001.wav", "REC0002.WAV"])
     }
 
+    func testBatchExtensionAcceptsALeadingDotAndAnyCase() throws {
+        for name in ["REC0001.wav", "REC0002.WAV", "notes.m4a"] {
+            try Data("x".utf8).write(to: root.appendingPathComponent(name))
+        }
+
+        for ext in [".wav", "WAV", ".WAV", "wav"] {
+            let files = try CLIBatchFiles.audioFiles(in: root, ext: ext)
+            XCTAssertEqual(files.map(\.lastPathComponent), ["REC0001.wav", "REC0002.WAV"], "--ext \(ext)")
+        }
+        XCTAssertEqual(CLIBatchFiles.normalizedExtension(".WAV"), "wav")
+    }
+
     // MARK: - One bad file
 
     private struct Unreadable: Error {}

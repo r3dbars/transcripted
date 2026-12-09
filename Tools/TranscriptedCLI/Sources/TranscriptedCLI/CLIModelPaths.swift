@@ -12,19 +12,25 @@ enum CLIModelPaths {
         return URL(fileURLWithPath: String(cString: path)).resolvingSymlinksInPath()
     }
 
+    /// `Transcripted.app/Contents` when this executable is the app's bundled
+    /// helper (`Contents/Helpers/transcripted-cli`), else nil.
+    static func containingAppContents(executableURL: URL? = executableURL) -> URL? {
+        guard let executableURL else { return nil }
+        let helperDirectory = executableURL.resolvingSymlinksInPath().deletingLastPathComponent()
+        let contents = helperDirectory.deletingLastPathComponent()
+        guard helperDirectory.lastPathComponent == "Helpers",
+              contents.lastPathComponent == "Contents",
+              contents.deletingLastPathComponent().pathExtension == "app" else { return nil }
+        return contents
+    }
+
     static func bundledResourceDirectories(
         executableURL: URL? = executableURL,
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> [URL] {
         var directories: [URL] = []
-        if let executableURL {
-            let helperDirectory = executableURL.resolvingSymlinksInPath().deletingLastPathComponent()
-            let contents = helperDirectory.deletingLastPathComponent()
-            if helperDirectory.lastPathComponent == "Helpers",
-               contents.lastPathComponent == "Contents",
-               contents.deletingLastPathComponent().pathExtension == "app" {
-                directories.append(contents.appendingPathComponent("Resources", isDirectory: true))
-            }
+        if let contents = containingAppContents(executableURL: executableURL) {
+            directories.append(contents.appendingPathComponent("Resources", isDirectory: true))
         }
         directories += [
             URL(fileURLWithPath: "/Applications/Transcripted.app/Contents/Resources", isDirectory: true),
@@ -32,6 +38,25 @@ enum CLIModelPaths {
         ]
         var seen = Set<String>()
         return directories.filter { seen.insert($0.standardizedFileURL.path).inserted }
+    }
+}
+
+/// `--version`: the containing app's version when this is the app's bundled
+/// helper, so a bug report names the build. A standalone `swift build` has no
+/// app around it and keeps the package's own version.
+enum CLIVersion {
+    static let standalone = "0.1.0"
+
+    static var current: String { version(executableURL: CLIModelPaths.executableURL) }
+
+    static func version(executableURL: URL?) -> String {
+        guard let contents = CLIModelPaths.containingAppContents(executableURL: executableURL),
+              let data = try? Data(contentsOf: contents.appendingPathComponent("Info.plist")),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let short = (info["CFBundleShortVersionString"] as? String)?.trimmingCharacters(in: .whitespaces),
+              !short.isEmpty else { return standalone }
+        let build = (info["CFBundleVersion"] as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
+        return build.isEmpty || build == short ? short : "\(short) (\(build))"
     }
 }
 

@@ -171,7 +171,7 @@ enum MeetingImportWorkflow {
             log("\(label): \(identities.reasons[key] ?? "")")
         }
         let captureID = UUID()
-        let title = command.title ?? input.deletingPathExtension().lastPathComponent
+        let title = command.title ?? defaultTitle(forPath: command.mediaPath)
         // Same note date as the app's "Transcribe a file": when the recording was
         // made (embedded date, else a file timestamp that predates this import),
         // not when it was transcribed.
@@ -193,6 +193,13 @@ enum MeetingImportWorkflow {
         )
         log("Saved \(result.systemWordCount) words, \(result.systemSpeakerCount) speaker(s). Original input preserved.")
         return receipt
+    }
+
+    /// The title comes from the name the caller gave, not a symlink's target:
+    /// `standup.m4a -> REC0042.WAV` saves as "standup". Decoding and the note
+    /// date still use the resolved file.
+    static func defaultTitle(forPath path: String) -> String {
+        URL(fileURLWithPath: path).standardizedFileURL.deletingPathExtension().lastPathComponent
     }
 
     static func validatedInput(_ path: String) throws -> URL {

@@ -45,7 +45,7 @@ struct Batch: AsyncParsableCommand {
         let audioFiles = try CLIBatchFiles.audioFiles(in: dirURL, ext: ext)
 
         guard !audioFiles.isEmpty else {
-            throw ValidationError("No .\(ext) files found in \(audioDir)")
+            throw ValidationError("No .\(CLIBatchFiles.normalizedExtension(ext)) files found in \(audioDir)")
         }
 
         // Create output directory if needed

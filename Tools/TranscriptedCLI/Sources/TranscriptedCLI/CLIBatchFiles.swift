@@ -3,7 +3,13 @@ import Foundation
 /// Multi-file runs for `transcribe` and `batch`: one bad input never costs the
 /// files that finished, and the run still exits nonzero.
 enum CLIBatchFiles {
-    /// Files in `directory` with extension `ext` (any case), sorted by name.
+    /// `--ext` as a bare lowercase extension, so `.wav`, `WAV` and `wav` match alike.
+    static func normalizedExtension(_ ext: String) -> String {
+        String(ext.trimmingCharacters(in: .whitespaces).drop(while: { $0 == "." })).lowercased()
+    }
+
+    /// Files in `directory` with extension `ext` (any case, leading dot optional),
+    /// sorted by name.
     /// Skips hidden files, such as the `._name.wav` AppleDouble files macOS
     /// leaves on exFAT and FAT cards, and folders.
     static func audioFiles(
@@ -16,10 +22,11 @@ enum CLIBatchFiles {
             includingPropertiesForKeys: nil,
             options: [.skipsHiddenFiles]
         )
+        let wanted = normalizedExtension(ext)
         return contents
             .filter { url in
                 var isDirectory: ObjCBool = false
-                return url.pathExtension.lowercased() == ext.lowercased()
+                return url.pathExtension.lowercased() == wanted
                     && fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory)
                     && !isDirectory.boolValue
             }

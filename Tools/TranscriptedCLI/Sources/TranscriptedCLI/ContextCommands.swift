@@ -161,7 +161,7 @@ struct ListDictations: ParsableCommand {
 
         for day in days {
             let titles = day.titles.prefix(3).joined(separator: " | ")
-            print("[\(day.date)] \(day.filename)  \(day.entryCount) entries  \(day.sourceApps.joined(separator: ", "))")
+            print("[\(day.date)] \(day.filename)  \(day.entryCount) \(day.entryCount == 1 ? "entry" : "entries")  \(day.sourceApps.joined(separator: ", "))")
             if !titles.isEmpty {
                 print("  \(titles)")
             }
@@ -220,7 +220,7 @@ struct ListWriting: ParsableCommand {
 
         for day in days {
             let titles = day.titles.prefix(3).joined(separator: " | ")
-            print("[\(day.date)] \(day.filename)  \(day.entryCount) entries  \(day.sourceApps.joined(separator: ", "))")
+            print("[\(day.date)] \(day.filename)  \(day.entryCount) \(day.entryCount == 1 ? "entry" : "entries")  \(day.sourceApps.joined(separator: ", "))")
             if !titles.isEmpty {
                 print("  \(titles)")
             }
