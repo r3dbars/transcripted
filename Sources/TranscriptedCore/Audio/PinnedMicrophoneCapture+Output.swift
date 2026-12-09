@@ -46,7 +46,9 @@ extension PinnedMicrophoneCapture {
         // padding and finishing flushes so none can retain private samples.
         let digitalSilence = !silentInputReported && !tearingDown && Self.isDigitalSilence(buffer)
         let peak = roomLevelHandler == nil ? 0 : Audio.linearPeak(buffer: buffer)
-        roomLevelHandler?(Audio.normalizedRMSLevel(buffer: buffer))
+        // Lazy: the owner's meter gate (~150 ms) decides whether the RMS is
+        // computed at all, before the mute redaction below, as before.
+        roomLevelHandler?({ Audio.normalizedRMSLevel(buffer: buffer) })
         muteTimeline?.redact(buffer, hostSeconds: hostSeconds, received: received, continuity: continuity)
         if let converted = convertToRecordingFormat(buffer) { deliverInOrder(.audio(converted, rawPeak: peak)) }
         guard generation == deliveryGeneration else { return }
@@ -176,11 +178,9 @@ extension PinnedMicrophoneCapture {
         let interleaved = buffer.format.isInterleaved
         let pointerCount = interleaved ? 1 : channelCount
         let samplesPerPointer = interleaved ? frames * channelCount : frames
-        for index in 0..<pointerCount {
-            let data = channels[index]
-            for sample in 0..<samplesPerPointer where data[sample] != 0 {
-                return false
-            }
+        for index in 0..<pointerCount
+        where !PCMSignalScan.isAllZero(channels[index], count: samplesPerPointer) {
+            return false
         }
         return true
     }

@@ -24,7 +24,9 @@ public class Audio: ObservableObject, @unchecked Sendable {
     /// Why Core stopped the current recording by itself; nil when the app
     /// asked for the stop. Main thread only; reset when a recording starts.
     public internal(set) var internalStopCause: InternalCaptureStopCause?
-    @Published public var systemAudioStatus: SystemAudioStatus = .unknown
+    @Published public var systemAudioStatus: SystemAudioStatus = .unknown {
+        didSet { if systemAudioStatus != .silent, systemAudioSilenceReported { systemAudioSilenceReported = false } }
+    }
     @Published public internal(set) var startFailureStage: AudioCaptureStartFailureStage = .unknown
     /// True only when the current start attempt received ScreenCaptureKit's
     /// typed `userDeclined` error. Kept separate from display copy so a prior
@@ -660,27 +662,25 @@ public class Audio: ObservableObject, @unchecked Sendable {
     )
     // Protected by systemSilenceLock — written from callback thread, reset on main thread
     private var _systemAudioSilenceStart: Date?
+    private var _systemAudioSilenceReported = false
     private let systemSilenceLock = NSLock()
     var systemAudioSilenceStart: Date? {
-        get {
-            systemSilenceLock.lock()
-            defer { systemSilenceLock.unlock() }
-            return _systemAudioSilenceStart
-        }
-        set {
-            systemSilenceLock.lock()
-            defer { systemSilenceLock.unlock() }
-            _systemAudioSilenceStart = newValue
-        }
+        get { systemSilenceLock.withLock { _systemAudioSilenceStart } }
+        set { systemSilenceLock.withLock { _systemAudioSilenceStart = newValue; _systemAudioSilenceReported = false } }
+    }
+    /// Main saw this stretch at `.silent`; a new stretch or audio clears it.
+    var systemAudioSilenceReported: Bool {
+        get { systemSilenceLock.withLock { _systemAudioSilenceReported } }
+        set { systemSilenceLock.withLock { _systemAudioSilenceReported = newValue } }
     }
     let systemAudioSilenceThreshold: TimeInterval = 10  // 10s of silence = warning
 
     // Sleep/wake notification observers (stored for cleanup in deinit)
     var sleepObserver: NSObjectProtocol?
     var wakeObserver: NSObjectProtocol?
-
     // Disk space check counter — checked every 150 timer ticks (~30s at 0.2s interval)
     var diskCheckCounter: Int = 0
+    var diskSpaceCheckInFlight = false  // main-only: one stat at a time, so a hung volume can't pile up threads
 
     // Callback for when recording completes
     public var onRecordingComplete: ((URL?, URL?) -> Void)?
