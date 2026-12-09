@@ -76,6 +76,7 @@ final class WritingController {
     var saveMyWritingEnabled: Bool { Self.preferences().saveMyWritingEnabled }
     var saveMyWritingProblem: WritingDayFileRecorder.WriteFailure? { dayFiles?.recorder.lastWriteFailure }
     var appScope: WritingAppScope { Self.preferences().appScope }
+    var pickedBundleIdentifiers: [String] { Self.preferences().pickedBundleIdentifiers }
     var setupCompleted: Bool { WritingSetupState.isCompleted(defaults: Self.appDefaults()) }
     var pausedUntil: Date? { Self.settings().pausedUntil }
 

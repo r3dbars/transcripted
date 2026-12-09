@@ -216,7 +216,7 @@ final class WritingCaptureCardModel: ObservableObject {
         let scope = controller.appScope
         let mode: ScopeMode = scope.mode == .all ? .all : .picked
         if scopeMode != mode { scopeMode = mode }
-        let picked = Set(scope.bundleIdentifiers)
+        let picked = Set(scope.mode == .picked ? scope.bundleIdentifiers : controller.pickedBundleIdentifiers)
         if pickedBundleIdentifiers != picked { pickedBundleIdentifiers = picked }
         let problem = controller.saveMyWritingProblem != nil
         if saveProblem != problem { saveProblem = problem }

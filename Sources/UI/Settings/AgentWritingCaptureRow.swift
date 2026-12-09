@@ -332,6 +332,7 @@ struct WritingCaptureEnabledRow: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }
                     .padding(8)

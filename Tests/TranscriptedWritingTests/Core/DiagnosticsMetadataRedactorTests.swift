@@ -174,6 +174,16 @@ struct DiagnosticsMetadataRedactorTests {
         #expect(field("changed", "Writing_2026-09-25.md") != "changed=Writing_2026-09-25.md")
     }
 
+    @Test("Writing's launch mode and legacy-cleanup counts stay readable")
+    func writingLaunchFields() {
+        #expect(field("mode", "capture_only") == "mode=capture_only")
+        #expect(field("removed", "3") == "removed=3")
+        #expect(field("keychain", "1") == "keychain=1")
+        // Nothing free-text ever gets through these keys either.
+        #expect(field("removed", "Library/old.db") == "removed=String(14 chars)")
+        #expect(field("keychain", "private") == "keychain=String(7 chars)")
+    }
+
     private func field(_ key: String, _ value: String) -> String {
         DiagnosticsMetadataRedactor.logSafeField(forKey: key, value: value)
     }
