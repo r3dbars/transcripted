@@ -72,7 +72,7 @@ struct SearchFilesSection: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: viewModel.detailsExpanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(DesignTokens.IconSize.chevron.font(weight: .semibold))
                     .foregroundStyle(LibraryTokens.ink3)
                     .frame(width: 10)
                 Text("Folders & CLI")
@@ -195,7 +195,7 @@ struct SearchFilesSection: View {
         if hasItems {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11))
+                    .font(DesignTokens.IconSize.glyph.font())
                     .foregroundStyle(LibraryTokens.ink3)
                     .accessibilityHidden(true)
 
@@ -210,7 +210,7 @@ struct SearchFilesSection: View {
                         viewModel.fileSearchQuery = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 11))
+                            .font(DesignTokens.IconSize.glyph.font())
                             .foregroundStyle(LibraryTokens.ink3)
                     }
                     .buttonStyle(.plain)

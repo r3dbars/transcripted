@@ -331,7 +331,7 @@ struct QuietMeetingCard: View {
     private var titleRow: some View {
         HStack(alignment: .center, spacing: 12) {
             Text(item.displayTitle)
-                .font(.system(size: 15, weight: .semibold))
+                .textRole(.heading)
                 .tracking(-0.2)
                 .foregroundStyle(LibraryTokens.ink)
                 .lineLimit(isExpanded ? nil : 1)
@@ -606,7 +606,7 @@ struct HomeCardIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 12, weight: .medium))
+                .font(DesignTokens.IconSize.control.font(weight: .medium))
                 .foregroundStyle(isHovering ? LibraryTokens.ink : LibraryTokens.ink2)
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: 27, height: 27)

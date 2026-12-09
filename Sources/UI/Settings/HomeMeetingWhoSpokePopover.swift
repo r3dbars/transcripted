@@ -63,7 +63,7 @@ struct HomeMeetingVoicesToNameButton: View {
                             .offset(x: 1, y: -1)
                     }
                     Text(title)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .textRole(.small, weight: .medium)
                         .monospacedDigit()
                         .foregroundStyle(isHovering ? LibraryTokens.ink : LibraryTokens.ink2)
                         .lineLimit(1)
