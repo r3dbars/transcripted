@@ -128,8 +128,10 @@ struct CallAppHintHarness {
         let oneSide: CGFloat = (638 - 20) / 2
         check(cap + 30 + 13 <= oneSide && capWithError + 30 + 13 + 10 + 32 <= oneSide && capWithError < cap,
               "the popover fits on one side of its pill, a save error included: \(cap), \(capWithError)")
-        check(HomeMeetingWhoSpokeSession.maximumReviewHeight(screenHeight: 400) + 30 + 13 <= (400 - 20) / 2,
-              "no floor pushes the popover past a very short screen")
+        // The smallest laptop scaling (1024x640, about 538 pt) still fits, error and all.
+        let smallCap = HomeMeetingWhoSpokeSession.maximumReviewHeight(screenHeight: 538, showsSaveError: true)
+        check(smallCap + 30 + 13 + 10 + 32 <= (538 - 20) / 2,
+              "the popover fits one side of a 538 pt screen with a save error: \(smallCap)")
         host.subviews.forEach { $0.removeFromSuperview() }
         // The capped review goes through the popover's own container, so its
         // cap, async refit and reported height are what the popover gets.
@@ -204,6 +206,19 @@ struct CallAppHintHarness {
         pumpMainQueue()
         check(reportedHeight.map { $0 > cap } ?? false && capped.rows.allSatisfy { shownHeight($0) >= $0.bounds.height - 0.5 },
               "with no cap the container grows and every voice shows")
+        // A screen too small for anything still shows one whole voice.
+        container.maximumHeight = HomeMeetingWhoSpokeSession.maximumReviewHeight(screenHeight: 300, showsSaveError: true)
+        pumpMainQueue()
+        clipView.scroll(to: .zero)
+        check(shownHeight(first) >= first.bounds.height - 0.5,
+              "on a tiny screen the list still shows a whole voice: \(shownHeight(first)) of \(first.bounds.height)")
+        // A display change asks the host to cap again.
+        var screenChanges = 0
+        container.onScreenChange = { screenChanges += 1 }
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+        pumpMainQueue()
+        check(screenChanges == 1, "a display change asks the popover to recompute its cap: \(screenChanges)")
+        container.onScreenChange = nil
         container.maximumHeight = cap
         pumpMainQueue()
         clipView.scroll(to: .zero)

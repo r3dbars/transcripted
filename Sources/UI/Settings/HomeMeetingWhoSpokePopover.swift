@@ -38,13 +38,14 @@ final class HomeMeetingWhoSpokeSession: ObservableObject, Identifiable {
     /// The tallest the review may be in a popover on a screen this tall.
     /// A popover opens above or below its pill, so it gets the room on one
     /// side of the pill less its own padding, arrow and edge margin, and less
-    /// the save error's line when one shows. Never more than that room, even
-    /// on a short or scaled screen; the voices scroll under it, Later and
-    /// Done stay.
+    /// the save error's line when one shows. Never more than that room on
+    /// any laptop screen, scaled ones included; the voices scroll under it,
+    /// Later and Done stay. Only on a screen too small for even that does the
+    /// floor win, so the list still shows one voice instead of vanishing.
     static func maximumReviewHeight(screenHeight: CGFloat, showsSaveError: Bool = false) -> CGFloat {
         let oneSide = floor((screenHeight - anchorAllowance) / 2)
         let chrome = popoverChrome + (showsSaveError ? saveErrorAllowance : 0)
-        return max(0, oneSide - chrome)
+        return max(minimumReviewHeight, oneSide - chrome)
     }
 
     /// The pill the popover hangs from, with a little slack.
@@ -53,6 +54,8 @@ final class HomeMeetingWhoSpokeSession: ObservableObject, Identifiable {
     private static let popoverChrome: CGFloat = 56
     /// The save error: the 10 pt gap and up to two lines of text.
     private static let saveErrorAllowance: CGFloat = 44
+    /// The header, one voice and the buttons.
+    private static let minimumReviewHeight: CGFloat = 160
 }
 
 // MARK: - Trigger
@@ -181,11 +184,20 @@ private struct HomeMeetingWhoSpokeReviewHost: NSViewRepresentable {
         container.onHeight = onHeight
         container.show(review)
         container.setInvitees(invitees)
-        let screen = container.window?.screen ?? NSScreen.main
-        if let height = screen?.visibleFrame.height {
-            container.maximumHeight = HomeMeetingWhoSpokeSession.maximumReviewHeight(
-                screenHeight: height, showsSaveError: showsSaveError
-            )
+        // Again when the popover lands in a window, moves screens, or the
+        // displays change, which SwiftUI doesn't report as an update.
+        let showsSaveError = showsSaveError
+        container.onScreenChange = { [weak container] in
+            container.map { Self.applyCap(to: $0, showsSaveError: showsSaveError) }
         }
+        Self.applyCap(to: container, showsSaveError: showsSaveError)
+    }
+
+    private static func applyCap(to container: SpeakerWhoSpokeContainer, showsSaveError: Bool) {
+        let screen = container.window?.screen ?? NSScreen.main
+        guard let height = screen?.visibleFrame.height else { return }
+        container.maximumHeight = HomeMeetingWhoSpokeSession.maximumReviewHeight(
+            screenHeight: height, showsSaveError: showsSaveError
+        )
     }
 }

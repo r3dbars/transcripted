@@ -388,6 +388,29 @@ final class SpeakerWhoSpokeContainer: NSView {
 
     override var isFlipped: Bool { true }
 
+    /// The container landed in a window, its window moved screens, or the
+    /// displays changed. A host that caps by screen height recomputes here.
+    var onScreenChange: (() -> Void)?
+    private var screenObservers: [NSObjectProtocol] = []
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let center = NotificationCenter.default
+        screenObservers.forEach { center.removeObserver($0) }
+        screenObservers = []
+        guard let window else { return }
+        let changed: @Sendable (Notification) -> Void = { [weak self] _ in
+            Task { @MainActor [weak self] in self?.onScreenChange?() }
+        }
+        screenObservers = [
+            center.addObserver(forName: NSWindow.didChangeScreenNotification, object: window, queue: .main, using: changed),
+            center.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main, using: changed
+            ),
+        ]
+        onScreenChange?()
+    }
+
     func show(_ next: NotchIslandSpeakerReviewView) {
         guard next !== review else { return }
         review?.removeFromSuperview()

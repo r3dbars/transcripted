@@ -14,40 +14,81 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 command -v sox >/dev/null || { echo "Needs sox (brew install sox)" >&2; exit 2; }
-# Check the path before anything is created: no `..`, no symlink anywhere on
-# it, strictly inside build/ and never the app bundle. Prints the real path.
-out=$(python3 - "${1:-build/many-voices-fixture}" <<'PYOUT'
-from pathlib import Path
-import sys
-root = Path.cwd().resolve()
-build = root / "build"
-given = Path(sys.argv[1])
-if ".." in given.parts:
-    raise SystemExit("Output must not contain ..")
-target = given if given.is_absolute() else root / given
-node = target
-while True:
-    if node.is_symlink():
-        raise SystemExit(f"Refusing a symlinked output path: {node}")
-    if node == root or node.parent == node:
-        break
-    node = node.parent
-resolved = target.resolve()
-if (resolved == build or not resolved.is_relative_to(build)
-        or resolved.is_relative_to(build / "Transcripted.app")):
-    raise SystemExit(f"Output must be under {build}/")
-print(resolved)
-PYOUT
-) || exit 2
-mkdir -p "$out"
-parts=$(mktemp -d "$out/parts.XXXXXX")
-cleanup() {
-    # Only the scratch folder this run made, never a redirected one.
-    if [ -d "$parts" ] && [ ! -L "$parts" ] && [ "$(dirname "$parts")" = "$out" ]; then
-        rm -rf "$parts"
-    fi
+# The output folder and the scratch folder are made by this guard, after the
+# path is checked: no control characters or newlines, no `..`, no symlink
+# anywhere on it, strictly inside build/ (compared case-insensitively, as
+# APFS is), and never an app bundle. Cleanup removes only the scratch folder
+# the guard made, proven by a token it wrote there.
+path_guard() {
+    python3 - "$@" <<'PYGUARD'
+import os, secrets, shutil, sys, tempfile
+root = os.path.realpath(os.getcwd())
+build = os.path.join(root, "build")
+
+def fail(message):
+    raise SystemExit(message)
+
+def plain(text):
+    if any(ord(c) < 32 or ord(c) == 127 for c in text):
+        fail("Refusing a path with a control character or newline")
+
+def no_symlinks(path):
+    node = path
+    while True:
+        if os.path.islink(node):
+            fail(f"Refusing a symlinked output path: {node}")
+        parent = os.path.dirname(node)
+        if node == root or parent == node:
+            return
+        node = parent
+
+def inside_build(real):
+    plain(real)
+    if not real.casefold().startswith(build.casefold() + os.sep):
+        fail(f"Output must be inside {build}/")
+    if any(part.casefold().endswith(".app") for part in real[len(build) + 1:].split(os.sep)):
+        fail("Refusing an app bundle under build/")
+
+mode = sys.argv[1]
+if mode == "check":
+    raw = sys.argv[2]
+    plain(raw)
+    if ".." in raw.split("/"):
+        fail("Output must not contain ..")
+    target = os.path.normpath(raw if os.path.isabs(raw) else os.path.join(root, raw))
+    no_symlinks(target)
+    inside_build(os.path.realpath(target))
+    os.makedirs(target, exist_ok=True)
+    out = os.path.realpath(target)
+    no_symlinks(out)
+    inside_build(out)
+    parts = tempfile.mkdtemp(prefix="parts.", dir=out)
+    token = secrets.token_hex(16)
+    with open(os.path.join(parts, "owned-run"), "w") as handle:
+        handle.write(token)
+    sys.stdout.write(f"{out}\n{parts}\n{token}\n")
+elif mode == "cleanup":
+    out, parts, token = sys.argv[2:5]
+    if not token or not os.path.lexists(parts):
+        sys.exit(0)
+    real = os.path.realpath(parts)
+    if (os.path.islink(parts) or real != parts or not os.path.isdir(real)
+            or os.path.dirname(real) != os.path.realpath(out)
+            or not os.path.basename(real).startswith("parts.")):
+        fail("Refusing to clean a scratch folder this run didn't make")
+    inside_build(real)
+    with open(os.path.join(real, "owned-run")) as handle:
+        if handle.read() != token:
+            fail("Refusing to clean a scratch folder this run didn't make")
+    shutil.rmtree(real)
+else:
+    fail("Unknown guard mode")
+PYGUARD
 }
-trap cleanup EXIT
+guarded=$(path_guard check "${1:-build/many-voices-fixture}") || exit 2
+{ IFS= read -r out; IFS= read -r parts; IFS= read -r token; } <<< "$guarded"
+[ -n "$out" ] && [ -n "$parts" ] && [ -n "$token" ] || { echo "Output guard gave no paths" >&2; exit 2; }
+trap 'path_guard cleanup "$out" "$parts" "$token"' EXIT
 voices=("Samantha" "Daniel" "Karen" "Moira" "Rishi" "Tessa" "Aman" "Tara"
     "Eddy (English (US))" "Flo (English (US))" "Grandma (English (US))" "Grandpa (English (US))"
     "Reed (English (US))" "Rocko (English (US))" "Sandy (English (US))" "Shelley (English (US))"

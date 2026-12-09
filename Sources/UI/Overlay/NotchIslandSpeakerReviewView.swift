@@ -80,10 +80,7 @@ final class NotchIslandSpeakerReviewView: NSView {
         }
     }
     var hasFocusedNameField: Bool {
-        displayedRows.contains {
-            guard let editor = $0.nameField.currentEditor() else { return false }
-            return editor === window?.firstResponder
-        }
+        displayedRows.contains { $0.hasKeyboardNow }
     }
 
     /// Done: `updates` to save and how many voices are still unnamed.
@@ -268,7 +265,7 @@ final class NotchIslandSpeakerReviewView: NSView {
         row.onChange = { [weak self, weak row] in
             // Set before `rowChanged` reports the layout change, so a host
             // that refits later (`revealPendingNameField`) reveals this row.
-            self?.pendingRevealRow = (row?.titleField.isFocused ?? false) ? row : nil
+            self?.pendingRevealRow = (row?.hasKeyboardNow ?? false) ? row : nil
             self?.rowChanged()
             guard let row, row.titleField.isFocused else { return }
             self?.revealNameField(in: row)
@@ -383,7 +380,7 @@ final class NotchIslandSpeakerReviewView: NSView {
     func revealPendingNameField() {
         guard let row = pendingRevealRow else { return }
         pendingRevealRow = nil
-        guard row.titleField.isFocused, displayedRows.contains(where: { $0 === row }) else { return }
+        guard row.hasKeyboardNow, displayedRows.contains(where: { $0 === row }) else { return }
         revealNameField(in: row)
     }
 
