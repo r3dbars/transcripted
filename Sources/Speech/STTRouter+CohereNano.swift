@@ -125,6 +125,20 @@ extension STTRouter {
         }
     }
 
+    /// Storage > Free up space: the same removal, while another Voice model
+    /// is selected. A variant that became selected, is in use or is
+    /// downloading meanwhile is kept, and nothing is reported removed.
+    func removeCohereDownloadForCleanup(_ variant: CohereModelVariant) async throws -> ModelCacheCleanupResult {
+        let bytes = cohereBytesOnDisk(for: variant)
+        guard bytes > 0 else { return .empty }
+        do {
+            try await removeCohereDownload(for: variant)
+        } catch CohereNanoEngine.Failure.inUse(_), CohereNanoEngine.Failure.installInProgress(_) {
+            return .empty
+        }
+        return ModelCacheCleanupResult(removedBytes: bytes, removedNames: ["\(variant.modelChoice.title) model"])
+    }
+
     private static func cohereNotLoadedError(for variant: CohereModelVariant) -> NSError {
         NSError(domain: "STTRouter", code: 1, userInfo: [
             NSLocalizedDescriptionKey: "\(variant.modelChoice.title) model not loaded"

@@ -345,12 +345,20 @@ final class MeetingTitlesController: ObservableObject {
         startDownload(askedFor: false)
     }
 
-    /// Storage > Free up space, only while the feature is off: removes the
-    /// model folder. Serialized with the download: it first waits for a
-    /// cancelled download to finish unwinding, and turning the feature on
-    /// meanwhile starts the new download only once the removal is done.
+    /// True while something uses the shared model file: this feature, or
+    /// dictation's Smarter cleanup, which runs on the same Gemma file. Storage
+    /// offers the model as "can go" only while this is false.
+    var sharedModelIsInUse: Bool {
+        isEnabled || DictationCleanupPreferences.isSmartCleanupActive(userDefaults: defaults)
+    }
+
+    /// Storage > Free up space, only while nothing uses the model (the
+    /// feature and Smarter cleanup both off): removes the model folder.
+    /// Serialized with the download: it first waits for a cancelled download
+    /// to finish unwinding, and turning the feature on meanwhile starts the
+    /// new download only once the removal is done.
     func removeModelWhileOff() async throws -> ModelCacheCleanupResult {
-        guard !isEnabled, modelRemoval == nil, downloadTask == nil else { return .empty }
+        guard !sharedModelIsInUse, modelRemoval == nil, downloadTask == nil else { return .empty }
         let unwinding = unwindingDownload
         let beforeRemoval = beforeModelRemoval
         let remove = removeModelFiles

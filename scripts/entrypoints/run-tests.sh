@@ -499,6 +499,7 @@ APP_SOURCES=(
     "Sources/Speech/MeetingLanguageDetectionPolicy.swift"
     "Sources/Support/ExistingInstallModelPrefetchPolicy.swift"
     "Sources/Support/ModelCacheInventory.swift"
+    "Sources/Support/ModelCacheSnapshot.swift"
     "Sources/Support/SingleInstanceGuard.swift"
     "Sources/Support/SingleInstanceReopenPolicy.swift"
     "Sources/Support/AppLaunchSteps.swift"

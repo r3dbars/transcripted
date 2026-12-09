@@ -75,17 +75,30 @@ enum StorageConfirmationPolicy {
 
     /// The agent search model can go only while no agent uses it
     /// (`agentSearchIsAvailable`), or as a leftover in a build without the
-    /// feature. There's no switch to name either way.
+    /// feature. There's no switch to name either way. `selectedModelTitle`
+    /// names a selected Voice model that is neither Parakeet nor Whisper
+    /// (a Cohere model), so the copy doesn't say a Parakeet model stays.
+    /// `removedCohereModelTitles` names each unused Cohere download that goes.
     static func freeUpSpaceMessage(
         whisperIsSelected: Bool,
+        selectedModelTitle: String? = nil,
+        removedCohereModelTitles: [String] = [],
         removesMeetingTitlesModel: Bool,
         removesWritingModels: Bool = false,
         removesAgentSearchModel: Bool = false,
         agentSearchIsAvailable: Bool = true
     ) -> String {
-        var message = whisperIsSelected
-            ? "Transcripted will remove known old Parakeet folders. Whisper stays because it is selected."
-            : "Transcripted will remove known old Parakeet folders and downloaded Whisper model files. The Parakeet model you use stays."
+        var message: String
+        if whisperIsSelected {
+            message = "Transcripted will remove known old Parakeet folders. Whisper stays because it is selected."
+        } else if let selectedModelTitle {
+            message = "Transcripted will remove known old Parakeet folders and downloaded Whisper model files. \(selectedModelTitle) stays because it is selected."
+        } else {
+            message = "Transcripted will remove known old Parakeet folders and downloaded Whisper model files. The Parakeet model you use stays."
+        }
+        for title in removedCohereModelTitles {
+            message += " The \(title) download goes too. Picking \(title) as the Voice model downloads it again."
+        }
         if removesMeetingTitlesModel {
             message += " The meeting titles model goes too, since Titles and summaries is off. Your saved titles and summaries stay."
         }

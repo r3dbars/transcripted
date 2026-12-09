@@ -136,6 +136,40 @@ func testModelCacheInventory() {
         assertEqual(snapshot.reclaimableBytes(includeWhisper: true), 40, "reclaimable total with Whisper should include stale and optional Whisper models")
     }
 
+    runSuite("ModelCacheInventory lists Whisper and each Cohere model apart from the rest of the app cache") {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ModelCacheInventoryTests-\(UUID().uuidString)", isDirectory: true)
+        let fluid = root.appendingPathComponent("FluidAudio/Models", isDirectory: true)
+        let transcriptedCache = root.appendingPathComponent("Transcripted/cache", isDirectory: true)
+        let whisper = transcriptedCache.appendingPathComponent("whisperkit/models", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        writeTestFile(whisper.appendingPathComponent("openai_whisper-large-v3-v20240930_turbo_632MB/model.bin"), bytes: 23)
+        writeTestFile(transcriptedCache.appendingPathComponent("cohere-nano/cohere-transcribe-2.0-nano-Q8_0.gguf"), bytes: 31)
+        writeTestFile(transcriptedCache.appendingPathComponent("cohere-transcribe-2b/model.gguf"), bytes: 11)
+        writeTestFile(transcriptedCache.appendingPathComponent("other/state.bin"), bytes: 5)
+        let models = root.appendingPathComponent("Transcripted/models", isDirectory: true)
+
+        let snapshot = ModelCacheInventory.snapshot(
+            fluidAudioModelsDirectory: fluid,
+            transcriptedCacheDirectory: transcriptedCache,
+            whisperModelsDirectory: whisper,
+            meetingTitlesModelsDirectory: models.appendingPathComponent("meeting-titles", isDirectory: true),
+            writingModelsDirectory: models.appendingPathComponent("writing", isDirectory: true),
+            agentSearchModelsDirectory: models.appendingPathComponent("agent-search", isDirectory: true)
+        )
+
+        assertEqual(snapshot.transcriptedCacheBytes, 70, "the cache total still counts everything in it")
+        assertEqual(snapshot.whisperModelsBytes, 23)
+        assertEqual(snapshot.cohereModelBytes(for: .nano), 31, "Cohere Nano's download is measured on its own")
+        assertEqual(snapshot.cohereModelBytes(for: .transcribe2B), 11, "Cohere Transcribe 2B's download is measured on its own")
+        assertEqual(snapshot.appCacheOnlyBytes, 5, "App cache leaves out the models listed on their own lines")
+        assertEqual(snapshot.reclaimableBytes(includeWhisper: false), 0, "a selected Cohere model stays")
+        assertEqual(snapshot.reclaimableBytes(includeWhisper: false, includeCohere: [.nano]), 31, "an unused Cohere Nano can go")
+        assertEqual(snapshot.reclaimableBytes(includeWhisper: false, includeCohere: [.transcribe2B]), 11, "an unused Cohere Transcribe 2B can go while Nano stays")
+        assertEqual(snapshot.reclaimableBytes(includeWhisper: true, includeCohere: [.nano, .transcribe2B]), 65)
+    }
+
     runSuite("ModelCacheInventory active Parakeet cache uses the current FluidAudio layout") {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("ModelCacheInventoryTests-\(UUID().uuidString)", isDirectory: true)

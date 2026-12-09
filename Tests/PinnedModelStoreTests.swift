@@ -162,6 +162,32 @@ func testPinnedModelStore() async {
         assertEqual(store.verifyInstalledModelAgain(), .checksumMismatch)
         assertFalse(FileManager.default.fileExists(atPath: store.modelURL.path), "a damaged file goes")
     }
+
+    await runSuite("A staging link a crash left behind goes with the model, and frees its bytes") {
+        let root = temporaryModelsRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = store(asset: asset, root: root, fetcher: HeldFetcher(body: good, holds: false), waits: WaitLog())
+        try? await store.download { _, _ in }
+        let fm = FileManager.default
+        let leftover = root.appendingPathComponent(".load-left-behind")
+        try? fm.linkItem(at: store.modelURL, to: leftover)
+        let outside = root.appendingPathComponent("elsewhere/keep.txt")
+        try? fm.createDirectory(at: outside.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data("keep".utf8).write(to: outside)
+        let linkedOut = root.appendingPathComponent(".load-symlink")
+        try? fm.createSymbolicLink(at: linkedOut, withDestinationURL: outside)
+        let unrelated = root.appendingPathComponent("notes.txt")
+        try? Data("keep".utf8).write(to: unrelated)
+
+        try? store.remove()
+        assertTrue(fm.fileExists(atPath: leftover.path), "remove() alone leaves the staging link")
+        store.removeLeftoverFiles(withPrefix: ".load-")
+        assertFalse(fm.fileExists(atPath: leftover.path), "the hard link that held the model's bytes is gone")
+        assertTrue((try? fm.destinationOfSymbolicLink(atPath: linkedOut.path)) != nil, "a symlink is never followed or removed")
+        assertEqual(try? Data(contentsOf: outside), Data("keep".utf8))
+        assertTrue(fm.fileExists(atPath: unrelated.path), "other files stay")
+        assertEqual(store.bytesOnDisk, 0)
+    }
 }
 
 struct NetworkFlags: Equatable {

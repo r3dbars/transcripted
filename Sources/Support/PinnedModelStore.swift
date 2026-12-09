@@ -288,6 +288,20 @@ final class PinnedModelStore: @unchecked Sendable {
         return result
     }
 
+    /// Removes regular files in this asset's folder whose names start with
+    /// `prefix`, such as staging links a caller made next to the model that
+    /// a crash left behind. Never the model or the partial, and never a
+    /// symlink or folder.
+    func removeLeftoverFiles(withPrefix prefix: String) {
+        guard !prefix.isEmpty,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: modelDirectory.path)
+        else { return }
+        for name in names where name.hasPrefix(prefix) && name != modelFileName && name != partialFileName {
+            let url = modelDirectory.appendingPathComponent(name, isDirectory: false)
+            if fileSize(at: url) != nil { try? FileManager.default.removeItem(at: url) }
+        }
+    }
+
     /// Removes the model and any partial. Only touches this asset's folder.
     func remove() throws {
         lock.withLock { verifiedFingerprint = nil }

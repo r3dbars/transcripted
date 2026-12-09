@@ -94,12 +94,14 @@ actor CohereNanoEngine {
     /// running for that variant.
     private var preparesInFlight: [CohereModelVariant: Int] = [:]
 
+    /// The hard link `residentSession` stages while the native API loads.
+    private static let loadLinkPrefix = ".load-"
+
     init() {
-        let root = FileManager.default.transcriptedAppSupportRootURL
         var map: [CohereModelVariant: PinnedModelStore] = [:]
         for variant in CohereModelVariant.allCases {
             let asset = Self.asset(for: variant)
-            let folder = root.appendingPathComponent("cache/\(variant.cacheFolderName)", isDirectory: true)
+            let folder = ModelCacheInventory.defaultCohereModelsDirectory(for: variant)
             map[variant] = PinnedModelStore(
                 asset: asset, rootDirectory: folder, modelDirectory: folder, modelFileName: asset.fileName
             )
@@ -170,7 +172,11 @@ actor CohereNanoEngine {
         if loadedSession?.variant == variant {
             loadedSession = nil
         }
-        try store(for: variant).remove()
+        let store = store(for: variant)
+        try store.remove()
+        // A crash mid-load leaves its staging link, which keeps the model's
+        // bytes on disk after the model file itself is gone.
+        store.removeLeftoverFiles(withPrefix: Self.loadLinkPrefix)
     }
 
     /// `languageCode` nil lets the model detect the language. Throws
@@ -212,7 +218,10 @@ actor CohereNanoEngine {
         // verified inode while it loads. The loaded model owns its mapping.
         let weights = try store.openVerifiedModel()
         defer { try? weights.close() }
-        let staged = store.modelDirectory.appendingPathComponent(".load-" + UUID().uuidString)
+        // Only this actor stages links, one load at a time, so any link here
+        // now is one a crash left behind.
+        store.removeLeftoverFiles(withPrefix: Self.loadLinkPrefix)
+        let staged = store.modelDirectory.appendingPathComponent(Self.loadLinkPrefix + UUID().uuidString)
         try FileManager.default.linkItem(at: store.modelURL, to: staged)
         defer { try? FileManager.default.removeItem(at: staged) }
         var verifiedFile = stat()

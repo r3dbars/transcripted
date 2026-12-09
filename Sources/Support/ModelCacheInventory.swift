@@ -1,126 +1,6 @@
 import Darwin
 import Foundation
 
-struct ModelCacheSnapshot: Equatable {
-    let fluidAudioModelsBytes: Int64
-    let transcriptedCacheBytes: Int64
-    let whisperModelsBytes: Int64
-    let staleFluidAudioModelBytes: Int64
-    let staleFluidAudioModelNames: [String]
-    /// Retired Whisper model folders (such as the removed non-turbo
-    /// Whisper Large V3) that can be reclaimed even while Whisper Turbo stays
-    /// selected. Counted inside `whisperModelsBytes`, so never added on top of
-    /// `whisperModelsBytes` when `includeWhisper` is true.
-    var staleWhisperModelBytes: Int64 = 0
-    var staleWhisperModelNames: [String] = []
-    /// The on-device meeting titles model (Settings > Meetings > Titles and
-    /// summaries), plus any partial download.
-    var meetingTitlesModelBytes: Int64 = 0
-    /// Leftover GGUF models under `models/writing/` from older builds that
-    /// offered local writing autocomplete. Always reclaimable.
-    var writingModelBytes: Int64 = 0
-    /// The agent search model (Settings > Agent > Better search for agents),
-    /// plus any partial download.
-    var agentSearchModelBytes: Int64 = 0
-
-    var totalKnownBytes: Int64 {
-        fluidAudioModelsBytes + transcriptedCacheBytes + meetingTitlesModelBytes + writingModelBytes
-            + agentSearchModelBytes
-    }
-
-    var formattedAgentSearchModelSize: String {
-        ModelCacheInventory.formattedByteCount(agentSearchModelBytes)
-    }
-
-    var formattedMeetingTitlesModelSize: String {
-        ModelCacheInventory.formattedByteCount(meetingTitlesModelBytes)
-    }
-
-    var formattedWritingModelSize: String {
-        ModelCacheInventory.formattedByteCount(writingModelBytes)
-    }
-
-    var formattedTotalKnownSize: String {
-        ModelCacheInventory.formattedByteCount(totalKnownBytes)
-    }
-
-    var formattedFluidAudioModelsSize: String {
-        ModelCacheInventory.formattedByteCount(fluidAudioModelsBytes)
-    }
-
-    var formattedTranscriptedCacheSize: String {
-        ModelCacheInventory.formattedByteCount(transcriptedCacheBytes)
-    }
-
-    var formattedWhisperModelsSize: String {
-        ModelCacheInventory.formattedByteCount(whisperModelsBytes)
-    }
-
-    var formattedStaleFluidAudioModelSize: String {
-        ModelCacheInventory.formattedByteCount(staleFluidAudioModelBytes)
-    }
-
-    /// `includeMeetingTitles` is true while Titles and summaries is off, so
-    /// its downloaded model is no longer needed; `includeAgentSearch` the
-    /// same for Better search for agents. Any leftover writing autocomplete
-    /// models are always reclaimable.
-    func reclaimableBytes(
-        includeWhisper: Bool,
-        includeMeetingTitles: Bool = false,
-        includeAgentSearch: Bool = false
-    ) -> Int64 {
-        staleFluidAudioModelBytes
-            + (includeWhisper ? whisperModelsBytes : staleWhisperModelBytes)
-            + (includeMeetingTitles ? meetingTitlesModelBytes : 0)
-            + (includeAgentSearch ? agentSearchModelBytes : 0)
-            + writingModelBytes
-    }
-
-    func formattedReclaimableSize(
-        includeWhisper: Bool,
-        includeMeetingTitles: Bool = false,
-        includeAgentSearch: Bool = false
-    ) -> String {
-        ModelCacheInventory.formattedByteCount(
-            reclaimableBytes(
-                includeWhisper: includeWhisper,
-                includeMeetingTitles: includeMeetingTitles,
-                includeAgentSearch: includeAgentSearch
-            )
-        )
-    }
-
-    var staleModelSummary: String {
-        staleFluidAudioModelNames.isEmpty ? "none" : staleFluidAudioModelNames.joined(separator: ", ")
-    }
-
-    var diagnosticsFields: [String: String] {
-        [
-            "model_cache_total": formattedTotalKnownSize,
-            "fluid_audio_models": formattedFluidAudioModelsSize,
-            "transcripted_cache": formattedTranscriptedCacheSize,
-            "whisper_models": formattedWhisperModelsSize,
-            "known_stale_model_count": "\(staleFluidAudioModelNames.count)",
-            "known_stale_model_size": formattedStaleFluidAudioModelSize,
-            "known_stale_models": staleModelSummary,
-        ]
-    }
-}
-
-struct ModelCacheCleanupResult: Equatable {
-    let removedBytes: Int64
-    let removedNames: [String]
-
-    static let empty = ModelCacheCleanupResult(removedBytes: 0, removedNames: [])
-
-    func merging(_ other: ModelCacheCleanupResult) -> ModelCacheCleanupResult {
-        ModelCacheCleanupResult(
-            removedBytes: removedBytes + other.removedBytes,
-            removedNames: removedNames + other.removedNames
-        )
-    }
-}
-
 enum ModelCacheInventory {
     /// Retired Parakeet V2 folders in FluidAudio's shared cache. Because
     /// `~/Library/Application Support/FluidAudio/Models` is shared across
@@ -189,8 +69,15 @@ enum ModelCacheInventory {
         meetingTitlesModelsDirectory: URL = defaultMeetingTitlesModelsDirectory(),
         writingModelsDirectory: URL = defaultWritingModelsDirectory(),
         agentSearchModelsDirectory: URL = defaultAgentSearchModelsDirectory(),
+        cohereModelsDirectories: [CohereModelVariant: URL] = [:],
         userDefaults: UserDefaults = .standard
     ) -> ModelCacheSnapshot {
+        // Each Cohere folder lives in the app cache; a missing entry means
+        // that default spot.
+        let cohereDirectories = Dictionary(uniqueKeysWithValues: CohereModelVariant.allCases.map { variant in
+            (variant, cohereModelsDirectories[variant]
+                ?? Self.cohereModelsDirectory(for: variant, in: transcriptedCacheDirectory))
+        })
         let fluid = measureDirectoryWithTrackedPaths(
             at: fluidAudioModelsDirectory,
             relativePaths: staleFluidAudioModelDirectories(userDefaults: userDefaults).sorted(),
@@ -209,6 +96,13 @@ enum ModelCacheInventory {
             whisperBytes: whisper.totalBytes,
             fileManager: fileManager
         )
+        let cohereBytes = cohereDirectories.mapValues { directorySize(at: $0, fileManager: fileManager) }
+        let cohereBytesInCache = cohereDirectories.reduce(Int64(0)) { total, entry in
+            total + (isInside(entry.value, transcriptedCacheDirectory) ? cohereBytes[entry.key] ?? 0 : 0)
+        }
+        let cacheBytesListedSeparately =
+            (isInside(whisperModelsDirectory, transcriptedCacheDirectory) ? whisper.totalBytes : 0)
+            + cohereBytesInCache
 
         return ModelCacheSnapshot(
             fluidAudioModelsBytes: fluid.totalBytes,
@@ -220,8 +114,26 @@ enum ModelCacheInventory {
             staleWhisperModelNames: whisper.trackedNames,
             meetingTitlesModelBytes: directorySize(at: meetingTitlesModelsDirectory, fileManager: fileManager),
             writingModelBytes: directorySize(at: writingModelsDirectory, fileManager: fileManager),
-            agentSearchModelBytes: directorySize(at: agentSearchModelsDirectory, fileManager: fileManager)
+            agentSearchModelBytes: directorySize(at: agentSearchModelsDirectory, fileManager: fileManager),
+            cohereModelBytesByVariant: cohereBytes,
+            cacheBytesListedSeparately: cacheBytesListedSeparately
         )
+    }
+
+    /// Where a Cohere variant's download lives inside the app cache. The
+    /// engine in `Sources/Speech` reads this too, so the path has one home.
+    static func defaultCohereModelsDirectory(for variant: CohereModelVariant) -> URL {
+        cohereModelsDirectory(for: variant, in: defaultTranscriptedCacheDirectory())
+    }
+
+    static func cohereModelsDirectory(for variant: CohereModelVariant, in cacheDirectory: URL) -> URL {
+        cacheDirectory.appendingPathComponent(variant.cacheFolderName, isDirectory: true)
+    }
+
+    private static func isInside(_ directory: URL, _ root: URL) -> Bool {
+        let rootPath = root.standardizedFileURL.path
+        let path = directory.standardizedFileURL.path
+        return path == rootPath || path.hasPrefix(rootPath.hasSuffix("/") ? rootPath : rootPath + "/")
     }
 
     static func formattedByteCount(_ bytes: Int64) -> String {

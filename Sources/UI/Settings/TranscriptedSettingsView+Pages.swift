@@ -670,8 +670,8 @@ extension TranscriptedSettingsView {
             modelCacheCleanupInProgress: modelCacheCleanupInProgress,
             modelCacheCleanupStatus: modelCacheCleanupStatus,
             modelCacheCleanupStatusDetails: modelCacheCleanupStatusDetails,
-            effectiveTranscriptionModelIsWhisper: effectiveTranscriptionModel.isWhisper,
-            meetingTitlesModelIsReclaimable: !MeetingTitlesController.shared.isEnabled,
+            effectiveTranscriptionModel: effectiveTranscriptionModel,
+            meetingTitlesModelIsReclaimable: !MeetingTitlesController.shared.sharedModelIsInUse,
             agentSearchIsAvailable: AgentSearchModelController.shared.isFeatureAvailable,
             agentSearchModelIsReclaimable: !AgentSearchModelController.shared.modelIsInUse,
             onChooseCaptureLibrary: {

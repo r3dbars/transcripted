@@ -3,7 +3,9 @@ import Foundation
 // Promise: a Whisper load skips the Hugging Face check only when Transcripted's
 // own manifest still matches the model files on disk exactly; anything else
 // (including the real partial folder shape seen on a dev Mac) downloads. A
-// cached load that fails heals by downloading exactly once.
+// cached load that fails heals by downloading exactly once. After an app
+// update, a failed refresh (offline) still loads the folder an older build
+// recorded when its files still match.
 // Synthetic: no real WhisperKit, network, or CoreML load is exercised here.
 
 private let whisperRepo = "argmaxinc/whisperkit-coreml"
@@ -109,6 +111,22 @@ func testWhisperCachedModelPolicy() async {
         assertEqual(decideTurbo(manifestData(variant: "openai_whisper-large-v3-v20240930_626MB"), disk: completeTurboFiles), .download, "other variant")
         assertEqual(decideTurbo(manifestData(repo: "someone/else"), disk: completeTurboFiles), .download, "other repo")
         assertEqual(decideTurbo(manifestData(), disk: completeTurboFiles, revision: "1.1.71-171"), .download, "new app build")
+        assertEqual(
+            WhisperCachedModelPolicy.decide(
+                manifestData: manifestData(), repo: whisperRepo, variant: turboVariant,
+                revision: "1.1.71-171", filesOnDisk: completeTurboFiles, requireCurrentRevision: false
+            ),
+            .useCached(relativeFolder: turboFolder),
+            "the offline fallback ignores only the build"
+        )
+        assertEqual(
+            WhisperCachedModelPolicy.decide(
+                manifestData: manifestData(), repo: whisperRepo, variant: turboVariant,
+                revision: "1.1.71-171", filesOnDisk: resized, requireCurrentRevision: false
+            ),
+            .download,
+            "the offline fallback still needs every file at its recorded size"
+        )
         assertEqual(decideTurbo(nil, disk: completeTurboFiles), .download, "no manifest")
         assertEqual(decideTurbo(Data("not json".utf8), disk: completeTurboFiles), .download, "garbage manifest")
         assertEqual(decideTurbo(manifestData(files: [:]), disk: completeTurboFiles), .download, "empty manifest")
@@ -210,6 +228,92 @@ func testWhisperCachedModelPolicy() async {
             threw = true
         }
         assertTrue(threw)
+        assertFalse(FileManager.default.fileExists(atPath: WhisperCachedModelStore.manifestURL(downloadBase: base, variant: turboVariant).path))
+    }
+
+    await runSuite("Whisper load — offline after an update loads the older build's folder and keeps its manifest") {
+        let base = makeTempBase()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let folder = writeModelFolder(base: base, sizes: smallModelFiles)
+        try? WhisperCachedModelStore.recordCompletedLoad(downloadBase: base, repo: whisperRepo, variant: turboVariant, revision: "old-build", modelFolder: folder)
+
+        var downloads = 0
+        var loads: [Bool] = []
+        let offline = try? await WhisperCachedModelLoad.run(
+            downloadBase: base, repo: whisperRepo, variant: turboVariant, revision: "new-build",
+            isCurrent: { true },
+            willLoad: { _, cached in loads.append(cached) },
+            download: { downloads += 1; throw FakeLoadError() },
+            load: { folder in folder.lastPathComponent }
+        )
+        assertEqual(offline?.pipe, turboVariant, "the cached model loads even though the refresh failed")
+        assertEqual(offline?.usedCache, true)
+        assertEqual(downloads, 1, "the new build still tries its one refresh first")
+        assertEqual(loads, [true])
+        assertNotNil(
+            WhisperCachedModelStore.cachedModelFolder(downloadBase: base, repo: whisperRepo, variant: turboVariant, revision: "old-build"),
+            "the older build's manifest survives for the next offline launch"
+        )
+
+        let online = try? await WhisperCachedModelLoad.run(
+            downloadBase: base, repo: whisperRepo, variant: turboVariant, revision: "new-build",
+            isCurrent: { true },
+            willLoad: { _, _ in },
+            download: { downloads += 1; return folder },
+            load: { folder in folder.lastPathComponent }
+        )
+        assertEqual(online?.usedCache, false, "back online, the refresh runs")
+        assertEqual(downloads, 2)
+        assertNotNil(
+            WhisperCachedModelStore.cachedModelFolder(downloadBase: base, repo: whisperRepo, variant: turboVariant, revision: "new-build"),
+            "a successful refresh records the new build"
+        )
+    }
+
+    await runSuite("Whisper load — offline after an update with changed files surfaces the download error") {
+        let base = makeTempBase()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let folder = writeModelFolder(base: base, sizes: smallModelFiles)
+        try? WhisperCachedModelStore.recordCompletedLoad(downloadBase: base, repo: whisperRepo, variant: turboVariant, revision: "old-build", modelFolder: folder)
+        try? Data(repeating: 1, count: 3).write(to: folder.appendingPathComponent("TextDecoder.mlmodelc/weights/weight.bin"))
+
+        var loads = 0
+        var threw = false
+        do {
+            _ = try await WhisperCachedModelLoad.run(
+                downloadBase: base, repo: whisperRepo, variant: turboVariant, revision: "new-build",
+                isCurrent: { true },
+                willLoad: { _, _ in },
+                download: { throw FakeLoadError() },
+                load: { _ -> String in loads += 1; return "never" }
+            )
+        } catch {
+            threw = error is FakeLoadError
+        }
+        assertTrue(threw)
+        assertEqual(loads, 0, "a truncated folder is never loaded")
+        assertFalse(FileManager.default.fileExists(atPath: WhisperCachedModelStore.manifestURL(downloadBase: base, variant: turboVariant).path))
+    }
+
+    await runSuite("Whisper load — a failed older-build fallback drops the manifest") {
+        let base = makeTempBase()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let folder = writeModelFolder(base: base, sizes: smallModelFiles)
+        try? WhisperCachedModelStore.recordCompletedLoad(downloadBase: base, repo: whisperRepo, variant: turboVariant, revision: "old-build", modelFolder: folder)
+
+        var threw = false
+        do {
+            _ = try await WhisperCachedModelLoad.run(
+                downloadBase: base, repo: whisperRepo, variant: turboVariant, revision: "new-build",
+                isCurrent: { true },
+                willLoad: { _, _ in },
+                download: { throw FakeLoadError() },
+                load: { _ -> String in throw CocoaError(.fileReadCorruptFile) }
+            )
+        } catch {
+            threw = error is FakeLoadError
+        }
+        assertTrue(threw, "the download error is what surfaces")
         assertFalse(FileManager.default.fileExists(atPath: WhisperCachedModelStore.manifestURL(downloadBase: base, variant: turboVariant).path))
     }
 

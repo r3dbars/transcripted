@@ -158,6 +158,12 @@ extension TranscriptedSettingsView {
         // keyed to them) survive a refresh.
         reloadCustomDictionaryIfChangedElsewhere()
         preferredTranscriptionModel = TranscriptionModelPreferences.preferredModel()
+        // Sizes measured in an earlier presentation can be stale (a model
+        // downloaded or removed since). The first measure stays lazy: Storage
+        // asks for it when it appears.
+        if modelCacheSnapshot != nil {
+            refreshModelCacheSnapshot()
+        }
         uiSoundsEnabled = UISoundPreferences.isEnabled()
         meetingMicProcessingMode = MicrophoneProcessingPreferences.mode()
         showsMicBoostMigrationNote = MicrophoneProcessingPreferences.showsBoostMigrationNote()
@@ -273,8 +279,12 @@ extension TranscriptedSettingsView {
     func removeReclaimableModelCaches() {
         guard !modelCacheCleanupInProgress else { return }
         let includeWhisper = !effectiveTranscriptionModel.isWhisper
-        let includeMeetingTitles = !MeetingTitlesController.shared.isEnabled
+        let includeMeetingTitles = !MeetingTitlesController.shared.sharedModelIsInUse
         let includeAgentSearch = !AgentSearchModelController.shared.modelIsInUse
+        let cohereVariantsToRemove = CohereModelVariant.allCases.filter {
+            $0.modelChoice != effectiveTranscriptionModel
+        }
+        let router = sttRouter
         modelCacheCleanupInProgress = true
         modelCacheCleanupStatus = nil
         modelCacheCleanupStatusDetails = nil
@@ -293,7 +303,14 @@ extension TranscriptedSettingsView {
                 let agentSearchResult = includeAgentSearch
                     ? try await AgentSearchModelController.shared.removeModelWhileOff()
                     : .empty
+                // The router checks again that each variant isn't selected
+                // or in use.
+                var cohereResult = ModelCacheCleanupResult.empty
+                for variant in cohereVariantsToRemove {
+                    cohereResult = cohereResult.merging(try await router.removeCohereDownloadForCleanup(variant))
+                }
                 let result = cachesResult.merging(titlesResult).merging(agentSearchResult)
+                    .merging(cohereResult)
                 let snapshot = ModelCacheInventory.snapshot()
                 await MainActor.run {
                     modelCacheSnapshot = snapshot
@@ -306,7 +323,11 @@ extension TranscriptedSettingsView {
                     }
                 }
             } catch {
+                // A step may have removed files before a later one threw, so
+                // measure again rather than keep showing bytes that are gone.
+                let snapshot = ModelCacheInventory.snapshot()
                 await MainActor.run {
+                    modelCacheSnapshot = snapshot
                     modelCacheCleanupInProgress = false
                     modelCacheCleanupStatus = SettingsActionFailureCopy.modelCacheRemoval
                     modelCacheCleanupStatusDetails = error.localizedDescription

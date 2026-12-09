@@ -24,8 +24,10 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
     let modelCacheCleanupInProgress: Bool
     let modelCacheCleanupStatus: String?
     let modelCacheCleanupStatusDetails: String?
-    let effectiveTranscriptionModelIsWhisper: Bool
-    /// Titles and summaries is off, so its downloaded model can go.
+    /// The selected Voice model. Its download stays; another one's can go.
+    let effectiveTranscriptionModel: TranscriptionModelChoice
+    /// Titles and summaries and Smarter cleanup are both off, so the model
+    /// they share can go.
     let meetingTitlesModelIsReclaimable: Bool
     /// Better search for agents exists in this build (its line always shows).
     var agentSearchIsAvailable = false
@@ -99,6 +101,13 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
         .id("transcripted.settings.section.storage")
         .onAppear {
             if modelCacheSnapshot == nil, !modelCacheLoading {
+                onLoadModelCacheSnapshot()
+            }
+        }
+        // Switching Voice model changes which downloads can go, and the one
+        // just picked may have downloaded since the last measure.
+        .onChange(of: effectiveTranscriptionModel) { _, _ in
+            if modelCacheSnapshot != nil, !modelCacheLoading {
                 onLoadModelCacheSnapshot()
             }
         }
@@ -239,11 +248,7 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
                 if modelCacheLoading, modelCacheSnapshot == nil {
                     ProgressView().controlSize(.small)
                 } else if let snapshot = modelCacheSnapshot {
-                    let reclaimableBytes = snapshot.reclaimableBytes(
-                        includeWhisper: includeWhisperInCleanup,
-                        includeMeetingTitles: meetingTitlesModelIsReclaimable,
-                        includeAgentSearch: agentSearchModelIsReclaimable
-                    )
+                    let reclaimableBytes = cleanupBytes(in: snapshot)
                     // Both cleanups close the Review… panel first, so the
                     // row itself says a removal is running.
                     if modelCacheCleanupInProgress {
@@ -278,17 +283,27 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
     }
 
     private var includeWhisperInCleanup: Bool {
-        !effectiveTranscriptionModelIsWhisper
+        !effectiveTranscriptionModel.isWhisper
+    }
+
+    /// Every Cohere download except the selected Voice model's.
+    private var cohereVariantsInCleanup: Set<CohereModelVariant> {
+        Set(CohereModelVariant.allCases.filter { $0.modelChoice != effectiveTranscriptionModel })
+    }
+
+    private func cleanupBytes(in snapshot: ModelCacheSnapshot) -> Int64 {
+        snapshot.reclaimableBytes(
+            includeWhisper: includeWhisperInCleanup,
+            includeMeetingTitles: meetingTitlesModelIsReclaimable,
+            includeAgentSearch: agentSearchModelIsReclaimable,
+            includeCohere: cohereVariantsInCleanup
+        )
     }
 
     /// What each store takes, then the cleanup. Sizes only; nothing here
     /// opens a file.
     private func modelBreakdown(_ snapshot: ModelCacheSnapshot) -> some View {
-        let reclaimableBytes = snapshot.reclaimableBytes(
-            includeWhisper: includeWhisperInCleanup,
-            includeMeetingTitles: meetingTitlesModelIsReclaimable,
-            includeAgentSearch: agentSearchModelIsReclaimable
-        )
+        let reclaimableBytes = cleanupBytes(in: snapshot)
         return VStack(alignment: .leading, spacing: 10) {
             Text("Voice models on this Mac")
                 .textRole(.heading)
@@ -308,7 +323,15 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
                         ? "\(ModelCacheInventory.formattedByteCount(whisperDisplayBytes)), can go"
                         : "\(ModelCacheInventory.formattedByteCount(whisperDisplayBytes)), in use")
                     : "None")
-                breakdownLine("App cache", snapshot.formattedTranscriptedCacheSize)
+                ForEach(CohereModelVariant.allCases) { variant in
+                    if snapshot.cohereModelBytes(for: variant) > 0 {
+                        breakdownLine(variant.modelChoice.title, cohereVariantsInCleanup.contains(variant)
+                            ? "\(snapshot.formattedCohereModelSize(for: variant)), can go"
+                            : "\(snapshot.formattedCohereModelSize(for: variant)), in use")
+                    }
+                }
+                // Without the Whisper and Cohere bytes listed above.
+                breakdownLine("App cache", snapshot.formattedAppCacheOnlySize)
                 breakdownLine("Meeting titles", snapshot.meetingTitlesModelBytes > 0
                     ? (meetingTitlesModelIsReclaimable
                         ? "\(snapshot.formattedMeetingTitlesModelSize), can go"
@@ -501,7 +524,14 @@ private extension StorageSettingsPage {
             Text(retentionPrompts.pendingDictation.map(StorageConfirmationPolicy.dictationAudioMessage(for:)) ?? "")
         case .freeUpSpace:
             Text(StorageConfirmationPolicy.freeUpSpaceMessage(
-                whisperIsSelected: effectiveTranscriptionModelIsWhisper,
+                whisperIsSelected: effectiveTranscriptionModel.isWhisper,
+                selectedModelTitle: effectiveTranscriptionModel.isCohere
+                    ? effectiveTranscriptionModel.title
+                    : nil,
+                removedCohereModelTitles: CohereModelVariant.allCases
+                    .filter { cohereVariantsInCleanup.contains($0)
+                        && (modelCacheSnapshot?.cohereModelBytes(for: $0) ?? 0) > 0 }
+                    .map(\.modelChoice.title),
                 removesMeetingTitlesModel: meetingTitlesModelIsReclaimable
                     && (modelCacheSnapshot?.meetingTitlesModelBytes ?? 0) > 0,
                 removesWritingModels: (modelCacheSnapshot?.writingModelBytes ?? 0) > 0,
