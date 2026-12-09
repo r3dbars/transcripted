@@ -1,11 +1,11 @@
 // SpeakerPeoplePersonRow.swift
-// One saved person in Settings › Speakers: their voice print (play in the
-// center plays their saved clip), name, meetings and the day last heard, and how far
-// they are from being named on their own ("4 of 5"). The ••• menu offers
-// rename, merge, undo merge and delete; a click opens the rename field in
-// place; a likely duplicate says who ("Same as Marcus?") and opens the merge
-// confirm. Sections and copy: SpeakerPeoplePrintSections.swift and
-// SpeakerPrintDirectory.swift.
+// One saved person in Settings › Speakers' quiet list: their name, and one
+// quiet line under it ("12 meetings", "12 meetings · same as Mark?",
+// "3 meetings · still learning"; words in SpeakerPeopleQuietList). Play
+// sample, the ••• menu (rename, merge, undo merge, delete) and Name for an
+// unnamed voice show on hover. A click opens the rename field in place; the
+// "same as" words open the merge confirm. The list is
+// SpeakerPeoplePrintSections.swift.
 
 import SwiftUI
 import AppKit
@@ -31,118 +31,84 @@ struct SpeakerPersonRow: View {
 
     @State private var isHovering = false
 
-    @Environment(\.colorScheme) private var colorScheme
-
     private var isExpandedRow: Bool { expandedPersonID == profile.id }
     private var typedName: String { nameDraft ?? profile.displayName ?? "" }
 
-    /// Print size in Settings, from the approved mockup.
-    static let printDiameter: CGFloat = 36
-
     var body: some View {
-        let printRow = SpeakerPrintDirectory.row(standing: standing)
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 14) {
-                // The print is the play button: a click (or Space / Return,
-                // or VoiceOver's press) plays this person's saved clip.
-                // Without a clip it's only a picture and a click on it opens
-                // the card like the rest of the row.
-                VoicePrintRepresentable(
-                    model: VoicePrintView.Model(
-                        style: printStyle,
-                        colorIndex: printStyle.preferredColorIndex,
-                        litRings: printRow.litRings,
-                        surface: colorScheme == .dark ? .settingsDark : .settingsLight
-                    ),
-                    diameter: Self.printDiameter,
-                    isPlaying: isPlaying,
-                    accessibilityName: profile.displayName,
-                    // A yes for them from this page (a voice joined them)
-                    // plays the island's match animation here too.
-                    celebrateToken: model.celebrationTokens[profile.id] ?? 0,
-                    onPlay: hasClip ? { model.playSample(for: profile.id) } : nil,
-                    accessibilityIdentifier: "transcripted.speakers.person.play"
-                )
-                .frame(width: Self.printDiameter, height: Self.printDiameter)
-                // The AppKit print still gets the click (and plays), but the
-                // row's tap below would fire too, so a no-op tap here claims
-                // it first. Off without a clip: the print passes clicks
-                // through and the row opens.
-                .gesture(TapGesture().onEnded {}, including: hasClip ? .all : .none)
-                .help(SpeakerClipPlaybackPresentation.helpText(hasClip: hasClip, isPlaying: isPlaying))
-
+            HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 8) {
-                        Button(action: toggleExpansion) {
-                            Text(displayName)
-                                .font(TextRole.body.font(weight: .semibold))
-                                .foregroundStyle(profile.displayName == nil ? LibraryTokens.ink2 : Color.primary)
-                                .lineLimit(1)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityHint(isExpandedRow ? "Close name editor" : "Open name editor")
+                    Button(action: toggleExpansion) {
+                        Text(displayName)
+                            .font(TextRole.body.font(weight: .semibold))
+                            .foregroundStyle(profile.displayName == nil ? LibraryTokens.ink2 : Color.primary)
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(isExpandedRow ? "Close name editor" : "Open name editor")
 
-                        if let duplicate = likelyDuplicate {
-                            // Says who, and one click asks to merge them.
+                    // "12 meetings", with at most one quiet extra: "same as
+                    // Mark?" (the merge suggestion; clicking it asks to
+                    // merge) or "still learning".
+                    if let duplicate = likelyDuplicate {
+                        HStack(spacing: 0) {
+                            Text(SpeakerPeopleQuietList.meetingsText(profile.callCount) + " \u{00B7} ")
+                                .font(LibraryTokens.meta)
+                                .monospacedDigit()
+                                .foregroundStyle(LibraryTokens.ink2)
                             Button {
                                 pendingMergeTarget = duplicate
                                 showMergeConfirmation = true
                             } label: {
-                                SpeakerStatusBadge(
-                                    title: SpeakerVoiceRowMenuPolicy.sameAsTitle(for: duplicate.displayName),
-                                    color: LibraryTokens.ink2
-                                )
-                                .underline(pattern: .dot)
-                                // A 24 pt tall target that doesn't make the name line taller.
-                                .frame(minHeight: 24)
-                                .contentShape(Rectangle())
+                                Text(SpeakerPeopleQuietList.sameAsPhrase(for: duplicate.displayName))
+                                    .font(LibraryTokens.meta)
+                                    .foregroundStyle(LibraryTokens.ink2)
+                                    .underline(pattern: .dot)
+                                    // A 24 pt tall target that doesn't make the line taller.
+                                    .frame(minHeight: 24)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .padding(.vertical, -4)
                             .help("Merge into \(SpeakerDuplicateCandidate.displayName(for: duplicate))")
                             .accessibilityIdentifier("transcripted.speakers.person.same-as")
-                        } else if let badge {
-                            SpeakerStatusBadge(title: badge)
                         }
-                    }
-
-                    HStack(spacing: 8) {
+                        .lineLimit(1)
+                    } else {
                         Text(metadataLine)
                             .font(LibraryTokens.meta)
                             .monospacedDigit()
                             .foregroundStyle(LibraryTokens.ink2)
                             .lineLimit(1)
-
-                        if let hint = printRow.hint {
-                            Text(hint.text)
-                                .font(LibraryTokens.meta.weight(.medium))
-                                .foregroundStyle(hint.usesPersonColor ? personTextColor : LibraryTokens.ink2)
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
                     }
 
-                    if let quote = displayedQuote {
+                    if isPlaying, let quote = displayedQuote {
                         Text("“\(quote)”")
                             .font(LibraryTokens.meta)
                             .foregroundStyle(LibraryTokens.ink2)
                             .lineLimit(2)
                     }
                 }
-                .help(standingExplanation ?? (profile.displayName == nil ? "Name this voice" : "Rename"))
+                .help(rowHelp)
                 .accessibilityHint(standingExplanation ?? "")
 
                 Spacer(minLength: 12)
 
-                // An unnamed voice says what to do with it.
-                if profile.displayName == nil, !isExpandedRow {
-                    Button("Name") { toggleExpansion() }
-                        .buttonStyle(.transcriptedQuiet)
-                        .controlSize(.small)
-                        .accessibilityIdentifier("transcripted.speakers.person.name")
+                // Actions show on hover (or while the row is open or its
+                // sample plays); VoiceOver and keyboard still reach them.
+                HStack(spacing: 4) {
+                    if hasClip { playButton }
+                    // An unnamed voice says what to do with it.
+                    if profile.displayName == nil, !isExpandedRow {
+                        Button("Name") { toggleExpansion() }
+                            .buttonStyle(.transcriptedQuiet)
+                            .controlSize(.small)
+                            .accessibilityIdentifier("transcripted.speakers.person.name")
+                    }
+                    rowMenu
                 }
-
-                rowMenu
+                .opacity(showsActions ? 1 : 0)
+                .animation(.easeOut(duration: 0.12), value: showsActions)
             }
             .padding(.vertical, 10)
             .padding(.horizontal, 12)
@@ -241,7 +207,9 @@ struct SpeakerPersonRow: View {
             systemName: "ellipsis",
             foregroundColor: .secondary,
             fontSize: 13,
-            fontWeight: .semibold
+            fontWeight: .semibold,
+            normalFill: .clear,
+            normalStroke: .clear
         )
         .accessibilityHidden(true)
         .overlay {
@@ -252,6 +220,13 @@ struct SpeakerPersonRow: View {
                 buildMenu: {
                     let menu = NSMenu()
                     menu.autoenablesItems = false
+
+                    if hasClip {
+                        menu.addItem(SpeakerRowClosureMenuItem(
+                            title: isPlaying ? "Stop sample" : "Play sample",
+                            action: { model.playSample(for: profile.id) }
+                        ))
+                    }
 
                     menu.addItem(SpeakerRowClosureMenuItem(
                         title: profile.displayName == nil ? "Name…" : "Rename…",
@@ -320,7 +295,12 @@ struct SpeakerPersonRow: View {
     }
 
     private var metadataLine: String {
-        SpeakerPrintDirectory.metaLine(meetings: profile.callCount, lastHeard: profile.lastSeen, now: Date())
+        SpeakerPeopleQuietList.subtitle(
+            meetings: profile.callCount,
+            hasLikelyDuplicate: false,
+            sameAsName: nil,
+            isStillLearning: isStillLearning
+        )
     }
 
     // MARK: - Expansion
@@ -363,7 +343,7 @@ struct SpeakerPersonRow: View {
                 Text(renameErrorMessage).font(LibraryTokens.meta).foregroundStyle(LibraryTokens.attention)
             }
         }
-        .padding(.leading, Self.printDiameter + 14)
+        .padding(.leading, 0)
         .padding(.vertical, 4)
         .padding(.bottom, 8)
         .accessibilityIdentifier("transcripted.speakers.person.expansion")
@@ -449,7 +429,9 @@ struct SpeakerPersonRow: View {
         return "Delete \(name)?"
     }
 
-    private var badge: String? {
+    /// Not drawn as a badge any more; it rides in the row's hover text so
+    /// "Check name" and "Waiting in review" are still said, quietly.
+    private var statusNote: String? {
         if profile.disputeCount > 0 {
             return "Check name"
         }
@@ -473,26 +455,51 @@ struct SpeakerPersonRow: View {
         if let url = model.clipURL(for: profile.id), playback.isPlaying(url) {
             return playback.activeValidatedQuote
         }
-        return model.clipSampleText(for: profile.id)
+        return nil
     }
 
-    // MARK: - Voice print
+    // MARK: - Quiet line and actions
 
     /// Nil for a voice with no name yet.
     private var standing: SpeakerNamingStanding? {
         model.namingStanding(for: profile)
     }
 
-    /// Settings lists everyone at once, so each person keeps their own
-    /// preferred color (no per-call de-duplication as in the island).
-    private var printStyle: VoicePrintStyle {
-        VoicePrintStyle(id: profile.id)
+    private var isStillLearning: Bool {
+        SpeakerPrintDirectory.row(standing: standing).section == .stillLearning
     }
 
-    /// "One more yes" in the person's print color, a darker shade of it on
-    /// a light window so the small text stays readable.
-    private var personTextColor: Color {
-        SpeakerPrintInk.hintColor(for: profile.id, colorScheme: colorScheme)
+    /// Actions show on hover, while the row is open, or while its sample plays.
+    private var showsActions: Bool {
+        isHovering || isExpandedRow || isPlaying
+    }
+
+    /// Hover text for the name block: how far they are from being named on
+    /// their own, plus a quiet status note when there is one.
+    private var rowHelp: String {
+        var parts: [String] = []
+        if let statusNote { parts.append(statusNote) }
+        parts.append(standingExplanation ?? (profile.displayName == nil ? "Name this voice" : "Rename"))
+        return parts.joined(separator: ". ")
+    }
+
+    private var playButton: some View {
+        Button {
+            model.playSample(for: profile.id)
+        } label: {
+            Image(systemName: isPlaying ? "stop.fill" : "play.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(LibraryTokens.ink2)
+                .frame(
+                    width: SpeakerPeopleSettingsPolishContract.minimumHitTarget,
+                    height: SpeakerPeopleSettingsPolishContract.minimumHitTarget
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(SpeakerClipPlaybackPresentation.helpText(hasClip: hasClip, isPlaying: isPlaying))
+        .accessibilityLabel(isPlaying ? "Stop sample" : "Play sample")
+        .accessibilityIdentifier("transcripted.speakers.person.play")
     }
 
     /// Hover and VoiceOver hint: how far this person is from being named on
@@ -512,20 +519,6 @@ struct SpeakerPersonRow: View {
         let name = target.displayName ?? "Unknown voice"
         let meetings = target.callCount == 1 ? "1 meeting" : "\(target.callCount) meetings"
         return "\(name) (\(meetings))"
-    }
-}
-
-/// Quiet inline status note next to a speaker's name — e.g. "Possible duplicate".
-/// Plain ink text, no filled capsule: hierarchy comes from ink level, not a box.
-private struct SpeakerStatusBadge: View {
-    let title: String
-    var color = LibraryTokens.ink3
-
-    var body: some View {
-        Text(title)
-            .font(LibraryTokens.meta.weight(.medium))
-            .foregroundStyle(color)
-            .lineLimit(1)
     }
 }
 

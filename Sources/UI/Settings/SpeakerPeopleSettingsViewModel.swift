@@ -36,6 +36,9 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
     /// that holds them, for the Meetings page.
     private(set) var meetingNamingByTranscriptPath: [String: SpeakerReviewStack.MeetingNaming] = [:]
     @Published private(set) var hasLoadedProfiles = false
+    /// Set when Meetings or Home asks for "Who spoke?"; the page opens its
+    /// cards and takes the request (a page not on screen yet takes it later).
+    @Published var reviewOpenRequested = false
     /// Bumped to ask the "Search speakers" field to take focus (⌘F).
     @Published private(set) var searchFocusRequestToken = 0
     private var searchFocusLatch = SettingsFocusRequestLatch()
