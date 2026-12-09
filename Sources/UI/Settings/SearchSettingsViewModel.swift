@@ -372,6 +372,7 @@ final class SearchSettingsViewModel: ObservableObject {
 
     func stopWritingCaptureAndDeleteFiles() {
         writingCardModel.deleteAllSavedWriting()
+        AgentActivityLogQueue.forget(kinds: ["writing"], supportRoot: supportRoot)
         writingCaptureEnabled = writingCardModel.isEnabled
         isDeletingWriting = writingCardModel.isDeleting
         writingDeleteFailed = writingCardModel.deleteFailed
@@ -611,6 +612,9 @@ final class SearchSettingsViewModel: ObservableObject {
         Self.sourcesSaveQueue.async {
             try? MCPSearchSourcesConfig.save(toSave, supportRoot: root)
         }
+        // A source turned off takes its lines in the agent activity log with it.
+        let off = [("meeting", toSave.meetings), ("dictation", toSave.dictations), ("writing", toSave.writing)]
+        AgentActivityLogQueue.forget(kinds: Set(off.filter { !$0.1 }.map(\.0)), supportRoot: root)
 
         if let turnedOnKind, isSmarterSearchReady, !isIndexing {
             let needsEmbedding = (snapshot?.searchableFiles ?? []).contains {

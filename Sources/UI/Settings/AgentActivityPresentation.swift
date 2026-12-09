@@ -3,7 +3,7 @@ import Foundation
 /// Words and rows for the Agents page's "Recent agent activity" list and the
 /// per-tool "used 4m ago" line. Pure, so every phrase is testable. The data is
 /// the local `AgentActivityLog` the MCP helper writes; nothing here is analytics
-/// and none of it leaves this Mac.
+/// and none of it leaves this Mac. The log holds counts, not content.
 enum AgentActivityPresentation {
     /// How many calls the page shows; the log itself keeps more.
     static let visibleRowLimit = 10
@@ -12,9 +12,9 @@ enum AgentActivityPresentation {
         let id: String
         /// Who asked: a known tool's name, the client's own name, or "An AI tool".
         let client: String
-        /// What was asked: "Searched “pricing”".
+        /// What was asked: "Searched your captures".
         let title: String
-        /// What came back: "Read 2 meetings · Pricing review, Weekly sync".
+        /// What came back: "Returned 2 meetings, 1 dictation day".
         let detail: String?
         let at: Date
     }
@@ -66,29 +66,29 @@ enum AgentActivityPresentation {
 
     static func rows(
         from entries: [AgentActivityEntry],
-        limit: Int = visibleRowLimit,
-        calendar: Calendar = .current,
-        locale: Locale = .current
+        limit: Int = visibleRowLimit
     ) -> [Row] {
         entries.prefix(limit).enumerated().map { offset, entry in
             Row(
                 id: "\(entry.at.timeIntervalSince1970)-\(offset)-\(entry.tool)",
                 client: clientName(for: entry),
                 title: title(for: entry),
-                detail: detail(for: entry, calendar: calendar, locale: locale),
+                detail: detail(for: entry),
                 at: entry.at
             )
         }
     }
 
+    /// The log keeps no search words, names or titles, so titles say what
+    /// kind of call it was, plus a checked day or a count when there is one.
     static func title(for entry: AgentActivityEntry) -> String {
         let summary = entry.summary
-        let quoted = summary.map { "“\($0)”" }
+        let attempted = entry.blocked || entry.failed
         switch entry.tool {
         case "search":
-            return quoted.map { "Searched \($0)" } ?? "Searched your captures"
+            return "Searched your captures"
         case "who_is":
-            return quoted.map { "Asked who is \($0)" } ?? "Asked who someone is"
+            return "Asked who someone is"
         case "recent_context":
             return summary.map { "Recent context · \($0)" } ?? "Recent context"
         case "list_meetings":
@@ -98,11 +98,11 @@ enum AgentActivityPresentation {
         case "list_writing":
             return listTitle("Listed writing", summary)
         case "read_meeting":
-            return "Read a meeting"
+            return attempted ? "Tried to read a meeting" : "Read a meeting"
         case "read_dictation":
-            return "Read a dictation day"
+            return attempted ? "Tried to read a dictation day" : "Read a dictation day"
         case "read_writing":
-            return "Read a writing day"
+            return attempted ? "Tried to read a writing day" : "Read a writing day"
         case "status":
             return "Checked what's available"
         case "add_dictionary_words":
@@ -116,43 +116,31 @@ enum AgentActivityPresentation {
         summary.map { "\(base) · \($0)" } ?? base
     }
 
-    static func detail(
-        for entry: AgentActivityEntry,
-        calendar: Calendar = .current,
-        locale: Locale = .current
-    ) -> String? {
+    static func detail(for entry: AgentActivityEntry) -> String? {
+        if entry.blocked { return "Blocked: that source is off" }
         if entry.failed { return "Didn't go through" }
-        guard entry.resultCount != nil else { return nil }
-        let reads = entry.tool.hasPrefix("read_")
-        if entry.captures.isEmpty {
+        guard let total = entry.resultCount else { return nil }
+        // A read's title already says what it read.
+        if entry.tool.hasPrefix("read_") { return nil }
+        guard total > 0 else {
             return entry.tool == "search" || entry.tool.hasPrefix("list_") || entry.tool == "recent_context" || entry.tool == "who_is"
                 ? "Nothing matched"
                 : nil
         }
-        let names = entry.captures.prefix(2)
-            .map { displayName(for: $0, calendar: calendar, locale: locale) }
-            .joined(separator: ", ")
-        // A read names the one capture; the title already says it was read.
-        if reads { return names }
-        let more = max(0, (entry.resultCount ?? entry.captures.count) - 2)
-        let tail = more > 0 ? "\(names) +\(more) more" : names
-        return "Returned \(countPhrase(for: entry)) · \(tail)"
+        return "Returned \(countPhrase(for: entry))"
     }
 
     /// "2 meetings", "1 meeting, 2 dictation days".
     static func countPhrase(for entry: AgentActivityEntry) -> String {
-        let total = entry.resultCount ?? entry.captures.count
-        let shown = entry.captures.count
-        // The log keeps the first few captures; past that, say how many.
-        guard total <= shown else { return total == 1 ? "1 capture" : "\(total) captures" }
-        let order = ["meeting", "dictation", "writing"]
         var parts: [String] = []
-        for kind in order {
-            let count = entry.captures.filter { $0.kind == kind }.count
+        for kind in AgentActivityEntry.knownKinds {
+            let count = entry.kinds[kind] ?? 0
             guard count > 0 else { continue }
             parts.append("\(count) \(noun(for: kind, count: count))")
         }
-        return parts.joined(separator: ", ")
+        guard parts.isEmpty else { return parts.joined(separator: ", ") }
+        let total = entry.resultCount ?? 0
+        return total == 1 ? "1 capture" : "\(total) captures"
     }
 
     private static func noun(for kind: String, count: Int) -> String {
@@ -161,20 +149,6 @@ enum AgentActivityPresentation {
         case "writing": return count == 1 ? "writing day" : "writing days"
         default: return count == 1 ? "meeting" : "meetings"
         }
-    }
-
-    /// A meeting's title, or a day file's date ("Nov 30") when it has one.
-    static func displayName(
-        for capture: AgentActivityEntry.Capture,
-        calendar: Calendar = .current,
-        locale: Locale = .current
-    ) -> String {
-        guard capture.kind != "meeting",
-              let range = capture.name.range(of: #"\d{4}-\d{2}-\d{2}"#, options: .regularExpression) else {
-            return capture.name
-        }
-        let day = String(capture.name[range])
-        return AgentSourcePresentation.shortDay(day, calendar: calendar, locale: locale) ?? capture.name
     }
 
     // MARK: - When
@@ -186,20 +160,57 @@ enum AgentActivityPresentation {
         calendar: Calendar = .current,
         locale: Locale = .current
     ) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
         if calendar.isDate(date, inSameDayAs: now) {
-            formatter.timeStyle = .short
-            formatter.dateStyle = .none
-            return formatter.string(from: date)
+            return AgentDateFormatters.string(from: date, style: .shortTime, calendar: calendar, locale: locale)
         }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
            calendar.isDate(date, inSameDayAs: yesterday) {
             return "Yesterday"
         }
-        formatter.setLocalizedDateFormatFromTemplate("MMMd")
+        return AgentDateFormatters.string(from: date, style: .template("MMMd"), calendar: calendar, locale: locale)
+    }
+}
+
+/// The Agents page's date formatters, made once per style, calendar and
+/// locale instead of on every redraw. Only the main actor's views and pure
+/// tests use them; the lock keeps that safe anyway.
+enum AgentDateFormatters {
+    enum Style: Hashable {
+        case shortTime
+        case template(String)
+    }
+
+    private struct Key: Hashable {
+        let style: Style
+        let calendar: Calendar
+        let locale: Locale
+    }
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var cache: [Key: DateFormatter] = [:]
+
+    static func string(from date: Date, style: Style, calendar: Calendar, locale: Locale) -> String {
+        let key = Key(style: style, calendar: calendar, locale: locale)
+        lock.lock()
+        defer { lock.unlock() }
+        let formatter: DateFormatter
+        if let cached = cache[key] {
+            formatter = cached
+        } else {
+            formatter = DateFormatter()
+            formatter.locale = locale
+            formatter.calendar = calendar
+            formatter.timeZone = calendar.timeZone
+            switch style {
+            case .shortTime:
+                formatter.timeStyle = .short
+                formatter.dateStyle = .none
+            case .template(let template):
+                formatter.setLocalizedDateFormatFromTemplate(template)
+            }
+            if cache.count > 32 { cache.removeAll() }
+            cache[key] = formatter
+        }
         return formatter.string(from: date)
     }
 }

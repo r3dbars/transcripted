@@ -104,7 +104,7 @@ enum DictionaryWordArguments {
         }
     }
 
-    private static func items(of value: Value) throws -> [Value] {
+    static func items(of value: Value) throws -> [Value] {
         switch value {
         case .array(let items):
             return items

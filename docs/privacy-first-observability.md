@@ -476,18 +476,29 @@ for the person who owns the Mac, not an observability lane:
   path with `AgentCaptureQueryTelemetry`, the coarse bucketed analytics event
   (`agent_capture_query_observed`), which is unchanged. No analytics event,
   diagnostics bundle or support export reads this file.
-- Each line holds the time, the tool name, the client name from the MCP
-  handshake (`clientInfo.name`), a short note on what was asked (the search
-  words, a day, a filename, a speaker name), how many captures came back, and
-  the first ten of them (meeting titles; dictation and writing days by file
-  name). Because it can hold search words and meeting titles, the privacy
-  contract above (nothing off-device) is what keeps it safe: do not copy these
-  fields into logs, analytics, Sentry or QA reports.
+- Each line holds only coarse facts: the time, the tool name, the client name
+  from the MCP handshake (`clientInfo.name`), how many captures of each kind
+  came back, and whether the call failed or was blocked because its source is
+  off. A short note is kept only when the helper built it from checked values:
+  a `yyyy-MM-dd` day or range on list calls, or a word count. It never holds
+  search words, speaker names, meeting titles or filenames, even locally, so
+  it can't outlive a deleted capture in any way that names it. Still, don't
+  copy its fields into logs, analytics, Sentry or QA reports.
+- A read of a source that's turned off is logged as blocked, never as a read.
 - `add_dictionary_words` logs only how many words were sent, never the words.
-- It is bounded to the newest 200 lines and 256 KB, written off the reply path,
-  owner-only (0600), and Clear on the Agents page deletes the file.
-- Queries from inside Transcripted (Write for Me's context search sets
-  `TRANSCRIPTED_MCP_DISABLE_ANALYTICS=1`) are not an agent's and are not logged.
+- It is bounded to the newest 200 lines, 256 KB, and 8 KB per line (text
+  fields are capped in characters and UTF-8 bytes, and an oversize line is
+  dropped, never written), written off the reply path, owner-only (0600).
+  Clear on the Agents page deletes the file. Turning a source off, or "Stop
+  and delete all saved writing", drops the lines that read that source.
+- Harness runs never write the real file: the helper records only when no
+  harness variable is set, or when `TRANSCRIPTED_SUPPORT_ROOT` /
+  `TRANSCRIPTED_CONTAINER_DIR` point somewhere other than the real support
+  folder (`CustomDictionaryLocation.harnessEnvironmentKeys`).
+- Calls from inside Transcripted set `TRANSCRIPTED_MCP_INTERNAL_CALLER=1` and
+  are not logged. That switch is separate from the analytics opt-out
+  (`TRANSCRIPTED_MCP_DISABLE_ANALYTICS=1`), so opting an agent out of
+  analytics doesn't hide its calls from the Agents page.
 
 ## Meeting measurement scope
 

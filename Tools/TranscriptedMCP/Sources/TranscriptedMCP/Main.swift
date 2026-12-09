@@ -124,7 +124,7 @@ struct TranscriptedMCP {
 
         // The local record of what AI tools ask for, shown on the app's Agents
         // page. It writes only to Application Support and is never sent anywhere.
-        let activity = AgentActivityRecorder.live(supportRoot: supportRoot())
+        let activity = AgentActivityRecorder.live()
         await registerToolHandlers(server: server, index: index, directories: directories, activity: activity) {
             sourcesLoader.current()
         }
@@ -167,23 +167,32 @@ struct TranscriptedMCP {
       TRANSCRIPTED_INDEX_DIR        SQLite index directory override.
       TRANSCRIPTED_SUPPORT_ROOT     Folder holding models/ and mcp/ for meaning search
                                     (default: ~/Library/Application Support/Transcripted).
+      TRANSCRIPTED_CONTAINER_DIR    Absolute folder standing in for that support folder.
       TRANSCRIPTED_MCP_DISABLE_ANALYTICS  Set to 1 to send no anonymous query analytics.
+                                    The Agents page's local activity list is separate.
     """
 
     /// The app's Application Support folder, which holds the search model
     /// and the embedding program, unless `TRANSCRIPTED_SUPPORT_ROOT` or
-    /// `TRANSCRIPTED_CONTAINER_DIR` names another (tests and harnesses).
-    static func supportRoot(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+    /// `TRANSCRIPTED_CONTAINER_DIR` names another (tests and harnesses). A
+    /// container is the whole support folder, as in the app
+    /// (`transcriptedAppSupportRootURL`), and only counts when absolute.
+    static func supportRoot(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        defaultRoot: URL = defaultSupportRoot
+    ) -> URL {
         if let override = environment["TRANSCRIPTED_SUPPORT_ROOT"]?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
             return URL(fileURLWithPath: (override as NSString).expandingTildeInPath, isDirectory: true)
         }
-        if let container = environment["TRANSCRIPTED_CONTAINER_DIR"]?.trimmingCharacters(in: .whitespacesAndNewlines), !container.isEmpty {
-            let containerURL = URL(fileURLWithPath: (container as NSString).expandingTildeInPath, isDirectory: true)
-            return containerURL
-                .appendingPathComponent("Library", isDirectory: true)
-                .appendingPathComponent("Application Support", isDirectory: true)
-                .appendingPathComponent("Transcripted", isDirectory: true)
+        if let container = environment["TRANSCRIPTED_CONTAINER_DIR"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           container.hasPrefix("/") {
+            return URL(fileURLWithPath: container, isDirectory: true).standardizedFileURL
         }
+        return defaultRoot
+    }
+
+    /// `~/Library/Application Support/Transcripted`, the user's real folder.
+    static var defaultSupportRoot: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
         return base.appendingPathComponent("Transcripted", isDirectory: true)
