@@ -38,6 +38,9 @@ class DictationSessionController: ObservableObject {
     /// The take whose ⌘V has gone out while its paste is still being
     /// confirmed. Esc then keeps the take instead of cancelling it.
     var pasteAwaitingConfirmationSessionID: UUID?
+    /// The take Esc kept during paste confirmation. It's saved, but Auto
+    /// Enter stands down for it.
+    var escKeptSessionID: UUID?
     let autoSender = DictationAutoSender()
     let accessibilityPrimer = DictationTargetAccessibilityPrimer()
     /// Unconfirmed pastes in a row with Accessibility on (a stale grant).
@@ -102,7 +105,8 @@ class DictationSessionController: ObservableObject {
                 case .dismissMessage:
                     self.overlayController?.dismissError()
                 case .keepTake:
-                    self.appState?.logger.log("DICTATION | Esc during paste confirmation; keeping the pasted take")
+                    self.escKeptSessionID = self.currentDictationSessionID
+                    self.appState?.logger.log("DICTATION | Esc during paste confirmation; keeping the pasted take, no Auto Enter")
                 case .cancel:
                     self.cancelDictation()
                 }

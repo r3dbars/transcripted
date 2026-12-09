@@ -17,6 +17,7 @@ extension DictationSessionController {
         _ text: String,
         message: String,
         hint: String,
+        wordsSaved: Bool = true,
         overlayController: FloatingOverlayController
     ) {
         overlayController.showClipboardBusyNotice(text, fallbackMessage: message, hint: hint) { [weak self, weak overlayController] in
@@ -24,7 +25,9 @@ extension DictationSessionController {
             let pasteboard = NSPasteboard.general
             pasteboard.clearContents()
             guard pasteboard.setString(text, forType: .string) else {
-                overlayController.showError("Couldn't copy your words. They're saved in Dictations.")
+                overlayController.showError(
+                    DictationDeliveryPresentation.clipboardBusyCopyFailedMessage(wordsSaved: wordsSaved)
+                )
                 return
             }
             self.showNotPasted(
@@ -303,6 +306,10 @@ extension DictationSessionController {
         guard DictationSessionCompletionPolicy.canPublish(
             sessionID: sessionID, currentSessionID: currentDictationSessionID,
             isDictating: isDictating, cancelled: Task.isCancelled
+        ) else { return .disabled }
+        // Esc during paste confirmation kept the take but never sends it.
+        guard DictationEscapeCancelPolicy.allowsAutoEnter(
+            sessionID: sessionID, escKeptSessionID: escKeptSessionID
         ) else { return .disabled }
         return autoSender.send(autoSendRequestDecision.key, target: sessionPasteTarget)
     }

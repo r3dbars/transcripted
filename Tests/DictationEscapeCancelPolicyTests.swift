@@ -1,3 +1,5 @@
+import Foundation
+
 func testDictationEscapeCancelPolicy() {
     runSuite("DictationEscapeCancelPolicy cancels at once before much audio exists") {
         assertEqual(
@@ -55,6 +57,27 @@ func testDictationEscapeCancelPolicy() {
             DictationEscapeCancelPolicy.sessionAction(isDictating: false, pasteSentForThisTake: false),
             .dismissMessage,
             "with no take running, Esc only closes the message"
+        )
+    }
+
+    runSuite("DictationEscapeCancelPolicy: Esc after Cmd+V keeps the take and doesn't auto-send") {
+        let keptTake = UUID()
+        assertEqual(
+            DictationEscapeCancelPolicy.sessionAction(isDictating: true, pasteSentForThisTake: true),
+            .keepTake,
+            "the pasted take is kept"
+        )
+        assertFalse(
+            DictationEscapeCancelPolicy.allowsAutoEnter(sessionID: keptTake, escKeptSessionID: keptTake),
+            "the cancel key never sends the message it was pressed over"
+        )
+        assertTrue(
+            DictationEscapeCancelPolicy.allowsAutoEnter(sessionID: UUID(), escKeptSessionID: keptTake),
+            "a later take still gets Auto Enter"
+        )
+        assertTrue(
+            DictationEscapeCancelPolicy.allowsAutoEnter(sessionID: keptTake, escKeptSessionID: nil),
+            "without Esc, Auto Enter runs as before"
         )
     }
 }

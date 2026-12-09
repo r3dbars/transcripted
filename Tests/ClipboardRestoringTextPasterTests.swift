@@ -540,9 +540,19 @@ func testClipboardRestoringTextPaster() async {
             guard case .clipboardBusy(let message, let hint) = refused else {
                 return assertTrue(false, "the words never reached the clipboard, so Copy is still offered: \(refused)")
             }
-            assertEqual(hint, cause.notPastedHint)
+            // The island shows the hint, not the message, so the save failure must be in the hint.
+            assertTrue(hint.hasPrefix(cause.notPastedHint), "the clipboard cause is still said: \(hint)")
+            assertTrue(hint.hasSuffix("Couldn't save a local copy."), "the island says the save failed: \(hint)")
             assertFalse(message.contains(DictationPasteSavedClaim.dictationWasSaved), "the save failed: \(message)")
             assertTrue(message.hasSuffix("Couldn't save a local copy."), "the save failure is said: \(message)")
+            assertFalse(
+                DictationDeliveryPresentation.clipboardBusyCopyFailedMessage(wordsSaved: false).contains("saved"),
+                "a Copy that fails doesn't claim unsaved words are in Dictations"
+            )
+            assertTrue(
+                DictationDeliveryPresentation.clipboardBusyCopyFailedMessage(wordsSaved: true).hasSuffix("They're saved in Dictations."),
+                "a Copy that fails on a saved take still points at Dictations"
+            )
 
             let writeFailed = DictationDeliveryPresentation.resolve(
                 outcome: .failed(

@@ -108,6 +108,14 @@ enum DictationDeliveryPresentation: Equatable {
     }
     static let pendingAudioNotice = "The recording is safe locally, but saving its audio needs repair."
 
+    /// What the clipboard-busy notice's Copy says when the copy itself fails.
+    /// It only points at Dictations when the take was actually saved there.
+    static func clipboardBusyCopyFailedMessage(wordsSaved: Bool) -> String {
+        wordsSaved
+            ? "Couldn't copy your words. They're saved in Dictations."
+            : "Couldn't copy your words."
+    }
+
     /// Audio retention must not take away Copy, Paste, or an Auto Enter warning.
     /// Only a successful paste has no immediate delivery-recovery action to lose.
     var canOfferAudioRetentionRetry: Bool {
@@ -168,9 +176,11 @@ enum DictationDeliveryPresentation: Equatable {
                 "\(DictationPasteSavedClaim.removed(from: message)) \($0)"
             } ?? message
             // The words never reached the clipboard; Copy is still the way
-            // to get them, whether or not the save worked.
+            // to get them, whether or not the save worked. The island shows
+            // the hint, not the message, so a failed save goes there too.
             if case .clipboardBusy(let cause) = outcome.notPastedOffer {
-                return .clipboardBusy(message: combined, hint: cause.notPastedHint)
+                let hint = saveFailureMessage.map { "\(cause.notPastedHint) \($0)" } ?? cause.notPastedHint
+                return .clipboardBusy(message: combined, hint: hint)
             }
             return .error(combined)
         }
