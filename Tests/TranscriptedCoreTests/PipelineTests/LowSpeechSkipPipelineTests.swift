@@ -5,8 +5,8 @@ import FluidAudio
 @testable import TranscriptedCore
 
 /// Promise: a live meeting started with a speech minimum is dropped when the
-/// speech its audio showed (not the words STT read) is under that AND its
-/// capture was clean. STT reading little or nothing never causes a skip.
+/// speech its audio showed (not the words STT read) is under that, a scan of
+/// each track's waveform agrees, AND its capture was clean. STT reading little or nothing never causes a skip.
 /// A dropped meeting leaves no Markdown, retained audio, failed row, scratch
 /// audio or voice profile. Any sign a short total came from a broken track
 /// (a failed mic, a missing call track, capture gaps, dropped speech, a track
@@ -449,6 +449,78 @@ extension TranscriptionTaskManagerMetadataTests {
         try await waitUntil { fixture.manager.activeCount == 0 }
 
         assertSaved(fixture)
+    }
+
+    // MARK: Quiet speech the detectors only partly heard
+
+    func testLowSpeechSkipKeepsAQuietCallTheDiarizerOnlyPartlyHeard() async throws {
+        // A quiet remote voice talks for 40 s; the diarizer catches one 2 s
+        // turn and STT reads one word in it. The mic is room tone (a muted
+        // caller). The call's waveform still rises and falls like speech.
+        let fixture = try lowSpeechFixture(
+            duration: 50,
+            speechToText: LowSpeechPartialMissSpeechToTextEngine(system: ["Okay."], mic: []),
+            diarizedSegments: lowSpeechTurns(1, length: 2, every: 1)
+        )
+        try writeLowSpeechSamples(lowSpeechRoomTone(seconds: 50), to: try XCTUnwrap(fixture.mic))
+        try writeLowSpeechSamples(lowSpeechVoice(seconds: 40, level: 0.005) + silence(10), to: try XCTUnwrap(fixture.system))
+        start(fixture)
+        try await waitUntil { fixture.manager.activeCount == 0 }
+
+        assertSaved(fixture)
+    }
+
+    func testLowSpeechSkipKeepsQuietMicSpeechUnderTheSpeechThreshold() async throws {
+        // 40 s of quiet mic talk (under the 0.003 speech threshold) and one
+        // louder 1 s phrase the threshold does catch. The call has one word.
+        let fixture = try lowSpeechFixture(
+            duration: 45,
+            speechToText: LowSpeechPartialMissSpeechToTextEngine(system: ["Okay."], mic: []),
+            diarizedSegments: lowSpeechTurns(1, length: 2, every: 1)
+        )
+        let mic = lowSpeechVoice(seconds: 1, level: 0.05) + silence(1) + lowSpeechVoice(seconds: 40, level: 0.005) + silence(3)
+        try writeLowSpeechSamples(mic, to: try XCTUnwrap(fixture.mic))
+        start(fixture)
+        try await waitUntil { fixture.manager.activeCount == 0 }
+
+        assertSaved(fixture)
+    }
+
+    func testLowSpeechSkipKeepsQuietMicSpeechNextToALoudKnock() async throws {
+        // 40 s of quiet talk in a 60 s meeting, plus a 1 s desk knock loud
+        // enough to raise the mic's speech threshold over all of the talk.
+        let fixture = try lowSpeechFixture(
+            duration: 60,
+            speechToText: LowSpeechPartialMissSpeechToTextEngine(system: ["Okay."], mic: []),
+            diarizedSegments: lowSpeechTurns(1, length: 2, every: 1)
+        )
+        let knock: [Float] = (0..<16_000).map { index -> Float in
+            let t = Double(index) / 16_000
+            return Float(0.5 * sin(2 * Double.pi * 90 * t))
+        }
+        let mic = silence(5) + knock + silence(4) + lowSpeechVoice(seconds: 40, level: 0.01) + lowSpeechRoomTone(seconds: 10)
+        try writeLowSpeechSamples(mic, to: try XCTUnwrap(fixture.mic))
+        start(fixture)
+        try await waitUntil { fixture.manager.activeCount == 0 }
+
+        assertSaved(fixture)
+    }
+
+    func testLowSpeechSkipStillDropsAMeetingWithOnlyTenSecondsOfTalk() async throws {
+        // 10 s of clear talk on the mic, then 50 s of room tone; the call is
+        // silent. The waveform scan hears the 10 s and nothing else.
+        let fixture = try lowSpeechFixture(
+            duration: 60,
+            speechToText: LowSpeechPartialMissSpeechToTextEngine(system: [], mic: ["Hello there."]),
+            diarizedSegments: []
+        )
+        let mic = lowSpeechVoice(seconds: 10, level: 0.05) + lowSpeechRoomTone(seconds: 50)
+        try writeLowSpeechSamples(mic, to: try XCTUnwrap(fixture.mic))
+        try writeLowSpeechSamples(silence(60), to: try XCTUnwrap(fixture.system))
+        start(fixture)
+        try await waitUntil { fixture.manager.activeCount == 0 && fixture.manager.displayStatus == .skippedLowSpeech }
+
+        assertSkipped(fixture)
     }
 
     func testLowSpeechSkipStillDropsASilentMeetingWithRoomTone() async throws {
