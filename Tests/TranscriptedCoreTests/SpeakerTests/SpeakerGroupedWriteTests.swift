@@ -59,6 +59,25 @@ final class SpeakerGroupedWriteTests: XCTestCase {
         XCTAssertTrue(Set(ids).isSubset(of: stored))
     }
 
+    func testAWriteWhoseCommitFailsReturnsTheStoredProfile() {
+        let database = SpeakerDatabase(path: path)
+        let created = database.addOrUpdateSpeaker(embedding: vector(0.1))
+        let stored = database.getSpeaker(id: created.id)
+
+        // A commit hook that refuses turns COMMIT into a failure and rollback,
+        // the way disk-full or an I/O error at commit time would.
+        database.queue.sync { _ = sqlite3_commit_hook(database.db, { _ in 1 }, nil) }
+        let returned = database.addOrUpdateSpeaker(embedding: vector(0.5), existingId: created.id)
+        database.queue.sync { _ = sqlite3_commit_hook(database.db, nil, nil) }
+
+        XCTAssertTrue(isAutocommit(database))
+        XCTAssertEqual(returned.id, created.id)
+        XCTAssertEqual(returned.callCount, stored?.callCount)
+        XCTAssertEqual(returned.embedding, stored?.embedding)
+        XCTAssertEqual(returned.exemplars.count, stored?.exemplars.count)
+        XCTAssertEqual(SpeakerDatabase(path: path).allSpeakers().first { $0.id == created.id }?.callCount, 1)
+    }
+
     func testMergeHistoryProfileLookupsAreIndexed() {
         _ = SpeakerDatabase(path: path).allSpeakers()
         var handle: OpaquePointer?

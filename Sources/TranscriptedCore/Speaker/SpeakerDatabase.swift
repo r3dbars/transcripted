@@ -430,14 +430,14 @@ public final class SpeakerDatabase: @unchecked Sendable {
     /// New-speaker inserts ignore `blendAlpha`. See `SpeakerWritePathPolicy`.
     public func addOrUpdateSpeaker(embedding: [Float], existingId: UUID?, blendAlpha: Float) -> SpeakerProfile {
         if isExecutingOnQueue {
-            return groupedWrite { addOrUpdateSpeakerImpl(embedding: embedding, existingId: existingId, blendAlpha: blendAlpha) }
+            return groupedAddOrUpdateSpeaker(embedding: embedding, existingId: existingId, blendAlpha: blendAlpha)
         }
         return queue.sync {
-            groupedWrite { addOrUpdateSpeakerImpl(embedding: embedding, existingId: existingId, blendAlpha: blendAlpha) }
+            groupedAddOrUpdateSpeaker(embedding: embedding, existingId: existingId, blendAlpha: blendAlpha)
         }
     }
 
-    private func addOrUpdateSpeakerImpl(embedding: [Float], existingId: UUID?, blendAlpha: Float) -> SpeakerProfile {
+    func addOrUpdateSpeakerImpl(embedding: [Float], existingId: UUID?, blendAlpha: Float) -> SpeakerProfile {
         guard isDatabaseOpen else {
             AppLogger.speakers.error("CRITICAL: addOrUpdateSpeaker returning in-memory-only profile — database not open, speaker will NOT be persisted", ["existingId": existingId?.uuidString ?? "new"])
             recordMutationFailure(operation: "add or update speaker", code: SQLITE_MISUSE)
