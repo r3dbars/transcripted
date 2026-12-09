@@ -18,10 +18,10 @@
 - `TranscriptedSettingsView` stays the shell. New row or view helpers go in a focused sibling file; new pages go in `Pages/`.
 - Views can own local `@State`, but runtime side effects go through injected bindings, controllers, preferences, or `TranscriptedSettingsActions`. Pages own local confirmation state only.
 - Keep General-page row styling in `TranscriptedSettingsGeneralControls.swift` so editors stay aligned. Row explanations live in each row's ⓘ `GeneralInfo` popover, not in captions.
-- Agent setup stays in `AgentConnectionSettingsPage.swift` and shares copy through `AgentConnectionGuide`; don't duplicate prompt text.
+- Agents setup stays in `AgentConnectionSettingsPage.swift` and shares copy through `AgentConnectionGuide`; don't duplicate prompt text. The page is titled "Agents" (`TranscriptedSettingsPage.connectAgent.title`); the `connectAgent` raw value, `connect_agent` analytics value and `transcripted.settings.sidebar.connect-agent` id are unchanged.
 - No transcript parsing, speaker database work, or retained-audio cleanup here. Use `Sources/Meeting/`, `Sources/TranscriptedCore/`, or `Sources/UI/Shared/`.
-- Smart search (`AgentSearchSettingsRow.swift`, copy in `SearchSettingsCopy.swift` and `AgentSearchSettingsCopy.swift`) uses `AgentSearchModelController`. Manage opens the explanation and the confirmation to turn off Smart search and free its model storage. Sources and Folders & CLI remain available before a tool connects.
-- Writing capture controls live on the Agent page (`AgentSearchSettingsRow.swift` and `AgentWritingCaptureRow.swift`) driven by `WritingCaptureCardModel` in `Sources/Writing/`; runtime changes go through `WritingController`, never from a view.
+- Smart search (`AgentSmartSearchCard.swift`, copy in `SearchSettingsCopy.swift` and `AgentSearchSettingsCopy.swift`) uses `AgentSearchModelController`. Manage opens the explanation and the confirmation to turn off Smart search and free its model storage. Sources and Folders & CLI remain available before a tool connects.
+- Writing capture controls live on the Agents page (the Writing card in `AgentSourceCards.swift` and `AgentWritingCaptureRow.swift`) driven by `WritingCaptureCardModel` in `Sources/Writing/`; runtime changes go through `WritingController`, never from a view.
 - Run `python3 scripts/dev/check-source-pins.py --changed-only` before moving code; it resolves the current source-text assertions and their targets. Do not rely on a hand-kept list of pinned Settings files.
 - Redraw gate: anything new the shell reads from `meetingSession` in its body must be added to `SettingsMeetingShellState.swift`, or the window won't redraw.
 - A closed window does no I/O. Gate work for a window nobody can see on `navigation.isWindowOpen` (`SettingsClosedWindowPolicy.swift`).
@@ -103,7 +103,12 @@ The combined settings page is card-based: four visible groups (Dictation, Meetin
 
 ### Agent page
 
-- `AgentConnectionSettingsPage.swift` - connecting first: the status line, one row per detected agent (via `AgentMCPConnector`; connected agents stay listed with a check), Claude Desktop with Get when it isn't installed, and the universal copy-prompt row; then the Folders disclosure (the three capture folders and Copy folder paths). No Disconnect: the connector can't remove its config entry safely yet. Row copy avoids jargon ("Terminal", not "CLI"; no "MCP servers").
+- `AgentConnectionSettingsPage.swift` - the page: title "Agents" with one status sentence under it ("N connected · N sources searchable · nothing leaves this Mac", only the last clause until tools and sources have loaded), then connecting: one row per detected agent (via `AgentMCPConnector`; connected agents stay listed with a check and "used 4m ago" from the activity log), Claude Desktop with Get when it isn't installed, and the universal copy-prompt row. No Disconnect: the connector can't remove its config entry safely yet. Row copy avoids jargon ("Terminal", not "CLI"; no "MCP servers"). The page owns `SearchSettingsViewModel` and `AgentActivityModel` and opens and closes them with the window (`isWindowOpen`).
+- `AgentSearchSettingsRow.swift` - `AgentSearchSection`, the composer under the connect rows: What agents can see, Smart search, Recent agent activity, then the collapsed Folders & CLI (`SearchFilesSection.swift`).
+- `AgentSourceCards.swift` - What agents can see: one card per source (Meetings, Dictations, Writing) with the include switch (ids `transcripted.settings.search.source.*`), count, date range and Show files (reveals the folder). Counts and ranges are folded from the search index snapshot in `SearchSettingsViewModel.recomputeDerivedFileState` (one pass, no scan); dictations and writing count entries when the helper reports `entryCount`, else day files, and the card says which. Writing keeps its opt-in consent, deleting and delete-failed notices and, once capture is on, its controls row (`AgentWritingCaptureRow.swift`) under the cards. Stream dots are the existing marks; add no new colors here.
+- `AgentSmartSearchCard.swift` - Smart search: what it does in one sentence, the model name and size, "runs on this Mac", and the existing states and ids (Turn on, download progress, Waiting for Wi-Fi, Stop, Manage, remove, Try again).
+- `AgentActivitySection.swift` - `AgentActivityModel` and the Recent agent activity list with Clear. The data is `agent-activity.jsonl`, written by `transcripted-mcp` (`AgentActivityLog`, a synced copy shared with `Tools/TranscriptedCaptureKit`). It is local only, never analytics (`docs/privacy-first-observability.md`). The model reads off the main thread only while the page is open, polls every 5 seconds, parses only when the file's size or time changed, and Clear deletes the file.
+- `AgentActivityPresentation.swift`, `AgentSourcePresentation.swift` - pure words for the rows, "used 4m ago", the status line, card counts and date ranges (fast tests: `AgentActivityPresentationTests`). `AgentsPageLayout.swift` - the page's spacing constants and the agent icons, until `DesignTokens` has a spacing scale.
 - Onboarding has no agent step; connection lives only here.
 
 ### Onboarding
@@ -144,7 +149,7 @@ Then open Settings and check by hand:
 - failed meeting retry, reveal, delete, and retained-audio playback work
 - custom dictionary edits persist and preview
 - Auto Enter app add/remove works
-- Agent page connects detected agents, copies the universal prompt, and reveals and copies the capture folders from Folders
+- Agents page connects detected agents, copies the universal prompt, reveals the capture folders (Show files on each source card, and from Folders), and Recent agent activity lists what a connected tool asked for and Clear empties it
 
 Core engine types stay behind Meeting seams. The module boundary check has no grandfathered crossings.
 

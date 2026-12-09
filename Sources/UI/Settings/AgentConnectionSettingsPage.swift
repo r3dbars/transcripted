@@ -1,14 +1,27 @@
 import AppKit
 import SwiftUI
 
-/// Settings' Agent page, designed around a calm two-section layout:
-/// 1. Connected AI tools (with other connect options collapsed behind
-///    "Connect another tool").
-/// 2. Sources (Smart search status + Meetings, Dictations, and Writing),
-///    plus a collapsed "Folders & CLI" disclosure.
+/// Settings' Agents page: full transparency about what AI tools can see and
+/// what they actually read.
+/// 1. Title and one status line ("2 connected · 3 sources searchable · nothing
+///    leaves this Mac").
+/// 2. Connected AI tools, each with when it was last used (other connect
+///    options collapsed behind "Connect another tool").
+/// 3. What agents can see: one card per source, then Smart search, then
+///    recent agent activity from the local log, then a collapsed "Folders & CLI".
 struct AgentConnectionSettingsPage: View {
     let writingController: WritingController
     var isWindowOpen: Bool = true
+
+    @StateObject private var searchModel: SearchSettingsViewModel
+    @StateObject private var activity: AgentActivityModel
+
+    init(writingController: WritingController, isWindowOpen: Bool = true) {
+        self.writingController = writingController
+        self.isWindowOpen = isWindowOpen
+        _searchModel = StateObject(wrappedValue: SearchSettingsViewModel(writingController: writingController))
+        _activity = StateObject(wrappedValue: AgentActivityModel())
+    }
 
     private enum RowPhase: Equatable {
         case idle
@@ -43,8 +56,8 @@ struct AgentConnectionSettingsPage: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            SettingsPageIntro(title: "Agent")
+        VStack(alignment: .leading, spacing: AgentsPageLayout.sectionSpacing) {
+            SettingsPageIntro(title: "Agents", summary: statusLine)
 
             connectSection
 
@@ -52,21 +65,51 @@ struct AgentConnectionSettingsPage: View {
                 preconnectReassurance
             }
 
-            AgentSearchSection(
-                writingController: writingController,
-                isWindowOpen: isWindowOpen
-            )
+            AgentSearchSection(viewModel: searchModel, activity: activity)
         }
         .frame(maxWidth: 620, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("transcripted.settings.page.agent")
-        .onAppear(perform: refreshAgentStates)
+        .onAppear {
+            refreshAgentStates()
+            if isWindowOpen { openModels() }
+        }
+        .onDisappear {
+            searchModel.disappear()
+            activity.disappear()
+        }
+        .onChange(of: isWindowOpen) { _, open in
+            searchModel.handleWindowOpenChange(open)
+            if open { activity.appear() } else { activity.disappear() }
+        }
+    }
+
+    private func openModels() {
+        searchModel.appear()
+        activity.appear()
+    }
+
+    /// One sentence under the title. Until both the tools and the sources have
+    /// loaded, only the last claim is made, so the counts never flicker.
+    private var statusLine: String {
+        guard hasLoadedAgentStates, searchModel.hasLoadedSources else {
+            return AgentSourcePresentation.statusLineWhileLoading
+        }
+        let searchable = [
+            searchModel.sources.meetings,
+            searchModel.sources.dictations,
+            searchModel.sources.writing && searchModel.writingAvailableForSearch,
+        ].filter { $0 }.count
+        return AgentSourcePresentation.statusLine(
+            connectedCount: connectedAgents.count,
+            searchableSourceCount: searchable
+        )
     }
 
     // MARK: - Step 1: Connect
 
     private var connectSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AgentsPageLayout.labelToCard) {
             LibrarySectionLabel(text: hasConnectedAgent ? "Connected" : "Tools")
 
             SettingsCard {
@@ -75,9 +118,8 @@ struct AgentConnectionSettingsPage: View {
                         ForEach(Array(connectedAgentList.enumerated()), id: \.element.id) { index, agent in
                             agentRow(agent, isPrimaryUnconnected: false)
                             if index < connectedAgentList.count - 1 || showOtherConnectTools {
-                                Divider()
-                                    .foregroundStyle(LibraryTokens.hairline)
-                                    .padding(.leading, 44)
+                                SettingsRowHairline()
+                                    .padding(.leading, AgentsPageLayout.hairlineInset)
                             }
                         }
 
@@ -88,7 +130,7 @@ struct AgentConnectionSettingsPage: View {
                         expandOtherToolsButton
                     } else {
                         if !hasLoadedAgentStates {
-                            HStack(spacing: 8) {
+                            HStack(spacing: AgentsPageLayout.labelToCard) {
                                 ProgressView()
                                     .controlSize(.small)
                                 Text("Looking for AI tools on this Mac…")
@@ -96,8 +138,8 @@ struct AgentConnectionSettingsPage: View {
                                     .foregroundStyle(LibraryTokens.ink2)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
+                            .padding(.horizontal, AgentsPageLayout.rowHorizontal)
+                            .padding(.vertical, AgentsPageLayout.rowVertical)
                         } else {
                             unconnectedToolRows
                         }
@@ -112,16 +154,14 @@ struct AgentConnectionSettingsPage: View {
         let unconnected = unconnectedDetectedAgents
         ForEach(Array(unconnected.enumerated()), id: \.element.id) { index, agent in
             agentRow(agent, isPrimaryUnconnected: !hasConnectedAgent && index == 0)
-            Divider()
-                .foregroundStyle(LibraryTokens.hairline)
-                .padding(.leading, 44)
+            SettingsRowHairline()
+                .padding(.leading, AgentsPageLayout.hairlineInset)
         }
 
         if hasLoadedAgentStates, !detectedAgents.contains(.claudeDesktop) {
             getClaudeDesktopRow
-            Divider()
-                .foregroundStyle(LibraryTokens.hairline)
-                .padding(.leading, 44)
+            SettingsRowHairline()
+                .padding(.leading, AgentsPageLayout.hairlineInset)
         }
 
         copyPromptRow
@@ -131,22 +171,22 @@ struct AgentConnectionSettingsPage: View {
         Button {
             showOtherConnectTools.toggle()
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: AgentsPageLayout.labelToCard) {
                 Text(otherToolsDisclosureTitle)
                     .font(LibraryTokens.meta)
                     .foregroundStyle(LibraryTokens.ink2)
-                Spacer(minLength: 8)
+                Spacer(minLength: AgentsPageLayout.labelToCard)
                 Image(systemName: showOtherConnectTools ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(TextRole.small.font(weight: .semibold))
                     .foregroundStyle(LibraryTokens.ink3)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.horizontal, AgentsPageLayout.rowHorizontal)
+            .padding(.vertical, AgentsPageLayout.compactRowVertical)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .overlay(alignment: .top) {
-            Divider().foregroundStyle(LibraryTokens.hairline)
+            SettingsRowHairline()
         }
         .help("Connect another detected tool or copy a setup prompt")
         .accessibilityIdentifier("transcripted.settings.agent.more-tools")
@@ -161,8 +201,8 @@ struct AgentConnectionSettingsPage: View {
             .font(LibraryTokens.meta)
             .foregroundStyle(LibraryTokens.ink2)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
+            .padding(.horizontal, AgentsPageLayout.rowHorizontal)
+            .padding(.vertical, AgentsPageLayout.rowVertical)
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(
                 RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
@@ -177,14 +217,14 @@ struct AgentConnectionSettingsPage: View {
         let isConnected = connectedAgents.contains(agent)
         let subtitle = agentRowSubtitle(agent, isConnected: isConnected, phase: phase)
 
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 12) {
-                Image(systemName: agentSymbol(agent))
+        return VStack(alignment: .leading, spacing: AgentsPageLayout.chipHorizontal) {
+            HStack(alignment: .center, spacing: AgentsPageLayout.iconGap) {
+                Image(systemName: agent.settingsSymbolName)
                     .font(TextRole.body.font(weight: .medium))
                     .foregroundStyle(LibraryTokens.ink2)
-                    .frame(width: 20, alignment: .center)
+                    .frame(width: AgentsPageLayout.iconColumnWidth, alignment: .center)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: AgentsPageLayout.lineGap) {
                     Text(agent.displayName)
                         .font(LibraryTokens.rowTitle)
                         .foregroundStyle(LibraryTokens.ink)
@@ -197,15 +237,15 @@ struct AgentConnectionSettingsPage: View {
                     }
                 }
 
-                Spacer(minLength: 12)
+                Spacer(minLength: AgentsPageLayout.iconGap)
 
                 if phase == .connecting {
                     ProgressView()
                         .controlSize(.small)
                 } else if isConnected {
-                    HStack(spacing: 5) {
+                    HStack(spacing: AgentsPageLayout.chipVertical * 2) {
                         Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(TextRole.body.font(weight: .semibold))
                             .foregroundStyle(LibraryTokens.ink2)
                         Text("Connected")
                             .font(LibraryTokens.meta.weight(.medium))
@@ -252,19 +292,19 @@ struct AgentConnectionSettingsPage: View {
                     .foregroundStyle(LibraryTokens.ink2)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
+        .padding(.horizontal, AgentsPageLayout.rowHorizontal)
+        .padding(.vertical, AgentsPageLayout.rowVertical)
         .help(agentRowHelp(agent, isConnected: isConnected))
     }
 
     private var copyPromptRow: some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: AgentsPageLayout.iconGap) {
             Image(systemName: "ellipsis.circle")
                 .font(TextRole.body.font(weight: .medium))
                 .foregroundStyle(LibraryTokens.ink2)
-                .frame(width: 20, alignment: .center)
+                .frame(width: AgentsPageLayout.iconColumnWidth, alignment: .center)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: AgentsPageLayout.lineGap) {
                 Text("Something else")
                     .font(LibraryTokens.rowTitle)
                     .foregroundStyle(LibraryTokens.ink)
@@ -274,7 +314,7 @@ struct AgentConnectionSettingsPage: View {
                     .lineLimit(1)
             }
 
-            Spacer(minLength: 12)
+            Spacer(minLength: AgentsPageLayout.iconGap)
 
             SettingsInlineActionButton(
                 title: copiedLocalAgentPrompt ? "Copied" : "Copy prompt",
@@ -298,18 +338,18 @@ struct AgentConnectionSettingsPage: View {
                 )
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, AgentsPageLayout.rowHorizontal)
+        .padding(.vertical, AgentsPageLayout.compactRowVertical)
     }
 
     private var getClaudeDesktopRow: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Image(systemName: agentSymbol(.claudeDesktop))
+        HStack(alignment: .center, spacing: AgentsPageLayout.iconGap) {
+            Image(systemName: AgentMCPAgent.claudeDesktop.settingsSymbolName)
                 .font(TextRole.body.font(weight: .medium))
                 .foregroundStyle(LibraryTokens.ink2)
-                .frame(width: 20, alignment: .center)
+                .frame(width: AgentsPageLayout.iconColumnWidth, alignment: .center)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: AgentsPageLayout.lineGap) {
                 Text(AgentMCPAgent.claudeDesktop.displayName)
                     .font(LibraryTokens.rowTitle)
                     .foregroundStyle(LibraryTokens.ink)
@@ -319,7 +359,7 @@ struct AgentConnectionSettingsPage: View {
                     .lineLimit(1)
             }
 
-            Spacer(minLength: 12)
+            Spacer(minLength: AgentsPageLayout.iconGap)
 
             SettingsInlineActionButton(
                 title: "Get",
@@ -329,17 +369,8 @@ struct AgentConnectionSettingsPage: View {
                 openClaudeDesktopDownload()
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-    }
-
-    private func agentSymbol(_ agent: AgentMCPAgent) -> String {
-        switch agent {
-        case .claudeDesktop: return "bubble.left.and.text.bubble.right"
-        case .claudeCode: return "terminal"
-        case .codex: return "chevron.left.forwardslash.chevron.right"
-        case .cursor: return "cursorarrow.rays"
-        }
+        .padding(.horizontal, AgentsPageLayout.rowHorizontal)
+        .padding(.vertical, AgentsPageLayout.compactRowVertical)
     }
 
     private func agentRowSubtitle(_ agent: AgentMCPAgent, isConnected: Bool, phase: RowPhase) -> String? {
@@ -347,7 +378,8 @@ struct AgentConnectionSettingsPage: View {
             if phase == .connected {
                 return "Restart \(agent.displayName) to finish."
             }
-            return nil
+            guard let lastUsed = activity.lastUsed[agent] else { return agentKind(agent) }
+            return "\(agentKind(agent)) · \(AgentActivityPresentation.usedLabel(since: lastUsed, now: activity.now))"
         }
         return agentKind(agent)
     }
@@ -385,7 +417,7 @@ struct AgentConnectionSettingsPage: View {
         details: String?,
         detailsAutomationIdentifier: String
     ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: AgentsPageLayout.lineGap * 2) {
             Label(message, systemImage: "exclamationmark.triangle.fill")
                 .font(LibraryTokens.meta)
                 .foregroundStyle(LibraryTokens.attention)

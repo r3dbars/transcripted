@@ -8,10 +8,17 @@ The setup should feel like this:
 
 No manual JSON for normal users. No source build for DMG installs.
 
-The Agent page shows one row per agent found on the Mac — Claude Desktop,
+The Agents page shows one row per agent found on the Mac — Claude Desktop,
 Claude Code, Codex, Cursor — each with a single `Connect` button. Every row
 points that agent's own MCP config at the same installed `transcripted-mcp`
 helper. Agents we cannot configure directly use the universal copy-prompt row.
+
+The page also says what agents can see (one card per source with its count,
+date range and a Show files action), how Smart search works (what it does, the
+model and its size, that it runs on this Mac), and a recent activity list of
+what each tool asked for and read. That list is a local file
+(`agent-activity.jsonl` in Application Support) written by the helper; it is
+never sent anywhere, holds at most the newest 200 calls, and Clear deletes it.
 
 ## Claude Desktop
 

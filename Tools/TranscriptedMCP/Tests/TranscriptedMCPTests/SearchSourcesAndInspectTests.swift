@@ -188,6 +188,28 @@ final class SearchSourcesAndInspectTests: XCTestCase {
         XCTAssertEqual(actionableByName["archive/old.md"], true)
     }
 
+    /// The Agents page counts dictations by entry (not by day file), so the
+    /// inspector reports how many entries each day file holds.
+    func testInspectorReportsEntryCountsForDictationDays() throws {
+        try makeDictationDayJSON().write(
+            to: dictationsDir.appendingPathComponent("Dictations_2026-04-07.md"), atomically: true, encoding: .utf8
+        )
+        try "---\ntitle: \"Standup\"\ndate: 2026-04-07\n---\n\n## Full Transcript\n\n[00:05] [System/Sam] Hello.".write(
+            to: meetingsDir.appendingPathComponent("2026-04-07_Standup.md"), atomically: true, encoding: .utf8
+        )
+        let directories = TranscriptedDataDirectories(
+            meetingDirs: [meetingsDir], dictationDirs: [dictationsDir], writingDirs: [writingDir], indexDir: indexDir
+        )
+        let index = try TranscriptIndex(indexDir: indexDir)
+        try index.reconcile(meetingDirs: [meetingsDir], dictationDirs: [dictationsDir], writingDirs: [writingDir])
+
+        let snapshot = SearchIndexInspector.inspect(directories: directories, supportRoot: supportRoot)
+        let counts = Dictionary(uniqueKeysWithValues: snapshot.searchableFiles.map { ($0.kind, $0.entryCount) })
+        XCTAssertEqual(counts["dictation"], .some(2))
+        XCTAssertEqual(counts["meeting"], .some(nil), "a meeting has no entry count")
+        XCTAssertEqual(snapshot.searchableFiles.first { $0.kind == "dictation" }?.date, "2026-04-07")
+    }
+
     func testDisabledMeetingsDoNotLeakInReadDictationWhoIsOrEmptyMixedResults() throws {
         try writeSampleLibrary()
 
