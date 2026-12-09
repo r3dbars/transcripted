@@ -65,14 +65,6 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
     static let maxConsecutiveRestarts = 5
     static let gapThresholdSeconds: TimeInterval = 0.05
     static let formatCheckIntervalSeconds: TimeInterval = 0.25
-    /// The 2 ms zero-leeway startup poll ends at the first buffer, or after
-    /// this long without one, so a dead or slow mic does not keep waking the
-    /// queue 500 times a second. A mic that starts later is drained every 10 ms.
-    static let startupPollSeconds: TimeInterval = 0.25
-
-    static func startupPollExpired(since start: TimeInterval, now: TimeInterval) -> Bool {
-        now - start >= startupPollSeconds
-    }
     static let sleepPendingAwakeLimitSeconds: TimeInterval = 30
     static let silenceChunkFrames: AVAudioFrameCount = 4096
     /// A HAL notification burst (the AirPods call-mode switch, wake) must be
@@ -135,8 +127,6 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
     var callback: ((AVAudioPCMBuffer, Float) -> Void)?
     var eventHandler: ((PinnedMicrophoneCaptureEvent) -> Void)?
     private var timer: DispatchSourceTimer?
-    /// Set while the fast startup poll runs; nil once settled to the 10 ms cadence.
-    private var startupPollSince: TimeInterval?
     /// Hardware is running (IOProc started).
     private var running = false
     /// Between a successful start and stop/finish, including while waiting
@@ -348,8 +338,13 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
             if active {
                 if let tail, let tailFormat {
                     for _ in 0..<tail.capacity {
-                        guard generation == finishGeneration, let popped = tail.pop(format: tailFormat) else { break }
-                        autoreleasepool { deliver(popped.buffer, hostSeconds: popped.hostSeconds, received: popped.received) }
+                        guard generation == finishGeneration else { break }
+                        let delivered: Bool = autoreleasepool {
+                            guard let popped = tail.pop(format: tailFormat) else { return false }
+                            deliver(popped.buffer, hostSeconds: popped.hostSeconds, received: popped.received)
+                            return true
+                        }
+                        guard delivered else { break }
                     }
                 }
                 if generation == finishGeneration, let recording = format {
@@ -516,10 +511,9 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
     private func startTimerIfNeeded() {
         guard hardwareHooks == nil, timer == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now(), repeating: .milliseconds(2), leeway: .nanoseconds(0))
+        timer.schedule(deadline: .now(), repeating: .milliseconds(10), leeway: .milliseconds(2))
         timer.setEventHandler { [weak self] in self?.drainAndCheck() }
         self.timer = timer
-        startupPollSince = clock()
         timer.resume()
     }
 
@@ -581,32 +575,27 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
 
     // MARK: - Consumer
 
-    /// Drops the 2 ms startup poll to the steady 10 ms cadence once a buffer
-    /// arrived or the poll window passed.
-    private func settleStartupPollIfNeeded(now: TimeInterval, gotBuffer: Bool) {
-        guard let timer, let since = startupPollSince else { return }
-        guard gotBuffer || Self.startupPollExpired(since: since, now: now) else { return }
-        startupPollSince = nil
-        timer.schedule(deadline: .now() + .milliseconds(10), repeating: .milliseconds(10), leeway: .milliseconds(2))
-    }
-
     private func drainAndCheck() {
         guard active, !tearingDown else { return }
         defer { publishSnapshot() }
         let tickGeneration = generation
         let now = clock()
         let deferred = recoveryDeferred(at: now)
-        var gotBuffer = false
-        defer { settleStartupPollIfNeeded(now: now, gotBuffer: gotBuffer) }
         if running, let drainRing = ring, let drainFormat = deviceFormat {
             // Bound work per tick even if a slow owner lets the producer refill.
             for _ in 0..<drainRing.capacity {
-                guard let popped = drainRing.pop(format: drainFormat) else { break }
-                lastBufferClock = now
-                gotBuffer = true
-                consecutiveRestarts = 0
-                consecutiveFormatSettleRebuilds = 0
-                deliver(popped.buffer, hostSeconds: popped.hostSeconds, received: popped.received)
+                // Per-buffer pool: the drain queue inherits its autorelease
+                // frequency, so converter and buffer temporaries would
+                // otherwise pile up across a long capture.
+                let delivered: Bool = autoreleasepool {
+                    guard let popped = drainRing.pop(format: drainFormat) else { return false }
+                    lastBufferClock = now
+                    consecutiveRestarts = 0
+                    consecutiveFormatSettleRebuilds = 0
+                    deliver(popped.buffer, hostSeconds: popped.hostSeconds, received: popped.received)
+                    return true
+                }
+                guard delivered else { break }
                 guard running, generation == tickGeneration else { return }
             }
         }

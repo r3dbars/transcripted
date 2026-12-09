@@ -43,15 +43,21 @@ extension Audio {
 
     /// The volume stat can block on a slow, external or network library, so
     /// it runs on a utility queue; the result comes back to main and only
-    /// acts on the recording that asked.
+    /// acts on the recording that asked. Only one check runs at a time: a
+    /// stat stuck on a hung volume skips later checks instead of piling up
+    /// blocked utility threads.
     private func checkFreeDiskSpaceOffMain() {
+        guard !diskSpaceCheckInFlight else { return }
+        diskSpaceCheckInFlight = true
         let path = paths.audioCaptures.path
         let generation = recordingSessionGeneration
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard let attrs = try? FileManager.default.attributesOfFileSystem(forPath: path),
-                  let freeSpace = attrs[FileAttributeKey.systemFreeSize] as? Int64 else { return }
+            let attrs = try? FileManager.default.attributesOfFileSystem(forPath: path)
+            let freeSpace = attrs?[FileAttributeKey.systemFreeSize] as? Int64
             DispatchQueue.main.async {
-                guard let self, self.recordingSessionGeneration == generation, self.isRecording else { return }
+                guard let self else { return }
+                self.diskSpaceCheckInFlight = false
+                guard let freeSpace, self.recordingSessionGeneration == generation, self.isRecording else { return }
                 self.reactToFreeDiskSpace(freeSpace)
             }
         }

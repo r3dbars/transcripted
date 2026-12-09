@@ -678,9 +678,9 @@ public class Audio: ObservableObject, @unchecked Sendable {
     // Sleep/wake notification observers (stored for cleanup in deinit)
     var sleepObserver: NSObjectProtocol?
     var wakeObserver: NSObjectProtocol?
-
     // Disk space check counter — checked every 150 timer ticks (~30s at 0.2s interval)
     var diskCheckCounter: Int = 0
+    var diskSpaceCheckInFlight = false  // main-only: one stat at a time, so a hung volume can't pile up threads
 
     // Callback for when recording completes
     public var onRecordingComplete: ((URL?, URL?) -> Void)?

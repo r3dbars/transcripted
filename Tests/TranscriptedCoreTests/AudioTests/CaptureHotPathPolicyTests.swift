@@ -3,20 +3,12 @@ import XCTest
 @testable import TranscriptedCore
 
 /// Promises behind the capture and decode savings:
-/// - the 2 ms startup poll stops after 250 ms without a first buffer;
 /// - only buffers the pinned recorder owns skip the defensive copy;
 /// - a decode reserves a little headroom past an estimated length, so a
 ///   compressed file a few frames longer than its estimate never doubles the
 ///   whole-meeting array;
 /// - a cancelled diarization run stops between slices.
 final class CaptureHotPathPolicyTests: XCTestCase {
-    func testStartupPollEndsAfterAQuarterSecondWithoutAudio() {
-        XCTAssertFalse(PinnedMicrophoneCapture.startupPollExpired(since: 100, now: 100))
-        XCTAssertFalse(PinnedMicrophoneCapture.startupPollExpired(since: 100, now: 100.249))
-        XCTAssertTrue(PinnedMicrophoneCapture.startupPollExpired(since: 100, now: 100.25))
-        XCTAssertTrue(PinnedMicrophoneCapture.startupPollExpired(since: 100, now: 130))
-    }
-
     func testOnlyPinnedRecorderBuffersSkipTheDefensiveCopy() {
         XCTAssertTrue(MicCaptureTiming.redactedBeforeConversion(rawPeak: 0.2).deliversOwnedBuffer)
         XCTAssertFalse(MicCaptureTiming.native(hostSeconds: 1, received: 1).deliversOwnedBuffer)
