@@ -20,6 +20,10 @@ public enum DisplayStatus: Equatable {
     /// Its audio was deleted and no failed row was kept; hosts treat this
     /// like a cancel, not a failure.
     case discardedAccidentalStart
+    /// A live meeting held less speech than the person's "skip meetings with
+    /// no real talk" minimum. Nothing was saved and its scratch audio is gone;
+    /// hosts show a calm notice, not an error.
+    case skippedLowSpeech
 
     /// Computed progress value (0.0 to 1.0) for UI progress bar
     public var progress: Double {
@@ -35,7 +39,7 @@ public enum DisplayStatus: Equatable {
             return 0.97
         case .transcriptSaved:
             return 1.0
-        case .failed, .discardedAccidentalStart:
+        case .failed, .discardedAccidentalStart, .skippedLowSpeech:
             return 0.0
         }
     }

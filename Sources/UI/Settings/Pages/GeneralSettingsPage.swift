@@ -283,6 +283,8 @@ struct AdvancedSettingsSection<
 
                 LiveMeetingWordsRow()
 
+                SkipEmptyMeetingsRow()
+
                 micProcessingEditor()
 
                 VStack(alignment: .leading, spacing: 0) {

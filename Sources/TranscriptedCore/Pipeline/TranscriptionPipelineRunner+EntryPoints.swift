@@ -217,6 +217,7 @@ extension TranscriptionTaskManager {
         if let observer = await MainActor.run(body: { self.pipelineResultObserver }) {
             observer(result)
         }
+        try await enforceLowSpeechGate(result: result, taskId: taskId)
 
         // Classify local speakers when local-speaker split ran, mirroring
         // `transcribeMultichannelPipeline`'s Phase 1.6. When `splitLocalSpeakers` is false,

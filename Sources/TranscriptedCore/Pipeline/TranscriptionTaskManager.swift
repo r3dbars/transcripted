@@ -146,6 +146,10 @@ public class TranscriptionTaskManager: ObservableObject {
     private var savedTranscriptTaskIdsByTranscriptId: [UUID: UUID] = [:]
     private var savedTranscriptTaskIdsByURL: [URL: UUID] = [:]
     var activeTasks: [UUID: Task<Void, Never>] = [:]
+    /// Live meetings that opted into skipping low-speech recordings, with the
+    /// seconds of speech they need. Set by `startTranscription`; imports and
+    /// retries never appear here, so they are never skipped.
+    var lowSpeechMinimumByTask: [UUID: TimeInterval] = [:]
     /// Single source of truth for everything the old `activeTaskAudio` /
     /// `preservedTaskIdsForShutdown` / `intentionallyCancelledTaskIds` /
     /// `committedTranscriptTaskIds` collections tracked. See
@@ -370,6 +374,7 @@ public class TranscriptionTaskManager: ObservableObject {
 
     func handleTaskCompletion(taskId: UUID) {
         activeTasks.removeValue(forKey: taskId)
+        lowSpeechMinimumByTask.removeValue(forKey: taskId)
         tasks.removeValue(forKey: taskId)
         activeCount = max(0, activeCount - 1)
         backgroundTaskCount = max(0, backgroundTaskCount - 1)
@@ -695,7 +700,7 @@ public class TranscriptionTaskManager: ObservableObject {
             // yet, so the failed card (Home "Needs attention") had no way out
             // once a second meeting's failure landed behind a pending review.
             switch self.displayStatus {
-            case .transcriptSaved, .failed, .discardedAccidentalStart:
+            case .transcriptSaved, .failed, .discardedAccidentalStart, .skippedLowSpeech:
                 self.publishNonFailureStatus(.idle)
             default:
                 break

@@ -248,6 +248,7 @@ extension MeetingSessionController {
         transcriptionQueue.preparingQueuedTranscriptionJob = nil
         sttAdapter.discardPreparedModel()
         lastTerminalTranscriptionOutcome = nil
+        lastLowSpeechSkipSeconds = nil
         activeTranscriptionTrigger = .unknown
         activeTranscriptionCaptureDiagnostics = nil
 

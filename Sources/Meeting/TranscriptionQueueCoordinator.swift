@@ -250,6 +250,7 @@ final class TranscriptionQueueCoordinator {
 
     private func startQueuedTranscription(_ job: QueuedTranscriptionJob) {
         controller.lastTerminalTranscriptionOutcome = nil
+        controller.lastLowSpeechSkipSeconds = nil
         controller.activeTranscriptionTrigger = job.startTrigger
         controller.activeTranscriptionCaptureDiagnostics = job.captureDiagnostics
         controller.activeDetectedPromptTranscriptionTelemetryProperties = job.promptTelemetryProperties
@@ -421,7 +422,9 @@ final class TranscriptionQueueCoordinator {
                 splitLocalSpeakers: splitLocalSpeakers,
                 recordingDate: recordingDate,
                 languageSelection: job.languageSelection,
-                sessionLength: job.sessionLength
+                sessionLength: job.sessionLength,
+                // Live meetings only; nil (the default) keeps every meeting.
+                minimumSpeechSeconds: MeetingLowSpeechPreferences.activeMinimumSeconds()
             )
         case .imported(let audioURL, let suggestedTitle, let recordingDate):
             controller.taskManager.startImportedTranscription(

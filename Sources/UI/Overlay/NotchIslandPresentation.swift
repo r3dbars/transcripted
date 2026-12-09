@@ -92,6 +92,8 @@ struct NotchIslandMeetingContent: Equatable {
         case recording
         case transcribing(progress: Double?, detail: String)
         case saved(title: String?)
+        /// Dropped for too little speech: a quiet label, no buttons.
+        case skipped(title: String, detail: String)
         /// `grantsSystemAudio`: the start failed on a confirmed System Audio
         /// Recording denial, so the drop-down offers the Settings pane.
         /// `grantsMicrophone`: the start failed on a confirmed Microphone TCC
@@ -169,7 +171,7 @@ struct NotchIslandMeetingContent: Equatable {
         switch phase {
         case .preparing, .recording, .transcribing:
             return true
-        case .none, .saved, .error:
+        case .none, .saved, .skipped, .error:
             return false
         }
     }
@@ -214,6 +216,7 @@ enum NotchIslandSymbol: String, Equatable {
     case video = "video.fill"
     case warning = "exclamationmark.circle.fill"
     case saved = "tray.and.arrow.down.fill"
+    case skipped = "minus.circle"
 }
 
 /// A button's meaning, which picks its island style. One primary per
@@ -673,7 +676,7 @@ enum NotchIslandPresentation {
             return .meetingPreparing(title: title, detail: detail)
         case .saved(let title):
             return .meetingSaved(title: title)
-        case .none, .transcribing, .error:
+        case .none, .transcribing, .skipped, .error:
             return nil
         }
     }
@@ -783,6 +786,8 @@ enum NotchIslandPresentation {
             return ([progress == nil ? .spinner : .transcriptionRing, .text("Transcribing", .title)], right)
         case .saved:
             return ([.symbol(.check, .neutral), .text("Saved", .title)], [.chip("Open", .plain, .meetingOpen)])
+        case .skipped(let title, let detail):
+            return ([.symbol(.skipped, .neutral), .text(title, .title)], [.text(detail, .secondary)])
         case .error:
             return ([.symbol(.warning, .warning), .text("Meeting failed", .title)], [])
         }

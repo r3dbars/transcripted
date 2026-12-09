@@ -255,6 +255,7 @@ enum RuntimeDiagnosticsStore {
         "meeting_models_unavailable",
         "meeting_no_speech_detected",
         "meeting_recording_too_short",
+        "meeting_skipped_low_speech",
         "meeting_speaker_finalization_failed",
         "meeting_start_blocked_permission",
         "meeting_start_failed",

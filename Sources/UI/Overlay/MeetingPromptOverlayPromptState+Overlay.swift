@@ -14,7 +14,8 @@ extension MeetingPromptOverlayPromptState {
             self = .recording
         case .transcribing:
             self = .transcribing
-        case .saved:
+        case .saved, .skipped:
+            // A finished pill: a detected-call prompt may show again.
             self = .saved
         case .error:
             self = .error

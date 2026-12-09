@@ -90,6 +90,10 @@ extension MeetingSessionController {
     /// `MeetingFailureKind` on purpose: it is not a failure, and nothing on
     /// screen should ever classify or explain it as one.
     static let accidentalStartFailureKind = "accidental_start"
+
+    /// Telemetry category for a meeting dropped by the person's own "skip
+    /// meetings with no real talk" setting. Not a failure either.
+    static let lowSpeechSkippedFailureKind = "skipped_low_speech"
 }
 
 extension DisplayStatus {
@@ -101,6 +105,7 @@ extension DisplayStatus {
         case .finishing: return "finishing"
         case .transcriptSaved: return "transcript_saved"
         case .discardedAccidentalStart: return "discarded_accidental_start"
+        case .skippedLowSpeech: return "skipped_low_speech"
         case .failed: return "failed"
         }
     }
@@ -117,6 +122,7 @@ enum MeetingTranscriptionStatus: Equatable {
     case transcriptSaved
     case failed(message: String)
     case discardedAccidentalStart
+    case skippedLowSpeech
 
     init(_ status: DisplayStatus) {
         switch status {
@@ -127,6 +133,7 @@ enum MeetingTranscriptionStatus: Equatable {
         case .transcriptSaved: self = .transcriptSaved
         case .failed(let message): self = .failed(message: message)
         case .discardedAccidentalStart: self = .discardedAccidentalStart
+        case .skippedLowSpeech: self = .skippedLowSpeech
         }
     }
 
@@ -145,6 +152,7 @@ enum MeetingTranscriptionStatus: Equatable {
         case .transcriptSaved: return .transcriptSaved
         case .failed(let message): return .failed(message: message)
         case .discardedAccidentalStart: return .discardedAccidentalStart
+        case .skippedLowSpeech: return .skippedLowSpeech
         }
     }
 }

@@ -510,6 +510,7 @@ APP_SOURCES=(
     "Sources/Support/MicrophoneChoicePreferences.swift"
     "Sources/Support/DictationCleanupPreferences.swift"
     "Sources/Support/DictationMufflePreferences.swift"
+    "Sources/Support/MeetingLowSpeechPreferences.swift"
     "Sources/Support/NotchIslandPreferences.swift"
     "Sources/Support/DictationFillerCleanupPolicy.swift"
     "Sources/Support/DictationSpokenCleanupRules.swift"

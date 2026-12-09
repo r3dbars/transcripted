@@ -174,6 +174,11 @@ extension MeetingOverlayController {
             )
         case .saved:
             phase = .saved(title: savedTranscriptTitle)
+        case .skipped(let seconds):
+            phase = .skipped(
+                title: MeetingLowSpeechPreferences.skippedTitle,
+                detail: MeetingLowSpeechPreferences.skippedDetail(seconds: seconds)
+            )
         case .error(let message):
             let copy = MeetingFailureCopy.make(forMessage: message, shortErrorMessage: message, isRetryable: true)
             phase = .error(
