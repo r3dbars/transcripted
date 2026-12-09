@@ -438,11 +438,14 @@ extension TranscriptedSettingsView {
     /// them once, while their last snapshot remains available for the first frame.
     func refreshRecentCaptures(
         force: Bool = false, reloadDashboard: Bool = true, isLibraryChange: Bool = false,
-        preservingVisibleState: Bool = false
+        preservingVisibleState: Bool = false, recountTotals: Bool = true
     ) {
         // Saves, deletes, restores and a new presentation can change the
-        // counts; mark them stale before showing reads them.
-        if force || isLibraryChange { libraryTotals.noteLibraryChange() }
+        // counts; mark them stale before showing reads them. `recountTotals:
+        // false` is for changes the counts already heard about (the model
+        // observes `.dictationTranscriptDidSave` itself, and a meeting delete
+        // recounts at trash time), so one change costs one read.
+        if recountTotals, force || isLibraryChange { libraryTotals.noteLibraryChange() }
         updateLibraryVisibility()
         guard navigation.isWindowOpen else { return }
         if navigation.selectedPage == .today {

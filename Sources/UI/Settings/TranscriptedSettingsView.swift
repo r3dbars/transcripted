@@ -251,7 +251,7 @@ struct TranscriptedSettingsView: View {
             handleMeetingArtifactRecoveryAlert(alert)
         }
         .onReceive(NotificationCenter.default.publisher(for: .dictationTranscriptDidSave).receive(on: DispatchQueue.main)) { _ in
-            refreshRecentCaptures(isLibraryChange: true)
+            refreshRecentCaptures(isLibraryChange: true, recountTotals: false)
         }
         .onReceive(NotificationCenter.default.publisher(for: .transcriptionModelPreferenceDidChange)) { _ in
             preferredTranscriptionModel = TranscriptionModelPreferences.preferredModel()
@@ -751,7 +751,7 @@ struct TranscriptedSettingsView: View {
                             refreshRecentCaptures(isLibraryChange: true)
                         }
                     },
-                    finalize: { refreshRecentCaptures(isLibraryChange: true) },
+                    finalize: { refreshRecentCaptures(isLibraryChange: true, recountTotals: false) },
                     // A deleted meeting must not live on as a dictionary-fix
                     // backup, even when the app quits inside the Undo window.
                     makePermanent: { [deletedTranscripts = payload.plan.transcriptURLs] in

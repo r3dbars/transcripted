@@ -626,10 +626,10 @@ extension TranscriptedSettingsView {
                                     retry: { refreshRecentCaptures(isLibraryChange: true) }
                                 )
                             }
-                            refreshRecentCaptures(isLibraryChange: true)
+                            refreshRecentCaptures(isLibraryChange: true, recountTotals: false)
                         }
                     },
-                    finalize: { refreshRecentCaptures(isLibraryChange: true) },
+                    finalize: { refreshRecentCaptures(isLibraryChange: true, recountTotals: false) },
                     // The delete is permanent now, so its kept audio goes too,
                     // even when the app quits inside the Undo window.
                     makePermanent: { Self.deleteKeptAudioOffMain(for: entry) }
