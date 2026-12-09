@@ -478,6 +478,19 @@ struct PersonProfile: Codable {
     let frequentCoSpeakers: [String]
     let recentMeetings: [PersonMeetingEntry]
     let representativeQuotes: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case persistentSpeakerId = "persistent_speaker_id"
+        case meetingCount = "meeting_count"
+        case totalWordCount = "total_word_count"
+        case totalSpeakingMinutes = "total_speaking_minutes"
+        case firstSeen = "first_seen"
+        case lastSeen = "last_seen"
+        case frequentCoSpeakers = "frequent_co_speakers"
+        case recentMeetings = "recent_meetings"
+        case representativeQuotes = "representative_quotes"
+    }
 }
 
 struct PersonMeetingEntry: Codable {
@@ -486,6 +499,13 @@ struct PersonMeetingEntry: Codable {
     let wordCount: Int
     let speakingMinutes: Double
     let otherSpeakers: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case filename, date
+        case wordCount = "word_count"
+        case speakingMinutes = "speaking_minutes"
+        case otherSpeakers = "other_speakers"
+    }
 }
 
 // MARK: - Status / Empty Results

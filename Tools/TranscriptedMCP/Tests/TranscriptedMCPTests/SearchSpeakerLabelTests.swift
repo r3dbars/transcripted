@@ -85,4 +85,19 @@ final class SearchSpeakerLabelTests: WordSearchFixtureCase {
         XCTAssertFalse(note.contains("meaning index"), note)
         XCTAssertFalse(note.contains("No capture"), note)
     }
+
+    func testASpeakerFilterWithMeetingsTurnedOffDoesNotSendTheAgentToMeetings() throws {
+        try writeDictations(["lighthouse photos for Jenny"])
+        let index = try makeIndex()
+
+        let result = try index.searchContext(
+            query: "lighthouse", speaker: "Jenny", kind: .all, dateFrom: nil, dateTo: nil,
+            mode: .lexical, enabledKinds: [.dictation, .writing]
+        )
+        XCTAssertTrue(result.results.isEmpty)
+        let note = try XCTUnwrap(result.note)
+        XCTAssertTrue(note.contains("meetings are turned off"), note)
+        XCTAssertTrue(note.contains("Drop speaker"), note)
+        XCTAssertFalse(note.contains("search meetings"), note)
+    }
 }

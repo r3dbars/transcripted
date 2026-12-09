@@ -222,13 +222,27 @@ enum TranscriptLoader {
     }
 
     static func enumerateArtifacts(in directory: URL) -> [ContextArtifactFile] {
+        enumerateArtifactsIfReadable(in: directory) ?? []
+    }
+
+    /// Like `enumerateArtifacts`, but nil when the folder can't be read (an
+    /// unmounted drive, no permission), so callers can tell "can't read" apart
+    /// from "empty". A folder that is simply missing from a parent that exists
+    /// (a library without a `writing/` folder yet) is empty, not unreadable.
+    static func enumerateArtifactsIfReadable(in directory: URL) -> [ContextArtifactFile]? {
         // Resolve the root directory once so every direct non-symlink regular
         // child under `rootPrefix` is guaranteed canonical and in-root via a
         // single `lstat` (supplying both `FileIdentity` and `modDate`).
         let enumerationRoot = directory.resolvingSymlinksInPath().standardizedFileURL
         let rootPath = enumerationRoot.path
         let rootPrefix = rootPath == "/" ? "/" : rootPath + "/"
-        guard let dir = opendir(rootPath) else { return [] }
+        guard let dir = opendir(rootPath) else {
+            guard errno == ENOENT else { return nil }
+            var parentInfo = stat()
+            let parentPath = enumerationRoot.deletingLastPathComponent().path
+            let parentExists = stat(parentPath, &parentInfo) == 0 && parentInfo.st_mode & S_IFMT == S_IFDIR
+            return parentExists ? [] : nil
+        }
         defer { closedir(dir) }
 
         let previousKinds = ArtifactKindCache.shared.entries(for: rootPath)

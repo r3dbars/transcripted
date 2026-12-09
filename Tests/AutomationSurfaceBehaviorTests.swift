@@ -366,6 +366,30 @@ func testAutomationSurfaceBehavior() async {
         assertEqual(connect.details, raw.localizedDescription, "Copy Details should carry the raw error")
     }
 
+    runSuite("A failed Agent setup with a known fix names that fix instead of 'check it's installed'") {
+        let generic = AgentSetupFailureCopy.connect(agentName: "Codex")
+        let known: [(Error, String, String)] = [
+            (AgentMCPConnectorError.codexConfigUsesInlineServers, "Codex", "by hand"),
+            (AgentMCPConnectorError.codexConfigDefinesServerInUnsupportedForm, "Codex", "Remove that entry"),
+            (AgentMCPConnectorError.codexConfigUnreadable, "Codex", "Fix or remove"),
+            (AgentMCPConnectorError.agentCLITimedOut(.claudeCode), "Claude Code", "didn't respond"),
+            (ClaudeDesktopIntegrationError.bundledBinaryMissing(nil), "Claude Desktop", "Reinstall Transcripted"),
+        ]
+        for (error, agentName, fix) in known {
+            let failure = AgentSetupFailureCopy.connectFailure(agentName: agentName, error: error)
+            assertTrue(failure.message.contains(fix), "a known failure names its fix: \(failure.message)")
+            assertFalse(failure.message.contains("is installed"), "a known failure doesn't blame the install: \(failure.message)")
+            assertTrue(failure.message.hasSuffix("try Connect again."), "every connect failure says what to try: \(failure.message)")
+            assertFalse(failure.message.contains("!"), "failure copy stays calm: \(failure.message)")
+            assertEqual(failure.details, error.localizedDescription, "Copy Details still carries the raw error")
+        }
+        let notFound = AgentSetupFailureCopy.connectFailure(
+            agentName: "Codex",
+            error: AgentMCPConnectorError.agentCLINotFound(.codex)
+        )
+        assertEqual(notFound.message, generic, "anything else keeps the generic install check")
+    }
+
     // MARK: Retained audio
 
     runSuite("Retained-audio playback follows a WAV that was recompressed to M4A") {

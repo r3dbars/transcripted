@@ -220,12 +220,15 @@ final class MeaningSearch: @unchecked Sendable {
     }
 
     /// The word index changed. Indexing catches up only once a semantic search
-    /// has started it.
+    /// has started it; before that, deleted captures still leave the meaning
+    /// tables right away, without starting the embedder.
     func noteLibraryChanged() {
         lock.lock()
         dirty = true
-        if started { scheduleLocked() }
+        let isStarted = started
+        if isStarted { scheduleLocked() }
         lock.unlock()
+        if !isStarted { dropDeletedCaptures() }
     }
 
     /// Five-minute watcher tick: retries a backed-off pass / waiting refusals

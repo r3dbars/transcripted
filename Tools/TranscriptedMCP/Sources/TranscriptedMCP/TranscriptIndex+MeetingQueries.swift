@@ -120,11 +120,10 @@ extension TranscriptIndex {
                 matchCondition = "ms.persistent_speaker_id = ?"
                 matchBindings = [.text(speaker)]
             } else {
-                let names = NameVariants.expandName(speaker)
-                let exactConditions = names.map { _ in "ms.speaker_name COLLATE NOCASE = ?" }
-                let likeConditions = names.map { _ in "ms.speaker_name COLLATE NOCASE LIKE ?" }
-                matchCondition = "(" + (exactConditions + likeConditions).joined(separator: " OR ") + ")"
-                matchBindings = names.map { .text($0) } + names.map { .text("%\($0)%") }
+                // Whole names only: "Dan" never finds "Jordan".
+                let condition = SpeakerNameMatcher(speaker).sqlCondition(column: "ms.speaker_name")
+                matchCondition = condition.sql
+                matchBindings = condition.bindings.map { .text($0) }
             }
 
             let sql = """

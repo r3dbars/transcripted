@@ -320,7 +320,16 @@ struct SearchFilesSection: View {
     private var skippedList: some View {
         let rows = viewModel.visibleSkippedFiles
         if rows.isEmpty {
-            Text(viewModel.fileSearchQuery.isEmpty ? "Nothing skipped — every file in your folders is searchable." : "No matching skipped files.")
+            let emptyMessage: String = {
+                if !viewModel.fileSearchQuery.isEmpty {
+                    return "No matching skipped files."
+                }
+                if viewModel.allSourcesDisabled {
+                    return "All sources are off."
+                }
+                return "Nothing skipped — every file in your folders is searchable."
+            }()
+            Text(emptyMessage)
                 .font(LibraryTokens.meta)
                 .foregroundStyle(LibraryTokens.ink3)
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -273,6 +273,25 @@ public enum CaptureLibraryResolver {
         return directories
     }
 
+    /// The files that record which capture library the app picked: the
+    /// `mcp-directories.json` manifest and each preference plist read for
+    /// `transcriptSaveLocation`. A long-running reader watches these to notice
+    /// a library move or switch without resolving again on every call.
+    public static func appLibraryRecordFiles(homeDirectory: URL? = nil, fileManager: FileManager = .default) -> [URL] {
+        let home = homeDirectory ?? fileManager.homeDirectoryForCurrentUser
+        let library = home.appendingPathComponent("Library", isDirectory: true)
+        let manifest = library
+            .appendingPathComponent("Application Support", isDirectory: true)
+            .appendingPathComponent("Transcripted", isDirectory: true)
+            .appendingPathComponent("mcp-directories.json", isDirectory: false)
+        let preferences = appPreferenceDomains.map { domain in
+            library
+                .appendingPathComponent("Preferences", isDirectory: true)
+                .appendingPathComponent("\(domain).plist", isDirectory: false)
+        }
+        return [manifest] + preferences
+    }
+
     private static func configuredCaptureDirectories(
         homeDirectory home: URL,
         fileManager: FileManager

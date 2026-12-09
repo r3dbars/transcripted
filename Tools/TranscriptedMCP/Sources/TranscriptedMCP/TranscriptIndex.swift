@@ -138,25 +138,9 @@ final class TranscriptIndex: @unchecked Sendable {
         }
         configureDatabase()
 
-        // Integrity check
-        var stmt: OpaquePointer?
-        if sqlite3_prepare_v2(db, "PRAGMA quick_check", -1, &stmt, nil) == SQLITE_OK {
-            if sqlite3_step(stmt) == SQLITE_ROW {
-                let result = String(cString: sqlite3_column_text(stmt, 0))
-                if result != "ok" {
-                    sqlite3_finalize(stmt)
-                    stmt = nil
-                    sqlite3_close(db)
-                    db = nil
-                    try? FileManager.default.removeItem(at: indexPath)
-                    log("Index corrupt, rebuilding")
-                    if sqlite3_open(indexPath.path, &db) != SQLITE_OK {
-                        throw MCPIndexError.databaseOpenFailed(dbError())
-                    }
-                    configureDatabase()
-                }
-            }
-            sqlite3_finalize(stmt)
+        if let result = quickCheck(), result != "ok" {
+            log("Index corrupt, rebuilding")
+            try recoverCorruptIndex()
         }
 
         try applySchemaVersionGate()
@@ -200,39 +184,29 @@ final class TranscriptIndex: @unchecked Sendable {
     private func applySchemaVersionGate() throws {
         guard storedUserVersion() < Self.schemaVersion else { return }
         log("Index schema older than v\(Self.schemaVersion), rebuilding from disk")
-        try execOrThrow("BEGIN IMMEDIATE")
-        do {
-            // Virtual tables first: dropping one drops its shadow tables,
-            // which must never be dropped on their own.
-            for name in schemaObjectNames(virtualTablesOnly: true) {
-                try execOrThrow("DROP TABLE IF EXISTS \(Self.quotedIdentifier(name))")
-            }
-            for name in schemaObjectNames(virtualTablesOnly: false) {
-                try execOrThrow("DROP TABLE IF EXISTS \(Self.quotedIdentifier(name))")
-            }
-            try execOrThrow("COMMIT")
-        } catch {
-            exec("ROLLBACK")
-            throw error
-        }
+        try dropAllTables()
     }
 
-    /// The index's own tables (triggers and indexes go with them).
-    private func schemaObjectNames(virtualTablesOnly: Bool) -> [String] {
-        let filter = virtualTablesOnly ? " AND sql LIKE 'CREATE VIRTUAL TABLE%'" : ""
-        let sql = "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'\(filter)"
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
-        defer { sqlite3_finalize(stmt) }
-        var names: [String] = []
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            names.append(colText(stmt, 0))
+    /// Empties a corrupt index so the next reconcile rebuilds it from disk.
+    /// Like the schema gate it first tries in place, so other servers' open
+    /// connections keep working. Only when that leaves the file still corrupt
+    /// is the database deleted, together with its `-wal` and `-shm` files: a
+    /// stale WAL left beside a new file could be replayed into it. The caller
+    /// holds the setup lock, so no other server is setting up meanwhile.
+    private func recoverCorruptIndex() throws {
+        if (try? dropAllTables()) != nil, quickCheck() == "ok" {
+            return
         }
-        return names
-    }
-
-    private static func quotedIdentifier(_ name: String) -> String {
-        "\"" + name.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+        sqlite3_close(db)
+        db = nil
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let url = URL(fileURLWithPath: indexPath.path + suffix)
+            try? FileManager.default.removeItem(at: url)
+        }
+        if sqlite3_open(indexPath.path, &db) != SQLITE_OK {
+            throw MCPIndexError.databaseOpenFailed(dbError())
+        }
+        configureDatabase()
     }
 
     private func storedUserVersion() -> Int32 {
@@ -294,6 +268,7 @@ final class TranscriptIndex: @unchecked Sendable {
         try Self.withExclusiveLock(at: reconcileLockPath) {
             try queue.sync {
                 var seenPaths: Set<String> = []
+                var unreadablePaths: Set<String> = []
                 var diskMap: [String: ContextArtifactFile] = [:]
 
                 // A file's kind comes from the file (prefix / capture_type), not
@@ -304,7 +279,11 @@ final class TranscriptIndex: @unchecked Sendable {
                     guard !seenPaths.contains(directoryPath) else { continue }
                     seenPaths.insert(directoryPath)
 
-                    for file in TranscriptLoader.enumerateArtifacts(in: directory) {
+                    guard let files = TranscriptLoader.enumerateArtifactsIfReadable(in: directory) else {
+                        unreadablePaths.insert(directoryPath)
+                        continue
+                    }
+                    for file in files {
                         let filename = file.url.deletingPathExtension().lastPathComponent
                         if diskMap[filename] == nil {
                             diskMap[filename] = file
@@ -403,8 +382,21 @@ final class TranscriptIndex: @unchecked Sendable {
                     }
                 }
 
-                // Remove stale entries in chunked transactions (with per-file fallback on error)
-                let staleFilenames = indexed.keys.filter { diskMap[$0] == nil }
+                // Remove stale entries in chunked transactions (with per-file
+                // fallback on error). A folder that can't be opened (an ejected
+                // drive, a lost permission) is not an empty one: its kind's rows
+                // stay until it can be read again, so it doesn't wipe the index
+                // and every embedding only to rebuild them all later.
+                let keptFilenames = try filenamesOfUnreadableKinds(
+                    unreadablePaths: unreadablePaths,
+                    meetingDirs: meetingDirs,
+                    dictationDirs: dictationDirs,
+                    writingDirs: writingDirs
+                )
+                if !keptFilenames.isEmpty {
+                    log("Reconcile kept indexed rows for a capture folder it couldn't open")
+                }
+                let staleFilenames = indexed.keys.filter { diskMap[$0] == nil && !keptFilenames.contains($0) }
                 var staleOffset = 0
                 while staleOffset < staleFilenames.count {
                     let end = min(staleOffset + chunkSize, staleFilenames.count)

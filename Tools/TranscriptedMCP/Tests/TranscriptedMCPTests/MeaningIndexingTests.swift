@@ -101,6 +101,24 @@ final class MeaningIndexingTests: MeaningFixtureCase {
         XCTAssertFalse(identities(try hybrid(index, "pricing pushback")).contains(pricingMeeting))
     }
 
+    func testADeletedCaptureLeavesTheMeaningTablesBeforeAnySemanticSearch() async throws {
+        try writeLibrary()
+        let first = try makeMeaningIndex()
+        await indexMeaning(first)
+        XCTAssertGreaterThan(try storedPassages(containing: "balked"), 0)
+
+        // Another helper that has only answered word searches so far.
+        let quiet = ConceptEmbedder()
+        let second = try makeMeaningIndex(embedder: quiet)
+        try FileManager.default.removeItem(at: captureDir.appendingPathComponent("\(pricingMeeting).md"))
+        try reconcile(second)
+        await second.meaning?.waitUntilIdle()
+
+        XCTAssertEqual(try storedPassages(containing: "balked"), 0, "a deleted capture's text leaves right away")
+        XCTAssertTrue(quiet.documentCalls.isEmpty, "dropping text never starts the embedder")
+        XCTAssertGreaterThan(try storedPassages(containing: "seedlings"), 0, "other captures keep their passages")
+    }
+
     func testADifferentEmbedderIdentityReEmbedsEverything() async throws {
         try writeLibrary()
         let first = try makeMeaningIndex()

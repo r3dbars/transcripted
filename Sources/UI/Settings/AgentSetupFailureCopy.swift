@@ -32,7 +32,27 @@ enum AgentSetupFailureCopy {
         let details: String
     }
 
+    /// Picks the copy for a failed Connect. Failures with a known fix name that
+    /// fix, since Try again alone would fail the same way; anything else keeps
+    /// the generic "check that it's installed" line.
     static func connectFailure(agentName: String, error: Error) -> Failure {
-        Failure(message: connect(agentName: agentName), details: error.localizedDescription)
+        Failure(message: connectMessage(agentName: agentName, error: error), details: error.localizedDescription)
+    }
+
+    private static func connectMessage(agentName: String, error: Error) -> String {
+        switch error {
+        case AgentMCPConnectorError.codexConfigUsesInlineServers:
+            return "Transcripted couldn't safely edit your Codex settings file because it lists its tools on one line. Add Transcripted to ~/.codex/config.toml by hand, then try Connect again."
+        case AgentMCPConnectorError.codexConfigDefinesServerInUnsupportedForm:
+            return "Your Codex settings file already has a Transcripted entry that Transcripted can't safely edit. Remove that entry from ~/.codex/config.toml, then try Connect again."
+        case AgentMCPConnectorError.codexConfigUnreadable:
+            return "Transcripted couldn't read your Codex settings file, so it left it unchanged. Fix or remove ~/.codex/config.toml, then try Connect again."
+        case AgentMCPConnectorError.agentCLITimedOut:
+            return "\(agentName) didn't respond in time. Wait a moment, then try Connect again."
+        case ClaudeDesktopIntegrationError.bundledBinaryMissing:
+            return "This copy of Transcripted is missing its agent tools. Reinstall Transcripted, then try Connect again."
+        default:
+            return connect(agentName: agentName)
+        }
     }
 }

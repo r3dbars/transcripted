@@ -14,6 +14,70 @@ final class DataDirectoriesTests: XCTestCase {
         super.tearDown()
     }
 
+    private func writeLibraryManifest(root: URL) throws {
+        let manifestURL = tempHome
+            .appendingPathComponent("Library", isDirectory: true)
+            .appendingPathComponent("Application Support", isDirectory: true)
+            .appendingPathComponent("Transcripted", isDirectory: true)
+            .appendingPathComponent("mcp-directories.json", isDirectory: false)
+        try FileManager.default.createDirectory(at: manifestURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try """
+        {
+          "version": 1,
+          "captureLibraryDirectory": "\(root.path)",
+          "meetingsDirectory": "\(root.appendingPathComponent("meetings").path)",
+          "dictationsDirectory": "\(root.appendingPathComponent("dictations").path)"
+        }
+        """.write(to: manifestURL, atomically: true, encoding: .utf8)
+    }
+
+    func testLiveDirectoriesFollowALibraryMoveAndKeepTheIndexFolder() throws {
+        let first = tempHome.appendingPathComponent("first-library", isDirectory: true)
+        let second = tempHome.appendingPathComponent("second-library", isDirectory: true)
+        for root in [first, second] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent("meetings"), withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: root.appendingPathComponent("dictations"), withIntermediateDirectories: true)
+        }
+        try writeLibraryManifest(root: first)
+
+        let live = MCPLiveDirectories(environment: [:], fileManager: .default, homeDirectory: tempHome)
+        let indexDir = live.current.indexDir
+        XCTAssertEqual(live.current.meetingsDir.standardizedFileURL.path,
+                       first.appendingPathComponent("meetings").standardizedFileURL.path)
+        XCTAssertNil(live.refresh(), "nothing changed, nothing to follow")
+
+        try writeLibraryManifest(root: second)
+        let moved = try XCTUnwrap(live.refresh(), "a running server follows the app's new library")
+        XCTAssertEqual(moved.meetingsDir.standardizedFileURL.path,
+                       second.appendingPathComponent("meetings").standardizedFileURL.path)
+        XCTAssertEqual(moved.dictationsDir.standardizedFileURL.path,
+                       second.appendingPathComponent("dictations").standardizedFileURL.path)
+        XCTAssertEqual(live.current.meetingsDir.standardizedFileURL.path, moved.meetingsDir.standardizedFileURL.path)
+        XCTAssertEqual(moved.indexDir, indexDir, "the index stays where it is")
+
+        // Rewriting the record with the same library is not a move.
+        try writeLibraryManifest(root: second)
+        XCTAssertNil(live.refresh())
+    }
+
+    func testLiveDirectoriesIgnoreTheAppRecordUnderAnEnvironmentOverride() throws {
+        let overrideRoot = tempHome.appendingPathComponent("override", isDirectory: true)
+        let other = tempHome.appendingPathComponent("other-library", isDirectory: true)
+        try FileManager.default.createDirectory(at: overrideRoot.appendingPathComponent("meetings"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: other.appendingPathComponent("meetings"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: other.appendingPathComponent("dictations"), withIntermediateDirectories: true)
+
+        let live = MCPLiveDirectories(
+            environment: ["TRANSCRIPTED_DATA_DIR": overrideRoot.path],
+            fileManager: .default,
+            homeDirectory: tempHome
+        )
+        try writeLibraryManifest(root: other)
+        XCTAssertNil(live.refresh(), "a harness override always wins")
+        XCTAssertEqual(live.current.meetingsDir.standardizedFileURL.path,
+                       overrideRoot.appendingPathComponent("meetings").standardizedFileURL.path)
+    }
+
     func testResolvePrefersCurrentTranscriptedLayoutWhenOnlyDictationsExist() throws {
         let transcriptedRoot = tempHome
             .appendingPathComponent("Library", isDirectory: true)

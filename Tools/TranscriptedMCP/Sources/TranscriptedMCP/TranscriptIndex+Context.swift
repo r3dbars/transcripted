@@ -158,7 +158,8 @@ extension TranscriptIndex {
         var reply = SemanticSearchFusion.reply(
             SemanticSearchFusion.Request(
                 query: parsed, requestedMode: mode, meaningState: state, kind: kind, speaker: speaker,
-                maxItems: maxItems, queryEmbeddingFailed: embeddingFailed, meaningPaused: paused
+                maxItems: maxItems, queryEmbeddingFailed: embeddingFailed, meaningPaused: paused,
+                meetingsEnabled: enabledKinds.contains(.meeting)
             ),
             words: words,
             meaning: run

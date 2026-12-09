@@ -11,7 +11,7 @@ import TranscriptedCaptureKit
 func registerToolHandlers(
     server: Server,
     index: TranscriptIndex,
-    directories: TranscriptedDataDirectories,
+    directories: @escaping @Sendable () -> TranscriptedDataDirectories,
     sources: @escaping @Sendable () -> MCPSearchSourcesConfig = { .allEnabled }
 ) async {
     await server.withMethodHandler(ListTools.self) { _ in
@@ -21,7 +21,7 @@ func registerToolHandlers(
         dispatchToolCall(
             params: params,
             index: index,
-            directories: directories,
+            directories: directories(),
             time: .live(),
             sources: sources(),
             dictionaryLocation: liveDictionaryLocation

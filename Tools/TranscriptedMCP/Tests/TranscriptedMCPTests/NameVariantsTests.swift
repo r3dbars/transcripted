@@ -64,4 +64,37 @@ final class NameVariantsTests: XCTestCase {
         let expanded = NameVariants.expandName("MIKE")
         XCTAssertTrue(expanded.contains("michael"))
     }
+
+    // MARK: - Speaker matching
+
+    func testSpeakerMatcherFindsWholeNamesNotSubstrings() {
+        let dan = SpeakerNameMatcher("Dan")
+        XCTAssertTrue(dan.matches("Dan"))
+        XCTAssertTrue(dan.matches("dan reyes"))
+        XCTAssertTrue(dan.matches("Daniel Reyes"), "a nickname variant still counts")
+        XCTAssertFalse(dan.matches("Jordan"), "Dan is not inside Jordan")
+        XCTAssertFalse(dan.matches("Jordan Price"))
+        XCTAssertFalse(dan.matches("Dana Holt"))
+    }
+
+    func testSpeakerMatcherFindsALastNameAsAWholeWord() {
+        let reyes = SpeakerNameMatcher("Reyes")
+        XCTAssertTrue(reyes.matches("Dan Reyes"))
+        XCTAssertFalse(reyes.matches("Dan Reyesford"))
+    }
+
+    func testSpeakerMatcherKeepsAFullNameToThatPerson() {
+        let mikeSmith = SpeakerNameMatcher("Mike Smith")
+        XCTAssertTrue(mikeSmith.matches("Mike Smith"))
+        XCTAssertTrue(mikeSmith.matches("Michael Smith"))
+        XCTAssertTrue(mikeSmith.matches("Mike"), "a label that is just the first name may be the same person")
+        XCTAssertFalse(mikeSmith.matches("Mike Jones"), "another Mike is another person")
+        XCTAssertFalse(mikeSmith.matches("Michael Jones"))
+    }
+
+    func testSpeakerMatcherSQLTreatsWildcardsAsText() {
+        let condition = SpeakerNameMatcher("100%_x").sqlCondition(column: "label")
+        XCTAssertTrue(condition.bindings.contains("100\\%\\_x %"), "LIKE wildcards are escaped: \(condition.bindings)")
+        XCTAssertTrue(condition.sql.contains("ESCAPE"))
+    }
 }
