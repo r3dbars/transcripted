@@ -87,6 +87,22 @@ func testNotchIslandLevelScroller() {
         assertEqual(fastSteps, Array(stride(from: 0, to: 120, by: 6)), "a 120 Hz display should still step 20 times a second")
     }
 
+    runSuite("A display link slowed to the step rate steps at the same times as a 60 Hz one") {
+        // The island's frame clock asks for 20 frames a second on 60 and 120 Hz
+        // screens. Each of those frames must be a step, landing on the same
+        // instants the 60 Hz clock steps on (every third frame).
+        var atSixty = NotchIslandLevelScroller(count: 9)
+        var atTwenty = NotchIslandLevelScroller(count: 9)
+        let sixtyHzSteps = runFrames(Array(0..<120), hz: 60, scroller: &atSixty)
+        let twentyHzSteps = runFrames(Array(0..<40), hz: 20, scroller: &atTwenty)
+        assertEqual(twentyHzSteps, Array(0..<40), "every 20 Hz frame is a step")
+        assertEqual(
+            twentyHzSteps.map { frameTime($0, hz: 20) },
+            sixtyHzSteps.map { frameTime($0, hz: 60) },
+            "the bars step at the same instants either way"
+        )
+    }
+
     runSuite("A late frame doesn't make the bars catch up in a burst") {
         var scroller = NotchIslandLevelScroller(count: 9)
         var stepCount = 0

@@ -1,0 +1,78 @@
+import Foundation
+import SQLite3
+import XCTest
+@testable import TranscriptedCore
+
+/// Promise: a speaker write commits as one unit and is on disk when the call
+/// returns, the same inside a caller's transaction as outside one, and the
+/// database leaves no transaction open behind it. Profile lookups on the
+/// merge-history tables are indexed.
+final class SpeakerGroupedWriteTests: XCTestCase {
+    private var root: URL!
+
+    override func setUpWithError() throws {
+        root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SpeakerGroupedWriteTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        if let root, root.path.hasPrefix(FileManager.default.temporaryDirectory.path) {
+            try? FileManager.default.removeItem(at: root)
+        }
+    }
+
+    private var path: String { root.appendingPathComponent("speakers.sqlite").path }
+
+    private func vector(_ seed: Float) -> [Float] {
+        SpeakerVectorMath.l2Normalize((0..<16).map { Float($0) * seed + 1 })
+    }
+
+    private func isAutocommit(_ database: SpeakerDatabase) -> Bool {
+        database.queue.sync { database.db.map { sqlite3_get_autocommit($0) != 0 } ?? false }
+    }
+
+    func testWritesAreDurableAndLeaveNoTransactionOpen() {
+        let database = SpeakerDatabase(path: path)
+        let created = database.addOrUpdateSpeaker(embedding: vector(0.1))
+        _ = database.addOrUpdateSpeaker(embedding: vector(0.2), existingId: created.id)
+        _ = database.addOrUpdateSpeaker(embedding: vector(0.3), existingId: created.id, blendAlpha: 0)
+        XCTAssertTrue(isAutocommit(database))
+
+        // A second connection sees all three writes without the first closing.
+        let reader = SpeakerDatabase(path: path)
+        let stored = reader.allSpeakers().first { $0.id == created.id }
+        XCTAssertEqual(stored?.callCount, 3)
+    }
+
+    func testAWriteInsideACallersTransactionJoinsIt() {
+        let database = SpeakerDatabase(path: path)
+        var ids: [UUID] = []
+        database.queue.sync {
+            database.transaction {
+                ids.append(database.addOrUpdateSpeaker(embedding: vector(0.4)).id)
+                ids.append(database.addOrUpdateSpeaker(embedding: vector(-0.4)).id)
+            }
+        }
+        XCTAssertTrue(isAutocommit(database))
+        let stored = Set(SpeakerDatabase(path: path).allSpeakers().map(\.id))
+        XCTAssertTrue(Set(ids).isSubset(of: stored))
+    }
+
+    func testMergeHistoryProfileLookupsAreIndexed() {
+        _ = SpeakerDatabase(path: path).allSpeakers()
+        var handle: OpaquePointer?
+        XCTAssertEqual(sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
+        defer { sqlite3_close(handle) }
+        var statement: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(handle, "SELECT name FROM sqlite_master WHERE type = 'index'", -1, &statement, nil), SQLITE_OK)
+        defer { sqlite3_finalize(statement) }
+        var names = Set<String>()
+        while sqlite3_step(statement) == SQLITE_ROW {
+            names.insert(String(cString: sqlite3_column_text(statement, 0)))
+        }
+        for expected in ["idx_speaker_confirmation_moves_target", "idx_reassign_from_profile", "idx_reassign_to_profile"] {
+            XCTAssertTrue(names.contains(expected), expected)
+        }
+    }
+}

@@ -26,12 +26,22 @@ func testLiveMeetingCaptionSampleQueue() {
         assertEqual(queue.take(limit: 10).samples, [9, 10, 11, 12], "one oversized append keeps its newest samples")
     }
 
-    runSuite("LiveMeetingCaptionSampleQueue empties on removeAll") {
+    runSuite("LiveMeetingCaptionSampleQueue empties on removeAll and allocates lazily") {
         let queue = LiveMeetingCaptionSampleQueue(capacity: 4)
+        assertEqual(queue.allocatedCapacity, 0, "idle queue allocates no backing ring before first audio")
+        assertEqual(queue.take(limit: 10).samples, [])
+        assertEqual(queue.allocatedCapacity, 0, "taking from an empty queue does not allocate")
+
         queue.append([1, 2, 3, 4, 5])
+        assertEqual(queue.allocatedCapacity, 4, "first append allocates the fixed ring")
         queue.removeAll()
+        assertEqual(queue.allocatedCapacity, 0, "removeAll releases the backing ring")
         let taken = queue.take(limit: 10)
         assertEqual(taken.samples, [])
         assertFalse(taken.overflowed)
+
+        queue.append([7, 8])
+        assertEqual(queue.allocatedCapacity, 4, "subsequent append reallocates cleanly")
+        assertEqual(queue.take(limit: 10).samples, [7, 8])
     }
 }

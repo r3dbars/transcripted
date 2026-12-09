@@ -122,7 +122,7 @@ extension SpeakerDatabase {
     func persistExemplarsImpl(profileId: UUID, exemplars: [SpeakerExemplarPolicy.Exemplar]) {
         deleteExemplarsImpl(profileId: profileId)
         guard !exemplars.isEmpty else { return }
-        let now = ISO8601DateFormatter().string(from: Date())
+        let now = Self.isoFormatter.string(from: Date())
         let sql = """
         INSERT INTO speaker_exemplars (id, profile_id, embedding, segment_count, updated_at)
         VALUES (?, ?, ?, ?, ?);

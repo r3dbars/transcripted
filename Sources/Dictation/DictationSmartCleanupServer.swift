@@ -34,6 +34,12 @@ final class DictationSmartCleanupLlamaServer: DictationSmartCleanupEngine, @unch
     static let defaultPorts = 17_900...17_906
     static var defaultPort: Int { defaultPorts.lowerBound }
     static let apiKeyEnvironmentVariable = "LLAMA_API_KEY"
+    /// Upper bound for `--cache-ram`. Every request shares one fixed system and
+    /// few-shot prefix (about 750 tokens, tens of MiB of KV state) and each
+    /// utterance is new, so a larger prompt cache only piles up saved states
+    /// that never match again. 256 MiB still holds several full 2,048-token
+    /// states, so the prefix keeps hitting.
+    static let promptCacheRAMCapMiB = 256
 
     struct Configuration: Sendable {
         var helperURL: URL
@@ -51,7 +57,10 @@ final class DictationSmartCleanupLlamaServer: DictationSmartCleanupEngine, @unch
             helperURL: URL,
             ports: ClosedRange<Int> = DictationSmartCleanupLlamaServer.defaultPorts,
             requiresBundleSeal: Bool = true,
-            cacheRAMMiB: Int = DictationSmartCleanupAdmission.cacheRAMMiB(physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory)
+            cacheRAMMiB: Int = min(
+                DictationSmartCleanupAdmission.cacheRAMMiB(physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory),
+                DictationSmartCleanupLlamaServer.promptCacheRAMCapMiB
+            )
         ) {
             self.helperURL = helperURL; self.ports = ports
             self.requiresBundleSeal = requiresBundleSeal; self.cacheRAMMiB = cacheRAMMiB

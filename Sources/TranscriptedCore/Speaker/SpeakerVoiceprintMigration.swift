@@ -398,12 +398,18 @@ public actor SpeakerVoiceprintMigration {
                       let file = SpeakerVoiceprintAudioReader.open(url) else { continue }
                 for range in ranges {
                     if Task.isCancelled { return nil }
-                    guard let samples = SpeakerVoiceprintAudioReader.samples(from: file, range: range),
-                          let vector = embed(samples) else { continue }
-                    pieces.append(.init(
-                        embedding: vector,
-                        seconds: Double(samples.count) / Double(SpeakerVoiceprintAudioReader.sampleRate)
-                    ))
+                    // One pool per range: the file read, resampler and Core ML
+                    // temporaries are freed before the next range, not when
+                    // the whole migration ends.
+                    let piece: SpeakerVoiceprintMigrationPolicy.Piece? = autoreleasepool {
+                        guard let samples = SpeakerVoiceprintAudioReader.samples(from: file, range: range),
+                              let vector = embed(samples) else { return nil }
+                        return .init(
+                            embedding: vector,
+                            seconds: Double(samples.count) / Double(SpeakerVoiceprintAudioReader.sampleRate)
+                        )
+                    }
+                    if let piece { pieces.append(piece) }
                 }
             }
             if !pieces.isEmpty { sessions.append(Session(pieces: pieces)) }
@@ -411,17 +417,20 @@ public actor SpeakerVoiceprintMigration {
 
         for url in clipURLs(for: person.id, snapshot: snapshot) {
             if Task.isCancelled { return nil }
-            guard let file = SpeakerVoiceprintAudioReader.open(url) else { continue }
-            let whole = SpeakerVoiceprintMigrationPolicy.TimeRange(
-                start: 0, end: SpeakerVoiceprintAudioReader.duration(of: file)
-            )
-            guard whole.seconds >= options.ranges.minSeconds,
-                  let samples = SpeakerVoiceprintAudioReader.samples(from: file, range: whole),
-                  let vector = embed(samples) else { continue }
-            sessions.append(Session(pieces: [.init(
-                embedding: vector,
-                seconds: Double(samples.count) / Double(SpeakerVoiceprintAudioReader.sampleRate)
-            )]))
+            let session: Session? = autoreleasepool {
+                guard let file = SpeakerVoiceprintAudioReader.open(url) else { return nil }
+                let whole = SpeakerVoiceprintMigrationPolicy.TimeRange(
+                    start: 0, end: SpeakerVoiceprintAudioReader.duration(of: file)
+                )
+                guard whole.seconds >= options.ranges.minSeconds,
+                      let samples = SpeakerVoiceprintAudioReader.samples(from: file, range: whole),
+                      let vector = embed(samples) else { return nil }
+                return Session(pieces: [.init(
+                    embedding: vector,
+                    seconds: Double(samples.count) / Double(SpeakerVoiceprintAudioReader.sampleRate)
+                )])
+            }
+            if let session { sessions.append(session) }
         }
         return sessions
     }

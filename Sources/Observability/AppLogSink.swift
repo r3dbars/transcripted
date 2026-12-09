@@ -116,11 +116,16 @@ class AppLogSink {
     private let fileWriter = AppLogSinkFileWriter()
     private var pendingWrite: Task<Void, Never>?
 
-    private let dateFormatter: DateFormatter = {
+    private nonisolated static let timestampFormatterLock = NSLock()
+    private nonisolated static let timestampFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "HH:mm:ss.SSS"
         return f
     }()
+
+    private nonisolated static func formatTimestamp(_ date: Date) -> String {
+        timestampFormatterLock.withLock { timestampFormatter.string(from: date) }
+    }
 
     nonisolated static func defaultLogFileURL() -> URL {
         FileManager.default.transcriptedLogsDirURL
@@ -147,17 +152,26 @@ class AppLogSink {
     }
 
     func log(_ message: String) {
-        let message = Self.sanitizedLogMessage(message)
         guard !message.isEmpty else { return }
+        log { message }
+    }
 
-        let timestamp = dateFormatter.string(from: Date())
-        let entry = "[\(timestamp)] \(message)"
-
-        let line = entry + "\n"
+    /// Runs message assembly and regex redaction off `@MainActor` while
+    /// preserving the call-site timestamp, strict FIFO line order, and flush
+    /// guarantees.
+    func log(_ buildMessage: @escaping @Sendable () -> String) {
+        let capturedAt = Date()
         let previousWrite = pendingWrite
         pendingWrite = Task.detached(priority: .utility) { [fileWriter] in
+            let raw = buildMessage()
+            let sanitized = raw.isEmpty ? "" : Self.sanitizedLogMessage(raw)
+            let line: String? = sanitized.isEmpty
+                ? nil
+                : "[\(Self.formatTimestamp(capturedAt))] \(sanitized)\n"
             await previousWrite?.value
-            await fileWriter.append(line)
+            if let line {
+                await fileWriter.append(line)
+            }
         }
     }
 

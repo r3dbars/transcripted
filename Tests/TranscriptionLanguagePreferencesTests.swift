@@ -114,14 +114,16 @@ func testTranscriptionLanguagePreferences() {
         }
     }
 
-    runSuite("Cohere Nano offers exactly its 14 languages; Whisper offers all; Parakeet none") {
-        let nanoCodes: Set<String> = ["ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"]
-        let nanoLanguages = TranscriptionLanguagePreferences.languages(for: .cohereNano)
-        assertEqual(Set(nanoLanguages.map(\.code)), nanoCodes)
-        assertEqual(nanoLanguages.count, nanoCodes.count, "no Nano language is listed twice")
-        for language in nanoLanguages {
-            assertEqual(language.title, TranscriptionLanguagePreferences.displayName(for: language.code),
-                        "\(language.code) uses the catalog title")
+    runSuite("Cohere Nano and Cohere Transcribe 2B offer exactly their 14 languages; Whisper offers all; Parakeet none") {
+        let cohereCodes: Set<String> = ["ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"]
+        for model in [TranscriptionModelChoice.cohereNano, .cohereTranscribe2B] {
+            let languages = TranscriptionLanguagePreferences.languages(for: model)
+            assertEqual(Set(languages.map(\.code)), cohereCodes)
+            assertEqual(languages.count, cohereCodes.count, "no \(model.rawValue) language is listed twice")
+            for language in languages {
+                assertEqual(language.title, TranscriptionLanguagePreferences.displayName(for: language.code),
+                            "\(language.code) uses the catalog title")
+            }
         }
         assertEqual(TranscriptionLanguagePreferences.languages(for: .whisperLargeV3Turbo),
                     TranscriptionLanguagePreferences.supportedLanguages)
@@ -129,10 +131,12 @@ func testTranscriptionLanguagePreferences() {
         assertEqual(TranscriptionLanguagePreferences.languages(for: .parakeetUltraExperimental), [])
     }
 
-    runSuite("A saved meeting language reaches Nano only when Nano can do it") {
+    runSuite("A saved meeting language reaches Cohere models only when they can do it") {
         let effective = TranscriptionLanguagePreferences.effectiveLanguageCode(for:preferredLanguageCode:)
-        assertEqual(effective(.cohereNano, "ja"), "ja")
-        assertEqual(effective(.cohereNano, "hi"), "auto", "Hindi isn't a Nano language, so Nano detects")
+        for model in [TranscriptionModelChoice.cohereNano, .cohereTranscribe2B] {
+            assertEqual(effective(model, "ja"), "ja")
+            assertEqual(effective(model, "hi"), "auto", "Hindi isn't a Cohere language, so \(model.rawValue) detects")
+        }
         assertEqual(effective(.whisperLargeV3Turbo, "hi"), "hi", "Whisper keeps Hindi")
         for parakeet in [TranscriptionModelChoice.parakeetTDTv3, .parakeetUltraExperimental] {
             for code in ["ja", "hi", "en", "auto"] {
@@ -141,13 +145,15 @@ func testTranscriptionLanguagePreferences() {
         }
     }
 
-    runSuite("Transcribe again in… on Nano offers Auto-detect, then only Nano's languages") {
-        let items = MeetingLanguageMenu.items(for: .cohereNano)
-        assertEqual(items.first, MeetingLanguageMenu.Item(code: "auto", title: "Auto-detect"))
-        let nanoCodes = Set(TranscriptionLanguagePreferences.languages(for: .cohereNano).map(\.code))
-        assertEqual(Set(items.dropFirst().map(\.code)), nanoCodes)
-        assertEqual(items.count, nanoCodes.count + 1)
-        assertFalse(items.dropFirst().contains { $0.code == "hi" }, "Hindi is not offered on Nano")
+    runSuite("Transcribe again in… on Cohere models offers Auto-detect, then only Cohere's languages") {
+        for model in [TranscriptionModelChoice.cohereNano, .cohereTranscribe2B] {
+            let items = MeetingLanguageMenu.items(for: model)
+            assertEqual(items.first, MeetingLanguageMenu.Item(code: "auto", title: "Auto-detect"))
+            let codes = Set(TranscriptionLanguagePreferences.languages(for: model).map(\.code))
+            assertEqual(Set(items.dropFirst().map(\.code)), codes)
+            assertEqual(items.count, codes.count + 1)
+            assertFalse(items.dropFirst().contains { $0.code == "hi" }, "Hindi is not offered on \(model.rawValue)")
+        }
         assertEqual(MeetingLanguageMenu.items(for: .parakeetTDTv3).map(\.code), ["auto"],
                     "Parakeet gets Auto-detect alone")
     }
@@ -215,17 +221,16 @@ func testTranscriptionLanguagePreferences() {
         }
     }
 
-    runSuite("The pick-a-model message names Cohere Nano only for languages Nano can do") {
+    runSuite("The pick-a-model message names Cohere only for languages Cohere models can do") {
         let french = TranscriptionLanguagePreferences.modelGuidance(forLanguage: "fr")
         assertTrue(french.contains("Whisper"), french)
-        assertTrue(french.contains("Cohere Nano"), french)
+        assertTrue(french.contains("Cohere"), french)
         assertTrue(french.contains(TranscriptionLanguagePreferences.displayName(for: "fr")), french)
         assertTrue(french.contains("French"), french)
 
         let russian = TranscriptionLanguagePreferences.modelGuidance(forLanguage: "ru")
         assertTrue(russian.contains("Whisper"), russian)
-        assertFalse(russian.contains("Cohere Nano"), "Nano can't do Russian, so it isn't offered: \(russian)")
-        assertFalse(russian.contains("Nano"), russian)
+        assertFalse(russian.contains("Cohere"), "Cohere models can't do Russian, so they aren't offered: \(russian)")
         assertTrue(russian.contains("Russian"), russian)
     }
 }

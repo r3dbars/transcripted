@@ -114,6 +114,7 @@ enum AnalyticsEventForwardingPolicy {
     /// a name dispatched through a variable.
     static let forwardedEventNames: [String] = [
         "cohere_nano_partial",
+        "cohere_transcribe_2b_partial",
         "dictation_pinned_microphone_device_switched",
         "dictation_pinned_microphone_fell_back_to_engine",
         "dictation_pinned_microphone_recording_started",
@@ -148,6 +149,13 @@ enum AnalyticsEventForwardingPolicy {
             // A rate, never the text: how often Nano's decode stops early.
             return ForwardedEvent(
                 name: "cohere_nano_partial",
+                properties: ["reason": bounded(context["reason"], to: cohereNanoPartialReasons)]
+            )
+        }
+        if engine == "cohere_transcribe_2b", event == "partial_transcript" {
+            // A rate, never the text: how often Cohere Transcribe 2B's decode stops early.
+            return ForwardedEvent(
+                name: "cohere_transcribe_2b_partial",
                 properties: ["reason": bounded(context["reason"], to: cohereNanoPartialReasons)]
             )
         }

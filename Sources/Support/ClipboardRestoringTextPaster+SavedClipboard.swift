@@ -16,6 +16,46 @@ extension ClipboardRestoringTextPaster {
     /// Paste Last, the menu bar) because they all borrow the same clipboard:
     /// a Paste Last right after a fallback must still give it back.
     private static var clipboardSavedBeforeFallback: (restore: PendingClipboardRestore, savedAt: CFAbsoluteTime)?
+    /// Drops the save once it is too old to restore, so a fallback snapshot
+    /// (up to 64 MiB with an image on the clipboard) isn't held in memory until
+    /// some later paste happens to look at it. A restore after the window is
+    /// refused anyway, so expiring it early in memory changes nothing the user
+    /// sees. Replaced by every new save and cancelled by every restore.
+    private static var clipboardSavedBeforeFallbackExpiry: Task<Void, Never>?
+    private static var clipboardSavedBeforeFallbackGeneration: UInt64 = 0
+    /// How the expiry waits. Tests swap in an instant wait; production sleeps.
+    static var clipboardSavedBeforeFallbackExpiryWait: @MainActor (UInt64) async -> Void = { nanoseconds in
+        try? await Task.sleep(nanoseconds: nanoseconds)
+    }
+
+    /// Whether a fallback save is still being held. For tests.
+    static var holdsClipboardSavedBeforeFallback: Bool { clipboardSavedBeforeFallback != nil }
+
+    /// Waits for the current expiry to run or be cancelled. For tests.
+    static func waitForClipboardSavedBeforeFallbackExpiry() async {
+        await clipboardSavedBeforeFallbackExpiry?.value
+    }
+
+    private static func clearClipboardSavedBeforeFallback() {
+        clipboardSavedBeforeFallback = nil
+        clipboardSavedBeforeFallbackGeneration &+= 1
+        clipboardSavedBeforeFallbackExpiry?.cancel()
+        clipboardSavedBeforeFallbackExpiry = nil
+    }
+
+    private static func scheduleClipboardSavedBeforeFallbackExpiry() {
+        clipboardSavedBeforeFallbackExpiry?.cancel()
+        clipboardSavedBeforeFallbackGeneration &+= 1
+        let generation = clipboardSavedBeforeFallbackGeneration
+        let wait = clipboardSavedBeforeFallbackExpiryWait
+        let nanoseconds = UInt64(TranscriptedConstants.clipboardSavedBeforeFallbackMaxAge * 1_000_000_000)
+        clipboardSavedBeforeFallbackExpiry = Task { @MainActor in
+            await wait(nanoseconds)
+            guard !Task.isCancelled, generation == Self.clipboardSavedBeforeFallbackGeneration else { return }
+            Self.clipboardSavedBeforeFallback = nil
+            Self.clipboardSavedBeforeFallbackExpiry = nil
+        }
+    }
 
     /// Only called right after this paster itself wrote `pending.temporaryString`
     /// as a plain fallback copy. A same-text clipboard someone else wrote is a
@@ -39,7 +79,7 @@ extension ClipboardRestoringTextPaster {
         // come back later, so drop it here. Clearing also stops an older save
         // from outliving this newer fallback.
         guard savedItems.isComplete, !savedItems.containsPrivacyMarker else {
-            Self.clipboardSavedBeforeFallback = nil
+            Self.clearClipboardSavedBeforeFallback()
             return
         }
         Self.clipboardSavedBeforeFallback = (
@@ -51,6 +91,7 @@ extension ClipboardRestoringTextPaster {
             ),
             savedAt: CFAbsoluteTimeGetCurrent()
         )
+        Self.scheduleClipboardSavedBeforeFallbackExpiry()
     }
 
     /// Puts back the clipboard saved before the last fallback copy, unless the
@@ -60,7 +101,7 @@ extension ClipboardRestoringTextPaster {
     func restoreClipboardSavedBeforeFallback(on pasteboard: any ClipboardPasteboard) {
         guard let entry = Self.clipboardSavedBeforeFallback,
               Self.isSamePasteboard(entry.restore.pasteboard, pasteboard) else { return }
-        Self.clipboardSavedBeforeFallback = nil
+        Self.clearClipboardSavedBeforeFallback()
         guard CFAbsoluteTimeGetCurrent() - entry.savedAt
             <= TranscriptedConstants.clipboardSavedBeforeFallbackMaxAge else { return }
         let saved = entry.restore

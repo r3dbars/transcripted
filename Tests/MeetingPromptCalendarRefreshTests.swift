@@ -80,6 +80,23 @@ func testMeetingPromptCalendarRefresh() async {
         assertEqual(fetcher.maximumConcurrentFetches, 1)
         assertEqual(detector.calendarEventSnapshots.map(\.id), ["synthetic-calendar-3"])
     }
+
+    await runSuite("MeetingPromptDetector deallocates cleanly after start without an explicit stop") {
+        let fetcher = CalendarRefreshFetchFixture()
+        weak var weakDetector: MeetingPromptDetector?
+        do {
+            let detector = fetcher.makeDetector()
+            weakDetector = detector
+            detector.start()
+            await fetcher.waitForFirstFetch()
+            fetcher.releaseFirstFetch()
+            await detector.waitUntilEvaluationsSettle()
+        }
+        for _ in 0..<20 where weakDetector != nil {
+            await Task.yield()
+        }
+        assertNil(weakDetector, "pollingTask must not retain MeetingPromptDetector across idle sleeps")
+    }
 }
 
 /// An EventKit-like suspended fetch, entirely in memory. Only the first call

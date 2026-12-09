@@ -21,6 +21,11 @@ import TranscriptedCore
 final class MeetingCallSpeakerNames {
     let recorder: CallSpeakerActivityRecorder
     private var store = CallSpeakerActivityStore()
+    /// In-flight background alignments keyed by `CallSpeakerActivityStore.Entry.id`.
+    /// Pre-aligning on `recordingFinalized` lets us release the up-to-40 MiB
+    /// `RecordedSystemAudioTimeline` right after stop instead of holding it
+    /// while a meeting sits queued or failed.
+    private var alignmentTasks: [UUID: (alignmentID: UUID, task: Task<CallSpeakerActivity, Never>)] = [:]
     /// Roster cues for finished recordings, newest last. Unlike the store's
     /// activity these are read without being consumed: the speaker cap and
     /// the lineup both ask before the pipeline takes the activity.
@@ -41,7 +46,14 @@ final class MeetingCallSpeakerNames {
         ))
     }
 
+    isolated deinit {
+        alignmentTasks.values.forEach { $0.task.cancel() }
+        alignmentTasks.removeAll()
+        store.clear()
+    }
+
     func recordingStarted(at recordingStartedAt: Date) {
+        cancelAlignment(for: recordingStartedAt)
         store.drop(recordingStartedAt: recordingStartedAt)
         dropRosterCue(recordingStartedAt: recordingStartedAt)
         recorder.start(recordingStartedAt: recordingStartedAt)
@@ -57,6 +69,7 @@ final class MeetingCallSpeakerNames {
         }
         if let activity {
             store.put(activity, recordingStartedAt: key)
+            pruneEvictedAlignmentTasks()
             if let summary = recorder.lastSummary,
                let cue = CallRosterCuePolicy.cue(activity: activity.relativeActivity, summary: summary) {
                 rosterCues.append((key, cue))
@@ -87,18 +100,60 @@ final class MeetingCallSpeakerNames {
         if recorder.isRunning, recorder.recordingStartedAt == recordingStartedAt {
             _ = recorder.stop()
         }
+        cancelAlignment(for: recordingStartedAt)
         store.drop(recordingStartedAt: recordingStartedAt)
         dropRosterCue(recordingStartedAt: recordingStartedAt)
     }
 
     /// Nil when the setting is off by the time the pipeline asks.
     func take(recordingDate: Date?) async -> CallSpeakerActivity? {
-        guard let entry = store.takeEntry(recordingStartedAt: recordingDate), isEnabled() else { return nil }
+        guard let entry = store.takeEntry(recordingStartedAt: recordingDate) else { return nil }
+        let pendingAlignment = alignmentTasks.removeValue(forKey: entry.id)?.task
+        guard isEnabled() else {
+            pendingAlignment?.cancel()
+            return nil
+        }
+        if let pendingAlignment {
+            return await pendingAlignment.value
+        }
+        if let activity = entry.activity, entry.observation == nil {
+            return activity
+        }
         return await Task.detached(priority: .utility) { entry.alignedActivity() }.value
     }
 
     func recordingFinalized(timeline: RecordedSystemAudioTimeline?, at recordingDate: Date?) {
+        cancelAlignment(for: recordingDate)
         store.attach(timeline, recordingStartedAt: recordingDate)
+        guard let entry = store.entry(for: recordingDate),
+              let observation = entry.observation,
+              let attachedTimeline = entry.timeline else { return }
+        let entryID = entry.id
+        let alignmentID = UUID()
+        let task = Task.detached(priority: .utility) {
+            observation.aligned(to: attachedTimeline)
+        }
+        alignmentTasks[entryID] = (alignmentID, task)
+        Task { @MainActor [weak self] in
+            let aligned = await task.value
+            guard let self, !Task.isCancelled else { return }
+            guard self.alignmentTasks[entryID]?.alignmentID == alignmentID else { return }
+            self.alignmentTasks.removeValue(forKey: entryID)
+            self.store.storeAligned(aligned, forEntryID: entryID)
+        }
+    }
+
+    private func cancelAlignment(for recordingStartedAt: Date?) {
+        guard let entryID = store.entry(for: recordingStartedAt)?.id else { return }
+        alignmentTasks.removeValue(forKey: entryID)?.task.cancel()
+    }
+
+    private func pruneEvictedAlignmentTasks() {
+        let liveIDs = Set(store.entries.map(\.id))
+        for (entryID, pending) in alignmentTasks where !liveIDs.contains(entryID) {
+            pending.task.cancel()
+            alignmentTasks.removeValue(forKey: entryID)
+        }
     }
 
     private static func logSummary(_ summary: CallSpeakerRecorderSummary?, kept: Bool) {

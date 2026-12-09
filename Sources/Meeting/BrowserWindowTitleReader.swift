@@ -55,15 +55,18 @@ enum BrowserWindowTitleReader {
 
         return await withCheckedContinuation { continuation in
             readQueue.async {
-                let deadline = Date().addingTimeInterval(readBudget)
-                var titles: [BrowserWindowTitle] = []
-                for pid in ordered {
-                    guard Date() < deadline else { break }
-                    titles.append(contentsOf: windowTitles(
-                        forPID: pid,
-                        deadline: deadline,
-                        frontmostPID: frontmostPID
-                    ))
+                let titles = autoreleasepool {
+                    let deadline = Date().addingTimeInterval(readBudget)
+                    var titles: [BrowserWindowTitle] = []
+                    for pid in ordered {
+                        guard Date() < deadline else { break }
+                        titles.append(contentsOf: windowTitles(
+                            forPID: pid,
+                            deadline: deadline,
+                            frontmostPID: frontmostPID
+                        ))
+                    }
+                    return titles
                 }
                 continuation.resume(returning: titles)
             }
@@ -146,7 +149,9 @@ enum BrowserWindowTitleReader {
     /// `CrAppModeShortcutURL` and drops it; only the provider enum leaves.
     static func callShortcutProvider(forBundleID bundleID: String) async -> MeetingPromptProvider? {
         let url = await Task.detached(priority: .utility) {
-            shortcutURL(forBundleID: bundleID)
+            autoreleasepool {
+                shortcutURL(forBundleID: bundleID)
+            }
         }.value
         guard let url else { return nil }
         return BrowserCallEvidence.callShortcutProvider(forURL: url)
