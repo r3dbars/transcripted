@@ -128,39 +128,24 @@ final class HomeMeetingTranscriptTextView: NSTextView {
 
     static let fixSpellingTitle = "Fix spelling\u{2026}"
 
-    /// While true, AppKit can't move the selection: `NSTextView.menu(for:)`
-    /// hit-tests the event's location (even for a keyboard event) and snaps
-    /// the selection to the nearest character or word.
-    private var holdsSelectionForMenu = false
-
     override func menu(for event: NSEvent) -> NSMenu? {
-        // Decide the target before AppKit sees the event. A keyboard menu acts
-        // on what's selected. A click on a word selects that word (or keeps a
-        // selection the click landed inside). A click past a line's end or on
-        // a space keeps the selection but offers no fix, since the person
-        // didn't point at it.
+        // Decide the target before AppKit sees the event, because
+        // `NSTextView.menu(for:)` hit-tests the event's location (even for a
+        // keyboard event) and snaps the selection to what's there. Let AppKit
+        // build its menu, then put the selection back if it moved. No flag is
+        // held across the call, so nothing AppKit throws can leave it stuck.
         let before = selectedRange()
-        let target: NSRange?
-        if Self.isClick(event) {
-            if let word = clickedWord(at: convert(event.locationInWindow, from: nil)) {
-                let insideSelection = before.length > 0
-                    && word.location >= before.location && NSMaxRange(word) <= NSMaxRange(before)
-                target = insideSelection ? before : word
-            } else {
-                target = nil
-            }
-        } else {
-            target = before
-        }
+        let target = menuTarget(for: event, selection: before)
         let shown = target ?? before
         if shown != before { setSelectedRange(shown) }
 
-        holdsSelectionForMenu = true
-        let systemMenu = super.menu(for: Self.isClick(event) ? event : eventForKeyboardMenu(event))
-        holdsSelectionForMenu = false
+        let menuEvent = Self.isClick(event) ? event : eventForKeyboardMenu(event)
+        // AppKit's menu is used as is, never copied: a copy's "Look Up" and
+        // "Translate" point at the original items, which are freed once this
+        // returns, so both would grey out.
+        let menu = super.menu(for: menuEvent) ?? NSMenu()
         if selectedRange() != shown { setSelectedRange(shown) }
 
-        let menu = (systemMenu?.copy() as? NSMenu) ?? NSMenu()
         guard let target, let word = fixableWord(in: target) else { return menu }
         let item = NSMenuItem(title: Self.fixSpellingTitle, action: #selector(fixSpelling(_:)), keyEquivalent: "")
         item.target = self
@@ -170,14 +155,19 @@ final class HomeMeetingTranscriptTextView: NSTextView {
         return menu
     }
 
-    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
-        guard !holdsSelectionForMenu else { return }
-        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
-    }
-
-    override func setSelectedRange(_ charRange: NSRange, affinity: NSSelectionAffinity, stillSelecting: Bool) {
-        guard !holdsSelectionForMenu else { return }
-        super.setSelectedRange(charRange, affinity: affinity, stillSelecting: stillSelecting)
+    /// What the menu acts on. A keyboard menu, or a click anywhere inside a
+    /// non-empty selection (a space, punctuation, part of a word), acts on
+    /// the selection as it is. A click on a word outside it acts on that
+    /// word. A click outside it on a space, punctuation or past a line's end
+    /// acts on nothing, since the person didn't point at a word.
+    private func menuTarget(for event: NSEvent, selection: NSRange) -> NSRange? {
+        guard Self.isClick(event) else { return selection }
+        guard let index = clickedCharacterIndex(at: convert(event.locationInWindow, from: nil)) else { return nil }
+        if selection.length > 0, index >= selection.location, index < NSMaxRange(selection) { return selection }
+        let word = selectionRange(forProposedRange: NSRange(location: index, length: 0), granularity: .selectByWord)
+        guard word.length > 0,
+              (string as NSString).substring(with: word).rangeOfCharacter(from: .alphanumerics) != nil else { return nil }
+        return word
     }
 
     private static func isClick(_ event: NSEvent) -> Bool {
@@ -209,21 +199,17 @@ final class HomeMeetingTranscriptTextView: NSTextView {
         return MisheardWordFix.heardWord(inLine: string, selectedRange: range)
     }
 
-    /// The word whose glyph is under `point` (this view's coordinates), or
-    /// nil. Only a click on a glyph counts (anywhere on it, including its
-    /// trailing half); a click past the end of a short line, or on a space or
-    /// punctuation, hits no word.
-    private func clickedWord(at point: NSPoint) -> NSRange? {
+    /// The index of the character whose glyph is under `point` (this view's
+    /// coordinates), or nil. Only a hit on a glyph counts (anywhere on it,
+    /// including its trailing half); a click past the end of a short line
+    /// hits nothing.
+    private func clickedCharacterIndex(at point: NSPoint) -> Int? {
         guard let layoutManager, let textContainer, layoutManager.numberOfGlyphs > 0 else { return nil }
         let inContainer = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
         let glyph = layoutManager.glyphIndex(for: inContainer, in: textContainer, fractionOfDistanceThroughGlyph: nil)
         let glyphBounds = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer)
         guard glyphBounds.contains(inContainer) else { return nil }
-        let index = layoutManager.characterIndexForGlyph(at: glyph)
-        let word = selectionRange(forProposedRange: NSRange(location: index, length: 0), granularity: .selectByWord)
-        guard word.length > 0,
-              (string as NSString).substring(with: word).rangeOfCharacter(from: .alphanumerics) != nil else { return nil }
-        return word
+        return layoutManager.characterIndexForGlyph(at: glyph)
     }
 
     @objc private func fixSpelling(_ sender: NSMenuItem) {
