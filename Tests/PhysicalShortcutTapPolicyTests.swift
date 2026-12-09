@@ -12,6 +12,47 @@ import CoreGraphics
 import Foundation
 
 func testPhysicalShortcutTapPolicy() {
+    runSuite("While Settings records a shortcut, its key goes to the recorder and a running take still ends") {
+        let f8 = UInt32(kVK_F8)
+        let f8Shortcut = PhysicalShortcutBinding(
+            action: .dictationPushToTalk,
+            binding: PhysicalDictationTriggerBinding(keyCode: f8)
+        )
+        var state = PhysicalShortcutKeySequencePolicy.State()
+        assertEqual(
+            PhysicalShortcutKeySequencePolicy.keyDown(
+                keyCode: f8, isRepeat: false, matched: f8Shortcut, pressesPaused: true, state: &state
+            ),
+            .passThrough,
+            "the pressed key reaches the recorder instead of starting dictation"
+        )
+        assertEqual(state, PhysicalShortcutKeySequencePolicy.State(), "a passed-through press holds nothing")
+        assertEqual(
+            PhysicalShortcutKeySequencePolicy.keyUp(keyCode: f8, state: &state),
+            .passThrough,
+            "and its release passes through too"
+        )
+
+        var held = PhysicalShortcutKeySequencePolicy.State()
+        _ = PhysicalShortcutKeySequencePolicy.keyDown(
+            keyCode: f8, isRepeat: false, matched: f8Shortcut, state: &held
+        )
+        assertEqual(
+            PhysicalShortcutKeySequencePolicy.keyUp(keyCode: f8, state: &held),
+            .firePushToTalkRelease,
+            "a hold that started before recording still stops on release"
+        )
+    }
+
+    runSuite("A tap macOS turned off and can't turn back on is reinstalled at most twice") {
+        var retry = PhysicalShortcutTapReinstallRetry()
+        assertEqual(retry.reenableFailed(), Optional(0.5), "the first failure reinstalls soon")
+        assertEqual(retry.reenableFailed(), Optional(2), "the second waits longer")
+        assertNil(retry.reenableFailed(), "then it stops instead of looping")
+        retry.reset()
+        assertEqual(retry.reenableFailed(), Optional(0.5), "a re-enable that worked starts the count over")
+    }
+
     let function = PhysicalDictationTriggerModifiers.function
     let command = PhysicalDictationTriggerModifiers.command
     let option = PhysicalDictationTriggerModifiers.option

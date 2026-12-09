@@ -46,7 +46,10 @@ func overlayStateName(_ state: FloatingOverlayController.OverlayState?) -> Strin
 @MainActor
 class ContextCaptureEngine: ObservableObject {
     private var hotkeyChangeObserver: NSObjectProtocol?
+    private var shortcutRecorderObserver: NSObjectProtocol?
     private var accessibilityRetryTask: Task<Void, Never>?
+    private var tapReinstallRetry = PhysicalShortcutTapReinstallRetry()
+    private var tapReinstallTask: Task<Void, Never>?
     /// The dictation the last hands-free or shared-modifier Push to Talk
     /// press started, so a combo that follows while the key is held can drop it.
     var handsFreePressStartedSessionID: UUID?
@@ -83,9 +86,7 @@ class ContextCaptureEngine: ObservableObject {
 
     /// Human-readable display strings for current shortcuts (drives MenuBarPanel pills + overlay hints)
     @Published var dictationShortcutDisplay: String = ContextCaptureEngine.currentDictationShortcutDisplay()
-    @Published var meetingShortcutDisplay: String = PhysicalDictationTriggerPreferences.displayString(
-        for: PhysicalDictationTriggerPreferences.meetingBinding()
-    )
+    @Published var meetingShortcutDisplay: String = PhysicalShortcutMatcher.registeredMeetingShortcutDisplay()
 
     /// Non-nil when hotkey registration failed — shown as a dismissible banner in MenuBarPanel
     @Published var hotkeyError: String?
@@ -130,6 +131,7 @@ class ContextCaptureEngine: ObservableObject {
         // Restore dictation routing after temporary unregister/re-register cycles
         // such as wake recovery.
         isHotkeyRoutingActive = true
+        tapReinstallRetry.reset()
 
         PhysicalDictationTriggerPreferences.migrateToOneDictationKeyIfNeeded()
         refreshShortcutDisplays(updateError: false)
@@ -143,6 +145,17 @@ class ContextCaptureEngine: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.reRegisterHotkeys()
+            }
+        }
+        // While Settings records a shortcut, the live keys let presses
+        // through to it instead of starting a dictation or a meeting.
+        shortcutRecorderObserver = NotificationCenter.default.addObserver(
+            forName: .shortcutRecorderActivityDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.physicalShortcutDetector.updatePressesPaused(ShortcutRecorderActivity.isCapturingKeys)
             }
         }
 
@@ -160,9 +173,7 @@ class ContextCaptureEngine: ObservableObject {
 
     private func refreshShortcutDisplays(updateError: Bool = true) {
         dictationShortcutDisplay = Self.currentDictationShortcutDisplay()
-        meetingShortcutDisplay = PhysicalDictationTriggerPreferences.displayString(
-            for: PhysicalDictationTriggerPreferences.meetingBinding()
-        )
+        meetingShortcutDisplay = PhysicalShortcutMatcher.registeredMeetingShortcutDisplay()
         if updateError {
             updateHotkeyError()
         }
@@ -184,9 +195,7 @@ class ContextCaptureEngine: ObservableObject {
             dictationShortcutDisplay = nextDictationDisplay
         }
 
-        let nextMeetingDisplay = PhysicalDictationTriggerPreferences.displayString(
-            for: PhysicalDictationTriggerPreferences.meetingBinding()
-        )
+        let nextMeetingDisplay = PhysicalShortcutMatcher.registeredMeetingShortcutDisplay()
         if meetingShortcutDisplay != nextMeetingDisplay {
             meetingShortcutDisplay = nextMeetingDisplay
         }
@@ -206,10 +215,16 @@ class ContextCaptureEngine: ObservableObject {
         // UserDefaults reads and migration-fallback work.
         let bindings = Self.currentShortcutBindings()
         physicalShortcutDetector.updateShortcutBindings(bindings)
+        physicalShortcutDetector.updatePressesPaused(ShortcutRecorderActivity.isCapturingKeys)
         refreshSecureKeyboardEntryBindingSnapshot(bindings: bindings)
         physicalShortcutDetector.onShortcut = { [weak self] action, phase in
             Task { @MainActor [weak self] in
                 self?.handlePhysicalShortcut(action, phase: phase)
+            }
+        }
+        physicalShortcutDetector.onTapRecovery = { [weak self] reenabled in
+            Task { @MainActor [weak self] in
+                self?.handleTapRecovery(reenabled: reenabled)
             }
         }
         // The tap thread hops here: EventReporter is main-actor-only.
@@ -306,6 +321,25 @@ class ContextCaptureEngine: ObservableObject {
         }
     }
 
+    /// macOS turned the tap off and turning it back on failed. A disabled tap
+    /// gets no more events, so reinstall it a bounded number of times. If the
+    /// reinstall itself fails, its error reaches the menu bar banner.
+    private func handleTapRecovery(reenabled: Bool) {
+        guard hotkeyChangeObserver != nil else { return }
+        guard !reenabled else {
+            tapReinstallRetry.reset()
+            return
+        }
+        guard tapReinstallTask == nil, let delay = tapReinstallRetry.reenableFailed() else { return }
+        tapReinstallTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled, let self else { return }
+            self.tapReinstallTask = nil
+            guard self.hotkeyChangeObserver != nil else { return }
+            self.reRegisterHotkeys()
+        }
+    }
+
     private func handlePhysicalShortcut(_ action: PhysicalShortcutAction, phase: PhysicalShortcutPhase) {
         // Releases and combo drops still run, so a take already started can end.
         guard PhysicalShortcutMatcher.shouldRoute(action, phase: phase, isHotkeyRoutingActive: isHotkeyRoutingActive) else {
@@ -367,6 +401,10 @@ class ContextCaptureEngine: ObservableObject {
         if let observer = hotkeyChangeObserver {
             NotificationCenter.default.removeObserver(observer)
         }
+        if let observer = shortcutRecorderObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        tapReinstallTask?.cancel()
         if let observer = secureKeyboardEntryActivationObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
@@ -382,9 +420,15 @@ class ContextCaptureEngine: ObservableObject {
         accessibilityRetryTask = nil
         stopSecureKeyboardEntryWatch()
         secureKeyboardEntryBindingSnapshot = nil
+        tapReinstallTask?.cancel()
+        tapReinstallTask = nil
         if let observer = hotkeyChangeObserver {
             NotificationCenter.default.removeObserver(observer)
             hotkeyChangeObserver = nil
+        }
+        if let observer = shortcutRecorderObserver {
+            NotificationCenter.default.removeObserver(observer)
+            shortcutRecorderObserver = nil
         }
         physicalShortcutDetector.remove()
         isHotkeyRoutingActive = false

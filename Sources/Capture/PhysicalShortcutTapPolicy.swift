@@ -228,14 +228,20 @@ enum PhysicalShortcutKeySequencePolicy {
         case passThroughAndLogMismatch
     }
 
+    /// `pressesPaused`: a Settings row is recording a shortcut, so a new
+    /// press goes to it untouched. Releases still end a take already running.
     static func keyDown(
         keyCode: UInt32,
         isRepeat: Bool,
         matched: PhysicalShortcutBinding?,
+        pressesPaused: Bool = false,
         state: inout State
     ) -> Decision {
         if isRepeat {
             return state.consumedKeyCodes.contains(keyCode) ? .swallow : .passThrough
+        }
+        if pressesPaused {
+            return .passThrough
         }
         guard let matched else {
             return .passThroughAndLogMismatch
@@ -276,5 +282,26 @@ struct PhysicalShortcutDiagnosticRateLimiter {
         }
         lastAccepted[id] = now
         return true
+    }
+}
+
+/// What to do after macOS turned the tap off and turning it back on failed.
+/// A disabled tap gets no more events, so nothing else would retry: the
+/// engine reinstalls it a bounded number of times, waiting longer each time.
+/// A re-enable that works, or a fresh registration, starts the count over.
+struct PhysicalShortcutTapReinstallRetry: Equatable {
+    static let delays: [TimeInterval] = [0.5, 2]
+
+    private(set) var attempts = 0
+
+    /// The wait before the next reinstall, or nil once the retries are spent.
+    mutating func reenableFailed() -> TimeInterval? {
+        guard attempts < Self.delays.count else { return nil }
+        defer { attempts += 1 }
+        return Self.delays[attempts]
+    }
+
+    mutating func reset() {
+        attempts = 0
     }
 }

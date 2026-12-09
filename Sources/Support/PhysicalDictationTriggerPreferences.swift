@@ -240,9 +240,15 @@ enum PhysicalDictationTriggerPreferences {
         NSWorkspace.shared.open(keyboardSettingsURL)
     }
 
-    static func displayString(for binding: PhysicalDictationTriggerBinding) -> String {
+    /// Letter and punctuation keys are labeled by what they type in the
+    /// current keyboard layout (⌥, for the default Meetings key on French
+    /// AZERTY); matching stays on the key's position.
+    static func displayString(
+        for binding: PhysicalDictationTriggerBinding,
+        layoutKeyLabel: (UInt32) -> String? = KeyboardLayoutKeyLabels.currentLabel(for:)
+    ) -> String {
         var parts = modifierDisplayParts(for: binding.modifiers)
-        parts.append(keyName(for: binding.keyCode))
+        parts.append(layoutKeyLabel(binding.keyCode) ?? keyName(for: binding.keyCode))
         return parts.joined()
     }
 
@@ -375,6 +381,12 @@ enum PhysicalDictationTriggerPreferences {
         default:
             return false
         }
+    }
+
+    /// Caps Lock toggles a latch: one flagsChanged per press, none on
+    /// release, and its flag stays on until the next press.
+    static func isLatchedKey(_ keyCode: UInt32) -> Bool {
+        keyCode == UInt32(kVK_CapsLock)
     }
 
     static func primaryModifierMask(for keyCode: UInt32) -> UInt32? {

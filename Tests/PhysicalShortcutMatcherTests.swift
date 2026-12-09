@@ -389,4 +389,113 @@ func testPhysicalShortcutMatcher() {
         )
         assertTrue(fnOnly == nil, "bare Fn+Left must not fire Control+Left")
     }
+    runSuite("Caps Lock's next press ends a Push to Talk hold it started") {
+        let capsLock = UInt32(kVK_CapsLock)
+        let capsShortcuts = [binding(.dictationPushToTalk, keyCode: kVK_CapsLock)]
+        // Caps Lock sends one flagsChanged per press and nothing on let go;
+        // the latch flag is off on the second press.
+        assertTrue(PhysicalShortcutMatcher.isPushToTalkRelease(
+            activeKeyCode: capsLock, keyCode: capsLock, modifiers: 0, in: capsShortcuts
+        ), "the second Caps Lock press is the release")
+        assertTrue(PhysicalShortcutMatcher.isPushToTalkRelease(
+            activeKeyCode: capsLock, keyCode: capsLock, modifiers: PhysicalDictationTriggerModifiers.capsLock, in: capsShortcuts
+        ), "whatever the latch flag reads")
+        assertFalse(PhysicalShortcutMatcher.isPushToTalkRelease(
+            activeKeyCode: nil, keyCode: capsLock, modifiers: PhysicalDictationTriggerModifiers.capsLock, in: capsShortcuts
+        ), "with no hold running, Caps Lock is a press")
+
+        let rightOption = UInt32(kVK_RightOption)
+        let optionShortcuts = [binding(.dictationPushToTalk, keyCode: kVK_RightOption)]
+        assertFalse(PhysicalShortcutMatcher.isPushToTalkRelease(
+            activeKeyCode: rightOption, keyCode: rightOption, modifiers: option, in: optionShortcuts
+        ), "a held key still needs its real release")
+        assertTrue(PhysicalShortcutMatcher.isPushToTalkRelease(
+            activeKeyCode: rightOption, keyCode: rightOption, modifiers: 0, in: optionShortcuts
+        ), "letting go of Right Option ends the hold")
+    }
+
+    runSuite("Typing during a Caps Lock Tap to toggle take never drops it") {
+        var capsTracker = HandsFreeModifierComboTracker()
+        capsTracker.firedOnPress(keyCode: UInt32(kVK_CapsLock), sharesModifier: true)
+        assertFalse(capsTracker.keyDown(), "an arrow or a letter mid-take is typing, not a combo")
+
+        var fnTracker = HandsFreeModifierComboTracker()
+        fnTracker.firedOnPress(keyCode: UInt32(kVK_Function), sharesModifier: true)
+        assertTrue(fnTracker.keyDown(), "Fn+arrow still drops the take Fn just started")
+    }
+
+    runSuite("Option dictation keys get combo protection whatever the Meetings key is") {
+        let control = PhysicalDictationTriggerModifiers.control
+        let shift = PhysicalDictationTriggerModifiers.shift
+        let offOption = [
+            binding(.dictationPushToTalk, keyCode: kVK_RightOption),
+            binding(.meeting, keyCode: kVK_ANSI_M, modifiers: control | shift),
+        ]
+        assertTrue(PhysicalShortcutMatcher.dictationModifierFormsCombos(
+            UInt32(kVK_RightOption), in: offOption, excluding: .dictationPushToTalk
+        ), "Right Option+E types é even when the Meetings key has no Option")
+
+        let fnDictation = [
+            binding(.dictationPushToTalk, keyCode: kVK_Function),
+            binding(.meeting, keyCode: kVK_ANSI_M, modifiers: control | shift),
+        ]
+        assertFalse(PhysicalShortcutMatcher.dictationModifierFormsCombos(
+            UInt32(kVK_Function), in: fnDictation, excluding: .dictationPushToTalk
+        ), "Fn with no shortcut sharing it starts at once")
+
+        let sharedFn = [
+            binding(.dictationPushToTalk, keyCode: kVK_Function),
+            binding(.meeting, keyCode: kVK_ANSI_M, modifiers: function),
+        ]
+        assertTrue(PhysicalShortcutMatcher.dictationModifierFormsCombos(
+            UInt32(kVK_Function), in: sharedFn, excluding: .dictationPushToTalk
+        ), "a modifier another shortcut uses is still shared")
+    }
+
+    runSuite("A bare-modifier Meetings key waits for a clean release, except latched Caps Lock") {
+        assertFalse(PhysicalShortcutMatcher.meetingModifierFiresOnPress(keyCode: UInt32(kVK_Option)),
+                    "Left Option+arrow must not toggle a meeting")
+        assertFalse(PhysicalShortcutMatcher.meetingModifierFiresOnPress(keyCode: UInt32(kVK_Function)),
+                    "Fn+arrow must not toggle a meeting")
+        assertTrue(PhysicalShortcutMatcher.meetingModifierFiresOnPress(keyCode: UInt32(kVK_CapsLock)),
+                   "Caps Lock sends no release, so it can only fire on press")
+    }
+
+    runSuite("A Push to Talk key let go while its delayed press waits is a hold when held long") {
+        assertEqual(
+            PhysicalShortcutMatcher.pendingPushToTalkReleasePhase(pressedAt: 100, releasedAt: 101),
+            .release,
+            "a one-second hold stops and pastes even if main ran the press late"
+        )
+        assertEqual(
+            PhysicalShortcutMatcher.pendingPushToTalkReleasePhase(pressedAt: 100, releasedAt: 100.1),
+            .tapRelease,
+            "a quick let-go is still a tap"
+        )
+    }
+
+    runSuite("The menu bar hides a Meetings key the tap doesn't install") {
+        let suiteName = "PhysicalShortcutMatcherTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        PhysicalDictationTriggerPreferences.savePushToTalk(
+            PhysicalDictationTriggerBinding(keyCode: UInt32(kVK_F8)), userDefaults: defaults
+        )
+        PhysicalDictationTriggerPreferences.saveMeeting(
+            PhysicalDictationTriggerBinding(keyCode: UInt32(kVK_F8), modifiers: function), userDefaults: defaults
+        )
+        assertEqual(PhysicalShortcutMatcher.registeredMeetingShortcutDisplay(userDefaults: defaults), "",
+                    "F8 only dictates, so the Record button must not advertise it")
+
+        HotkeyPreferences.setDictationShortcutsEnabled(false, userDefaults: defaults)
+        assertEqual(
+            PhysicalShortcutMatcher.registeredMeetingShortcutDisplay(userDefaults: defaults),
+            PhysicalDictationTriggerPreferences.displayString(
+                for: PhysicalDictationTriggerPreferences.meetingBinding(userDefaults: defaults)
+            ),
+            "with dictation keys off, the Meetings key is installed and shown"
+        )
+    }
 }

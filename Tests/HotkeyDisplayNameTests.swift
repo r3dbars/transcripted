@@ -13,6 +13,53 @@ func testHotkeyDisplayName() {
         (UInt32(kVK_PageUp), "Page Up"), (UInt32(kVK_PageDown), "Page Down"),
     ]
 
+    runSuite("Shortcut labels name what the key types in the keyboard layout, not its US position") {
+        func layout(_ id: String) -> TISInputSource? {
+            let filter = [kTISPropertyInputSourceID as String: id] as CFDictionary
+            return (TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource])?.first
+        }
+        guard let french = layout("com.apple.keylayout.French"), let us = layout("com.apple.keylayout.US") else {
+            assertTrue(false, "macOS always ships the French and US layouts")
+            return
+        }
+        func label(_ keyCode: Int, in source: TISInputSource) -> String? {
+            KeyboardLayoutKeyLabels.typedCharacters(for: UInt32(keyCode), in: source)
+                .flatMap(KeyboardLayoutKeyLabels.label(forTyped:))
+        }
+        assertEqual(label(kVK_ANSI_M, in: french), Optional(","), "AZERTY types , where US has M")
+        assertEqual(label(kVK_ANSI_Semicolon, in: french), Optional("M"), "AZERTY's M sits at the US ; key")
+        assertEqual(label(kVK_ANSI_A, in: french), Optional("Q"))
+        assertEqual(label(kVK_ANSI_M, in: us), Optional("M"), "US labels stay as they were")
+
+        let meeting = PhysicalDictationTriggerPreferences.defaultMeetingBinding
+        assertEqual(
+            PhysicalDictationTriggerPreferences.displayString(for: meeting) { label(Int($0), in: french) },
+            "⌥,",
+            "the default Meetings key reads Option-comma on AZERTY"
+        )
+        assertEqual(
+            PhysicalDictationTriggerPreferences.displayString(for: meeting) { _ in nil },
+            "⌥M",
+            "with no layout label it keeps the fixed name"
+        )
+    }
+
+    runSuite("Layout labels keep fixed names for keys that read the same everywhere or can't be shown") {
+        assertFalse(KeyboardLayoutKeyLabels.isLayoutDependent(UInt32(kVK_ANSI_1)), "digits keep their keycap number")
+        assertFalse(KeyboardLayoutKeyLabels.isLayoutDependent(UInt32(kVK_F8)))
+        assertFalse(KeyboardLayoutKeyLabels.isLayoutDependent(UInt32(kVK_RightOption)))
+        assertTrue(KeyboardLayoutKeyLabels.isLayoutDependent(UInt32(kVK_ANSI_M)))
+        assertNil(KeyboardLayoutKeyLabels.currentLabel(for: UInt32(kVK_F8)))
+
+        assertEqual(KeyboardLayoutKeyLabels.label(forTyped: "q"), Optional("Q"))
+        assertEqual(KeyboardLayoutKeyLabels.label(forTyped: "ü"), Optional("Ü"), "Latin letters with accents are fine")
+        assertNil(KeyboardLayoutKeyLabels.label(forTyped: "ь"), "a Cyrillic layout keeps the Latin keycap letter")
+        assertNil(KeyboardLayoutKeyLabels.label(forTyped: ""))
+        assertNil(KeyboardLayoutKeyLabels.label(forTyped: " "))
+        assertNil(KeyboardLayoutKeyLabels.label(forTyped: "\u{10}"))
+        assertNil(KeyboardLayoutKeyLabels.label(forTyped: "ab"))
+    }
+
     runSuite("Extended function keys have readable names in both shortcut display paths") {
         for key in functionKeys {
             assertEqual(HotkeyPreferences.keyName(for: key.code), key.title)

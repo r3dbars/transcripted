@@ -83,9 +83,11 @@ struct HandsFreeModifierComboTracker {
     private var heldKeyCode: UInt32?
 
     /// A hands-free modifier fired on press. Only one other shortcuts also
-    /// use can turn out to be a combo.
+    /// use can turn out to be a combo. Caps Lock is never followed: it
+    /// latches, so it stays on for the whole take and sends no release, and
+    /// every key typed during the take would read as a combo.
     mutating func firedOnPress(keyCode: UInt32, sharesModifier: Bool) {
-        heldKeyCode = sharesModifier ? keyCode : nil
+        heldKeyCode = sharesModifier && !PhysicalDictationTriggerPreferences.isLatchedKey(keyCode) ? keyCode : nil
     }
 
     /// A non-modifier key went down. True when that makes the held press a
@@ -246,6 +248,61 @@ enum PhysicalShortcutMatcher {
         )
     }
 
+    /// Whether a Push to Talk release ends the hold of `activeKeyCode`. Caps
+    /// Lock latches: each press sends one flagsChanged and letting go sends
+    /// nothing, so the next Caps Lock event is the release.
+    static func isPushToTalkRelease(
+        activeKeyCode: UInt32?,
+        keyCode: UInt32,
+        modifiers: UInt32,
+        in shortcuts: [PhysicalShortcutBinding]
+    ) -> Bool {
+        guard let activeKeyCode, activeKeyCode == keyCode else { return false }
+        if PhysicalDictationTriggerPreferences.isLatchedKey(keyCode) { return true }
+        return matchesRelease(for: .dictationPushToTalk, in: shortcuts, keyCode: keyCode, modifiers: modifiers)
+    }
+
+    /// Whether a dictation modifier press can turn out to be a combo, so it
+    /// gets the chord window and the mid-typing wait. True when another
+    /// shortcut uses the modifier (Right Option vs Option+M), and always for
+    /// Option, which composes characters (é is Option+E) whatever the
+    /// Meetings key is.
+    static func dictationModifierFormsCombos(
+        _ keyCode: UInt32,
+        in shortcuts: [PhysicalShortcutBinding],
+        excluding action: PhysicalShortcutAction
+    ) -> Bool {
+        hasChordUsingModifier(keyCode, in: shortcuts, excluding: action)
+            || PhysicalDictationTriggerPreferences.primaryModifierMask(for: keyCode) == PhysicalDictationTriggerModifiers.option
+    }
+
+    /// A bare-modifier Meetings key waits for a clean release, so Option+arrow
+    /// or Fn+arrow typed with it never toggles a meeting. Caps Lock latches
+    /// and sends no release, so it still fires on press.
+    static func meetingModifierFiresOnPress(keyCode: UInt32) -> Bool {
+        PhysicalDictationTriggerPreferences.isLatchedKey(keyCode)
+    }
+
+    /// The release phase for a Push to Talk key let go while its delayed
+    /// press was still pending. Timed from the press on the tap thread, so a
+    /// late main thread can't turn a hold into a tap.
+    static func pendingPushToTalkReleasePhase(
+        pressedAt pressUptime: TimeInterval,
+        releasedAt releaseUptime: TimeInterval
+    ) -> PhysicalShortcutPhase {
+        var tracker = PushToTalkTapTracker()
+        tracker.pressed(at: pressUptime)
+        return pushToTalkReleasePhase(tracker.release(at: releaseUptime))
+    }
+
+    static func pushToTalkReleasePhase(_ release: DictationKeyRelease) -> PhysicalShortcutPhase {
+        switch release {
+        case .tap: return .tapRelease
+        case .hold: return .release
+        case .chord: return .chordRelease
+        }
+    }
+
     static func hasChordUsingModifier(
         _ keyCode: UInt32,
         in shortcuts: [PhysicalShortcutBinding],
@@ -323,6 +380,16 @@ extension PhysicalShortcutMatcher {
             )
         }
         return configuredBindings(dictation: dictation, meeting: meeting)
+    }
+
+    /// The Meetings key label the menu bar shows: empty when the tap doesn't
+    /// install it (a stored clash with the dictation key), as the dictation
+    /// label is empty while dictation shortcuts are off.
+    static func registeredMeetingShortcutDisplay(userDefaults: UserDefaults = .standard) -> String {
+        guard let meeting = configuredBindings(userDefaults: userDefaults).first(where: { $0.action == .meeting }) else {
+            return ""
+        }
+        return PhysicalDictationTriggerPreferences.displayString(for: meeting.binding)
     }
 
     /// The same registration assembly, with values supplied directly so callers

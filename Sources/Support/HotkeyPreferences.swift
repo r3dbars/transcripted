@@ -294,8 +294,142 @@ enum HotkeyPreferences {
 
 }
 
+// MARK: - Keyboard layout labels
+
+/// Labels for character keys from the current keyboard layout. Shortcuts are
+/// stored and matched by key position, so on French AZERTY the default ⌥M is
+/// Option plus the key that types ",". The label names what that key types.
+/// Digits, F-keys, arrows and modifiers keep their fixed names.
+enum KeyboardLayoutKeyLabels {
+    private static let layoutDependentKeyCodes: Set<Int> = [
+        kVK_ANSI_A, kVK_ANSI_B, kVK_ANSI_C, kVK_ANSI_D, kVK_ANSI_E, kVK_ANSI_F, kVK_ANSI_G,
+        kVK_ANSI_H, kVK_ANSI_I, kVK_ANSI_J, kVK_ANSI_K, kVK_ANSI_L, kVK_ANSI_M, kVK_ANSI_N,
+        kVK_ANSI_O, kVK_ANSI_P, kVK_ANSI_Q, kVK_ANSI_R, kVK_ANSI_S, kVK_ANSI_T, kVK_ANSI_U,
+        kVK_ANSI_V, kVK_ANSI_W, kVK_ANSI_X, kVK_ANSI_Y, kVK_ANSI_Z,
+        kVK_ANSI_Minus, kVK_ANSI_Equal, kVK_ANSI_LeftBracket, kVK_ANSI_RightBracket,
+        kVK_ANSI_Backslash, kVK_ANSI_Semicolon, kVK_ANSI_Quote, kVK_ANSI_Comma,
+        kVK_ANSI_Period, kVK_ANSI_Slash, kVK_ANSI_Grave,
+    ]
+
+    /// Letter and punctuation keys, whose character moves between layouts.
+    static func isLayoutDependent(_ keyCode: UInt32) -> Bool {
+        layoutDependentKeyCodes.contains(Int(keyCode))
+    }
+
+    /// The label for what a key types, or nil to keep the fixed name: not one
+    /// visible character, or a script beyond Latin (a Cyrillic layout keeps
+    /// the Latin letter printed on the same key).
+    static func label(forTyped characters: String) -> String? {
+        let scalars = characters.unicodeScalars
+        guard scalars.count == 1, let scalar = scalars.first,
+              scalar.value > 0x20, scalar.value < 0x250,
+              !CharacterSet.whitespacesAndNewlines.contains(scalar),
+              !CharacterSet.controlCharacters.contains(scalar) else {
+            return nil
+        }
+        let uppercased = characters.uppercased()
+        return uppercased.unicodeScalars.count == 1 ? uppercased : characters
+    }
+
+    /// What `keyCode` types with no modifiers in `inputSource`'s layout.
+    static func typedCharacters(for keyCode: UInt32, in inputSource: TISInputSource) -> String? {
+        guard let layoutProperty = TISGetInputSourceProperty(inputSource, kTISPropertyUnicodeKeyLayoutData) else {
+            return nil
+        }
+        let layoutData = unsafeBitCast(layoutProperty, to: CFData.self)
+        guard let layoutBytes = CFDataGetBytePtr(layoutData) else { return nil }
+        let keyboardLayout = UnsafeRawPointer(layoutBytes).assumingMemoryBound(to: UCKeyboardLayout.self)
+        var deadKeyState: UInt32 = 0
+        var length = 0
+        var characters = [UniChar](repeating: 0, count: 4)
+        let status = UCKeyTranslate(
+            keyboardLayout,
+            UInt16(keyCode),
+            UInt16(kUCKeyActionDisplay),
+            0,
+            UInt32(LMGetKbdType()),
+            OptionBits(kUCKeyTranslateNoDeadKeysBit),
+            &deadKeyState,
+            characters.count,
+            &length,
+            &characters
+        )
+        guard status == noErr, length > 0 else { return nil }
+        return String(utf16CodeUnits: characters, count: length)
+    }
+
+    /// The current layout's label for `keyCode`, or nil to keep the fixed
+    /// name. Text Input Sources calls belong on the main thread, so other
+    /// threads only read what main already looked up.
+    static func currentLabel(for keyCode: UInt32) -> String? {
+        guard isLayoutDependent(keyCode) else { return nil }
+        if let cached = CurrentLayoutLabelCache.shared.lookup(keyCode) { return cached }
+        guard Thread.isMainThread,
+              let inputSource = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else {
+            return nil
+        }
+        let label = typedCharacters(for: keyCode, in: inputSource).flatMap(label(forTyped:))
+        CurrentLayoutLabelCache.shared.store(label, for: keyCode)
+        return label
+    }
+}
+
+/// Labels for the current layout, dropped when the user switches layouts.
+private final class CurrentLayoutLabelCache: @unchecked Sendable { // lock-protected
+    static let shared = CurrentLayoutLabelCache()
+
+    private let lock = NSLock()
+    private var labels: [UInt32: String?] = [:]
+    private var observer: NSObjectProtocol?
+
+    /// The stored lookup: `.some(nil)` means the layout has no usable label.
+    func lookup(_ keyCode: UInt32) -> String?? {
+        lock.lock()
+        defer { lock.unlock() }
+        return labels[keyCode]
+    }
+
+    func store(_ label: String?, for keyCode: UInt32) {
+        lock.lock()
+        defer { lock.unlock() }
+        if observer == nil {
+            observer = DistributedNotificationCenter.default().addObserver(
+                forName: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String),
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                self?.removeAll()
+            }
+        }
+        labels[keyCode] = .some(label)
+    }
+
+    private func removeAll() {
+        lock.lock()
+        labels.removeAll()
+        lock.unlock()
+    }
+}
+
+// MARK: - Shortcut recording
+
+/// Whether a Settings shortcut row is recording keys in the key Settings
+/// window. While it is, the event tap lets shortcut presses through to the
+/// recorder instead of starting a dictation or a meeting.
+@MainActor
+enum ShortcutRecorderActivity {
+    private(set) static var isCapturingKeys = false
+
+    static func setCapturingKeys(_ capturing: Bool) {
+        guard capturing != isCapturingKeys else { return }
+        isCapturingKeys = capturing
+        NotificationCenter.default.post(name: .shortcutRecorderActivityDidChange, object: nil)
+    }
+}
+
 // MARK: - Notification
 
 extension Notification.Name {
     static let hotkeysDidChange = Notification.Name("hotkeysDidChange")
+    static let shortcutRecorderActivityDidChange = Notification.Name("shortcutRecorderActivityDidChange")
 }
