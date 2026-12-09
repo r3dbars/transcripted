@@ -391,7 +391,14 @@ final class SpeakerWhoSpokeContainer: NSView {
     /// The container landed in a window, its window moved screens, or the
     /// displays changed. A host that caps by screen height recomputes here.
     var onScreenChange: (() -> Void)?
-    private var screenObservers: [NSObjectProtocol] = []
+    nonisolated(unsafe) private var screenObservers: [NSObjectProtocol] = []
+
+    deinit {
+        let center = NotificationCenter.default
+        for observer in screenObservers {
+            center.removeObserver(observer)
+        }
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()

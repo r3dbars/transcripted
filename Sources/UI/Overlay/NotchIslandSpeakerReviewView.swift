@@ -267,7 +267,9 @@ final class NotchIslandSpeakerReviewView: NSView {
             // that refits later (`revealPendingNameField`) reveals this row.
             self?.pendingRevealRow = (row?.hasKeyboardNow ?? false) ? row : nil
             self?.rowChanged()
-            guard let row, row.titleField.isFocused else { return }
+            // Read the keyboard now: after Esc, `isFocused` lags a turn and
+            // would scroll a scrolled-away popover back to this row.
+            guard let row, row.hasKeyboardNow else { return }
             self?.revealNameField(in: row)
         }
         row.onEndedKeyboardEditing = { [weak self] in self?.onEndedKeyboardEditing?() }
