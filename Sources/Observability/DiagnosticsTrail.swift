@@ -14,14 +14,16 @@ enum DiagnosticsTrail {
         let trimmedContext = context.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
         if let logger {
-            let detail = AnalyticsPayloadSanitizer.sanitizeDiagnosticContextForDisplay(trimmedContext)
-                .sorted(by: { $0.key < $1.key })
-                .map { "\($0.key)=\($0.value)" }
-                .joined(separator: " ")
-            if detail.isEmpty {
-                logger.log("DIAG | \(engine).\(event) | \(message)")
-            } else {
-                logger.log("DIAG | \(engine).\(event) | \(message) | \(detail)")
+            logger.log {
+                let detail = AnalyticsPayloadSanitizer.sanitizeDiagnosticContextForDisplay(trimmedContext)
+                    .sorted(by: { $0.key < $1.key })
+                    .map { "\($0.key)=\($0.value)" }
+                    .joined(separator: " ")
+                if detail.isEmpty {
+                    return "DIAG | \(engine).\(event) | \(message)"
+                } else {
+                    return "DIAG | \(engine).\(event) | \(message) | \(detail)"
+                }
             }
         }
 

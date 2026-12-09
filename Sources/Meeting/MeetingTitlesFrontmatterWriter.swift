@@ -20,6 +20,9 @@ enum MeetingTitlesFrontmatterWriter {
         /// Not a meeting, no frontmatter, already done at this version, or
         /// nothing to write.
         case skipped
+        /// The transcript changed since the model read it (a speaker rename,
+        /// a text fix): nothing written, and the job should read it again.
+        case transcriptChanged
         case failed
     }
 
@@ -61,8 +64,8 @@ enum MeetingTitlesFrontmatterWriter {
         do {
             return try MeetingTranscriptFileUpdateSerializer.sync(protecting: [url]) {
                 guard let raw = try? String(contentsOf: url, encoding: .utf8) else { return .failed }
-                // The file changed under the job (a speaker rename): skip.
-                guard isStillCurrent(raw) else { return .skipped }
+                // The file changed under the job (a speaker rename): read it again.
+                guard isStillCurrent(raw) else { return .transcriptChanged }
                 guard let updated = markdown(
                     byApplying: label,
                     replaceableTitle: replaceableTitle,
@@ -103,7 +106,7 @@ enum MeetingTitlesFrontmatterWriter {
         do {
             return try MeetingTranscriptFileUpdateSerializer.sync(protecting: [url]) {
                 guard let raw = try? String(contentsOf: url, encoding: .utf8) else { return .failed }
-                guard isStillCurrent(raw) else { return .skipped }
+                guard isStillCurrent(raw) else { return .transcriptChanged }
                 guard let updated = markdown(recordingNoSummary: status, speakers: speakers, to: raw, generatedAt: generatedAt),
                       updated != raw else { return .skipped }
                 guard shouldWrite() else { return .skipped }

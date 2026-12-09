@@ -26,7 +26,7 @@ enum WritingDayFileStore {
     /// Appends `section` to the day file named `fileName`, creating the file
     /// with `header` first when it doesn't exist. Returns the file's URL.
     @discardableResult
-    static func append(section: String, header: String, fileName: String, in directory: URL, entryID: String? = nil) throws -> URL {
+    static func append(section: String, header: @autoclosure () -> String, fileName: String, in directory: URL, entryID: String? = nil) throws -> URL {
         guard isDayFileName(fileName) else { throw StoreError.writeFailed }
         let folder = resolved(directory)
         guard SecureLocalStorage.ensureOwnerOnlyDirectory(at: folder) else { throw StoreError.folderUnavailable }
@@ -35,13 +35,19 @@ enum WritingDayFileStore {
         let existing = try existingContents(of: destination)
         // Replay after a crash between publication and journal retirement:
         // inspect metadata only, never a matching line inside the text body.
-        if let entryID, let existing,
-           let text = String(data: existing, encoding: .utf8),
-           containsEntryID(entryID, in: text) {
-            guard SecureLocalStorage.synchronizeOwnerOnlyDirectory(at: folder) else { throw StoreError.writeFailed }
-            return destination
+        // Fast-path byte scan avoids full UTF-8 String decode on normal appends.
+        if let entryID, let existing {
+            let needleBytes = entryID.utf8.allSatisfy { $0 < 128 }
+                ? Data("Entry ID: `\(entryID)`".utf8)
+                : Data("Entry ID:".utf8)
+            if existing.range(of: needleBytes) != nil,
+               let text = String(data: existing, encoding: .utf8),
+               containsEntryID(entryID, in: text) {
+                guard SecureLocalStorage.synchronizeOwnerOnlyDirectory(at: folder) else { throw StoreError.writeFailed }
+                return destination
+            }
         }
-        let contents = WritingDayFileFormatter.contents(appending: section, to: existing, header: header)
+        let contents = WritingDayFileFormatter.contents(appending: section, to: existing, header: header())
         try writeAtomically(contents, to: destination, in: folder)
         return destination
     }

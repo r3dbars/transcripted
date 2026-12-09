@@ -13,6 +13,7 @@
 // model calls on bit-identical chunk features, so the output is identical.
 
 import Foundation
+import Synchronization
 import CoreML
 @preconcurrency import FluidAudio
 
@@ -206,9 +207,22 @@ final class NemotronDiarizationRunner: @unchecked Sendable {
     /// Run the whole recording through Nemotron. `samples` must be 16 kHz mono.
     /// Calls are serialized on the runner's queue.
     func run(samples: [Float]) async throws -> NemotronFrameProbabilities {
+        // A cancelled job stops feeding the Neural Engine at the next slice
+        // instead of running the rest of the recording. Uncancelled runs see
+        // the same slices in the same order, so their output is unchanged.
+        let cancellation = NemotronRunCancellation()
+        return try await withTaskCancellationHandler {
+            try await feed(samples: samples, cancellation: cancellation)
+        } onCancel: {
+            cancellation.cancel()
+        }
+    }
+
+    private func feed(samples: [Float], cancellation: NemotronRunCancellation) async throws -> NemotronFrameProbabilities {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<NemotronFrameProbabilities, Error>) in
             queue.async {
                 do {
+                    try cancellation.check()
                     let config = self.config
                     // Fresh per run: `reset()` keeps the frontend's buffers, and this
                     // runner lives for the whole app session.
@@ -220,6 +234,7 @@ final class NemotronDiarizationRunner: @unchecked Sendable {
                     probabilities.reserveCapacity((samples.count / 160 + 2) * speakers)
                     var start = 0
                     while start < samples.count {
+                        try cancellation.check()
                         let end = min(start + Self.feedSliceSamples, samples.count)
                         diarizer.appendAudio(Array(samples[start..<end]))
                         for result in try diarizer.processBufferedAudio() {
@@ -227,6 +242,7 @@ final class NemotronDiarizationRunner: @unchecked Sendable {
                         }
                         start = end
                     }
+                    try cancellation.check()
                     for result in try diarizer.finishStream() {
                         probabilities.append(contentsOf: result.probabilities)
                     }
@@ -244,5 +260,19 @@ final class NemotronDiarizationRunner: @unchecked Sendable {
                 }
             }
         }
+    }
+}
+
+/// Set from the task's cancellation handler, read on the runner's queue
+/// between slices.
+final class NemotronRunCancellation: Sendable {
+    private let flag = Atomic<Bool>(false)
+
+    func cancel() { flag.store(true, ordering: .relaxed) }
+
+    var isCancelled: Bool { flag.load(ordering: .relaxed) }
+
+    func check() throws {
+        if isCancelled { throw CancellationError() }
     }
 }

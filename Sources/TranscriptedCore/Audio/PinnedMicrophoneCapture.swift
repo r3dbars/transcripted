@@ -123,7 +123,7 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
     var converter: AVAudioConverter?
     var muteTimeline: MeetingMicMuteTimeline?
     var continuity = MicCaptureContinuity()
-    var roomLevelHandler: ((Float) -> Void)?
+    var roomLevelHandler: ((() -> Float) -> Void)?
     var callback: ((AVAudioPCMBuffer, Float) -> Void)?
     var eventHandler: ((PinnedMicrophoneCaptureEvent) -> Void)?
     private var timer: DispatchSourceTimer?
@@ -254,7 +254,7 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
 
     func start(
         muteTimeline: MeetingMicMuteTimeline?,
-        roomLevelHandler: ((Float) -> Void)?,
+        roomLevelHandler: ((() -> Float) -> Void)?,
         bufferCallback: @escaping (AVAudioPCMBuffer, Float) -> Void,
         eventHandler: @escaping (PinnedMicrophoneCaptureEvent) -> Void
     ) throws {
@@ -338,8 +338,13 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
             if active {
                 if let tail, let tailFormat {
                     for _ in 0..<tail.capacity {
-                        guard generation == finishGeneration, let popped = tail.pop(format: tailFormat) else { break }
-                        deliver(popped.buffer, hostSeconds: popped.hostSeconds, received: popped.received)
+                        guard generation == finishGeneration else { break }
+                        let delivered: Bool = autoreleasepool {
+                            guard let popped = tail.pop(format: tailFormat) else { return false }
+                            deliver(popped.buffer, hostSeconds: popped.hostSeconds, received: popped.received)
+                            return true
+                        }
+                        guard delivered else { break }
                     }
                 }
                 if generation == finishGeneration, let recording = format {
@@ -579,11 +584,18 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
         if running, let drainRing = ring, let drainFormat = deviceFormat {
             // Bound work per tick even if a slow owner lets the producer refill.
             for _ in 0..<drainRing.capacity {
-                guard let popped = drainRing.pop(format: drainFormat) else { break }
-                lastBufferClock = now
-                consecutiveRestarts = 0
-                consecutiveFormatSettleRebuilds = 0
-                deliver(popped.buffer, hostSeconds: popped.hostSeconds, received: popped.received)
+                // Per-buffer pool: the drain queue inherits its autorelease
+                // frequency, so converter and buffer temporaries would
+                // otherwise pile up across a long capture.
+                let delivered: Bool = autoreleasepool {
+                    guard let popped = drainRing.pop(format: drainFormat) else { return false }
+                    lastBufferClock = now
+                    consecutiveRestarts = 0
+                    consecutiveFormatSettleRebuilds = 0
+                    deliver(popped.buffer, hostSeconds: popped.hostSeconds, received: popped.received)
+                    return true
+                }
+                guard delivered else { break }
                 guard running, generation == tickGeneration else { return }
             }
         }

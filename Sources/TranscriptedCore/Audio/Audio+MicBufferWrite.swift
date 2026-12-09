@@ -26,6 +26,14 @@ enum MicCaptureTiming {
     case native(hostSeconds: Double, received: Double = PinnedMicrophoneBufferRing.hostSecondsNow())
     case redactedBeforeConversion(rawPeak: Float)
 
+    /// The pinned recorder hands over buffers it popped from its own ring
+    /// (or converted) and never reads their samples again, so they need no
+    /// defensive copy. Engine tap buffers are borrowed and are always copied.
+    var deliversOwnedBuffer: Bool {
+        if case .redactedBeforeConversion = self { return true }
+        return false
+    }
+
     func redact(_ buffer: AVAudioPCMBuffer, using context: MicPCMWriteContext) {
         if case let .native(seconds, received) = self {
             context.muteTimeline.redact(buffer, hostSeconds: seconds, received: received, continuity: context.continuity)
@@ -91,8 +99,9 @@ extension Audio {
         // The tap-callback buffer is borrowed memory; modify a copy so the
         // CoreAudio-owned original stays untouched. The copy is what the
         // STT consumer callback and the file write see, both of which
-        // benefit from AGC's normalized loudness.
-        guard let bufferForAsyncUse = deepCopyBuffer(buffer) else {
+        // benefit from AGC's normalized loudness. A pinned-recorder buffer
+        // is already exclusively ours, so it is used as is.
+        guard let bufferForAsyncUse = timing.deliversOwnedBuffer ? buffer : deepCopyBuffer(buffer) else {
             AppLogger.audioMic.warning("Failed to copy mic buffer for async write")
             recordMicSignalPeaks(raw: rawPeak, processed: 0, appliedGain: nil, agcMaxGain: nil)
             return
@@ -184,7 +193,7 @@ extension Audio {
         let sessionGeneration = writeContext.generation
         guard buffer.frameLength > 0,
               micAudioWriteBackpressure.isFinishing(generation: sessionGeneration),
-              let bufferForAsyncUse = deepCopyBuffer(buffer) else { return }
+              let bufferForAsyncUse = timing.deliversOwnedBuffer ? buffer : deepCopyBuffer(buffer) else { return }
 
         // Same tap thread as the rest of this recording, so RealtimeAGC's
         // single-thread contract holds and the tail keeps the same loudness.

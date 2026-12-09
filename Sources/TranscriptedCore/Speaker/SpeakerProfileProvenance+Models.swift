@@ -95,7 +95,7 @@ extension SpeakerDatabase {
     }
 
     static func encodeProfileSnapshot(_ profile: SpeakerProfile) -> String? {
-        let isoFormatter = ISO8601DateFormatter()
+        let isoFormatter = Self.isoFormatter
         let snapshot = ProfileSnapshot(
             id: profile.id,
             displayName: profile.displayName,

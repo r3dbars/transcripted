@@ -85,8 +85,10 @@ struct AccessibilityBridge {
         }
     }
 
+    /// `.notImplemented` falls back too: the single-attribute focus read
+    /// already worked, so the app may just lack the multi-attribute handler.
     nonisolated static func shouldFallbackFromBatchError(_ error: AXError) -> Bool {
-        error == .attributeUnsupported || error == .illegalArgument
+        error == .attributeUnsupported || error == .illegalArgument || error == .notImplemented
     }
 
     nonisolated static func shouldTreatSubroleErrorAsMissing(_ error: AXError) -> Bool {

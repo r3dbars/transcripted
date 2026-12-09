@@ -398,6 +398,7 @@ final class NotchIslandView: NSView {
         guard kept.drop == drop, kept.canComeBack else { return nil }
         kept.layer?.removeAnimation(forKey: "islandBlur")
         kept.contentFilters = []
+        kept.layerUsesCoreImageFilters = false
         kept.alphaValue = 1
         kept.cameBack()
         return kept
@@ -466,11 +467,15 @@ final class NotchIslandView: NSView {
     private static func blur(_ view: NSView, from start: CGFloat, to end: CGFloat, duration: Double) {
         guard !NotchIslandPalette.reduceMotion,
               let filter = CIFilter(name: "CIGaussianBlur") else { return }
+        // A view just added under a layer-backed parent has no layer until
+        // the next display pass. With no layer there's nothing to animate or
+        // clean up after, so set no filter: AppKit would build the layer with
+        // it and keep it for the view's whole life.
+        guard let layer = view.layer else { return }
         view.layerUsesCoreImageFilters = true
         filter.name = "islandBlur"
         filter.setValue(end, forKey: kCIInputRadiusKey)
         view.contentFilters = [filter]
-        guard let layer = view.layer else { return }
         let animation = CABasicAnimation(keyPath: "filters.islandBlur.inputRadius")
         animation.fromValue = start
         animation.toValue = end

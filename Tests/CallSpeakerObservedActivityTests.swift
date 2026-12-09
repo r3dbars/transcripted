@@ -106,4 +106,50 @@ func testCallSpeakerObservedActivity() {
         assertTrue(store.take(recordingStartedAt: first)?.intervals.isEmpty == true, "late old finalization cannot evict a newer recording's map")
         assertEqual(store.take(recordingStartedAt: second)?.intervals.first?.start, 8)
     }
+    runSuite("CallSpeakerActivityStore: pre-aligning releases the timeline while keeping aligned activity") {
+        let started = Date(timeIntervalSince1970: 300)
+        var store = CallSpeakerActivityStore()
+        store.put(observation(), recordingStartedAt: started)
+        store.attach(timeline(), recordingStartedAt: started)
+        assertEqual(store.storedTimelineSegmentCount, 1)
+        guard let entry = store.entry(for: started), let aligned = entry.alignedActivity() else {
+            assertTrue(false, "entry should exist and align")
+            return
+        }
+        store.storeAligned(aligned, forEntryID: entry.id)
+        assertEqual(store.storedTimelineSegmentCount, 0, "storing pre-aligned activity releases the raw timeline immediately")
+        let handedOut = store.take(recordingStartedAt: started)
+        assertEqual(handedOut, aligned, "handoff returns the exact pre-aligned activity")
+        assertNil(store.take(recordingStartedAt: started), "handoff remains one-shot")
+    }
+    runSuite("CallSpeakerActivityStore: a pre-aligned entry never retains a later timeline") {
+        let started = Date(timeIntervalSince1970: 300)
+        var store = CallSpeakerActivityStore()
+        store.put(observation(), recordingStartedAt: started)
+        store.attach(timeline(), recordingStartedAt: started)
+        guard let entry = store.entry(for: started), let aligned = entry.alignedActivity() else {
+            assertTrue(false, "entry should exist and align")
+            return
+        }
+        store.storeAligned(aligned, forEntryID: entry.id)
+        store.attach(timeline(), recordingStartedAt: started)
+        assertEqual(store.storedTimelineSegmentCount, 0, "a timeline the entry can't use isn't pinned or counted")
+        assertEqual(store.take(recordingStartedAt: started), aligned)
+    }
+    runSuite("CallSpeakerActivityStore: an alignment that finishes after quota eviction keeps its names") {
+        let first = Date(timeIntervalSince1970: 100), second = Date(timeIntervalSince1970: 200)
+        var store = CallSpeakerActivityStore(maximumTimelineSegments: 1)
+        store.put(observation(), recordingStartedAt: first)
+        store.put(observation(), recordingStartedAt: second)
+        store.attach(timeline(), recordingStartedAt: first)
+        guard let entry = store.entry(for: first), let aligned = entry.alignedActivity() else {
+            assertTrue(false, "entry should exist and align")
+            return
+        }
+        store.attach(timeline(), recordingStartedAt: second)
+        assertTrue(store.entry(for: first)?.timeline == nil, "the newer recording evicted the older map")
+        store.storeAligned(aligned, forEntryID: entry.id)
+        assertEqual(store.take(recordingStartedAt: first)?.intervals.first?.start, 8,
+                    "same answer whether the alignment or the handout lands first")
+    }
 }

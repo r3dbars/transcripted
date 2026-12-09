@@ -84,11 +84,62 @@ public enum SecretRules {
     /// dropped rather than double-redacted. A match that only partly
     /// overlaps the winner and runs past its end extends the winner's
     /// span, so no character any rule matched is left in clear.
+    private struct ByteHints {
+        let byteCount: Int
+        let isASCII: Bool
+        let hasDigit: Bool
+        let hasAlpha: Bool
+        let hasDash: Bool
+        let hasUnderscore: Bool
+        let hasDot: Bool
+        let hasAt: Bool
+
+        var mayHaveDigit: Bool { hasDigit || !isASCII }
+
+        init(_ text: String) {
+            var count = 0
+            var ascii = true
+            var digit = false
+            var alpha = false
+            var dash = false
+            var underscore = false
+            var dot = false
+            var at = false
+            for byte in text.utf8 {
+                count += 1
+                if byte >= 0x80 {
+                    ascii = false
+                } else if byte >= 0x30 && byte <= 0x39 {
+                    digit = true
+                } else if (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A) {
+                    alpha = true
+                } else if byte == 0x2D {
+                    dash = true
+                } else if byte == 0x5F {
+                    underscore = true
+                } else if byte == 0x2E {
+                    dot = true
+                } else if byte == 0x40 {
+                    at = true
+                }
+            }
+            byteCount = count
+            isASCII = ascii
+            hasDigit = digit
+            hasAlpha = alpha
+            hasDash = dash
+            hasUnderscore = underscore
+            hasDot = dot
+            hasAt = at
+        }
+    }
+
     public static func scrub(_ text: String, config: ScrubConfig = .forPersistence) -> (clean: String, findings: [Finding]) {
         guard !text.isEmpty else { return (text, []) }
 
+        let hints = ByteHints(text)
         var candidates: [(range: Range<String.Index>, type: SecretType, priority: Int)] = []
-        for rule in rules(for: config) {
+        for rule in rules(for: config, hints: hints) {
             for range in rule.matches(text) where !range.isEmpty {
                 candidates.append((range, rule.type, rule.priority))
             }
@@ -143,42 +194,73 @@ public enum SecretRules {
         let matches: (String) -> [Range<String.Index>]
     }
 
-    private static func rules(for config: ScrubConfig) -> [Rule] {
-        var list: [Rule] = [
-            Rule(type: .pem, priority: 0, matches: pemMatches),
-            Rule(type: .jwt, priority: 1, matches: jwtMatches),
-            Rule(type: .iban, priority: 2, matches: ibanMatches),
-            Rule(type: .ssn, priority: 4, matches: ssnMatches),
-            Rule(type: .apiKey, priority: 5, matches: awsAccessKeyMatches),
-            Rule(type: .apiKey, priority: 6, matches: openAIKeyMatches),
-            Rule(type: .apiKey, priority: 7, matches: githubTokenMatches),
-        ]
-        if config.scrubCardNumbers {
+    private static func rules(for config: ScrubConfig, hints: ByteHints) -> [Rule] {
+        var list: [Rule] = []
+        list.reserveCapacity(11)
+        if hints.hasDash, hints.hasAlpha, hints.byteCount >= 32 {
+            list.append(Rule(type: .pem, priority: 0, matches: pemMatches))
+        }
+        if hints.hasDot, hints.hasAlpha, hints.byteCount >= 7 {
+            list.append(Rule(type: .jwt, priority: 1, matches: jwtMatches))
+        }
+        if hints.mayHaveDigit, hints.hasAlpha, hints.byteCount >= 15 {
+            list.append(Rule(type: .iban, priority: 2, matches: ibanMatches))
+        }
+        if hints.mayHaveDigit, hints.hasDash, hints.byteCount >= 11 {
+            list.append(Rule(type: .ssn, priority: 4, matches: ssnMatches))
+        }
+        if hints.hasAlpha, hints.byteCount >= 20 {
+            list.append(Rule(type: .apiKey, priority: 5, matches: awsAccessKeyMatches))
+        }
+        if hints.hasDash, hints.hasAlpha, hints.byteCount >= 23 {
+            list.append(Rule(type: .apiKey, priority: 6, matches: openAIKeyMatches))
+        }
+        if hints.hasUnderscore, hints.hasAlpha, hints.byteCount >= 40 {
+            list.append(Rule(type: .apiKey, priority: 7, matches: githubTokenMatches))
+        }
+        if config.scrubCardNumbers, hints.mayHaveDigit, hints.byteCount >= 13 {
             list.append(Rule(type: .creditCard, priority: 3, matches: creditCardMatches))
         }
-        if config.scrubGenericTokens {
+        if config.scrubGenericTokens, hints.byteCount >= 32 {
             list.append(Rule(type: .apiKey, priority: 8, matches: highEntropyTokenMatches))
         }
-        if config.scrubEmails {
+        if config.scrubEmails, hints.hasAt, hints.hasDot {
             list.append(Rule(type: .email, priority: 9, matches: emailMatches))
         }
-        if config.scrubPhones {
+        if config.scrubPhones, hints.mayHaveDigit, hints.byteCount >= 10 {
             list.append(Rule(type: .phone, priority: 10, matches: phoneMatches))
         }
         return list
     }
 
+    /// Exact UTF-8 substring search, used as a cheap gate before a regex.
+    /// `String.contains` compares grapheme clusters, so it misses `sk-` right
+    /// after a scalar that joins the next character into one cluster (U+0600
+    /// and other `Prepend` scalars), while `NSRegularExpression` still matches
+    /// there. A byte search finds every occurrence the regex can see.
+    static func containsLiteral(_ text: String, _ needle: StaticString) -> Bool {
+        let count = needle.utf8CodeUnitCount
+        func search(_ buffer: UnsafeBufferPointer<UInt8>) -> Bool {
+            guard let base = buffer.baseAddress, buffer.count >= count else { return false }
+            return memmem(base, buffer.count, needle.utf8Start, count) != nil
+        }
+        if let found = text.utf8.withContiguousStorageIfAvailable(search) { return found }
+        return Array(text.utf8).withUnsafeBufferPointer(search)
+    }
+
     // MARK: - Individual rules
 
     private static func pemMatches(_ text: String) -> [Range<String.Index>] {
-        regexMatches(
+        guard containsLiteral(text, "-----BEGIN ") else { return [] }
+        return regexMatches(
             text,
             regex: pemRegex
         )
     }
 
     private static func jwtMatches(_ text: String) -> [Range<String.Index>] {
-        regexMatches(
+        guard containsLiteral(text, "eyJ") else { return [] }
+        return regexMatches(
             text,
             regex: jwtRegex
         )
@@ -308,15 +390,18 @@ public enum SecretRules {
     /// total characters neither is long enough to fall back on the generic
     /// ≥32-char high-entropy rule.
     private static func awsAccessKeyMatches(_ text: String) -> [Range<String.Index>] {
-        regexMatches(text, regex: awsAccessKeyRegex)
+        guard containsLiteral(text, "AKIA") || containsLiteral(text, "ASIA") else { return [] }
+        return regexMatches(text, regex: awsAccessKeyRegex)
     }
 
     private static func openAIKeyMatches(_ text: String) -> [Range<String.Index>] {
-        regexMatches(text, regex: openAIKeyRegex)
+        guard containsLiteral(text, "sk-") else { return [] }
+        return regexMatches(text, regex: openAIKeyRegex)
     }
 
     private static func githubTokenMatches(_ text: String) -> [Range<String.Index>] {
-        regexMatches(text, regex: githubTokenRegex)
+        guard containsLiteral(text, "gh") else { return [] }
+        return regexMatches(text, regex: githubTokenRegex)
     }
 
     /// Generic high-entropy token, ≥32 characters with no whitespace, drawn

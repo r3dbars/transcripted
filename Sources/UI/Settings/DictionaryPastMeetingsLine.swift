@@ -72,6 +72,10 @@ final class DictionaryPastMeetingsModel: ObservableObject {
     private var scanTask: Task<Void, Never>?
     private var scanToken: ScanCancellationToken?
     private let textCache = DictionaryPastMeetingTextCache()
+    /// The spoken-text cache only helps while the sheet is open and the user
+    /// is typing. Once it closes nothing is counted: a fix or undo that
+    /// finishes later skips its recount, since `sheetOpened` counts again.
+    private var isSheetOpen = false
     private let meetingsDirectory: @Sendable () -> URL
     private let backups: @Sendable () -> DictionaryPastMeetingBackupStore
 
@@ -175,6 +179,7 @@ final class DictionaryPastMeetingsModel: ObservableObject {
     /// The Corrections sheet opened: start fresh, reload fixes that can still
     /// be undone from disk, and count right away.
     func sheetOpened(rows: [DictionaryPastMeetingsRow]) {
+        isSheetOpen = true
         actions = actions.filter { _, action in
             if case .fixing = action { return true }
             if case .undoing = action { return true }
@@ -192,6 +197,22 @@ final class DictionaryPastMeetingsModel: ObservableObject {
         }
         update(rows: rows, delay: .zero)
     }
+
+    /// The Corrections sheet closed: stop a count that is still waiting or
+    /// reading and let go of the cached meeting text. What the lines last
+    /// showed stays, and the next `sheetOpened` counts again right away.
+    /// Fixes and undos already running finish as usual.
+    func sheetClosed() {
+        isSheetOpen = false
+        scanTask?.cancel()
+        scanTask = nil
+        scanToken?.cancel()
+        scanToken = nil
+        textCache.clear()
+    }
+
+    /// Bytes of meeting text the count cache holds (for tests).
+    var cachedTextBytes: Int { textCache.heldBytes }
 
     /// Rows changed. Recounts after `delay`; a newer call cancels an older one.
     func update(rows: [DictionaryPastMeetingsRow], delay: Duration = .milliseconds(600)) {
@@ -214,14 +235,22 @@ final class DictionaryPastMeetingsModel: ObservableObject {
         let entries = activeEntries
         let rowEntries = Dictionary(rows.map { ($0.id, $0.entry) }, uniquingKeysWith: { first, _ in first })
         let meetingsDirectory = self.meetingsDirectory
-        let cache = textCache
+        let cache: DictionaryPastMeetingTextCache? = isSheetOpen ? textCache : nil
+        // Taken here, on the main actor, so a sheetClosed that runs before
+        // the scan reaches a file still stops that file from being cached.
+        let cacheGeneration = cache?.generation
         scanTask = Task { [weak self] in
             if delay > .zero {
                 try? await Task.sleep(for: delay)
             }
             guard !token.isCancelled else { return }
             let result = await Task.detached(priority: .utility) {
-                DictionaryPastMeetingFix.scan(entries: entries, in: meetingsDirectory(), cache: cache) {
+                DictionaryPastMeetingFix.scan(
+                    entries: entries,
+                    in: meetingsDirectory(),
+                    cache: cache,
+                    cacheGeneration: cacheGeneration
+                ) {
                     token.isCancelled
                 }
             }.value
@@ -270,7 +299,10 @@ final class DictionaryPastMeetingsModel: ObservableObject {
                     self.actions[row.id] = .fixed(receipts, note: nil)
                 }
             }
-            self.scheduleScan(delay: .zero)
+            // A closed sheet shows no counts; the next open recounts.
+            if self.isSheetOpen {
+                self.scheduleScan(delay: .zero)
+            }
         }
     }
 
@@ -327,7 +359,9 @@ final class DictionaryPastMeetingsModel: ObservableObject {
                 }
             }
             completion?(note)
-            self.scheduleScan(delay: .zero)
+            if self.isSheetOpen {
+                self.scheduleScan(delay: .zero)
+            }
         }
     }
 

@@ -115,45 +115,60 @@ public enum AudioResampler {
         // including a partial final PCM block. Drain successive reads instead
         // of treating the first short read as the entire recording.
         var samples: [Float] = []
-        samples.reserveCapacity(Int(file.length))
+        samples.reserveCapacity(reservedSampleCount(forEstimatedFrames: Int(file.length)))
         var monoScratch = channelCount > 1 ? [Float](repeating: 0, count: Int(frameCount)) : []
         var channelDivisor = Float(channelCount)
         while file.framePosition < file.length {
-            try file.read(into: buffer)
-            let frameLength = Int(buffer.frameLength)
-            guard frameLength > 0 else {
-                throw NSError(domain: "AudioResampler", code: 10, userInfo: [
-                    NSLocalizedDescriptionKey: "Audio file read made no progress before end of file"
-                ])
-            }
-            guard let floatData = buffer.floatChannelData else {
-                throw NSError(domain: "AudioResampler", code: 2, userInfo: [
-                    NSLocalizedDescriptionKey: "Failed to get float channel data"
-                ])
-            }
+            // One pool per read: AVAudioFile's autoreleased temporaries are
+            // freed per chunk, not when the whole recording is loaded.
+            try autoreleasepool {
+                try file.read(into: buffer)
+                let frameLength = Int(buffer.frameLength)
+                guard frameLength > 0 else {
+                    throw NSError(domain: "AudioResampler", code: 10, userInfo: [
+                        NSLocalizedDescriptionKey: "Audio file read made no progress before end of file"
+                    ])
+                }
+                guard let floatData = buffer.floatChannelData else {
+                    throw NSError(domain: "AudioResampler", code: 2, userInfo: [
+                        NSLocalizedDescriptionKey: "Failed to get float channel data"
+                    ])
+                }
 
-            if channelCount == 1 {
-                samples.append(contentsOf: UnsafeBufferPointer(start: floatData[0], count: frameLength))
-            } else {
-                // Average all channels to mono for each returned frame.
-                let n = vDSP_Length(frameLength)
-                monoScratch.withUnsafeMutableBufferPointer { monoBuf in
-                    guard let dst = monoBuf.baseAddress else { return }
-                    if channelCount == 2 {
-                        vDSP_vadd(floatData[0], 1, floatData[1], 1, dst, 1, n)
-                    } else {
-                        dst.update(from: floatData[0], count: frameLength)
-                        for ch in 1..<channelCount {
-                            vDSP_vadd(dst, 1, floatData[ch], 1, dst, 1, n)
+                if channelCount == 1 {
+                    samples.append(contentsOf: UnsafeBufferPointer(start: floatData[0], count: frameLength))
+                } else {
+                    // Average all channels to mono for each returned frame.
+                    let n = vDSP_Length(frameLength)
+                    monoScratch.withUnsafeMutableBufferPointer { monoBuf in
+                        guard let dst = monoBuf.baseAddress else { return }
+                        if channelCount == 2 {
+                            vDSP_vadd(floatData[0], 1, floatData[1], 1, dst, 1, n)
+                        } else {
+                            dst.update(from: floatData[0], count: frameLength)
+                            for ch in 1..<channelCount {
+                                vDSP_vadd(dst, 1, floatData[ch], 1, dst, 1, n)
+                            }
                         }
+                        vDSP_vsdiv(dst, 1, &channelDivisor, dst, 1, n)
+                        samples.append(contentsOf: UnsafeBufferPointer(start: dst, count: frameLength))
                     }
-                    vDSP_vsdiv(dst, 1, &channelDivisor, dst, 1, n)
-                    samples.append(contentsOf: UnsafeBufferPointer(start: dst, count: frameLength))
                 }
             }
         }
 
         return (samples, format.sampleRate)
+    }
+
+    /// Capacity to reserve for a decode whose frame count is only an
+    /// estimate. `AVAudioFile.length` is exact for PCM but not for AAC/MP3
+    /// (priming and VBR drift), and one sample past the reservation doubles
+    /// a whole-meeting array (about 220 MB per hour at 16 kHz) while the old
+    /// copy is still live. The headroom is never written for an exact
+    /// estimate, so its pages stay untouched; the samples are unchanged.
+    static func reservedSampleCount(forEstimatedFrames frames: Int) -> Int {
+        guard frames > 0 else { return 0 }
+        return frames + max(4_096, frames / 100)
     }
 
     /// Load a WAV file and return mono Float32 samples resampled to 16kHz.
@@ -229,7 +244,7 @@ public enum AudioResampler {
 
         let outputCapacity = Int(totalDstFrameCount)
         var output = [Float]()
-        output.reserveCapacity(outputCapacity)
+        output.reserveCapacity(reservedSampleCount(forEstimatedFrames: outputCapacity))
 
         // Read chunks from the file on demand inside the input block.
         // The converter calls this block repeatedly until we signal .endOfStream,
@@ -250,7 +265,9 @@ public enum AudioResampler {
 
         var inputBlockError: Error?
         var didSignalEndOfStream = false
-        while true {
+        // One pool per 30 s output chunk, so converter and file-read
+        // temporaries are freed as the recording streams through.
+        while try autoreleasepool(invoking: { () throws -> Bool in
             dstBuffer.frameLength = 0
 
             var conversionError: NSError?
@@ -296,10 +313,8 @@ public enum AudioResampler {
                 output.append(contentsOf: UnsafeBufferPointer(start: floatData[0], count: Int(dstBuffer.frameLength)))
             }
 
-            if didSignalEndOfStream && dstBuffer.frameLength == 0 {
-                break
-            }
-        }
+            return !(didSignalEndOfStream && dstBuffer.frameLength == 0)
+        }) {}
 
         // Validate output length — catch silent truncation from converter issues
         let expectedMinFrames = Int(Double(srcFrames) * ratio * 0.9)

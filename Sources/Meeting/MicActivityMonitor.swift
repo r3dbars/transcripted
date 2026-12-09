@@ -157,6 +157,31 @@ final class MicActivityMonitor: @unchecked Sendable {
         self.outputSustainInterval = outputSustainInterval
     }
 
+    deinit {
+        backstopTimer?.cancel()
+        debounceWorkItem?.cancel()
+        sustainWorkItem?.cancel()
+        // HAL listener removal is IPC: do it on `queue` like `stop()`, never on
+        // the thread dropping the last reference (possibly main).
+        let queue = queue
+        nonisolated(unsafe) let systemListeners = systemListeners, deviceListener = deviceListener
+        if !systemListeners.isEmpty || deviceListener != nil { queue.async {
+            for var listener in systemListeners {
+                AudioObjectRemovePropertyListenerBlock(
+                    AudioObjectID(kAudioObjectSystemObject), &listener.address, queue, listener.block
+                )
+            }
+            if var listener = deviceListener {
+                AudioObjectRemovePropertyListenerBlock(listener.device, &listener.address, queue, listener.block)
+            }
+        } }
+        if let token = defaultInputObserverToken, let monitor = defaultInputDeviceMonitor {
+            Task { @MainActor [monitor] in
+                monitor.removeObserver(token)
+            }
+        }
+    }
+
     // MARK: - Lifecycle (called on the main actor)
 
     func start() {
@@ -333,96 +358,100 @@ final class MicActivityMonitor: @unchecked Sendable {
     func sampleCallActivityNow(_ completion: @escaping @MainActor @Sendable (MeetingCallActivitySnapshot) -> Void) {
         let ownBundleID = ownBundleID
         queue.async {
-            let snapshot = Self.currentCallActivitySnapshot(ownBundleID: ownBundleID)
+            let snapshot = autoreleasepool {
+                Self.currentCallActivitySnapshot(ownBundleID: ownBundleID)
+            }
             DispatchQueue.main.async { completion(snapshot) }
         }
     }
 
     private func scanAndEmit() {
-        let sampledAt = ProcessInfo.processInfo.systemUptime
-        let snapshotCallback = onCallActivitySnapshot
-        let scan = Self.processAudioScan(
-            objects: Self.processObjectIDsIfAvailable(), ownBundleID: ownBundleID,
-            cachedLabels: &processBundleIDs, rawBundleID: Self.rawBundleIDProperty,
-            input: { Self.runningProperty($0, selector: kAudioProcessPropertyIsRunningInput) },
-            output: { Self.runningProperty($0, selector: kAudioProcessPropertyIsRunningOutput) },
-            snapshotReady: { reading in
-                var snapshot = reading
-                snapshot.sampledAt = sampledAt
-                let stampedSnapshot = snapshot
-                DispatchQueue.main.async { snapshotCallback?(stampedSnapshot) }
+        autoreleasepool {
+            let sampledAt = ProcessInfo.processInfo.systemUptime
+            let snapshotCallback = onCallActivitySnapshot
+            let scan = Self.processAudioScan(
+                objects: Self.processObjectIDsIfAvailable(), ownBundleID: ownBundleID,
+                cachedLabels: &processBundleIDs, rawBundleID: Self.rawBundleIDProperty,
+                input: { Self.runningProperty($0, selector: kAudioProcessPropertyIsRunningInput) },
+                output: { Self.runningProperty($0, selector: kAudioProcessPropertyIsRunningOutput) },
+                snapshotReady: { reading in
+                    var snapshot = reading
+                    snapshot.sampledAt = sampledAt
+                    let stampedSnapshot = snapshot
+                    DispatchQueue.main.async { snapshotCallback?(stampedSnapshot) }
+                }
+            )
+            let processes = scan.processes
+            let now = Date()
+
+            let micRaw = Self.micUsingBundleIDs(
+                from: processes.map { (bundleID: $0.bundleID, isRunningInput: $0.isRunningInput) },
+                ownBundleID: ownBundleID
+            )
+            let micOutcome = SustainedActivityConfirmer.confirm(
+                raw: micRaw,
+                activeSince: activeSince,
+                now: now,
+                sustain: sustainInterval
+            )
+            activeSince = micOutcome.activeSince
+
+            let outputRaw = Self.callOutputBundleIDs(
+                from: processes.map { (bundleID: $0.bundleID, isRunningOutput: $0.isRunningOutput) },
+                ownBundleID: ownBundleID
+            )
+            let outputOutcome = SustainedActivityConfirmer.confirm(
+                raw: outputRaw,
+                activeSince: outputActiveSince,
+                now: now,
+                sustain: outputSustainInterval
+            )
+            outputActiveSince = outputOutcome.activeSince
+
+            // Keyed off the raw mic set so the corroboration is already confirmed
+            // by the time the mic itself clears its sustain gate.
+            let browserOutputRaw = Self.browserCallOutputBundleIDs(
+                from: processes.map { (bundleID: $0.bundleID, isRunningOutput: $0.isRunningOutput) },
+                micBundleIDs: micRaw
+            )
+            let browserOutputOutcome = SustainedActivityConfirmer.confirm(
+                raw: browserOutputRaw,
+                activeSince: browserOutputActiveSince,
+                now: now,
+                sustain: sustainInterval
+            )
+            browserOutputActiveSince = browserOutputOutcome.activeSince
+
+            // Re-scan exactly when the next pending bundle (any side) would cross
+            // its sustain threshold, so a real call surfaces ~sustain after it starts
+            // rather than waiting for the next backstop poll.
+            let nextDeadline = [
+                micOutcome.nextDeadline,
+                outputOutcome.nextDeadline,
+                browserOutputOutcome.nextDeadline,
+            ].compactMap { $0 }.min()
+            scheduleSustainScan(at: nextDeadline, now: now)
+
+            if micOutcome.confirmed != lastEmitted {
+                lastEmitted = micOutcome.confirmed
+                let callback = onChange
+                let users = micOutcome.confirmed
+                DispatchQueue.main.async { callback?(users) }
             }
-        )
-        let processes = scan.processes
-        let now = Date()
 
-        let micRaw = Self.micUsingBundleIDs(
-            from: processes.map { (bundleID: $0.bundleID, isRunningInput: $0.isRunningInput) },
-            ownBundleID: ownBundleID
-        )
-        let micOutcome = SustainedActivityConfirmer.confirm(
-            raw: micRaw,
-            activeSince: activeSince,
-            now: now,
-            sustain: sustainInterval
-        )
-        activeSince = micOutcome.activeSince
+            if outputOutcome.confirmed != lastEmittedOutput {
+                lastEmittedOutput = outputOutcome.confirmed
+                let callback = onOutputChange
+                let users = outputOutcome.confirmed
+                DispatchQueue.main.async { callback?(users) }
+            }
 
-        let outputRaw = Self.callOutputBundleIDs(
-            from: processes.map { (bundleID: $0.bundleID, isRunningOutput: $0.isRunningOutput) },
-            ownBundleID: ownBundleID
-        )
-        let outputOutcome = SustainedActivityConfirmer.confirm(
-            raw: outputRaw,
-            activeSince: outputActiveSince,
-            now: now,
-            sustain: outputSustainInterval
-        )
-        outputActiveSince = outputOutcome.activeSince
-
-        // Keyed off the raw mic set so the corroboration is already confirmed
-        // by the time the mic itself clears its sustain gate.
-        let browserOutputRaw = Self.browserCallOutputBundleIDs(
-            from: processes.map { (bundleID: $0.bundleID, isRunningOutput: $0.isRunningOutput) },
-            micBundleIDs: micRaw
-        )
-        let browserOutputOutcome = SustainedActivityConfirmer.confirm(
-            raw: browserOutputRaw,
-            activeSince: browserOutputActiveSince,
-            now: now,
-            sustain: sustainInterval
-        )
-        browserOutputActiveSince = browserOutputOutcome.activeSince
-
-        // Re-scan exactly when the next pending bundle (any side) would cross
-        // its sustain threshold, so a real call surfaces ~sustain after it starts
-        // rather than waiting for the next backstop poll.
-        let nextDeadline = [
-            micOutcome.nextDeadline,
-            outputOutcome.nextDeadline,
-            browserOutputOutcome.nextDeadline,
-        ].compactMap { $0 }.min()
-        scheduleSustainScan(at: nextDeadline, now: now)
-
-        if micOutcome.confirmed != lastEmitted {
-            lastEmitted = micOutcome.confirmed
-            let callback = onChange
-            let users = micOutcome.confirmed
-            DispatchQueue.main.async { callback?(users) }
-        }
-
-        if outputOutcome.confirmed != lastEmittedOutput {
-            lastEmittedOutput = outputOutcome.confirmed
-            let callback = onOutputChange
-            let users = outputOutcome.confirmed
-            DispatchQueue.main.async { callback?(users) }
-        }
-
-        if browserOutputOutcome.confirmed != lastEmittedBrowserOutput {
-            lastEmittedBrowserOutput = browserOutputOutcome.confirmed
-            let callback = onBrowserOutputChange
-            let users = browserOutputOutcome.confirmed
-            DispatchQueue.main.async { callback?(users) }
+            if browserOutputOutcome.confirmed != lastEmittedBrowserOutput {
+                lastEmittedBrowserOutput = browserOutputOutcome.confirmed
+                let callback = onBrowserOutputChange
+                let users = browserOutputOutcome.confirmed
+                DispatchQueue.main.async { callback?(users) }
+            }
         }
     }
 
@@ -594,6 +623,12 @@ final class MicActivityMonitor: @unchecked Sendable {
     ) -> (snapshot: MeetingCallActivitySnapshot, processes: [(bundleID: String?, isRunningInput: Bool, isRunningOutput: Bool)]) {
         let live = Set(objects ?? [])
         cachedLabels = cachedLabels.filter { live.contains($0.key) }
+        // Memoize per-object input/output flag reads within this single scan so
+        // pass 2 (`probedProcessAudioState`) reuses pass 1's fresh CoreAudio
+        // answers instead of querying the same flags twice in one tick. Never
+        // persisted across scans. Only non-nil reads are kept, so a failed one is retried.
+        var scanInputFlags: [Object: Bool] = [:]
+        var scanOutputFlags: [Object: Bool] = [:]
         let snapshot = MeetingCallActivitySnapshot.read(
             objects: objects, ownBundleID: ownBundleID,
             bundleID: { object in
@@ -602,7 +637,17 @@ final class MicActivityMonitor: @unchecked Sendable {
                     cachedLabels[object] = fresh
                 }
                 return fresh
-            }, input: input, output: output
+            },
+            input: { object in
+                let value = input(object)
+                if let value { scanInputFlags[object] = value }
+                return value
+            },
+            output: { object in
+                let value = output(object)
+                if let value { scanOutputFlags[object] = value }
+                return value
+            }
         )
         snapshotReady(snapshot)
         let processes = probedProcessAudioState(
@@ -614,10 +659,35 @@ final class MicActivityMonitor: @unchecked Sendable {
                 return label
             },
             bundleID: { object in rawBundleID(object).flatMap { $0.isEmpty ? nil : $0 } },
-            isRunningInput: { input($0) ?? false },
-            isRunningOutput: { output($0) ?? false }
+            isRunningInput: { object in
+                if let seen = scanInputFlags[object] { return seen }
+                return input(object) ?? false
+            },
+            isRunningOutput: { object in
+                if let seen = scanOutputFlags[object] { return seen }
+                return output(object) ?? false
+            }
         )
         return (snapshot, processes)
+    }
+
+    /// Pure filtered mic-input read: reads each process's bundle ID first and
+    /// only queries `isRunningInput` for non-self bundles matching `matching`.
+    /// Unreadable/empty bundle IDs are already ignored by `micUsingBundleIDs`.
+    static func filteredMicUsingBundleIDs<Object>(
+        objects: [Object],
+        ownBundleID: String,
+        bundleID: (Object) -> String?,
+        matching: (String) -> Bool = { _ in true },
+        isRunningInput: (Object) -> Bool
+    ) -> Set<String> {
+        let processes: [(bundleID: String?, isRunningInput: Bool)] = objects.compactMap { object in
+            guard let id = bundleID(object), !id.isEmpty else { return nil }
+            if !ownBundleID.isEmpty, id.matchesBundleFamily(ownBundleID) { return nil }
+            guard matching(id) else { return nil }
+            return (bundleID: id, isRunningInput: isRunningInput(object))
+        }
+        return micUsingBundleIDs(from: processes, ownBundleID: ownBundleID)
     }
 
     /// One-shot read of which non-self processes hold the mic input right
@@ -625,14 +695,18 @@ final class MicActivityMonitor: @unchecked Sendable {
     /// just made (Boost Mic), not for call detection. Reads process metadata
     /// only; call it off the main thread.
     static func currentMicInputBundleIDs(
-        ownBundleID: String = Bundle.main.bundleIdentifier ?? ""
+        ownBundleID: String = Bundle.main.bundleIdentifier ?? "",
+        matching: (String) -> Bool = { _ in true }
     ) -> Set<String> {
-        micUsingBundleIDs(
-            from: processObjectIDs().map { object in
-                (bundleID: bundleIDProperty(object), isRunningInput: isRunningInputProperty(object))
-            },
-            ownBundleID: ownBundleID
-        )
+        autoreleasepool {
+            filteredMicUsingBundleIDs(
+                objects: processObjectIDs(),
+                ownBundleID: ownBundleID,
+                bundleID: bundleIDProperty,
+                matching: matching,
+                isRunningInput: isRunningInputProperty
+            )
+        }
     }
 
     private static func processObjectIDs() -> [AudioObjectID] {
@@ -684,27 +758,7 @@ final class MicActivityMonitor: @unchecked Sendable {
     }
 
     private static func isRunningInputProperty(_ object: AudioObjectID) -> Bool {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioProcessPropertyIsRunningInput,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var value: UInt32 = 0
-        var size = UInt32(MemoryLayout<UInt32>.size)
-        let status = AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value)
-        return status == noErr && value != 0
-    }
-
-    private static func isRunningOutputProperty(_ object: AudioObjectID) -> Bool {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioProcessPropertyIsRunningOutput,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var value: UInt32 = 0
-        var size = UInt32(MemoryLayout<UInt32>.size)
-        let status = AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value)
-        return status == noErr && value != 0
+        runningProperty(object, selector: kAudioProcessPropertyIsRunningInput) ?? false
     }
 
     private static func bundleIDProperty(_ object: AudioObjectID) -> String? {

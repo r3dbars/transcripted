@@ -430,14 +430,14 @@ public final class SpeakerDatabase: @unchecked Sendable {
     /// New-speaker inserts ignore `blendAlpha`. See `SpeakerWritePathPolicy`.
     public func addOrUpdateSpeaker(embedding: [Float], existingId: UUID?, blendAlpha: Float) -> SpeakerProfile {
         if isExecutingOnQueue {
-            return addOrUpdateSpeakerImpl(embedding: embedding, existingId: existingId, blendAlpha: blendAlpha)
+            return groupedAddOrUpdateSpeaker(embedding: embedding, existingId: existingId, blendAlpha: blendAlpha)
         }
         return queue.sync {
-            addOrUpdateSpeakerImpl(embedding: embedding, existingId: existingId, blendAlpha: blendAlpha)
+            groupedAddOrUpdateSpeaker(embedding: embedding, existingId: existingId, blendAlpha: blendAlpha)
         }
     }
 
-    private func addOrUpdateSpeakerImpl(embedding: [Float], existingId: UUID?, blendAlpha: Float) -> SpeakerProfile {
+    func addOrUpdateSpeakerImpl(embedding: [Float], existingId: UUID?, blendAlpha: Float) -> SpeakerProfile {
         guard isDatabaseOpen else {
             AppLogger.speakers.error("CRITICAL: addOrUpdateSpeaker returning in-memory-only profile — database not open, speaker will NOT be persisted", ["existingId": existingId?.uuidString ?? "new"])
             recordMutationFailure(operation: "add or update speaker", code: SQLITE_MISUSE)
@@ -499,13 +499,14 @@ public final class SpeakerDatabase: @unchecked Sendable {
             if !sqlSucceeded {
                 AppLogger.speakers.error("CRITICAL: speaker update was NOT persisted to database — returning stale profile", ["id": existingId.uuidString])
             } else {
+                let inTransaction = isInTransaction
                 recordContributionImpl(profileId: existingId, embedding: embedding, kind: SpeakerProvenanceKind.contribution)
                 // Multi-exemplar voiceprints: fold this confirmed session mean into the profile's
                 // exemplar set so distinct capture conditions (clean in-person vs compressed remote)
                 // are stored separately rather than blended into one mediocre average. Gated on
                 // alpha > 0 — the same write-back quality gate that protects the average — so an
                 // ambiguous/frozen match never seeds or drifts an exemplar either.
-                if alpha > 0 {
+                if alpha > 0, !leftTransaction(since: inTransaction) {
                     updatedExemplars = updateExemplarsImpl(
                         profileId: existingId,
                         newMean: embedding,

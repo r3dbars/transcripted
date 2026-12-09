@@ -504,6 +504,9 @@ public enum EmbeddingClusterer {
         // Start above the max existing speaker ID.
         var nextSpeakerId = (segments.map { $0.speakerId }.max() ?? 0) + 1
         var result = segments
+        // Profile norms are reused for every segment; each pair then costs one
+        // dot product. Same arithmetic as `cosineSimilarity`, same results.
+        let profileOperands = profiles.map { SpeakerVectorMath.CosineOperand($0.embedding) }
 
         for (speakerId, indexedSegments) in segmentsBySpkId {
             // Only attempt split on clusters with enough segments
@@ -520,10 +523,11 @@ public enum EmbeddingClusterer {
 
                 var bestProfileId: UUID?
                 var bestSim: Float = 0
+                let segmentOperand = SpeakerVectorMath.CosineOperand(embedding)
 
-                for profile in profiles {
+                for (profile, profileOperand) in zip(profiles, profileOperands) {
                     guard profile.embedding.count == embedding.count else { continue }
-                    let sim = Float(Transcription.cosineSimilarityStatic(embedding, profile.embedding))
+                    let sim = Float(SpeakerVectorMath.cosineSimilarity(segmentOperand, profileOperand))
                     if sim >= perSegmentThreshold && sim > bestSim {
                         bestSim = sim
                         bestProfileId = profile.id

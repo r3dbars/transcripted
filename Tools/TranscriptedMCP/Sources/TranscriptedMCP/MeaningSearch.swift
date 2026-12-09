@@ -105,6 +105,9 @@ final class MeaningSearch: @unchecked Sendable {
         /// embedded other text, is unembeddable: counted as done, not tried
         /// again.
         var refusalAttempts = 3
+        /// Drop the in-memory vector matrix after this long without a semantic
+        /// search; the next search reloads it from SQLite.
+        var idleEvictSeconds: TimeInterval = 300
     }
 
     enum PassResult: Equatable {
@@ -150,6 +153,8 @@ final class MeaningSearch: @unchecked Sendable {
     /// The last pass left refused passages to try again later.
     var refusalsWaiting = false
     private var cached: MeaningSnapshot?
+    private var lastSnapshotUseAt: Date?
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
     /// One refresh of `cached` at a time.
     private let refreshLock = NSLock()
     var announcedReady = false
@@ -176,6 +181,20 @@ final class MeaningSearch: @unchecked Sendable {
         self.now = now
         self.settings = settings
         self.enabledKinds = enabledKinds
+        let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global(qos: .utility))
+        pressure.setEventHandler { [weak self] in self?.evictCachedSnapshot() }
+        pressure.resume()
+        self.memoryPressureSource = pressure
+    }
+
+    deinit { memoryPressureSource?.cancel() }
+
+    func evictCachedSnapshot() {
+        let evicted = lock.withLock { () -> Bool in
+            guard cached != nil else { return false }
+            cached = nil; lastSnapshotUseAt = nil; return true
+        }
+        if evicted { store.releaseMemory() }
     }
 
     var identity: EmbeddingIdentity { embedder.identity }
@@ -209,19 +228,21 @@ final class MeaningSearch: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// Five-minute watcher tick: retries a previously backed-off pass or
-    /// waiting refusals without running SQLite sync on a clean index.
+    /// Five-minute watcher tick: retries a backed-off pass / waiting refusals
+    /// and evicts an idle vector snapshot.
     func notePeriodicTick() {
+        let currentNow = now()
+        var releaseStore = false
         lock.lock()
-        guard started else {
-            lock.unlock()
-            return
+        if cached != nil, let lastUse = lastSnapshotUseAt, currentNow.timeIntervalSince(lastUse) >= settings.idleEvictSeconds {
+            cached = nil; lastSnapshotUseAt = nil; releaseStore = true
         }
-        if failures > 0 || refusalsWaiting {
-            dirty = true
+        if started {
+            if failures > 0 || refusalsWaiting { dirty = true }
+            scheduleLocked()
         }
-        scheduleLocked()
         lock.unlock()
+        if releaseStore { store.releaseMemory() }
     }
 
     private func scheduleLocked() {
@@ -251,6 +272,7 @@ final class MeaningSearch: @unchecked Sendable {
                 // writes them. Try again later to pick up anything left.
                 try? await Task.sleep(nanoseconds: UInt64(max(0, settings.lockRetryDelay) * 1_000_000_000))
             case .stop:
+                store.releaseMemory()
                 return
             }
         }
@@ -305,7 +327,8 @@ final class MeaningSearch: @unchecked Sendable {
     /// yet, reads counts directly from SQLite without loading vector blobs.
     func state() -> MeaningState {
         if hasLoadedSnapshot {
-            return plan().state
+            // A status read is not a search: leave the idle-eviction clock alone.
+            return plan(markUse: false).state
         }
         switch embedder.availability() {
         case .modelMissing:
@@ -344,7 +367,9 @@ final class MeaningSearch: @unchecked Sendable {
     /// The state and, when it allows meaning, the passages to scan: one
     /// answer for `status` and `search`. With the model or program missing
     /// it reads nothing from the meaning tables.
-    func plan() -> Plan {
+    func plan() -> Plan { plan(markUse: true) }
+
+    private func plan(markUse: Bool) -> Plan {
         switch embedder.availability() {
         case .modelMissing:
             return Plan(state: .modelMissing, snapshot: nil, paused: false)
@@ -362,7 +387,7 @@ final class MeaningSearch: @unchecked Sendable {
             return Plan(state: .unavailable(reason: starting ? Self.startingReason : Self.cooldownReason), snapshot: nil, paused: true)
         }
         let notAnswering = MeaningState.unavailable(reason: "the embedding process did not answer; it will be retried")
-        guard let snapshot = loadedSnapshot() else {
+        guard let snapshot = loadedSnapshot(markUse: markUse) else {
             return Plan(state: failed ? notAnswering : .indexing(done: 0, total: nil), snapshot: nil, paused: false)
         }
         let counts = snapshot.counts(for: enabledKinds())
@@ -391,7 +416,7 @@ final class MeaningSearch: @unchecked Sendable {
     /// changed the meaning tables. Nil before the first pass made them. The
     /// cached copy is taken out while it is refreshed, so the refresh holds
     /// the only reference and updates the vectors in place.
-    private func loadedSnapshot() -> MeaningSnapshot? {
+    private func loadedSnapshot(markUse: Bool = true) -> MeaningSnapshot? {
         refreshLock.lock()
         defer { refreshLock.unlock() }
         let key = identity.key
@@ -401,7 +426,17 @@ final class MeaningSearch: @unchecked Sendable {
         }
         if working?.identityKey != key { working = nil }
         store.refresh(&working, identity: key, dimensions: identity.dimensions, maxAttempts: settings.refusalAttempts)
-        lock.withLock { cached = working }
+        let currentNow = now()
+        lock.withLock {
+            cached = working
+            // Only searches count as use; a status read keeps the last
+            // search time so an idle snapshot still gets evicted.
+            if working == nil {
+                lastSnapshotUseAt = nil
+            } else if markUse || lastSnapshotUseAt == nil {
+                lastSnapshotUseAt = currentNow
+            }
+        }
         return working
     }
 
@@ -441,8 +476,10 @@ final class MeaningSearch: @unchecked Sendable {
                     box.markStillStarting()
                 }
             }
-            done.signal()
+            // Clear the in-flight mark before waking the caller: otherwise its next query can
+            // start first, find this one still "running" and pause meaning search for nothing.
             self?.queryFinished()
+            done.signal()
         }
         guard done.wait(timeout: .now() + max(0, settings.queryTimeout)) == .success else {
             task.cancel()
@@ -751,7 +788,7 @@ extension MeaningSearch {
     }
 
     private func announceReadyIfComplete() {
-        guard state() == .ready else { return }
+        guard !lock.withLock({ announcedReady }), state() == .ready else { return }
         let first = lock.withLock {
             defer { announcedReady = true }
             return !announcedReady

@@ -394,6 +394,58 @@ func testDictionaryPastMeetingFix() {
             "2 meetings were busy, so they weren\u{2019}t undone yet."
         )
     }
+
+    // Promise: the Corrections count cache holds at most its byte budget, and
+    // once the sheet clears it no meeting text stays behind, even from a read
+    // that was still running when it was cleared.
+    runSuite("DictionaryPastMeetingTextCache keeps its budget and nothing after clear") {
+        withTemporaryPastMeetingDirectory { meetings in
+            try FileManager.default.createDirectory(at: meetings, withIntermediateDirectories: true)
+            let small = meetings.appendingPathComponent("small.md")
+            let large = meetings.appendingPathComponent("large.md")
+            try pastMeeting("small").write(to: small, atomically: true, encoding: .utf8)
+            try pastMeeting("large").write(to: large, atomically: true, encoding: .utf8)
+
+            let cache = DictionaryPastMeetingTextCache(byteBudget: 10)
+            assertEqual(cache.segments(for: small, read: { ["four"] }), ["four"])
+            assertEqual(cache.heldBytes, 4, "text inside the budget is kept")
+            assertEqual(cache.segments(for: large, read: { ["eleven char"] }), ["eleven char"], "text past the budget is still returned")
+            assertEqual(cache.heldFileCount, 1, "text past the budget is not kept")
+            assertEqual(cache.segments(for: small, read: { ["reread"] }), ["four"], "an unchanged file comes from the cache")
+
+            cache.clear()
+            assertEqual(cache.heldBytes, 0, "clear drops every byte")
+            assertEqual(cache.heldFileCount, 0, "clear drops every file")
+
+            let racing = cache.segments(for: small, read: {
+                // The sheet closes while this file is being read.
+                cache.clear()
+                return ["late"]
+            })
+            assertEqual(racing, ["late"], "the read still answers its own count")
+            assertEqual(cache.heldFileCount, 0, "a read that straddled clear keeps nothing")
+            assertEqual(cache.heldBytes, 0, "a read that straddled clear holds no bytes")
+
+            // A count that started before the sheet closed but reaches this
+            // file after it keeps nothing either.
+            let countStart = cache.generation
+            cache.clear()
+            assertEqual(cache.segments(for: small, generation: countStart, read: { ["stale"] }), ["stale"])
+            assertEqual(cache.heldFileCount, 0, "a count from before clear keeps nothing it reads after")
+
+            // The same, through the scan the sheet runs: its count started
+            // before the sheet closed.
+            let scanStart = cache.generation
+            cache.clear()
+            let mentionsSmall = CustomDictionaryEntry(spoken: "small", replacement: "Small")
+            _ = DictionaryPastMeetingFix.scan(entries: [mentionsSmall], in: meetings, cache: cache, cacheGeneration: scanStart)
+            assertEqual(cache.heldFileCount, 0, "a scan from before clear keeps no file it reads after")
+            assertEqual(cache.heldBytes, 0, "a scan from before clear holds no bytes")
+
+            assertEqual(cache.segments(for: small, read: { ["next"] }), ["next"])
+            assertEqual(cache.heldFileCount, 1, "reads after clear cache again")
+        }
+    }
 }
 
 private func pastMeeting(_ transcript: String) -> String {

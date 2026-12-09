@@ -238,4 +238,84 @@ final class MeaningIndexingTests: MeaningFixtureCase {
         XCTAssertGreaterThan(longest, 0)
         XCTAssertLessThanOrEqual(longest, SearchQuery.maxQueryCharacters)
     }
+
+    func testIdlePeriodicTickEvictsCachedSnapshotAndReloadsSeamlesslyOnNextSearch() async throws {
+        try writeLibrary()
+        let clock = TestClock()
+        var settings = MeaningSearch.Settings()
+        settings.idleEvictSeconds = 60
+        let index = try makeMeaningIndex(settings: settings, clock: clock)
+        await indexMeaning(index)
+        let meaning = try XCTUnwrap(index.meaning)
+
+        let before = try hybrid(index, "pricing pushback")
+        XCTAssertEqual(before.modeUsed, "hybrid")
+        XCTAssertTrue(meaning.hasLoadedSnapshot)
+
+        // Before idle threshold, periodic tick keeps the snapshot warm.
+        clock.advance(30)
+        meaning.notePeriodicTick()
+        XCTAssertTrue(meaning.hasLoadedSnapshot)
+
+        // Past idle threshold, periodic tick drops the cached vector matrix.
+        clock.advance(31)
+        meaning.notePeriodicTick()
+        XCTAssertFalse(meaning.hasLoadedSnapshot)
+
+        // Next search reloads transparently with identical results.
+        let after = try hybrid(index, "pricing pushback")
+        XCTAssertTrue(meaning.hasLoadedSnapshot)
+        XCTAssertEqual(try encoded(after), try encoded(before))
+    }
+
+    func testStatusReadsDoNotKeepAnIdleSnapshotFromBeingEvicted() async throws {
+        try writeLibrary()
+        let clock = TestClock()
+        var settings = MeaningSearch.Settings()
+        settings.idleEvictSeconds = 60
+        let index = try makeMeaningIndex(settings: settings, clock: clock)
+        await indexMeaning(index)
+        let meaning = try XCTUnwrap(index.meaning)
+
+        _ = try hybrid(index, "pricing pushback")
+        XCTAssertTrue(meaning.hasLoadedSnapshot)
+
+        // A status poll and a finished indexing pass are not searches.
+        clock.advance(30)
+        XCTAssertEqual(meaning.state(), .ready)
+        await indexMeaning(index)
+        clock.advance(31)
+        meaning.notePeriodicTick()
+        XCTAssertFalse(meaning.hasLoadedSnapshot, "60 s after the last search the matrix is dropped")
+
+        // A search does count: the snapshot stays warm inside the window.
+        _ = try hybrid(index, "pricing pushback")
+        clock.advance(30)
+        meaning.notePeriodicTick()
+        XCTAssertTrue(meaning.hasLoadedSnapshot)
+    }
+
+    func testMultiBlockSnapshotDotsMatchScalarDotProductsAcrossBlockBoundary() {
+        let dims = 8
+        let rows = MeaningSnapshot.blockRows + 137
+        var snapshot = MeaningSnapshot(epoch: "e1", identityKey: "k1", dimensions: dims)
+        var expected: [Float] = []
+        let query: [Float] = (0..<dims).map { Float($0 + 1) * 0.1 }
+        for r in 0..<rows {
+            let v: [Float] = (0..<dims).map { Float((r + $0) % 11) * 0.05 }
+            let blob = VectorMath.blob(from: v)
+            var hash = Data(repeating: 0, count: 8)
+            withUnsafeBytes(of: Int64(r)) { hash = Data($0) }
+            blob.withUnsafeBytes { raw in
+                snapshot.addVector(hash: hash, bytes: raw.baseAddress, count: blob.count, seq: Int64(r + 1))
+            }
+            expected.append(VectorMath.dot(v, query))
+        }
+        XCTAssertEqual(snapshot.blocks.count, 2)
+        let actual = snapshot.dots(query)
+        XCTAssertEqual(actual.count, rows)
+        for i in 0..<rows {
+            XCTAssertEqual(actual[i], expected[i], accuracy: 1e-4)
+        }
+    }
 }

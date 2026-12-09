@@ -62,10 +62,13 @@ final class CallSpeakerAXTreeReader: CallSpeakerWindowReading, @unchecked Sendab
     /// How long a "does Slack hold the mic" answer is reused.
     static let slackMicrophoneRecheckInterval: TimeInterval = 3
 
-    /// Live: Core Audio's list of processes holding the mic input. Runs on
-    /// the reader's utility queue.
+    /// Live: Core Audio's list of processes holding the mic input, filtered
+    /// to Slack-family bundle IDs before querying mic flags. Runs on the
+    /// reader's utility queue.
     static let liveSlackMicrophoneCheck: @Sendable () -> Bool = {
-        CallSpeakerReadPlan.isSlackHoldingMicrophone(micInputBundleIDs: MicActivityMonitor.currentMicInputBundleIDs())
+        !MicActivityMonitor.currentMicInputBundleIDs(
+            matching: CallSpeakerReadPlan.isSlackBundleID
+        ).isEmpty
     }
 
     private static let manualAccessibilityAttribute = "AXManualAccessibility"
@@ -85,6 +88,9 @@ final class CallSpeakerAXTreeReader: CallSpeakerWindowReading, @unchecked Sendab
         domClassListAttribute,
         kAXChildrenAttribute,
     ]
+    // Hoisted CFArray so `walk()` never re-bridges `[String]` -> `NSArray` on
+    // every node (up to 4,000x/s during a call). Immutable after init.
+    private nonisolated(unsafe) static let attributesCFArray: CFArray = attributes as CFArray
     private static let prunedRoles: Set<String> = [kAXMenuBarRole]
     /// Unverified: read, never descended (native Zoom only, see header).
     private static let leafRoles: Set<String> = [
@@ -185,19 +191,21 @@ final class CallSpeakerAXTreeReader: CallSpeakerWindowReading, @unchecked Sendab
     }
 
     private func readOnQueue(_ apps: [HostApp], session: UUID) -> CallSpeakerReadResult {
-        if manualAccessibilitySession != session {
-            manualAccessibilitySession = session
-            manualAccessibilityPIDs = []
-        }
-        return CallSpeakerReadTiming.measure(clock: hostClock) {
-            if let readOperations { return readOperations.scan(apps, session) }
-            return CallSpeakerReadPlan.scanApps(
-                apps,
-                host: { $0.host },
-                deadline: Date().addingTimeInterval(Self.readDeadline),
-                now: { Date() },
-                read: { self.meetingWindows(of: $0, deadline: $1) }
-            )
+        autoreleasepool {
+            if manualAccessibilitySession != session {
+                manualAccessibilitySession = session
+                manualAccessibilityPIDs = []
+            }
+            return CallSpeakerReadTiming.measure(clock: hostClock) {
+                if let readOperations { return readOperations.scan(apps, session) }
+                return CallSpeakerReadPlan.scanApps(
+                    apps,
+                    host: { $0.host },
+                    deadline: Date().addingTimeInterval(Self.readDeadline),
+                    now: { Date() },
+                    read: { self.meetingWindows(of: $0, deadline: $1) }
+                )
+            }
         }
     }
 
@@ -264,45 +272,49 @@ final class CallSpeakerAXTreeReader: CallSpeakerWindowReading, @unchecked Sendab
         }
         budget.nodes += 1
 
-        var valuesRef: CFArray?
-        let status = AXUIElementCopyMultipleAttributeValues(
-            element,
-            Self.attributes as CFArray,
-            AXCopyMultipleAttributeOptions(rawValue: 0),
-            &valuesRef
-        )
-        let values = valuesRef as? [AnyObject]
-        switch Self.batchReadOutcome(status: status, values: values) {
-        case .usable: break
-        case .skip(let issue):
-            budget.skip(issue)
-            return nil
-        case .truncate(let issue):
-            budget.truncate(issue)
-            return nil
+        let extracted: (node: CallSpeakerAXNode, children: [AXUIElement]?)? = autoreleasepool {
+            var valuesRef: CFArray?
+            let status = AXUIElementCopyMultipleAttributeValues(
+                element,
+                Self.attributesCFArray,
+                AXCopyMultipleAttributeOptions(rawValue: 0),
+                &valuesRef
+            )
+            let values = valuesRef as? [AnyObject]
+            switch Self.batchReadOutcome(status: status, values: values) {
+            case .usable: break
+            case .skip(let issue):
+                budget.skip(issue)
+                return nil
+            case .truncate(let issue):
+                budget.truncate(issue)
+                return nil
+            }
+            guard let values else {
+                budget.truncate(.unexpectedValue)
+                return nil
+            }
+
+            let role = values[0] as? String
+            if let role, Self.prunedRoles.contains(role) { return nil }
+
+            let node = CallSpeakerAXNode(
+                role: role,
+                subrole: values[1] as? String,
+                roleDescription: values[2] as? String,
+                title: values[3] as? String,
+                description: values[4] as? String,
+                value: values[5] as? String,
+                identifier: values[6] as? String,
+                domIdentifier: values[7] as? String,
+                domClassList: values[8] as? [String] ?? []
+            )
+            let children = shouldDescend(node, budget: budget) ? (values[9] as? [AXUIElement]) : nil
+            return (node, children)
         }
-        guard let values else {
-            budget.truncate(.unexpectedValue)
-            return nil
-        }
 
-        let role = values[0] as? String
-        if let role, Self.prunedRoles.contains(role) { return nil }
-
-        var node = CallSpeakerAXNode(
-            role: role,
-            subrole: values[1] as? String,
-            roleDescription: values[2] as? String,
-            title: values[3] as? String,
-            description: values[4] as? String,
-            value: values[5] as? String,
-            identifier: values[6] as? String,
-            domIdentifier: values[7] as? String,
-            domClassList: values[8] as? [String] ?? []
-        )
-
-        guard shouldDescend(node, budget: budget),
-              let children = values[9] as? [AXUIElement], !children.isEmpty else { return node }
+        guard var node = extracted?.node else { return nil }
+        guard let children = extracted?.children, !children.isEmpty else { return node }
         guard depth + 1 < Self.maxDepth else {
             budget.truncate(.depthCap)
             return node

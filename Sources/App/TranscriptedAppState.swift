@@ -301,6 +301,7 @@ class TranscriptedAppState: ObservableObject {
         existingInstallModelPrefetchTask = nil
         audioStorageMaintenanceTask?.cancel()
         audioStorageMaintenanceTask = nil
+        LiveDictationCaptions.shared.detach()
         sttRouter.cleanup()
         writingController.stop()
         if !Self.isLaunchSmokeMode {

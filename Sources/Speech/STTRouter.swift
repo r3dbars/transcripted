@@ -166,6 +166,7 @@ class STTRouter: ObservableObject {
         let nextModel = TranscriptionModelPreferences.preferredModel()
         guard nextModel != selectedModel else { return }
         let previousModel = selectedModel
+        cohereNano.noteSelection(of: nextModel)
 
         if let obsoleteModel = warmupOwnership.takeBackgroundWarmup(
             whenSwitchingFrom: previousModel
@@ -258,6 +259,7 @@ class STTRouter: ObservableObject {
         of model: TranscriptionModelChoice
     ) -> TranscriptionModelChoice {
         let claim = warmupOwnership.claimForegroundUse(of: model)
+        cohereNano.noteSelection(of: claim.model)
         if let obsoleteModel = claim.obsoleteBackgroundModel {
             cancelAndTeardownModel(obsoleteModel)
         }
