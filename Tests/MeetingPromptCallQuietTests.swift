@@ -71,6 +71,58 @@ func testMeetingPromptCallQuiet() async {
                    "with no call going on, the quiet is cut at once")
     }
 
+    runSuite("A native call prompt ignored past the cap stays quiet while a call with its event goes on") {
+        let now = Date()
+        let detector = makeCallQuietDetector(calendar: [
+            callQuietEvent(id: "zoom-hour", provider: .zoom, startsIn: -60, now: now, lasting: 60 * 60),
+        ])
+        defer { detector.stop() }
+        let candidate = callQuietCandidate(for: .zoom, evidence: .nativeApp, on: detector)
+        detector.detectedCallSession = liveNativeCall(.zoom)
+
+        for _ in 0...MeetingPromptHeuristics.maxPromptExpiryReoffers {
+            detector.expire(candidate: candidate)
+        }
+
+        let halfAnHourIn = now.addingTimeInterval(31 * 60)
+        assertTrue((detector.snoozedUntil[candidate.id] ?? .distantPast) > halfAnHourIn,
+                   "the Zoom prompt doesn't come back halfway through the Zoom event's call")
+        assertTrue((detector.runtimeSuppressedUntil[.zoom] ?? .distantPast) > halfAnHourIn,
+                   "Zoom stays quiet for the rest of that call")
+        assertTrue(detector.detectedCallSession?.hasActiveUserDecline(at: now) == false,
+                   "it is still not a decline")
+    }
+
+    runSuite("A native call prompt ignored past the cap stays quiet when the call comes back after a signal gap") {
+        let detector = makeCallQuietDetector()
+        defer { detector.stop() }
+        let candidate = callQuietCandidate(for: .zoom, evidence: .nativeApp, on: detector)
+        let zoomOnMic: [(provider: MeetingPromptProvider, reason: MeetingPromptReason)] = [(.zoom, .micInput)]
+        detector.updateDetectedCallSession(signals: zoomOnMic, now: Date())
+
+        for _ in 0...MeetingPromptHeuristics.maxPromptExpiryReoffers {
+            detector.expire(candidate: candidate)
+        }
+
+        let gapAt = Date()
+        detector.updateDetectedCallSession(signals: [], now: gapAt)
+        detector.updateDetectedCallSession(signals: zoomOnMic, now: gapAt.addingTimeInterval(5))
+
+        let afterGrace = gapAt.addingTimeInterval(detector.recordedCallEndGrace + 1)
+        assertTrue((detector.snoozedUntil[candidate.id] ?? .distantPast) > afterGrace,
+                   "the same call back after a signal gap doesn't prompt again a minute later")
+        assertTrue((detector.runtimeSuppressedUntil[.zoom] ?? .distantPast) > afterGrace,
+                   "Zoom stays quiet through the gap")
+        assertTrue(detector.detectedCallSession?.hasActiveUserDecline(at: gapAt) == false,
+                   "carrying the quiet over doesn't turn it into a decline")
+
+        let endedAt = gapAt.addingTimeInterval(10 * 60)
+        detector.updateDetectedCallSession(signals: [], now: endedAt)
+        let graceEnd = endedAt.addingTimeInterval(detector.recordedCallEndGrace)
+        assertTrue((detector.snoozedUntil[candidate.id] ?? .distantPast) <= graceEnd,
+                   "the call's real end still lifts the quiet, so the next Zoom call prompts")
+    }
+
     runSuite("Not now on a browser call backs off 30 minutes, not until the next Meet event") {
         let now = Date()
         let detector = makeCallQuietDetector(calendar: [
@@ -224,7 +276,8 @@ private func callQuietEvent(
     id: String,
     provider: MeetingPromptProvider,
     startsIn: TimeInterval,
-    now: Date
+    now: Date,
+    lasting duration: TimeInterval = 30 * 60
 ) -> MeetingPromptCalendarEventSnapshot {
     let (title, link) = provider == .zoom
         ? ("Zoom sync", "https://zoom.us/j/123")
@@ -233,7 +286,7 @@ private func callQuietEvent(
         id: id,
         title: title,
         startDate: now.addingTimeInterval(startsIn),
-        endDate: now.addingTimeInterval(startsIn + 30 * 60),
+        endDate: now.addingTimeInterval(startsIn + duration),
         isAllDay: false,
         url: URL(string: link),
         location: nil,

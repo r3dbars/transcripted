@@ -199,6 +199,9 @@ final class MeetingPromptDetector {
     // the same call coming back (a device switch restarts the app's audio),
     // so it inherits the decline (`carryOverEndedNativeNotNows`).
     var endedNativeDeclines: [String: EndedNativeNotNowCall] = [:]
+    // The same, for a native prompt ignored past the re-offer cap: a session
+    // for that provider starting inside the grace gets the uncut quiet back.
+    var endedNativeExpiredQuiets: [String: EndedNativeNotNowCall] = [:]
     // A call's quiet was cut when it ended; its app's "is open" reminder
     // keeps the uncut window (`keepOpenAppReminderQuiet`).
     var openAppReminderQuiet: [MeetingPromptProvider: (until: Date, reason: String)] = [:]
@@ -314,6 +317,7 @@ final class MeetingPromptDetector {
         recordedCallQuietEndTask = nil
         recordedCallQuietEndAt = nil
         endedNativeDeclines.removeAll()
+        endedNativeExpiredQuiets.removeAll()
         quietRecheckDeadlines.removeAll()
         recordStartUndo.removeAll()
         endBrowserMicSession()
