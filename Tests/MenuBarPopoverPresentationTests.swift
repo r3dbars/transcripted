@@ -49,6 +49,18 @@ func testMenuBarPopoverPresentation() async {
         }, .unknown)
     }
 
+    runSuite("A closed popover's content counts as off screen even though it keeps its window") {
+        assertFalse(MenuBarPopoverPresentation.isOnScreen(window: nil),
+                    "content that was never shown is off screen")
+        let window = MenuBarPopoverClosedWindow()
+        window.reportsVisible = false
+        assertFalse(MenuBarPopoverPresentation.isOnScreen(window: window),
+                    "a closed popover keeps its hidden window, and that is still off screen")
+        window.reportsVisible = true
+        assertTrue(MenuBarPopoverPresentation.isOnScreen(window: window),
+                   "an open popover's window is on screen")
+    }
+
     runSuite("The production Quartz description API handles an absent window without a retry") {
         let fixture = MenuBarPopoverPresentationFixture()
         fixture.window.reportedWindowNumber = Int(CGWindowID.max)
@@ -626,4 +638,12 @@ private final class MenuBarToggleButton: NSButton {
         requestedEvents = mask
         return 0
     }
+}
+
+/// Stands in for the popover's window, which AppKit keeps (hidden) after the
+/// popover closes.
+@MainActor
+private final class MenuBarPopoverClosedWindow: NSPanel {
+    var reportsVisible = false
+    override var isVisible: Bool { reportsVisible }
 }
