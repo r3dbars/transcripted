@@ -930,6 +930,7 @@ APP_SOURCES=(
     "Sources/UI/Settings/TodayFirstDay.swift"
     "Sources/UI/Settings/PageScaffoldPresentation.swift"
     "Sources/UI/Settings/LibraryTotalsModel.swift"
+    "Sources/UI/Settings/LibraryFolderWatcher.swift"
     "Sources/UI/Settings/TodayLiveAndReveal.swift"
     "Sources/UI/Settings/HomeSearchMatching.swift"
     "Sources/UI/Settings/HomeMeetingSearchIndex.swift"

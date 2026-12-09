@@ -235,6 +235,139 @@ func testPageScaffoldPresentation() async {
         assertEqual(probe.loads, 2, "the next visit tries again")
         assertEqual(model.tally, probe.tally, "and shows the count")
     }
+
+    runSuite("Meetings list vs header - 12 meetings: first page holds 10, the count says 12, the rest load on request") {
+        withLibraryFixture { root in
+            let folder = root.appendingPathComponent("meetings", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for number in 1...12 {
+                let label = String(format: "%02d", number)
+                let markdown = """
+                ---
+                title: "Fixture Meeting \(label)"
+                capture_type: meeting
+                date: "2026-05-\(label)"
+                time: "12:00:00"
+                duration: "30:00"
+                ---
+
+                # Fixture Meeting \(label)
+
+                ## Full Transcript
+
+                [00:04] [System/Guest One] Synthetic words.
+                """
+                try markdown.write(
+                    to: folder.appendingPathComponent("fixture-\(label).md"), atomically: false, encoding: .utf8
+                )
+            }
+            // The header counts the whole library...
+            let index = RecentMeetingsScanner.loadTodayIndex(directory: folder, cache: nil) ?? []
+            assertEqual(index.count, 12, "the header counts every meeting")
+            // ...the list reads one page plus one, to know there is more.
+            let firstPage = RecentMeetingsScanner.loadRecentWithDiagnosis(limit: 11, directory: folder, cache: nil).items
+            assertEqual(firstPage.count, 11, "a first page of 10 sees that more exist")
+            assertEqual(firstPage.first?.title, "Fixture Meeting 12", "newest first")
+            let all = RecentMeetingsScanner.loadRecentWithDiagnosis(limit: 21, directory: folder, cache: nil).items
+            assertEqual(all.count, 12, "loading more reaches every meeting")
+            assertEqual(
+                Set(all.map(\.title)),
+                Set((1...12).map { "Fixture Meeting " + String(format: "%02d", $0) }),
+                "the oldest two are reachable, not lost"
+            )
+        }
+    }
+
+    await runSuite("LibraryFolderWatcher - files that arrive from outside are heard") {
+        await withLibraryFixtureAsync { root in
+            let folder = root.appendingPathComponent("meetings", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let heard = await firstChange(in: folder) { attempt in
+                try? "x".write(
+                    to: folder.appendingPathComponent("extracted-\(attempt).md"), atomically: false, encoding: .utf8
+                )
+            }
+            assertTrue(heard, "a file written into the folder is reported")
+        }
+    }
+
+    await runSuite("LibraryFolderWatcher - a folder that appears and disappears is heard") {
+        await withLibraryFixtureAsync { root in
+            let folder = root.appendingPathComponent("not-yet", isDirectory: true)
+            // Alternating create and remove: whichever side the watch armed on
+            // (the missing folder's parent, or the folder), it hears one.
+            let heard = await firstChange(in: folder) { _ in
+                if FileManager.default.fileExists(atPath: folder.path) {
+                    try? FileManager.default.removeItem(at: folder)
+                } else {
+                    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                }
+            }
+            assertTrue(heard, "creating or removing the folder is reported")
+        }
+    }
+}
+
+/// Waits for the watcher's first value by outcome: it keeps making the change
+/// until the value arrives (the watch arms asynchronously, so an early change
+/// can be missed), capped at a fixed number of attempts.
+@MainActor
+private func firstChange(in folder: URL, makeChange: (Int) -> Void) async -> Bool {
+    let flag = HeardFlag()
+    let stream = LibraryFolderWatcher.changes(in: folder, settleInterval: 0.02)
+    let listener = Task.detached {
+        for await _ in stream { flag.set(); break }
+    }
+    var attempt = 0
+    // Changes are spaced wider than the settle interval, so each one can
+    // finish settling; back-to-back changes would keep postponing the value.
+    while !flag.isSet && attempt < 100 {
+        makeChange(attempt)
+        attempt += 1
+        try? await Task.sleep(nanoseconds: 100_000_000)
+    }
+    listener.cancel()
+    return flag.isSet
+}
+
+private final class HeardFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.withLock { value } }
+    func set() { lock.withLock { value = true } }
+}
+
+/// A temp root this test owns; removed afterwards only if it is still the
+/// directly-owned fixture folder under the temp directory.
+private func withLibraryFixture(_ body: (URL) throws -> Void) {
+    let root = ownedFixtureRoot()
+    do {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try body(root)
+    } catch { assertTrue(false, "library fixture failed") }
+    removeOwnedFixture(root)
+}
+
+@MainActor
+private func withLibraryFixtureAsync(_ body: (URL) async throws -> Void) async {
+    let root = ownedFixtureRoot()
+    do {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try await body(root)
+    } catch { assertTrue(false, "library fixture failed") }
+    removeOwnedFixture(root)
+}
+
+private func ownedFixtureRoot() -> URL {
+    FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        .appendingPathComponent("library-fixture-\(UUID().uuidString)", isDirectory: true)
+}
+
+private func removeOwnedFixture(_ root: URL) {
+    guard root.lastPathComponent.hasPrefix("library-fixture-"),
+          root.deletingLastPathComponent() == FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    else { return }
+    try? FileManager.default.removeItem(at: root)
 }
 
 /// A fake library read: counts calls, can fail, and can hold a read open.
