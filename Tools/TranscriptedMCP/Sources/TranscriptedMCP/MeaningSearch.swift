@@ -476,8 +476,11 @@ final class MeaningSearch: @unchecked Sendable {
                     box.markStillStarting()
                 }
             }
-            done.signal()
+            // Clear the in-flight mark before waking the caller: otherwise its
+            // next query can start first, find this one still "running" and
+            // pause meaning search for nothing.
             self?.queryFinished()
+            done.signal()
         }
         guard done.wait(timeout: .now() + max(0, settings.queryTimeout)) == .success else {
             task.cancel()
