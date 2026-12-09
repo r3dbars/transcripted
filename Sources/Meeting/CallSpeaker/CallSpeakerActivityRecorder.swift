@@ -104,7 +104,7 @@ final class CallSpeakerActivityRecorder {
 
     struct Environment {
         var isEnabled: @MainActor () -> Bool
-        var isAccessibilityTrusted: @MainActor () -> Bool
+        var isAccessibilityTrusted: @Sendable () -> Bool
         var reader: CallSpeakerWindowReading
         var clock: CallSpeakerPollClock
         var hostClock: CallSpeakerHostClock = .live
@@ -136,6 +136,10 @@ final class CallSpeakerActivityRecorder {
 
     init(environment: Environment) {
         self.environment = environment
+    }
+
+    isolated deinit {
+        task?.cancel()
     }
 
     func start(recordingStartedAt: Date) {
@@ -185,6 +189,7 @@ final class CallSpeakerActivityRecorder {
             untrustedChecks: untrustedChecks,
             noAppChecks: noAppChecks
         )
+        accumulator = CallSpeakerActivityAccumulator()
         guard !activity.isEmpty || activity.sawSpeakingIndicator || !activity.selfNames.isEmpty else { return nil }
         return CallSpeakerObservedActivity(
             originHostTime: originHostTime,
@@ -225,9 +230,28 @@ final class CallSpeakerActivityRecorder {
 
     private func run(session: UUID) async {
         while isCurrent(session) {
-            // Both are read so the summary can say which gate held.
+            // Read the preference on main, then run the Accessibility trust
+            // check (and the AX read when both gates are open) off main so the
+            // main thread never blocks on synchronous TCC calls during a call.
             let enabled = environment.isEnabled()
-            let trusted = environment.isAccessibilityTrusted()
+            let checkTrusted = environment.isAccessibilityTrusted
+            let reader = environment.reader
+            let readStart = elapsed()
+            let poll = await Task.detached(priority: .utility) { () -> (Bool, Bool, CallSpeakerSnapshot, CallSpeakerReadTiming?, CallSpeakerScanDiagnostics, Set<CallSpeakerApp>) in
+                let trusted = checkTrusted()
+                guard enabled, trusted else {
+                    return (trusted, false, .empty(.noWindow), nil, CallSpeakerScanDiagnostics(), [])
+                }
+                let read = await reader.read(session: session)
+                guard read.supportedAppRunning else {
+                    return (true, false, .empty(.noWindow), read.timing, read.diagnostics, [])
+                }
+                let matched = Set(read.windows.map(\.match.app))
+                return (true, true, CallSpeakerSnapshotBuilder.build(read), read.timing, read.diagnostics, matched)
+            }.value
+            guard isCurrent(session) else { return }
+
+            let trusted = poll.0
             if enabled { preferenceOnChecks += 1 } else { preferenceOffChecks += 1 }
             if trusted { trustedChecks += 1 } else { untrustedChecks += 1 }
             if !enabled || !trusted {
@@ -236,25 +260,15 @@ final class CallSpeakerActivityRecorder {
                 guard await sleep(seconds: Self.gatedRecheckInterval) else { return }
                 continue
             }
+            scanDiagnostics.merge(poll.4)
 
-            let reader = environment.reader
-            let readStart = elapsed()
-            let result = await Task.detached(priority: .utility) { () -> (Bool, CallSpeakerSnapshot, CallSpeakerReadTiming?, CallSpeakerScanDiagnostics, Set<CallSpeakerApp>) in
-                let read = await reader.read(session: session)
-                guard read.supportedAppRunning else { return (false, .empty(.noWindow), read.timing, read.diagnostics, []) }
-                let matched = Set(read.windows.map(\.match.app))
-                return (true, CallSpeakerSnapshotBuilder.build(read), read.timing, read.diagnostics, matched)
-            }.value
-            guard isCurrent(session) else { return }
-            scanDiagnostics.merge(result.3)
-
-            guard result.0 else {
+            guard poll.1 else {
                 noAppChecks += 1
                 accumulator.pause()
                 guard await sleep(seconds: Self.gatedRecheckInterval) else { return }
                 continue
             }
-            guard let midpoint = result.2?.midpoint, midpoint >= originHostTime,
+            guard let midpoint = poll.3?.midpoint, midpoint >= originHostTime,
                   environment.hostClock.ticksPerSecond.isFinite,
                   environment.hostClock.ticksPerSecond > 0 else {
                 accumulator.pause()
@@ -262,12 +276,12 @@ final class CallSpeakerActivityRecorder {
                 continue
             }
             let observedSeconds = Double(midpoint - originHostTime) / environment.hostClock.ticksPerSecond
-            accumulator.add(result.1, at: observedSeconds)
-            for app in result.4 { meetingWindowPolls[app, default: 0] += 1 }
-            if let app = result.1.app, result.1.status == .speakingIndicator || result.1.status == .rosterOnly {
+            accumulator.add(poll.2, at: observedSeconds)
+            for app in poll.5 { meetingWindowPolls[app, default: 0] += 1 }
+            if let app = poll.2.app, poll.2.status == .speakingIndicator || poll.2.status == .rosterOnly {
                 tilePolls[app, default: 0] += 1
             }
-            noteRoster(result.1)
+            noteRoster(poll.2)
 
             let interval = hasCurrentRoster ? Self.rosterPollInterval : Self.idlePollInterval
             guard await sleep(seconds: readStart + interval - elapsed()) else { return }

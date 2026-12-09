@@ -69,12 +69,14 @@ enum CallSpeakerReadPlan {
         windowTitles.contains(where: CallSpeakerWindowMatcher.isLikelyHuddleTitle) || holdsMicrophone()
     }
 
+    static func isSlackBundleID(_ bundleID: String) -> Bool {
+        CallSpeakerApp.slackBundleIDs.contains { id in bundleID == id || bundleID.hasPrefix(id + ".") }
+    }
+
     /// Whether Slack (or one of its helper processes, which is what takes
     /// the mic in Electron) is among the processes holding the mic input.
     static func isSlackHoldingMicrophone(micInputBundleIDs: Set<String>) -> Bool {
-        micInputBundleIDs.contains { bundleID in
-            CallSpeakerApp.slackBundleIDs.contains { id in bundleID == id || bundleID.hasPrefix(id + ".") }
-        }
+        micInputBundleIDs.contains(where: isSlackBundleID)
     }
 }
 
@@ -215,15 +217,20 @@ extension CallSpeakerReadPlan {
             }
             let result = readTree(candidate.window, deadline, isSlack ? sharedNodes : 0)
             diagnostics.merge(result.diagnostics)
-            let read = CallSpeakerWindowRead(match: candidate.match, tree: result.tree, truncated: result.truncated)
-            reads.append(read)
+            var read = CallSpeakerWindowRead(match: candidate.match, tree: result.tree, truncated: result.truncated)
             guard !result.truncated else {
+                reads.append(read)
                 diagnostics.incompleteness.merge(result.diagnostics.truncations, uniquingKeysWith: +)
                 return WindowScan(windows: reads, completeness: .incomplete, diagnostics: diagnostics)
             }
             if isSlack {
                 sharedNodes = result.visitedNodes
-                if showsTiles(read) { break }
+                let parse = CallSpeakerSelectorTable.parser(for: read.match.app).parse(read.tree)
+                read.precomputedParse = parse
+                reads.append(read)
+                if parse.hasTiles { break }
+            } else {
+                reads.append(read)
             }
         }
         return WindowScan(windows: reads, completeness: .complete, diagnostics: diagnostics)
