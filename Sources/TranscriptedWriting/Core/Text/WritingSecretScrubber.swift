@@ -615,24 +615,17 @@ public enum WritingSecretScrubber {
     /// ticket IDs, amounts, units, git hashes.
     private static func standalonePasswordKind(_ line: String, app: StandaloneApp) -> Kind? {
         guard (6...64).contains(line.count), !line.contains(where: \.isWhitespace) else { return nil }
-        guard !line.hasPrefix(tokenOpen), !isStructuredSecret(line) else { return nil }
-        let dollarValue = isDollarValue(line)
-        if let first = line.first, !dollarValue, "@#/~-$€£:\\`<[{".contains(first) || line.hasPrefix("./") || line.hasPrefix("../") {
-            return nil
-        }
+        guard !line.hasPrefix(tokenOpen) else { return nil }
         if line.contains("://") || line.lowercased().hasPrefix("www.") || line.contains("%") { return nil }
         // Paths, Markdown and code: `docs/a-1.md`, `**Area**`, `task?.cancel()`.
         if line.contains(where: { "/()[]{}*`".contains($0) }) || line.contains("?.") || line.contains("!.") {
             return nil
         }
-        // `KEY=value` and `label:value`: the inline rules redact just the value.
-        if firstMatch(line, labelledLinePattern) != nil { return nil }
-        let unquoted = line.trimmingCharacters(in: unquotedTrimChars)
-        if let first = unquoted.first, !dollarValue, "@#/~-$€£:\\`<[{".contains(first) { return nil }
-        for pattern in notSecretPatterns where matchesWhole(line, pattern) || matchesWhole(unquoted, pattern) {
-            return nil
-        }
 
+        // Character-class pre-check runs BEFORE the 34+ regexes in
+        // `isStructuredSecret`, `labelledLinePattern`, and `notSecretPatterns`:
+        // those checks only reject with `nil`, so ordinary pure-letter words
+        // fail here in O(n) with zero regex calls.
         let core = line.trimmingCharacters(in: trailingPunctuation).trimmingCharacters(in: leadingPunctuation)
         guard core.count >= 6 else { return nil }
         var hasLetter = false, hasDigit = false, hasLower = false, hasStrongSymbolInside = false
@@ -651,6 +644,20 @@ public enum WritingSecretScrubber {
             }
         }
         guard hasLetter, hasDigit || hasStrongSymbolInside else { return nil }
+
+        guard !isStructuredSecret(line) else { return nil }
+        let dollarValue = isDollarValue(line)
+        if let first = line.first, !dollarValue, "@#/~-$€£:\\`<[{".contains(first) || line.hasPrefix("./") || line.hasPrefix("../") {
+            return nil
+        }
+        // `KEY=value` and `label:value`: the inline rules redact just the value.
+        if firstMatch(line, labelledLinePattern) != nil { return nil }
+        let unquoted = line.trimmingCharacters(in: unquotedTrimChars)
+        if let first = unquoted.first, !dollarValue, "@#/~-$€£:\\`<[{".contains(first) { return nil }
+        for pattern in notSecretPatterns where matchesWhole(line, pattern) || matchesWhole(unquoted, pattern) {
+            return nil
+        }
+
         if !hasStrongSymbolInside, matchesWhole(core, wordWithNumberPattern) {
             let stem = core.prefix { $0.isLetter }.lowercased()
             // In a terminal a versioned tool (`python3`, `pip3`) is a command.

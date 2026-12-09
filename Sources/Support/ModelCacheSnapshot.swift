@@ -23,16 +23,16 @@ struct ModelCacheSnapshot: Equatable {
     /// The agent search model (Settings > Agent > Better search for agents),
     /// plus any partial download.
     var agentSearchModelBytes: Int64 = 0
-    /// Each Cohere Transcribe on-demand download (`cache/<variant folder>`),
-    /// plus any partial. Counted inside `transcriptedCacheBytes`.
-    var cohereModelBytesByVariant: [CohereModelVariant: Int64] = [:]
-    /// Whisper and Cohere bytes that sit inside the app cache. Storage lists
-    /// them on their own lines, so App cache leaves them out.
-    var cacheBytesListedSeparately: Int64 = 0
+    /// Cohere downloads per variant; inside the app cache, not in `transcriptedCacheBytes`.
+    var cohereModelBytes: [CohereModelVariant: Int64] = [:]
+    /// Whisper bytes that sit inside the app cache, so inside
+    /// `transcriptedCacheBytes`. Storage lists Whisper on its own line, so
+    /// App cache leaves them out.
+    var whisperBytesInAppCache: Int64 = 0
 
     var totalKnownBytes: Int64 {
         fluidAudioModelsBytes + transcriptedCacheBytes + meetingTitlesModelBytes + writingModelBytes
-            + agentSearchModelBytes
+            + agentSearchModelBytes + cohereModelBytes.values.reduce(0, +)
     }
 
     var formattedAgentSearchModelSize: String {
@@ -59,22 +59,14 @@ struct ModelCacheSnapshot: Equatable {
         ModelCacheInventory.formattedByteCount(transcriptedCacheBytes)
     }
 
-    /// The app cache without the models Storage lists on their own lines,
-    /// so the breakdown never counts a model twice.
+    /// The app cache without the Whisper models Storage lists on their own
+    /// line, so the breakdown never counts a model twice.
     var appCacheOnlyBytes: Int64 {
-        max(0, transcriptedCacheBytes - cacheBytesListedSeparately)
+        max(0, transcriptedCacheBytes - whisperBytesInAppCache)
     }
 
     var formattedAppCacheOnlySize: String {
         ModelCacheInventory.formattedByteCount(appCacheOnlyBytes)
-    }
-
-    func cohereModelBytes(for variant: CohereModelVariant) -> Int64 {
-        cohereModelBytesByVariant[variant] ?? 0
-    }
-
-    func formattedCohereModelSize(for variant: CohereModelVariant) -> String {
-        ModelCacheInventory.formattedByteCount(cohereModelBytes(for: variant))
     }
 
     var formattedWhisperModelsSize: String {
@@ -88,36 +80,20 @@ struct ModelCacheSnapshot: Equatable {
     /// `includeMeetingTitles` is true while nothing uses the shared titles
     /// model, so it is no longer needed; `includeAgentSearch` the same for
     /// Better search for agents, and `includeCohere` names the Cohere variants
-    /// that aren't the selected Voice model. Any leftover writing autocomplete
-    /// models are always reclaimable.
+    /// that can go. Any leftover writing autocomplete models are always
+    /// reclaimable.
     func reclaimableBytes(
         includeWhisper: Bool,
         includeMeetingTitles: Bool = false,
         includeAgentSearch: Bool = false,
-        includeCohere: Set<CohereModelVariant> = []
+        includeCohere: [CohereModelVariant] = []
     ) -> Int64 {
         staleFluidAudioModelBytes
             + (includeWhisper ? whisperModelsBytes : staleWhisperModelBytes)
             + (includeMeetingTitles ? meetingTitlesModelBytes : 0)
             + (includeAgentSearch ? agentSearchModelBytes : 0)
-            + includeCohere.reduce(0) { $0 + cohereModelBytes(for: $1) }
             + writingModelBytes
-    }
-
-    func formattedReclaimableSize(
-        includeWhisper: Bool,
-        includeMeetingTitles: Bool = false,
-        includeAgentSearch: Bool = false,
-        includeCohere: Set<CohereModelVariant> = []
-    ) -> String {
-        ModelCacheInventory.formattedByteCount(
-            reclaimableBytes(
-                includeWhisper: includeWhisper,
-                includeMeetingTitles: includeMeetingTitles,
-                includeAgentSearch: includeAgentSearch,
-                includeCohere: includeCohere
-            )
-        )
+            + Set(includeCohere).reduce(0) { $0 + cohereBytes(for: $1) }
     }
 
     var staleModelSummary: String {

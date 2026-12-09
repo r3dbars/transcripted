@@ -112,31 +112,18 @@ extension STTRouter {
 
     /// Deletes a Cohere variant's downloaded weights. Settings offers it only
     /// while another Voice model is selected; a selected or in-use variant is
-    /// refused so a queued job never loses its model.
-    func removeCohereDownload(for variant: CohereModelVariant) async throws {
+    /// refused so a queued job never loses its model. Returns the bytes freed.
+    @discardableResult
+    func removeCohereDownload(for variant: CohereModelVariant) async throws -> Int64 {
         let model = variant.modelChoice
         guard selectedModel != model, !warmupOwnership.hasForegroundUse(of: model) else {
             throw CohereNanoEngine.Failure.inUse(variant)
         }
         defer { objectWillChange.send() }
-        try await cohereNano.removeDownload(variant: variant) { [weak self] in
+        return try await cohereNano.removeDownload(variant: variant) { [weak self] in
             guard let self else { return false }
             return self.selectedModel != model && !self.warmupOwnership.hasForegroundUse(of: model)
         }
-    }
-
-    /// Storage > Free up space: the same removal, while another Voice model
-    /// is selected. A variant that became selected, is in use or is
-    /// downloading meanwhile is kept, and nothing is reported removed.
-    func removeCohereDownloadForCleanup(_ variant: CohereModelVariant) async throws -> ModelCacheCleanupResult {
-        let bytes = cohereBytesOnDisk(for: variant)
-        guard bytes > 0 else { return .empty }
-        do {
-            try await removeCohereDownload(for: variant)
-        } catch CohereNanoEngine.Failure.inUse(_), CohereNanoEngine.Failure.installInProgress(_) {
-            return .empty
-        }
-        return ModelCacheCleanupResult(removedBytes: bytes, removedNames: ["\(variant.modelChoice.title) model"])
     }
 
     private static func cohereNotLoadedError(for variant: CohereModelVariant) -> NSError {

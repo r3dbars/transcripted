@@ -711,6 +711,22 @@ func testSecureKeyboardEntryWarningPolicy() async {
             assertTrue(lastNotice?.contains("Obsidian") == true, "a new hold warns again")
         }
     }
+
+    runSuite("Secure Keyboard Entry: a routine shortcut-status refresh re-checks only on a binding change") {
+        let policy = SecureKeyboardEntryWarningPolicy.self
+        assertFalse(
+            policy.shouldReevaluateAfterShortcutStatusRefresh(isWatching: true, bindingsChanged: false),
+            "the 1 Hz menu tick and closed-popover updates must not re-check (and reset the idle backoff) when nothing changed"
+        )
+        assertTrue(
+            policy.shouldReevaluateAfterShortcutStatusRefresh(isWatching: true, bindingsChanged: true),
+            "a changed dictation or meeting binding should re-check secure input right away"
+        )
+        assertFalse(
+            policy.shouldReevaluateAfterShortcutStatusRefresh(isWatching: false, bindingsChanged: true),
+            "a stopped watch never re-checks"
+        )
+    }
 }
 
 @MainActor

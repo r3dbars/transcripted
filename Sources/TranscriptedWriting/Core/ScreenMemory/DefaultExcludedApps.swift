@@ -48,6 +48,10 @@ public enum DefaultExcludedApps {
         "in.sinew.Enpass-Desktop",
     ]
 
+    private static let lowercasedBundleIdentifiers: Set<String> = Set(
+        bundleIdentifiers.map { $0.lowercased() }
+    )
+
     /// Every capture-eligibility check the app makes should union its
     /// caller-configurable exclusion set with this one — never check either
     /// list alone. Kept as a function rather than requiring every call site
@@ -56,8 +60,7 @@ public enum DefaultExcludedApps {
     /// (see the `bundleIdentifiers` doc comment for why): still exact-match
     /// after normalizing case, never prefix matching.
     public static func isAlwaysExcluded(_ bundleIdentifier: String) -> Bool {
-        let normalized = bundleIdentifier.lowercased()
-        return bundleIdentifiers.contains { $0.lowercased() == normalized }
+        lowercasedBundleIdentifiers.contains(bundleIdentifier.lowercased())
     }
 
     public static func union(with excludedApps: Set<String>) -> Set<String> {
@@ -76,8 +79,18 @@ public enum DefaultExcludedApps {
     /// `union(with:)`, and this function is backed by the same
     /// `bundleIdentifiers` set on purpose.
     public static func isExcluded(_ bundleIdentifier: String, configuredExcludedApps: Set<String>) -> Bool {
-        if isAlwaysExcluded(bundleIdentifier) { return true }
         let normalized = bundleIdentifier.lowercased()
+        if lowercasedBundleIdentifiers.contains(normalized) { return true }
+        guard !configuredExcludedApps.isEmpty else { return false }
         return configuredExcludedApps.contains { $0.lowercased() == normalized }
+    }
+
+    /// Same check as `isExcluded(_:configuredExcludedApps:)` when the caller
+    /// already maintains a pre-lowercased exclusion set (O(1) lookup, one
+    /// `lowercased()` call instead of O(N) per keystroke).
+    public static func isExcluded(_ bundleIdentifier: String, lowercasedExcludedApps: Set<String>) -> Bool {
+        let normalized = bundleIdentifier.lowercased()
+        return lowercasedBundleIdentifiers.contains(normalized)
+            || lowercasedExcludedApps.contains(normalized)
     }
 }

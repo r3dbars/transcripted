@@ -458,26 +458,30 @@ public class DiarizationService: ObservableObject {
         AppLogger.transcription.info("Offline diarization starting", ["backend": DiarizationBackend.pyannote.rawValue, "samples": "\(samples.count)", "duration": "\(String(format: "%.1f", Double(samples.count) / Double(sampleRate)))s"])
 
         let diarizeStart = ProcessInfo.processInfo.systemUptime
-        let result = try await {
-            do {
-                return try await manager.process(audio: samples)
-            } catch where Self.isVendorNoSpeechResult(error) {
-                throw DiarizationResultError.noSpeechDetected
-            }
-        }()
+        // Scoped so FluidAudio's result is freed before re-embedding.
+        let segments: [SpeakerSegment]
+        do {
+            let result = try await {
+                do {
+                    return try await manager.process(audio: samples)
+                } catch where Self.isVendorNoSpeechResult(error) {
+                    throw DiarizationResultError.noSpeechDetected
+                }
+            }()
 
-        // Copy FluidAudio/CoreML-backed outputs into plain Swift values before
-        // result cleanup can recycle CoreML feature buffers on another queue.
-        let segments = withExtendedLifetime(result) {
-            result.segments.map { segment in
-                let embedding = segment.embedding
-                return SpeakerSegment(
-                    speakerId: speakerIdFromString(segment.speakerId),
-                    startTime: Double(segment.startTimeSeconds),
-                    endTime: Double(segment.endTimeSeconds),
-                    embedding: embedding.isEmpty ? nil : embedding.map { $0 },
-                    qualityScore: segment.qualityScore
-                )
+            // Copy FluidAudio/CoreML-backed outputs into plain Swift values before
+            // result cleanup can recycle CoreML feature buffers on another queue.
+            segments = withExtendedLifetime(result) {
+                result.segments.map { segment in
+                    let embedding = segment.embedding
+                    return SpeakerSegment(
+                        speakerId: speakerIdFromString(segment.speakerId),
+                        startTime: Double(segment.startTimeSeconds),
+                        endTime: Double(segment.endTimeSeconds),
+                        embedding: embedding.isEmpty ? nil : embedding.map { $0 },
+                        qualityScore: segment.qualityScore
+                    )
+                }
             }
         }
 
@@ -669,19 +673,26 @@ public class DiarizationService: ObservableObject {
         ])
         let started = Date()
 
-        let frames = try await runner.run(samples: audio)
-        try Task.checkCancellation()
-        let inferenceElapsed = Date().timeIntervalSince(started)
-
-        let turns = NemotronTurnBuilder.turns(
-            probabilities: frames.probabilities,
-            frameCount: frames.frameCount,
-            numSpeakers: frames.numSpeakers,
-            frameSeconds: frames.frameSeconds
-        )
+        // Scoped so the whole-recording probability matrix is freed before
+        // re-embedding brings the voiceprint model's GPU memory in.
+        let turns: [NemotronSpeakerTurn]
+        let frameCount: Int
+        let inferenceElapsed: TimeInterval
+        do {
+            let frames = try await runner.run(samples: audio)
+            try Task.checkCancellation()
+            inferenceElapsed = Date().timeIntervalSince(started)
+            turns = NemotronTurnBuilder.turns(
+                probabilities: frames.probabilities,
+                frameCount: frames.frameCount,
+                numSpeakers: frames.numSpeakers,
+                frameSeconds: frames.frameSeconds
+            )
+            frameCount = frames.frameCount
+        }
         guard !turns.isEmpty else {
             AppLogger.transcription.info("Nemotron diarization found no speech", [
-                "backend": backend.rawValue, "frames": "\(frames.frameCount)"
+                "backend": backend.rawValue, "frames": "\(frameCount)"
             ])
             throw DiarizationResultError.noSpeechDetected
         }

@@ -144,9 +144,9 @@ func testAccessibilityBridge() {
             AccessibilityBridge.shouldFallbackFromBatchError(.invalidUIElement),
             "invalidUIElement must fail fast"
         )
-        assertFalse(
+        assertTrue(
             AccessibilityBridge.shouldFallbackFromBatchError(.notImplemented),
-            "notImplemented must fail fast"
+            "notImplemented (no multi-attribute handler) should fall back to individual attribute reads"
         )
         assertTrue(
             AccessibilityBridge.shouldFallbackFromBatchError(.attributeUnsupported),

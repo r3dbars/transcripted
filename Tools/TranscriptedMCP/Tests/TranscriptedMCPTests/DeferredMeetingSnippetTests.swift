@@ -77,6 +77,36 @@ final class DeferredMeetingSnippetTests: MeaningFixtureCase {
         XCTAssertEqual(try encoded(hybrid), try encoded(lexical))
     }
 
+    func testCompareSearchKeepsTextOfAWordOnlyEntryRankedPastTheWordPrefix() async throws {
+        // Many meetings beat the note on words; the note has no vector, so
+        // hybrid ranking lifts it above them on its word-only score.
+        for day in 1...30 {
+            try writeTalk(String(format: "Call_2026-05-%02d_10-00-00", day), title: "Priya", [
+                "Priya will bring the departure schedule.", "Priya says keep a copy of the departure schedule."
+            ])
+        }
+        let note = "A long note about the harbor lighthouse rota, the ferry timetable and the spare keys; Priya came up once near the end."
+        try writeDictations([note])
+        embedder.refuseDocuments(containing: "lighthouse")
+        embedder.pinQueries()
+        let index = try makeMeaningIndex()
+        await indexMeaning(index)
+
+        let words = try index.wordSearch(query: SearchQuery("Priya"), speaker: nil, kind: .all, dateFrom: nil, dateTo: nil, snippetItems: nil)
+        let wordRank = try XCTUnwrap(words.items.firstIndex { $0.group.kind == .dictation })
+        XCTAssertGreaterThanOrEqual(wordRank, 24, "the note sits past the first two dozen word matches")
+
+        let comparison = try index.compareSearchContext(query: "Priya", maxItems: 5, snippetsPerItem: 2)
+        let hybrid = try XCTUnwrap(comparison.hybrid)
+        let entry = try XCTUnwrap(hybrid.results.first { $0.kind == .dictation }, "hybrid lifts the note into the top five")
+        let quote = try XCTUnwrap(entry.snippets.first?.text)
+        XCTAssertTrue(quote.contains("Priya"), "a lifted note keeps its text: \(quote)")
+
+        let reply = try index.searchContext(query: "Priya", speaker: nil, kind: .all, dateFrom: nil, dateTo: nil,
+                                            maxItems: 5, mode: .hybrid, snippetsPerItem: 2, noteBackgroundActivity: false)
+        XCTAssertEqual(try encoded(reply), try encoded(hybrid))
+    }
+
     func testSelectionFormatsOnlyReturnedPlansFromOriginalRead() async throws {
         for day in 1...12 {
             try writeTalk(String(format: "Call_2026-05-%02d_10-00-00", day), [

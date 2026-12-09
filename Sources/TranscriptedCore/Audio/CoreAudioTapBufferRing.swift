@@ -5,21 +5,41 @@ import Synchronization
 /// Single Core Audio producer / single serial-queue consumer. All storage is
 /// allocated before installing the IOProc. The producer only validates, copies,
 /// and publishes atomically; it never constructs an AVAudio object or dispatches.
+///
+/// Samples live in one contiguous frame ring per buffer, so a slot holds only
+/// the frames its callback carried instead of a fixed `maximumFrames` stride
+/// (8 MiB resident for 512-frame callbacks before). Overflow is either 128
+/// queued callbacks, as before, or a full frame ring; both latch the same way.
 final class CoreAudioTapBufferRing: @unchecked Sendable {
     let continuityID: UInt64
     /// About 1.4 s of 512-frame callbacks, so a consumer hiccup of a few
     /// hundred milliseconds no longer overflows (deep review M5).
     static let defaultCapacity = 128
+    /// Frames each slot may use on average before the frame ring, rather
+    /// than the slot count, is the limit (callbacks are 512 frames today).
+    static let typicalSlotFrames = 1024
+    /// The frame ring always holds at least this much audio, whatever the
+    /// callback size: about 54 drain ticks at the 50 ms steady cadence.
+    static let minimumBufferedSeconds: Double = 2.5
     let capacity: Int
     let maximumFrames: Int
+    /// Frames each buffer's ring can hold at once.
+    let frameCapacity: Int
     let bufferCount: Int
     let bytesPerFrame: Int
     let channelsPerBuffer: UInt32
     private let storage: UnsafeMutableRawPointer
     private let lengths: UnsafeMutablePointer<Int>
+    private let offsets: UnsafeMutablePointer<Int>
+    /// Producer-only: the frame index the next callback starts at.
+    private let writeFrame: UnsafeMutablePointer<Int>
     private let timestamps: UnsafeMutablePointer<AudioTimeStamp>
     private let written = Atomic<Int>(0)
     private let read = Atomic<Int>(0)
+    /// Frames pushed and not yet popped. The consumer releases a slot's
+    /// frames only after copying them out, so the producer never writes
+    /// over samples the consumer is still reading.
+    private let pendingFrames = Atomic<Int>(0)
     let received = Atomic<Int>(0)
     let dropped = Atomic<Int>(0)
     let formatInvalidated = Atomic<Bool>(false)
@@ -37,20 +57,33 @@ final class CoreAudioTapBufferRing: @unchecked Sendable {
     /// validity is needed to distinguish adjacent audio from a source gap.
     private(set) var lastPoppedTimestamp = AudioTimeStamp()
 
-    init(format: AVAudioFormat, capacity: Int = CoreAudioTapBufferRing.defaultCapacity, maximumFrames: Int = 8192, continuityID: UInt64 = 0) {
+    /// `frameCapacity` is for tests; production sizes it from the format.
+    init(
+        format: AVAudioFormat,
+        capacity: Int = CoreAudioTapBufferRing.defaultCapacity,
+        maximumFrames: Int = 8192,
+        frameCapacity: Int? = nil,
+        continuityID: UInt64 = 0
+    ) {
         self.continuityID = continuityID
         self.capacity = capacity
         self.maximumFrames = maximumFrames
+        self.frameCapacity = frameCapacity.map { max($0, maximumFrames) }
+            ?? Self.frameCapacity(sampleRate: format.sampleRate, capacity: capacity, maximumFrames: maximumFrames)
         bufferCount = format.isInterleaved ? 1 : Int(format.channelCount)
         bytesPerFrame = Int(format.streamDescription.pointee.mBytesPerFrame)
         channelsPerBuffer = format.isInterleaved ? format.channelCount : 1
-        let byteCount = capacity * bufferCount * maximumFrames * bytesPerFrame
+        let byteCount = bufferCount * self.frameCapacity * bytesPerFrame
         storage = .allocate(byteCount: byteCount, alignment: 16)
         // Touch every page now so the IOProc never takes a first-touch page
         // fault on the realtime thread.
         memset(storage, 0, byteCount)
         lengths = .allocate(capacity: capacity)
         lengths.initialize(repeating: 0, count: capacity)
+        offsets = .allocate(capacity: capacity)
+        offsets.initialize(repeating: 0, count: capacity)
+        writeFrame = .allocate(capacity: 1)
+        writeFrame.initialize(to: 0)
         timestamps = .allocate(capacity: capacity)
         timestamps.initialize(repeating: AudioTimeStamp(), count: capacity)
     }
@@ -58,7 +91,18 @@ final class CoreAudioTapBufferRing: @unchecked Sendable {
     deinit {
         storage.deallocate()
         lengths.deinitialize(count: capacity); lengths.deallocate()
+        offsets.deinitialize(count: capacity); offsets.deallocate()
+        writeFrame.deinitialize(count: 1); writeFrame.deallocate()
         timestamps.deinitialize(count: capacity); timestamps.deallocate()
+    }
+
+    /// Never less than one maximum-size callback, `capacity` typical
+    /// callbacks, or `minimumBufferedSeconds` of audio.
+    static func frameCapacity(sampleRate: Double, capacity: Int, maximumFrames: Int) -> Int {
+        let bySlots = capacity * min(maximumFrames, typicalSlotFrames)
+        let bySeconds = sampleRate.isFinite && sampleRate > 0
+            ? Int((sampleRate * minimumBufferedSeconds).rounded(.up)) : 0
+        return max(maximumFrames, bySlots, bySeconds)
     }
 
     /// `hostTime` is the HAL's host time for the first input sample, or 0.
@@ -105,12 +149,28 @@ final class CoreAudioTapBufferRing: @unchecked Sendable {
                 dropped.wrappingAdd(1, ordering: .relaxed); return
             }
         }
-        let slot = position % capacity
-        for index in 0..<bufferCount {
-            memcpy(storage.advanced(by: (slot * bufferCount + index) * maximumFrames * bytesPerFrame), list[index].mData!, bytes)
+        let frames = bytes / bytesPerFrame
+        guard pendingFrames.load(ordering: .acquiring) + frames <= frameCapacity else {
+            noteLost(list)
+            overflowed.store(true, ordering: .releasing)
+            dropped.wrappingAdd(1, ordering: .relaxed); return
         }
-        lengths[slot] = bytes / bytesPerFrame
+        let start = writeFrame.pointee
+        let head = min(frames, frameCapacity - start)
+        for index in 0..<bufferCount {
+            let ringBase = storage.advanced(by: index * frameCapacity * bytesPerFrame)
+            let source = list[index].mData!
+            memcpy(ringBase.advanced(by: start * bytesPerFrame), source, head * bytesPerFrame)
+            if head < frames {
+                memcpy(ringBase, source.advanced(by: head * bytesPerFrame), (frames - head) * bytesPerFrame)
+            }
+        }
+        writeFrame.pointee = (start + frames) % frameCapacity
+        let slot = position % capacity
+        offsets[slot] = start
+        lengths[slot] = frames
         timestamps[slot] = timestamp
+        pendingFrames.wrappingAdd(frames, ordering: .releasing)
         written.store(position + 1, ordering: .releasing)
     }
 
@@ -127,18 +187,27 @@ final class CoreAudioTapBufferRing: @unchecked Sendable {
         guard position < written.load(ordering: .acquiring) else { return nil }
         let slot = position % capacity
         let frames = lengths[slot]
+        let start = offsets[slot]
         lastPoppedTimestamp = timestamps[slot]
         guard let result = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)) else {
             overflowed.store(true, ordering: .releasing)
+            pendingFrames.wrappingSubtract(frames, ordering: .releasing)
             read.store(position + 1, ordering: .releasing)
             dropped.wrappingAdd(1, ordering: .relaxed)
             return nil
         }
         result.frameLength = AVAudioFrameCount(frames)
         let list = UnsafeMutableAudioBufferListPointer(result.mutableAudioBufferList)
+        let head = min(frames, frameCapacity - start)
         for index in 0..<bufferCount {
-            memcpy(list[index].mData!, storage.advanced(by: (slot * bufferCount + index) * maximumFrames * bytesPerFrame), frames * bytesPerFrame)
+            let ringBase = storage.advanced(by: index * frameCapacity * bytesPerFrame)
+            let destination = list[index].mData!
+            memcpy(destination, ringBase.advanced(by: start * bytesPerFrame), head * bytesPerFrame)
+            if head < frames {
+                memcpy(destination.advanced(by: head * bytesPerFrame), ringBase, (frames - head) * bytesPerFrame)
+            }
         }
+        pendingFrames.wrappingSubtract(frames, ordering: .releasing)
         read.store(position + 1, ordering: .releasing)
         return result
     }

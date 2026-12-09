@@ -286,9 +286,9 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
         !effectiveTranscriptionModel.isWhisper
     }
 
-    /// Every Cohere download except the selected Voice model's.
-    private var cohereVariantsInCleanup: Set<CohereModelVariant> {
-        Set(CohereModelVariant.allCases.filter { $0.modelChoice != effectiveTranscriptionModel })
+    /// The Voice model's Cohere variant, if it is one; other Cohere downloads can go.
+    private var selectedCohereVariant: CohereModelVariant? {
+        effectiveTranscriptionModel.cohereVariant
     }
 
     private func cleanupBytes(in snapshot: ModelCacheSnapshot) -> Int64 {
@@ -296,7 +296,7 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
             includeWhisper: includeWhisperInCleanup,
             includeMeetingTitles: meetingTitlesModelIsReclaimable,
             includeAgentSearch: agentSearchModelIsReclaimable,
-            includeCohere: cohereVariantsInCleanup
+            includeCohere: snapshot.reclaimableCohereVariants(selected: selectedCohereVariant)
         )
     }
 
@@ -324,13 +324,12 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
                         : "\(ModelCacheInventory.formattedByteCount(whisperDisplayBytes)), in use")
                     : "None")
                 ForEach(CohereModelVariant.allCases) { variant in
-                    if snapshot.cohereModelBytes(for: variant) > 0 {
-                        breakdownLine(variant.modelChoice.title, cohereVariantsInCleanup.contains(variant)
-                            ? "\(snapshot.formattedCohereModelSize(for: variant)), can go"
-                            : "\(snapshot.formattedCohereModelSize(for: variant)), in use")
+                    if let line = snapshot.cohereStorageLine(for: variant, selected: selectedCohereVariant) {
+                        breakdownLine(variant.modelChoice.title, line)
                     }
                 }
-                // Without the Whisper and Cohere bytes listed above.
+                // Without the Whisper bytes listed above (Cohere is already
+                // left out of the app cache).
                 breakdownLine("App cache", snapshot.formattedAppCacheOnlySize)
                 breakdownLine("Meeting titles", snapshot.meetingTitlesModelBytes > 0
                     ? (meetingTitlesModelIsReclaimable
@@ -525,19 +524,14 @@ private extension StorageSettingsPage {
         case .freeUpSpace:
             Text(StorageConfirmationPolicy.freeUpSpaceMessage(
                 whisperIsSelected: effectiveTranscriptionModel.isWhisper,
-                selectedModelTitle: effectiveTranscriptionModel.isCohere
-                    ? effectiveTranscriptionModel.title
-                    : nil,
-                removedCohereModelTitles: CohereModelVariant.allCases
-                    .filter { cohereVariantsInCleanup.contains($0)
-                        && (modelCacheSnapshot?.cohereModelBytes(for: $0) ?? 0) > 0 }
-                    .map(\.modelChoice.title),
                 removesMeetingTitlesModel: meetingTitlesModelIsReclaimable
                     && (modelCacheSnapshot?.meetingTitlesModelBytes ?? 0) > 0,
                 removesWritingModels: (modelCacheSnapshot?.writingModelBytes ?? 0) > 0,
                 removesAgentSearchModel: agentSearchModelIsReclaimable
                     && (modelCacheSnapshot?.agentSearchModelBytes ?? 0) > 0,
-                agentSearchIsAvailable: agentSearchIsAvailable
+                agentSearchIsAvailable: agentSearchIsAvailable,
+                removedCohereModelTitles: (modelCacheSnapshot?.reclaimableCohereVariants(selected: selectedCohereVariant) ?? [])
+                    .map(\.modelChoice.title)
             ))
         }
     }

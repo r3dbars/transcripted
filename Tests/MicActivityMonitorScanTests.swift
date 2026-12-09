@@ -155,6 +155,35 @@ func testMicActivityMonitorScan() {
         assertEqual(outputCalls, [1, 3, 1, 3])
     }
 
+    runSuite("A failed flag read in the snapshot pass gets its own fresh retry in the same scan") {
+        var cache: [Int: String] = [:]
+        let reads = ScanIdentityReads([1: ["us.zoom.xos"], 2: ["com.microsoft.teams2"]])
+        // Object 1's input read fails once; object 2's output read fails once.
+        var inputAnswers: [Int: [Bool?]] = [1: [nil, true], 2: [false]]
+        var outputAnswers: [Int: [Bool?]] = [1: [false], 2: [nil, true]]
+        var inputCalls: [Int] = []
+        var outputCalls: [Int] = []
+        func next(_ answers: inout [Int: [Bool?]], _ id: Int) -> Bool? {
+            guard var queue = answers[id], !queue.isEmpty else { return nil }
+            let value = queue[0]
+            if queue.count > 1 { queue.removeFirst(); answers[id] = queue }
+            return value
+        }
+        let result = MicActivityMonitor.processAudioScan(
+            objects: [1, 2], ownBundleID: "app.transcripted", cachedLabels: &cache,
+            rawBundleID: reads.read,
+            input: { id in inputCalls.append(id); return next(&inputAnswers, id) },
+            output: { id in outputCalls.append(id); return next(&outputAnswers, id) },
+            snapshotReady: { _ in }
+        )
+        assertTrue(!result.snapshot.isReliable, "the failed first read still marks the snapshot unreliable")
+        assertEqual(inputCalls.filter { $0 == 1 }.count, 2, "a nil input read is retried, not remembered as false")
+        assertEqual(outputCalls.filter { $0 == 2 }.count, 2, "a nil output read is retried, not remembered as false")
+        let byID = Dictionary(result.processes.compactMap { row in row.bundleID.map { ($0, row) } }) { first, _ in first }
+        assertEqual(byID["us.zoom.xos"]?.isRunningInput, true, "the input retry's answer reaches the detector")
+        assertEqual(byID["com.microsoft.teams2"]?.isRunningOutput, true, "the output retry's answer reaches the detector")
+    }
+
     runSuite("Filtered one-shot mic reads skip non-matching processes while agreeing with unfiltered reads") {
         let rows: [(id: Int, bundleID: String?, input: Bool)] = [
             (1, "com.google.Chrome.helper", true),

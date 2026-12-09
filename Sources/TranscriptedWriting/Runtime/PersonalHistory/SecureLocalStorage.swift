@@ -431,8 +431,12 @@ enum SecureLocalStorage {
     }
 
     private static func tightenDirectory(_ descriptor: Int32, info: inout stat) -> Bool {
-        guard info.st_uid == getuid(),
-              fchmod(descriptor, 0o700) == 0,
+        guard info.st_uid == getuid() else { return false }
+        // Only fchmod when mode differs: a no-op fchmod still mutates APFS metadata/ctime.
+        if info.st_mode & 0o7777 == 0o700 {
+            return info.st_mode & S_IFMT == S_IFDIR
+        }
+        guard fchmod(descriptor, 0o700) == 0,
               fstat(descriptor, &info) == 0 else { return false }
         return info.st_mode & S_IFMT == S_IFDIR
             && info.st_uid == getuid()

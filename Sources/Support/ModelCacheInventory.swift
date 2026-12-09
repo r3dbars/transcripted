@@ -69,15 +69,8 @@ enum ModelCacheInventory {
         meetingTitlesModelsDirectory: URL = defaultMeetingTitlesModelsDirectory(),
         writingModelsDirectory: URL = defaultWritingModelsDirectory(),
         agentSearchModelsDirectory: URL = defaultAgentSearchModelsDirectory(),
-        cohereModelsDirectories: [CohereModelVariant: URL] = [:],
         userDefaults: UserDefaults = .standard
     ) -> ModelCacheSnapshot {
-        // Each Cohere folder lives in the app cache; a missing entry means
-        // that default spot.
-        let cohereDirectories = Dictionary(uniqueKeysWithValues: CohereModelVariant.allCases.map { variant in
-            (variant, cohereModelsDirectories[variant]
-                ?? Self.cohereModelsDirectory(for: variant, in: transcriptedCacheDirectory))
-        })
         let fluid = measureDirectoryWithTrackedPaths(
             at: fluidAudioModelsDirectory,
             relativePaths: staleFluidAudioModelDirectories(userDefaults: userDefaults).sorted(),
@@ -96,17 +89,12 @@ enum ModelCacheInventory {
             whisperBytes: whisper.totalBytes,
             fileManager: fileManager
         )
-        let cohereBytes = cohereDirectories.mapValues { directorySize(at: $0, fileManager: fileManager) }
-        let cohereBytesInCache = cohereDirectories.reduce(Int64(0)) { total, entry in
-            total + (isInside(entry.value, transcriptedCacheDirectory) ? cohereBytes[entry.key] ?? 0 : 0)
-        }
-        let cacheBytesListedSeparately =
-            (isInside(whisperModelsDirectory, transcriptedCacheDirectory) ? whisper.totalBytes : 0)
-            + cohereBytesInCache
+        let cohereBytes = measureCohereModels(in: transcriptedCacheDirectory, fileManager: fileManager)
+        let whisperBytesInAppCache = isInside(whisperModelsDirectory, transcriptedCacheDirectory) ? whisper.totalBytes : 0
 
         return ModelCacheSnapshot(
             fluidAudioModelsBytes: fluid.totalBytes,
-            transcriptedCacheBytes: transcriptedCacheBytes,
+            transcriptedCacheBytes: max(0, transcriptedCacheBytes - cohereBytes.values.reduce(0, +)),
             whisperModelsBytes: whisper.totalBytes,
             staleFluidAudioModelBytes: fluid.trackedBytes,
             staleFluidAudioModelNames: fluid.trackedNames,
@@ -115,19 +103,9 @@ enum ModelCacheInventory {
             meetingTitlesModelBytes: directorySize(at: meetingTitlesModelsDirectory, fileManager: fileManager),
             writingModelBytes: directorySize(at: writingModelsDirectory, fileManager: fileManager),
             agentSearchModelBytes: directorySize(at: agentSearchModelsDirectory, fileManager: fileManager),
-            cohereModelBytesByVariant: cohereBytes,
-            cacheBytesListedSeparately: cacheBytesListedSeparately
+            cohereModelBytes: cohereBytes,
+            whisperBytesInAppCache: whisperBytesInAppCache
         )
-    }
-
-    /// Where a Cohere variant's download lives inside the app cache. The
-    /// engine in `Sources/Speech` reads this too, so the path has one home.
-    static func defaultCohereModelsDirectory(for variant: CohereModelVariant) -> URL {
-        cohereModelsDirectory(for: variant, in: defaultTranscriptedCacheDirectory())
-    }
-
-    static func cohereModelsDirectory(for variant: CohereModelVariant, in cacheDirectory: URL) -> URL {
-        cacheDirectory.appendingPathComponent(variant.cacheFolderName, isDirectory: true)
     }
 
     private static func isInside(_ directory: URL, _ root: URL) -> Bool {
@@ -152,6 +130,12 @@ enum ModelCacheInventory {
         onSkippedDirectory: (() -> Void)? = nil,
         visit: (_ path: UnsafePointer<CChar>, _ pathLen: Int, _ size: Int64) -> Void
     ) {
+        // A file with several names (a hard link) takes its space once.
+        var seenLinked = Set<String>()
+        func countedSize(_ size: Int64, links: UInt16, device: Int32, inode: UInt64) -> Int64 {
+            guard links > 1 else { return size }
+            return seenLinked.insert("\(device):\(inode)").inserted ? size : 0
+        }
         if fileManager === FileManager.default {
             var cPath = Array(rootPath.utf8CString)
             let skipBytes = skipDirectoryPath.map { Array($0.utf8) }
@@ -162,7 +146,9 @@ enum ModelCacheInventory {
                 while let entry = fts_read(tree) {
                     let info = Int32(entry.pointee.fts_info)
                     if info == FTS_F {
-                        visit(entry.pointee.fts_path, Int(entry.pointee.fts_pathlen), Int64(entry.pointee.fts_statp.pointee.st_size))
+                        let st = entry.pointee.fts_statp.pointee
+                        let size = countedSize(Int64(st.st_size), links: st.st_nlink, device: st.st_dev, inode: st.st_ino)
+                        visit(entry.pointee.fts_path, Int(entry.pointee.fts_pathlen), size)
                     } else if info == FTS_D, let skipBytes, Int(entry.pointee.fts_pathlen) == skipBytes.count,
                               memcmp(entry.pointee.fts_path, skipBytes, skipBytes.count) == 0 {
                         fts_set(tree, entry, FTS_SKIP)
@@ -185,7 +171,10 @@ enum ModelCacheInventory {
             }
             let values = try? fileURL.resourceValues(forKeys: sizeResourceKeySet)
             guard values?.isRegularFile == true else { continue }
-            let size = Int64(values?.fileSize ?? 0)
+            var st = stat()
+            let size = lstat(fileURL.path, &st) == 0
+                ? countedSize(Int64(values?.fileSize ?? 0), links: st.st_nlink, device: st.st_dev, inode: st.st_ino)
+                : Int64(values?.fileSize ?? 0)
             fileURL.path.withCString { ptr in visit(ptr, strlen(ptr), size) }
         }
     }

@@ -253,7 +253,7 @@ final class MenuBarPanelController: NSViewController {
             .wholeSecondTicks()
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
-                guard let self, self.isViewLoaded, self.view.window != nil else { return }
+                guard let self, self.isPopoverOnScreen else { return }
                 self.refreshMeetingTimer()
             }
             .store(in: &subscriptions)
@@ -281,7 +281,7 @@ final class MenuBarPanelController: NSViewController {
             .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
-                guard let self, self.isViewLoaded, self.view.window != nil else { return }
+                guard let self, self.isPopoverOnScreen else { return }
                 self.scheduleRefresh()
             }
             .store(in: &subscriptions)
@@ -384,7 +384,7 @@ final class MenuBarPanelController: NSViewController {
             await Task.yield()
             guard let self, !Task.isCancelled else { return }
             self.scheduledRefreshTask = nil
-            if self.isViewLoaded, self.view.window != nil {
+            if self.isPopoverOnScreen {
                 self.refresh()
             } else {
                 self.refreshWhilePopoverClosed()
@@ -398,6 +398,12 @@ final class MenuBarPanelController: NSViewController {
     /// effects a refresh has outside the popover still run: the shortcut
     /// status (its hotkey error drives the status item) and the first update
     /// check for display.
+    /// The popover is open. A closed popover keeps this view in its hidden
+    /// window, so having a window isn't enough.
+    private var isPopoverOnScreen: Bool {
+        isViewLoaded && MenuBarPopoverPresentation.isOnScreen(window: view.window)
+    }
+
     private func refreshWhilePopoverClosed() {
         appState.contextCapture.refreshShortcutStatus()
         if case .unknown = appState.sparkleUpdater.updateStatus.state {

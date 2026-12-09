@@ -64,6 +64,17 @@ func testStorageConfirmationPolicy() {
             StorageConfirmationPolicy.dictationAudioMessage(for: .off),
             "Your dictation text stays. All kept dictation audio is deleted now, and new dictations won't keep any."
         )
+        let onCohere = StorageConfirmationPolicy.freeUpSpaceMessage(whisperIsSelected: false, removesMeetingTitlesModel: false)
+        assertFalse(onCohere.contains("Parakeet model you use"),
+                    "the copy doesn't claim a Parakeet model is in use when the Voice model is Cohere: \(onCohere)")
+        assertTrue(onCohere.contains("The Voice model you use stays."), onCohere)
+        let withCohere = StorageConfirmationPolicy.freeUpSpaceMessage(
+            whisperIsSelected: false, removesMeetingTitlesModel: false,
+            removedCohereModelTitles: ["Cohere Transcribe 2B"]
+        )
+        assertTrue(withCohere.contains("The Cohere Transcribe 2B download goes too"), withCohere)
+        assertFalse(onCohere.contains("Cohere"), "no Cohere sentence when none goes")
+
         let withWritingModels = StorageConfirmationPolicy.freeUpSpaceMessage(
             whisperIsSelected: false,
             removesMeetingTitlesModel: false,
@@ -73,42 +84,6 @@ func testStorageConfirmationPolicy() {
             withWritingModels.contains("Leftover writing autocomplete models go too; your saved writing Markdown files stay."),
             "Free up space explains leftover writing models go while saved writing Markdown stays"
         )
-    }
-
-    runSuite("Free up space names the Voice model that stays") {
-        assertEqual(
-            StorageConfirmationPolicy.freeUpSpaceMessage(whisperIsSelected: false, removesMeetingTitlesModel: false),
-            "Transcripted will remove known old Parakeet folders and downloaded Whisper model files. The Parakeet model you use stays."
-        )
-        assertEqual(
-            StorageConfirmationPolicy.freeUpSpaceMessage(whisperIsSelected: true, removesMeetingTitlesModel: false),
-            "Transcripted will remove known old Parakeet folders. Whisper stays because it is selected."
-        )
-        let nano = StorageConfirmationPolicy.freeUpSpaceMessage(
-            whisperIsSelected: false,
-            selectedModelTitle: TranscriptionModelChoice.cohereNano.title,
-            removesMeetingTitlesModel: false
-        )
-        assertEqual(
-            nano,
-            "Transcripted will remove known old Parakeet folders and downloaded Whisper model files. Cohere Nano stays because it is selected."
-        )
-        assertFalse(nano.contains("Parakeet model you use"), "a Cohere Nano user isn't told a Parakeet model stays")
-        let removesNano = StorageConfirmationPolicy.freeUpSpaceMessage(
-            whisperIsSelected: false,
-            removedCohereModelTitles: [TranscriptionModelChoice.cohereNano.title],
-            removesMeetingTitlesModel: false
-        )
-        assertTrue(removesNano.contains("The Cohere Nano download goes too."), "an unused Cohere Nano download is named when it goes")
-        let keeps2B = StorageConfirmationPolicy.freeUpSpaceMessage(
-            whisperIsSelected: false,
-            selectedModelTitle: TranscriptionModelChoice.cohereTranscribe2B.title,
-            removedCohereModelTitles: [TranscriptionModelChoice.cohereNano.title],
-            removesMeetingTitlesModel: false
-        )
-        assertTrue(keeps2B.contains("Cohere Transcribe 2B stays because it is selected."), "the selected Cohere model is the one named as staying")
-        assertTrue(keeps2B.contains("The Cohere Nano download goes too."))
-        assertFalse(keeps2B.contains("The Cohere Transcribe 2B download goes too."), "the selected model's download is never named as going")
     }
 
     // MARK: Meeting and dictation audio windows stay independent

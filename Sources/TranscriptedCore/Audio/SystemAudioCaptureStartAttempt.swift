@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import Synchronization
 @preconcurrency import AVFoundation
 import ScreenCaptureKit
 
@@ -29,7 +30,8 @@ final class SystemAudioCaptureStartAttempt: @unchecked Sendable {
     private var cancelled = false
     private var startRequested = false
     private var draining = false
-    private var observedSignal = false
+    /// Atomic so every buffer after the first signal skips the lock.
+    private let observedSignal = Atomic<Bool>(false)
     private var finalizationFailed = false
     private var stopOwnedFileURL: URL?
     private var setupDiscardedFileURL: URL?
@@ -39,20 +41,20 @@ final class SystemAudioCaptureStartAttempt: @unchecked Sendable {
         return finalizationFailed
     }
     var hasObservedSignal: Bool {
-        lifecycleLock.lock(); defer { lifecycleLock.unlock() }
-        return observedSignal
+        observedSignal.load(ordering: .acquiring)
     }
+    /// Any finite, non-zero sample counts.
     func observeSignal(_ buffer: AVAudioPCMBuffer) {
         guard !hasObservedSignal else { return }
         guard buffer.format.commonFormat == .pcmFormatFloat32 else { return }
         for item in UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList) {
             guard let data = item.mData else { continue }
-            let samples = data.assumingMemoryBound(to: Float.self)
-            for index in 0..<(Int(item.mDataByteSize) / MemoryLayout<Float>.size) {
-                if samples[index].isFinite && samples[index] != 0 {
-                    lifecycleLock.lock(); observedSignal = true; lifecycleLock.unlock()
-                    return
-                }
+            if PCMSignalScan.containsFiniteNonzero(
+                data.assumingMemoryBound(to: Float.self),
+                count: Int(item.mDataByteSize) / MemoryLayout<Float>.size
+            ) {
+                observedSignal.store(true, ordering: .releasing)
+                return
             }
         }
     }

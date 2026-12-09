@@ -159,11 +159,12 @@ func testModelCacheInventory() {
             agentSearchModelsDirectory: models.appendingPathComponent("agent-search", isDirectory: true)
         )
 
-        assertEqual(snapshot.transcriptedCacheBytes, 70, "the cache total still counts everything in it")
+        assertEqual(snapshot.transcriptedCacheBytes, 28, "the cache total leaves out Cohere but still holds Whisper")
         assertEqual(snapshot.whisperModelsBytes, 23)
-        assertEqual(snapshot.cohereModelBytes(for: .nano), 31, "Cohere Nano's download is measured on its own")
-        assertEqual(snapshot.cohereModelBytes(for: .transcribe2B), 11, "Cohere Transcribe 2B's download is measured on its own")
+        assertEqual(snapshot.cohereBytes(for: .nano), 31, "Cohere Nano's download is measured on its own")
+        assertEqual(snapshot.cohereBytes(for: .transcribe2B), 11, "Cohere Transcribe 2B's download is measured on its own")
         assertEqual(snapshot.appCacheOnlyBytes, 5, "App cache leaves out the models listed on their own lines")
+        assertEqual(snapshot.totalKnownBytes, 70, "the total still counts every byte once")
         assertEqual(snapshot.reclaimableBytes(includeWhisper: false), 0, "a selected Cohere model stays")
         assertEqual(snapshot.reclaimableBytes(includeWhisper: false, includeCohere: [.nano]), 31, "an unused Cohere Nano can go")
         assertEqual(snapshot.reclaimableBytes(includeWhisper: false, includeCohere: [.transcribe2B]), 11, "an unused Cohere Transcribe 2B can go while Nano stays")
@@ -479,6 +480,83 @@ func testModelCacheInventory() {
         let linkResult = try? ModelCacheInventory.removeWritingModels(modelsRootDirectory: modelsRoot)
         assertEqual(linkResult?.removedBytes, 0, "symlinked writing models dir must not be deleted")
         assertTrue(FileManager.default.fileExists(atPath: outside.path), "symlink target stays untouched")
+    }
+
+    runSuite("Cohere downloads show by name, not as app cache, and only the unselected ones can go") {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ModelCacheCohere-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fluid = root.appendingPathComponent("FluidAudio/Models", isDirectory: true)
+        let cache = root.appendingPathComponent("Transcripted/cache", isDirectory: true)
+        let whisper = cache.appendingPathComponent("whisperkit/models", isDirectory: true)
+        let modelsRoot = root.appendingPathComponent("Transcripted/models", isDirectory: true)
+        writeTestFile(cache.appendingPathComponent("cohere-nano/model.gguf"), bytes: 11)
+        writeTestFile(cache.appendingPathComponent("cohere-transcribe-2b/model.gguf.partial"), bytes: 23)
+        writeTestFile(cache.appendingPathComponent("cohere-transcribe-2b/.load-left-by-a-crash"), bytes: 5)
+        writeTestFile(cache.appendingPathComponent("other/thing.bin"), bytes: 7)
+
+        let snapshot = ModelCacheInventory.snapshot(
+            fluidAudioModelsDirectory: fluid,
+            transcriptedCacheDirectory: cache,
+            whisperModelsDirectory: whisper,
+            meetingTitlesModelsDirectory: ModelCacheInventory.meetingTitlesModelsDirectory(in: modelsRoot),
+            writingModelsDirectory: ModelCacheInventory.writingModelsDirectory(in: modelsRoot),
+            agentSearchModelsDirectory: ModelCacheInventory.agentSearchModelsDirectory(in: modelsRoot)
+        )
+        assertEqual(snapshot.cohereBytes(for: .nano), 11)
+        assertEqual(snapshot.cohereBytes(for: .transcribe2B), 28, "partials and leftover load links count, so they can be found and removed")
+        assertEqual(snapshot.transcriptedCacheBytes, 7, "App cache no longer hides the Cohere downloads")
+        assertEqual(snapshot.totalKnownBytes, 46, "the total still counts every byte once")
+
+        assertEqual(snapshot.reclaimableCohereVariants(selected: .nano), [.transcribe2B])
+        assertEqual(snapshot.reclaimableCohereVariants(selected: nil), [.nano, .transcribe2B])
+        assertEqual(snapshot.cohereStorageLine(for: .nano, selected: .nano)?.hasSuffix(", in use"), true)
+        assertEqual(snapshot.cohereStorageLine(for: .transcribe2B, selected: .nano)?.hasSuffix(", can go"), true)
+        assertEqual(
+            snapshot.reclaimableBytes(includeWhisper: false, includeCohere: snapshot.reclaimableCohereVariants(selected: .nano)),
+            28,
+            "Free up space counts the unselected Cohere download and never the selected one"
+        )
+
+        // A load link a crash left next to the installed model is a second
+        // name for the same file, so it takes no extra space.
+        let nanoModel = cache.appendingPathComponent("cohere-nano/model.gguf")
+        try? FileManager.default.linkItem(at: nanoModel, to: cache.appendingPathComponent("cohere-nano/.load-same-file"))
+        let linked = ModelCacheInventory.snapshot(
+            fluidAudioModelsDirectory: fluid,
+            transcriptedCacheDirectory: cache,
+            whisperModelsDirectory: whisper,
+            meetingTitlesModelsDirectory: ModelCacheInventory.meetingTitlesModelsDirectory(in: modelsRoot),
+            writingModelsDirectory: ModelCacheInventory.writingModelsDirectory(in: modelsRoot),
+            agentSearchModelsDirectory: ModelCacheInventory.agentSearchModelsDirectory(in: modelsRoot)
+        )
+        assertEqual(linked.cohereBytes(for: .nano), 11, "a hard link to the model isn't counted twice")
+        assertEqual(linked.transcriptedCacheBytes, 7, "App cache stays right with the link there")
+        assertEqual(linked.totalKnownBytes, 46)
+
+        // Removing the model and a load link to it frees its size once.
+        let nanoFolder = cache.appendingPathComponent("cohere-nano", isDirectory: true)
+        let freed = ModelCacheInventory.bytesFreed(in: nanoFolder) {
+            try? FileManager.default.removeItem(at: nanoModel)
+            try? FileManager.default.removeItem(at: nanoFolder.appendingPathComponent(".load-same-file"))
+        }
+        assertEqual(freed, 11, "a model with a leftover hard link is credited once, not twice")
+        let nothing = ModelCacheInventory.bytesFreed(in: nanoFolder) {}
+        assertEqual(nothing, 0, "a removal with nothing there frees nothing")
+        let keptLink = cache.appendingPathComponent("cohere-transcribe-2b/model.gguf.partial")
+        try? FileManager.default.linkItem(at: keptLink, to: cache.appendingPathComponent("cohere-transcribe-2b/.load-kept"))
+        let unlinkedOnly = ModelCacheInventory.bytesFreed(in: cache.appendingPathComponent("cohere-transcribe-2b")) {
+            try? FileManager.default.removeItem(at: keptLink)
+        }
+        assertEqual(unlinkedOnly, 0, "removing one name while another link keeps the file frees nothing")
+
+        let empty = ModelCacheInventory.snapshot(
+            fluidAudioModelsDirectory: fluid,
+            transcriptedCacheDirectory: root.appendingPathComponent("missing", isDirectory: true),
+            whisperModelsDirectory: whisper
+        )
+        assertNil(empty.cohereStorageLine(for: .nano, selected: nil), "no line when nothing is on disk")
+        assertEqual(empty.reclaimableCohereVariants(selected: nil), [])
     }
 }
 
