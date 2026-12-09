@@ -23,6 +23,7 @@ swiftc \
   "$ROOT_DIR/Sources/Meeting/MeetingTitlesBody.swift" \
   "$ROOT_DIR/Sources/Meeting/MeetingStoragePaths.swift" \
   "$ROOT_DIR/Sources/Meeting/MeetingTranscriptStyler.swift" \
+  "$ROOT_DIR/Sources/Meeting/MeetingRuleTitleMemory.swift" \
   "$ROOT_DIR/Sources/Meeting/MeetingTranscriptDialogue.swift" \
   "$ROOT_DIR/Sources/Meeting/MeetingTranscriptV2Frontmatter.swift" \
   "$ROOT_DIR/Sources/Meeting/MeetingMetadataSidecar.swift" \

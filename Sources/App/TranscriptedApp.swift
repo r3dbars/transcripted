@@ -639,6 +639,7 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
                     self.sessionController.queuedStartGate.setTerminating(false)
                 },
                 prepareMeetingForTermination: {
+                    self.cancelPendingAudioImports()
                     if #available(macOS 14.0, *) {
                         await self.appState.meetingSession.prepareForTermination()
                     }

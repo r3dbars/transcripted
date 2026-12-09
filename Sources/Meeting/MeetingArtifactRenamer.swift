@@ -119,9 +119,15 @@ enum MeetingArtifactRenamer {
         formatterQueue.sync { DateFormattingHelper.formatDayStamp(date) }
     }
 
-    /// Canonical file stem: `YYYY-MM-dd <sanitized title>`.
+    /// Canonical file stem: `YYYY-MM-dd <sanitized title>`. A title with
+    /// nothing usable for a filename ("???", "...") falls back to `fallback`
+    /// (the current stem), which gets a date only if it has none yet.
     static func fileStem(date: Date, title: String, fallback: String) -> String {
-        "\(datePrefix(for: date)) \(sanitizedTitleStem(for: title, fallback: fallback))"
+        let titleStem = sanitizedTitleStem(for: title, fallback: "")
+        if titleStem.isEmpty, fallback.range(of: #"^\d{4}-\d{2}-\d{2} "#, options: .regularExpression) != nil {
+            return fallback
+        }
+        return "\(datePrefix(for: date)) \(titleStem.isEmpty ? fallback : titleStem)"
     }
 
     /// Sanitize a title into a filesystem-safe stem fragment (no date prefix).
@@ -231,10 +237,15 @@ enum MeetingArtifactRenamer {
 
         while suffix <= 999 {
             let candidateURL = directory.appendingPathComponent(candidateStem).appendingPathExtension("md")
-            let markdownTaken = candidateURL != originalURL && fileManager.fileExists(atPath: candidateURL.path)
+            // On a case-insensitive volume a case-only rename ("standup" to
+            // "Standup") finds the meeting's own files; they don't count as taken.
+            let markdownTaken = candidateURL != originalURL
+                && fileManager.fileExists(atPath: candidateURL.path)
+                && !isSameExistingItem(candidateURL, originalURL)
             let candidateAudioDirectory = audioDirectoryURL(for: candidateURL)
             let audioTaken = candidateAudioDirectory != originalAudioDirectory
                 && fileManager.fileExists(atPath: candidateAudioDirectory.path)
+                && !isSameExistingItem(candidateAudioDirectory, originalAudioDirectory)
 
             if !markdownTaken && !audioTaken {
                 return candidateURL
@@ -244,6 +255,20 @@ enum MeetingArtifactRenamer {
             suffix += 1
         }
         return directory.appendingPathComponent("\(preferredStem) \(UUID().uuidString)").appendingPathExtension("md")
+    }
+
+    /// True when both paths name one existing file or folder (same volume
+    /// resource), as two spellings that differ only in case do on a
+    /// case-insensitive volume. False when either is missing.
+    static func isSameExistingItem(_ first: URL, _ second: URL) -> Bool {
+        func identifier(_ url: URL) -> NSObject? {
+            var fresh = url
+            fresh.removeAllCachedResourceValues()
+            return (try? fresh.resourceValues(forKeys: [.fileResourceIdentifierKey]))?
+                .fileResourceIdentifier as? NSObject
+        }
+        guard let firstID = identifier(first), let secondID = identifier(second) else { return false }
+        return firstID.isEqual(secondID)
     }
 
     // MARK: - Legacy summary sidecar hygiene

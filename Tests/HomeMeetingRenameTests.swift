@@ -51,6 +51,52 @@ func testHomeMeetingRename() {
         }
     }
 
+    runSuite("HomeMeetingRename fixes only capitalization without a number suffix") {
+        withTemporaryHomeMeetingRenameLibrary { meetingsRoot in
+            let transcriptURL = meetingsRoot.appendingPathComponent("2026-06-05 standup.md")
+            try writeRenameMeeting(title: "standup", transcriptURL: transcriptURL)
+            try writeRenameAudio(for: transcriptURL)
+            let caseSensitive = (try? meetingsRoot.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?
+                .volumeSupportsCaseSensitiveNames ?? false
+
+            let result = try HomeMeetingRename.rename(
+                transcriptAt: transcriptURL,
+                to: "Standup",
+                recoveryStoreDirectory: renameRecoveryStoreDirectory(for: meetingsRoot)
+            )
+
+            assertEqual(result.transcriptURL.lastPathComponent, "2026-06-05 Standup.md", "a case-only rename keeps the plain stem")
+            let names = try FileManager.default.contentsOfDirectory(atPath: meetingsRoot.path).sorted()
+            assertEqual(names, ["2026-06-05 Standup.md", "audio"], caseSensitive
+                ? "the transcript moves to the new spelling"
+                : "the meeting's own file isn't a collision, so nothing gets a ' 2'")
+            let audioNames = try FileManager.default.contentsOfDirectory(
+                atPath: meetingsRoot.appendingPathComponent("audio").path
+            )
+            assertEqual(audioNames, ["2026-06-05 Standup_audio"], "the audio folder follows the new capitalization")
+            let updated = (try? String(contentsOf: result.transcriptURL, encoding: .utf8)) ?? ""
+            assertTrue(updated.contains("title: \"Standup\""), "the transcript survives with the new title")
+        }
+    }
+
+    runSuite("HomeMeetingRename to a title with no filename characters keeps the current filename") {
+        withTemporaryHomeMeetingRenameLibrary { meetingsRoot in
+            let transcriptURL = meetingsRoot.appendingPathComponent("2026-06-05 Standup.md")
+            try writeRenameMeeting(title: "Standup", transcriptURL: transcriptURL)
+
+            for placeholder in ["???", "..."] {
+                let result = try HomeMeetingRename.rename(
+                    transcriptAt: transcriptURL,
+                    to: placeholder,
+                    recoveryStoreDirectory: renameRecoveryStoreDirectory(for: meetingsRoot)
+                )
+                assertEqual(result.transcriptURL.lastPathComponent, "2026-06-05 Standup.md",
+                            "\(placeholder): no second date is stacked onto the filename")
+                assertEqual(result.title, placeholder, "\(placeholder): the title itself still changes")
+            }
+        }
+    }
+
     runSuite("MeetingArtifactRenamer leaves the meeting together when audio cannot move") {
         withTemporaryHomeMeetingRenameLibrary { meetingsRoot in
             let transcriptURL = meetingsRoot.appendingPathComponent("Call_2026-06-05_18-39-20.md")

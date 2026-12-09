@@ -15,31 +15,48 @@ import UniformTypeIdentifiers
 
 struct AudioImportQueue {
     private(set) var pending: [URL] = []
+    /// The file popped for hand-off that the import flow hasn't taken yet
+    /// (it may still be copying). Dropping it again meanwhile is a repeat.
+    private(set) var handingOff: URL?
 
     var isEmpty: Bool { pending.isEmpty }
     var count: Int { pending.count }
 
-    /// Adds files in order, skipping any already waiting. Returns how many
-    /// were actually added.
+    /// Adds files in order, skipping any already waiting or still being
+    /// handed off. Returns how many were actually added.
     @discardableResult
     mutating func add(_ urls: [URL]) -> Int {
         var added = 0
+        let handingOffKey = handingOff.map(Self.identity(of:))
         for url in urls {
             let key = Self.identity(of: url)
-            guard !pending.contains(where: { Self.identity(of: $0) == key }) else { continue }
+            guard key != handingOffKey,
+                  !pending.contains(where: { Self.identity(of: $0) == key }) else { continue }
             pending.append(url)
             added += 1
         }
         return added
     }
 
+    /// Takes the next file for hand-off. It counts as handed off (and a
+    /// repeat drop of it is skipped) until `finishHandOff(_:)` or `pushFront(_:)`.
     mutating func popFirst() -> URL? {
-        pending.isEmpty ? nil : pending.removeFirst()
+        guard !pending.isEmpty else { return nil }
+        let url = pending.removeFirst()
+        handingOff = url
+        return url
+    }
+
+    /// The import flow answered for `url` (took it or refused it).
+    mutating func finishHandOff(_ url: URL) {
+        guard let handingOff, Self.identity(of: handingOff) == Self.identity(of: url) else { return }
+        self.handingOff = nil
     }
 
     /// Puts a file back at the head of the line, used when a hand-off was
     /// refused because a recording started in the meantime.
     mutating func pushFront(_ url: URL) {
+        finishHandOff(url)
         let key = Self.identity(of: url)
         pending.removeAll { Self.identity(of: $0) == key }
         pending.insert(url, at: 0)

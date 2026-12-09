@@ -166,6 +166,33 @@ func testMeetingTitlesQueue() async {
         assertNil(TranscriptFrontmatter.values(in: (try? String(contentsOf: fresh, encoding: .utf8)) ?? "")?["ai_summary_version"], "a transient failure records nothing")
     }
 
+    await runSuite("A title-only reply for a meeting whose title stays is recorded, so it isn't sent again") {
+        let directory = MeetingTitlesFixtures.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = MeetingTitlesFixtures.writeMeeting(
+            MeetingTitlesFixtures.meetingMarkdown(title: "Board prep"), named: "kept.md", in: directory
+        )
+        let before = try? String(contentsOf: url, encoding: .utf8)
+        let titleOnly = #"{"title": "Vendor contract renewal", "line": "", "summary": ""}"#
+        let result = await MeetingTitlesJobRunner.run(
+            MeetingTitlesJob(transcriptURL: url, titleRule: .unknown),
+            host: FakeTitlesHost(engine: FakeTitlesEngine(reply: titleOnly))
+        )
+        assertEqual(result, .unusableReply)
+        let after = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        let values = TranscriptFrontmatter.values(in: after) ?? [:]
+        assertEqual(values["title"], "Board prep", "the kept title stays")
+        assertNil(values["ai_title"], "the model's title doesn't stand in for a kept one")
+        assertEqual(values["ai_summary_status"], "no_usable_reply", "recorded like an unusable reply")
+        assertEqual(TranscriptFrontmatter.body(in: after), TranscriptFrontmatter.body(in: before ?? ""), "the body is untouched")
+
+        let again = await MeetingTitlesJobRunner.run(
+            MeetingTitlesJob(transcriptURL: url, titleRule: .unknown),
+            host: FakeTitlesHost(engine: FakeTitlesEngine(reply: titleOnly))
+        )
+        assertEqual(again, .alreadyCurrent, "the next pass doesn't call the model again")
+    }
+
     runSuite("Only positive evidence makes a title replaceable; everything else is kept and never marked") {
         typealias Ownership = MeetingTitlesTitleOwnership
         // Time titles and "Quick notes" count by shape, so time-zone,

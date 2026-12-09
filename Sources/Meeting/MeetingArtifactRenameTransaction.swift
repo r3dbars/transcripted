@@ -76,7 +76,10 @@ struct MeetingArtifactRenameTransaction {
                    fileManager: fileManager
                ),
                !hadSourceAudio || fileManager.fileExists(atPath: targetAudioURL.path) {
-                if fileManager.fileExists(atPath: sourceTranscriptURL.path) {
+                // A case-only rename's source and target are one file on a
+                // case-insensitive volume; removing the "source" would delete it.
+                if fileManager.fileExists(atPath: sourceTranscriptURL.path),
+                   !MeetingArtifactRenamer.isSameExistingItem(sourceTranscriptURL, targetTranscriptURL) {
                     do {
                         try removeItem(sourceTranscriptURL)
                     } catch let cleanupError {

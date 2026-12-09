@@ -29,7 +29,81 @@ func testMeetingTranscriptStyler() {
         testMeetingTranscriptStylerRewritesTranscriptStyleMarker()
         testMeetingTranscriptStylerLeavesLegacyFilesWithoutFormatVersion()
         testMeetingTranscriptStylerPreservesSystemOnlyRecordingNote()
+        testMeetingTranscriptStylerFollowsReviewCorrectedNameInItsOwnTitle()
+        testMeetingTranscriptStylerKeepsGivenTitleWhenNamesChange()
     }
+}
+
+/// A speaker review renames a voice in the body only; the `title:` line and
+/// the `# ` heading stay as they were.
+private func renameRemoteSpeakerInBody(at url: URL, from oldName: String, to newName: String) {
+    let raw = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+    let lines = raw.components(separatedBy: "\n").map { line -> String in
+        line.hasPrefix("title:") || line.hasPrefix("# ") ? line : line.replacingOccurrences(of: oldName, with: newName)
+    }
+    try? lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+}
+
+private func meetingTranscript(captureID: UUID, title: String?, remoteName: String) -> String {
+    sampleVersionedMeetingTranscript()
+        .replacingOccurrences(of: "capture_type: meeting", with: "capture_type: meeting\ncapture_id: \"\(captureID.uuidString)\"" + (title.map { "\ntitle: \"\($0)\"" } ?? ""))
+        .replacingOccurrences(of: "System/Alex", with: "System/\(remoteName)")
+}
+
+private func testMeetingTranscriptStylerFollowsReviewCorrectedNameInItsOwnTitle() {
+    let directory = makeTemporaryTestDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let transcriptURL = directory.appendingPathComponent("Call_2026-04-07_09-14-00.md")
+    let captureID = UUID()
+    try? meetingTranscript(captureID: captureID, title: nil, remoteName: "Taylor")
+        .write(to: transcriptURL, atomically: true, encoding: .utf8)
+    let saved = MeetingTranscriptStyler.restyleTranscript(at: transcriptURL)
+    assertEqual(saved.title, "Meeting with Taylor", "the voice was auto-named Taylor at save")
+    // The marker lives on disk (so a review answered after a relaunch still
+    // counts) and holds no name.
+    let sidecarURL = MeetingMetadataSidecar.url(forTranscript: saved.url, captureID: captureID)
+    let sidecarText = (try? String(contentsOf: sidecarURL, encoding: .utf8)) ?? ""
+    assertTrue(sidecarText.contains("rule_title_hash"), "the app's own title is marked in the sidecar")
+    assertFalse(sidecarText.contains("Taylor"), "the sidecar never holds a name or title")
+
+    renameRemoteSpeakerInBody(at: saved.url, from: "Taylor", to: "Jordan")
+    let reviewed = MeetingTranscriptStyler.restyleTranscript(at: saved.url)
+    let markdown = (try? String(contentsOf: reviewed.url, encoding: .utf8)) ?? ""
+
+    assertEqual(reviewed.title, "Meeting with Jordan", "the app's own names title follows the corrected name")
+    assertEqual(reviewed.url.lastPathComponent, "2026-04-07 Meeting with Jordan.md", "the file follows the title")
+    assertFalse(FileManager.default.fileExists(atPath: saved.url.path), "no copy is left under the old name")
+    assertEqual(TranscriptFrontmatter.values(in: markdown)?["title"], "Meeting with Jordan")
+    assertTrue(markdown.contains("# Meeting with Jordan"), "the heading follows too")
+    assertFalse(markdown.contains("Taylor"), "the corrected name is gone everywhere")
+    assertTrue(reviewed.titleWasGenerated, "the new title is the app's, so on-device titles may still stand in for it")
+}
+
+private func testMeetingTranscriptStylerKeepsGivenTitleWhenNamesChange() {
+    let directory = makeTemporaryTestDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    // A calendar or typed title that happens to read like the rule's.
+    let givenURL = directory.appendingPathComponent("Call_2026-04-07_09-14-00.md")
+    try? meetingTranscript(captureID: UUID(), title: "Meeting with Taylor", remoteName: "Taylor")
+        .write(to: givenURL, atomically: true, encoding: .utf8)
+    let given = MeetingTranscriptStyler.restyleTranscript(at: givenURL)
+    renameRemoteSpeakerInBody(at: given.url, from: "Taylor", to: "Jordan")
+    let givenAfter = MeetingTranscriptStyler.restyleTranscript(at: given.url)
+    assertEqual(givenAfter.title, "Meeting with Taylor", "a title the app didn't make is never rewritten")
+    assertEqual(givenAfter.url, given.url)
+
+    // The app's title that the person then kept by renaming to it.
+    let renamedURL = directory.appendingPathComponent("Call_2026-04-07_10-14-00.md")
+    try? meetingTranscript(captureID: UUID(), title: nil, remoteName: "Taylor")
+        .write(to: renamedURL, atomically: true, encoding: .utf8)
+    let generated = MeetingTranscriptStyler.restyleTranscript(at: renamedURL)
+    let marked = MeetingTitlesKeys.markingTitleSetByUser((try? String(contentsOf: generated.url, encoding: .utf8)) ?? "")
+    try? marked.write(to: generated.url, atomically: true, encoding: .utf8)
+    renameRemoteSpeakerInBody(at: generated.url, from: "Taylor", to: "Jordan")
+    let renamedAfter = MeetingTranscriptStyler.restyleTranscript(at: generated.url)
+    assertEqual(renamedAfter.title, "Meeting with Taylor", "a title the person set stays")
 }
 
 private func testMeetingTranscriptStylerBlockedFallbackStopsPostProcessing() {

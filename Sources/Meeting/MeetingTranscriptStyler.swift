@@ -152,26 +152,23 @@ enum MeetingTranscriptStyler {
         }
 
         guard let frontmatter = TranscriptFrontmatter.document(in: raw) else {
-            return StyledMeetingTranscript(
-                url: url,
-                title: fallbackTitle(for: url)
-            )
+            return StyledMeetingTranscript(url: url, title: fallbackTitle(for: url))
         }
         guard isMeetingTranscript(frontmatter) else {
             let savedTitle = explicitTitle(in: frontmatter.lines)
             let title = savedTitle?.isEmpty == false
                 ? savedTitle ?? fallbackTitle(for: url)
                 : fallbackTitle(for: url)
-            return StyledMeetingTranscript(
-                url: url,
-                title: title
-            )
+            return StyledMeetingTranscript(url: url, title: title)
         }
-        guard let document = parseDocument(frontmatter, fallbackURL: url) else {
-            return StyledMeetingTranscript(
-                url: url,
-                title: fallbackTitle(for: url)
-            )
+        guard var document = parseDocument(frontmatter, fallbackURL: url) else {
+            return StyledMeetingTranscript(url: url, title: fallbackTitle(for: url))
+        }
+        // The app's own "Meeting with <name>" title, from a name a review has
+        // since corrected, follows the current names (and the file with it).
+        if persistChanges, MeetingRuleTitleMemory.isStale(savedTitle: document.explicitTitle,
+            values: frontmatter.values, currentNamedRuleTitle: namedRuleTitle(for: document), transcriptURL: url) {
+            document.explicitTitle = nil
         }
 
         let title = buildTitle(for: document)
@@ -245,6 +242,9 @@ enum MeetingTranscriptStyler {
                         ]
                     )
                 }
+            }
+            if document.explicitTitle?.isEmpty != false, title == namedRuleTitle(for: document) {
+                MeetingRuleTitleMemory.remember(title, values: frontmatter.values, transcriptURL: finalURL)
             }
         }
 
@@ -548,7 +548,8 @@ enum MeetingTranscriptStyler {
 
     private static let ruleTimeTitlePattern = #"^Meeting at (?:[^\d\s]{1,8} ?)?\d{1,2}[:.h]\d{2}(?: ?[^\d\s]{1,8})?$"#
 
-    private static func ruleTitle(for document: ParsedDocument) -> String {
+    /// "Meeting with <one or two names>" from the named remote speakers; nil otherwise.
+    private static func namedRuleTitle(for document: ParsedDocument) -> String? {
         let namedRemoteParticipants = Array(
             LinkedSet(document.transcriptEntries.compactMap { entry -> String? in
                 guard entry.channel == .system else { return nil }
@@ -557,15 +558,15 @@ enum MeetingTranscriptStyler {
                 return name
             }).elements
         )
-
-        if namedRemoteParticipants.count == 1 {
-            return "Meeting with \(namedRemoteParticipants[0])"
+        switch namedRemoteParticipants.count {
+        case 1: return "Meeting with \(namedRemoteParticipants[0])"
+        case 2: return "Meeting with \(namedRemoteParticipants[0]) and \(namedRemoteParticipants[1])"
+        default: return nil
         }
+    }
 
-        if namedRemoteParticipants.count == 2 {
-            return "Meeting with \(namedRemoteParticipants[0]) and \(namedRemoteParticipants[1])"
-        }
-
+    private static func ruleTitle(for document: ParsedDocument) -> String {
+        if let namedRuleTitle = namedRuleTitle(for: document) { return namedRuleTitle }
         if document.durationSeconds <= 45 || document.totalUtterances <= 2 {
             return "Quick notes"
         }
@@ -773,7 +774,7 @@ enum MeetingTranscriptStyler {
 
 private struct ParsedDocument {
     let frontmatterLines: [String]
-    let explicitTitle: String?
+    var explicitTitle: String?
     let recordedAt: Date
     let duration: String
     let durationSeconds: Int

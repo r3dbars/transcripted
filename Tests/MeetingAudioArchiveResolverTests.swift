@@ -6,6 +6,7 @@ func testMeetingAudioArchiveResolver() {
         testMeetingArtifactRenamerStripsLeadingDots()
         testMeetingArtifactRenamerFallsBackForAllDots()
         testMeetingArtifactRenamerDatePrefixFormat()
+        testMeetingArtifactRenamerPlaceholderTitleNeverStacksDates()
         testResolverKeepsLiveMeetingAudioPairButUsesSinglePlaybackSource()
         testResolverFallsBackToMicrophonePlayback()
         testAttachmentPlaybackPrefersSystemForFailedMeetingAudio()
@@ -198,6 +199,30 @@ private func testMeetingArtifactRenamerDatePrefixFormat() {
         MeetingArtifactRenamer.datePrefix(for: date),
         "2026-04-07",
         "datePrefix should keep the yyyy-MM-dd shape after the DateFormattingHelper migration"
+    )
+}
+
+private func testMeetingArtifactRenamerPlaceholderTitleNeverStacksDates() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .current
+    let date = DateComponents(calendar: calendar, year: 2026, month: 12, day: 9, hour: 9).date ?? Date(timeIntervalSince1970: 0)
+
+    for placeholder in ["???", "...", "  "] {
+        assertEqual(
+            MeetingArtifactRenamer.fileStem(date: date, title: placeholder, fallback: "2026-12-09 Standup"),
+            "2026-12-09 Standup",
+            "'\(placeholder)': a dated stem stays as it is, without a second date"
+        )
+    }
+    assertEqual(
+        MeetingArtifactRenamer.fileStem(date: date, title: "???", fallback: "Call_2026-12-09_09-00-00"),
+        "2026-12-09 Call_2026-12-09_09-00-00",
+        "an undated stem still gets the day in front"
+    )
+    assertEqual(
+        MeetingArtifactRenamer.fileStem(date: date, title: "Standup", fallback: "2026-12-09 Old"),
+        "2026-12-09 Standup",
+        "a usable title still names the file"
     )
 }
 

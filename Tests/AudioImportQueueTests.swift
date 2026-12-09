@@ -48,6 +48,21 @@ func testAudioImportQueue() {
         assertEqual(queue.pending, [b, a], "pushing a file that is already waiting should move it, not duplicate it")
     }
 
+    runSuite("AudioImportQueue skips a repeat drop of the file still being handed off") {
+        var queue = AudioImportQueue()
+        let big = URL(fileURLWithPath: "/tmp/all-hands.mp4")
+        let other = URL(fileURLWithPath: "/tmp/standup.m4a")
+        queue.add([big])
+
+        assertEqual(queue.popFirst(), big, "the file goes out for hand-off")
+        assertEqual(queue.add([URL(fileURLWithPath: "/tmp/./all-hands.mp4"), other]), 1,
+                    "dropping the same file again while it's still copying doesn't queue a second import")
+        assertEqual(queue.pending, [other], "other files still queue as usual")
+
+        queue.finishHandOff(big)
+        assertEqual(queue.add([big]), 1, "once the hand-off is answered, the file can be added again")
+    }
+
     runSuite("AudioImportQueue only takes audio and video files") {
         let root = makeRoot()
         defer { try? fileManager.removeItem(at: root) }

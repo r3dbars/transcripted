@@ -28,6 +28,7 @@ enum ImportedTranscriptionQueueJournal {
         sttModelRawValue: String,
         languageRawValue: String = "auto",
         sourceContentKey: String? = nil,
+        suggestedTitle: String? = nil,
         journalDirectory: URL,
         scratchDirectory: URL,
         processIdentifier: Int32 = getpid(),
@@ -45,7 +46,8 @@ enum ImportedTranscriptionQueueJournal {
             enqueuedAt: enqueuedAt,
             sttModelRawValue: sttModelRawValue,
             languageRawValue: languageRawValue,
-            sourceContentKey: sourceContentKey
+            sourceContentKey: sourceContentKey,
+            suggestedTitle: suggestedTitle
         )
         guard let session = try claim(
             id: id,
@@ -187,6 +189,41 @@ enum ImportedTranscriptionQueueJournal {
             flock(descriptor, LOCK_UN)
             Darwin.close(descriptor)
             throw error
+        }
+    }
+
+    /// How long an unfinished import copy must sit unwritten before launch
+    /// treats it as left behind. A live copy writes every chunk.
+    static let orphanedScratchMinimumAge: TimeInterval = 15 * 60
+
+    /// Partial import copies a quit or crash left in scratch: regular files
+    /// directly inside `scratchDirectory` still carrying the preparer's
+    /// in-progress name (`imported-<id>.partial.<ext>`), unwritten for
+    /// `minimumAge`. A finished copy is renamed before any journal or
+    /// failed-meeting row can point at it, so this never matches audio a
+    /// job, a failed row or an undecodable queue file might still need.
+    static func orphanedImportScratchFiles(
+        in scratchDirectory: URL,
+        now: Date = Date(),
+        minimumAge: TimeInterval = orphanedScratchMinimumAge,
+        fileManager: FileManager = .default
+    ) -> [URL] {
+        guard let entries = try? fileManager.contentsOfDirectory(
+            at: scratchDirectory,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return [] }
+        return entries.compactMap { entry -> URL? in
+            let name = entry.lastPathComponent
+            let url = scratchDirectory.appendingPathComponent(name, isDirectory: false)
+            let stem = url.deletingPathExtension().lastPathComponent
+            guard name.hasPrefix(MeetingImportedAudioPreparer.scratchFilenamePrefix),
+                  stem.hasSuffix(MeetingImportedAudioPreparer.partialFilenameMarker),
+                  recoveryAudioStatus(at: url, scratchDirectory: scratchDirectory) == .regularFile,
+                  let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                  now.timeIntervalSince(modified) >= minimumAge
+            else { return nil }
+            return url
         }
     }
 

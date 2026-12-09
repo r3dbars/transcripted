@@ -191,6 +191,59 @@ func testFailedMeetingPresentation() {
         assertNil(MeetingSessionStateMachine.settledTransition(after: .transcriptSaved, current: .stoppingRecording), "never settles over a capture still stopping")
     }
 
+    runSuite("An import that failed to prepare mid-batch still shows once the other files are saved") {
+        let dropped = "That file has no audio track Transcripted can read."
+        assertEqual(
+            MeetingSessionStateMachine.settledTransition(
+                after: .transcriptSaved, current: .transcribing, pendingImportFailure: dropped
+            )?.state,
+            .error(dropped),
+            "a later file's Saved doesn't hide that one file was dropped"
+        )
+        assertEqual(
+            MeetingSessionStateMachine.settledTransition(
+                after: nil, current: .error(dropped), pendingImportFailure: dropped
+            )?.state,
+            .error(dropped),
+            "an import error already on screen stays after the files behind it finish"
+        )
+        assertNil(
+            MeetingSessionStateMachine.settledTransition(
+                after: .transcriptSaved, current: .recording, pendingImportFailure: dropped
+            ),
+            "never shown over a live recording; it waits for the next settle"
+        )
+    }
+
+    runSuite("Only the same import batch carries an earlier file's preparation error") {
+        let dropped = "That file has no audio track Transcripted can read."
+        assertEqual(
+            MeetingSessionStateMachine.importFailureToCarry(
+                current: .error(dropped), lastImportFailure: dropped, continuingImportBatch: true
+            ),
+            dropped,
+            "the next file of the same batch keeps the error for the settle"
+        )
+        assertNil(
+            MeetingSessionStateMachine.importFailureToCarry(
+                current: .error(dropped), lastImportFailure: dropped, continuingImportBatch: false
+            ),
+            "a later, separate drop starts fresh: its Saved replaces an old error"
+        )
+        assertNil(
+            MeetingSessionStateMachine.importFailureToCarry(
+                current: .error("Transcription failed."), lastImportFailure: dropped, continuingImportBatch: true
+            ),
+            "an error that isn't the import's own isn't carried"
+        )
+        assertNil(
+            MeetingSessionStateMachine.importFailureToCarry(
+                current: .transcribing, lastImportFailure: dropped, continuingImportBatch: true
+            ),
+            "nothing on screen to carry"
+        )
+    }
+
     runSuite("HomeFailedMeetingInlinePresentation shows details for non-retryable failures") {
         let presentation = HomeFailedMeetingInlinePresentation.make(
             isRetryable: false,
