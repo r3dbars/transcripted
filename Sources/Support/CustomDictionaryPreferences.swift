@@ -84,7 +84,12 @@ enum CustomDictionaryPreferences {
 
 /// The line under the dictionary editor after a save, or nil.
 enum CustomDictionarySaveNote {
-    static func text(saveFailed: Bool, droppedLocal: Bool, conflicted: Bool = false) -> String? {
+    static func text(
+        saveFailed: Bool,
+        droppedLocal: Bool,
+        conflicted: Bool = false,
+        delimiterRow: Bool = false
+    ) -> String? {
         if saveFailed { return "Couldn't save the dictionary just now. Your next change will try again." }
         if droppedLocal {
             return "The dictionary is full (\(CustomDictionaryFormat.maxEntries) rules or \(CustomDictionaryFormat.maxRawTextLength.formatted()) characters). Changes past the limit aren't saved; remove some rules to make room."
@@ -92,7 +97,19 @@ enum CustomDictionarySaveNote {
         if conflicted {
             return "A rule for the same words was just saved from outside this window, so it replaced your unsaved row."
         }
+        if delimiterRow {
+            return "A word can't contain \"->\", \"=>\" or \"=\", so that row isn't saved."
+        }
         return nil
+    }
+}
+
+extension CustomDictionaryFormat {
+    /// True when a Mistake or Fix field holds "->", "=>" or "=". Saved as a
+    /// line it would split there and become a different rule ("E=mc2" would
+    /// rewrite every "E"), so an editor row like that isn't saved.
+    static func containsRuleDelimiter(_ field: String) -> Bool {
+        delimiters.contains { field.contains($0) }
     }
 }
 

@@ -90,6 +90,55 @@ func testDictationFillerCleanupPolicy() {
         assertFalse(cleaned.changed, "emphasis should not count as cleanup")
     }
 
+    runSuite("DictationFillerCleanupPolicy keeps 'um' and 'er' where they are real words") {
+        let cases: [(String, String)] = [
+            ("Er kommt morgen um drei Uhr zum Treffen.", "German 'er' (he) and 'um' (at) stay"),
+            ("Ik heb er vandaag geen zin in.", "Dutch 'er' (there) stays"),
+            ("Vou comprar um carro novo amanhã de manhã.", "Portuguese 'um' (a) stays"),
+            ("Hun er hjemme nu og venter på os.", "Danish 'er' (is) stays"),
+        ]
+        for (input, message) in cases {
+            assertEqual(DictationFillerCleanupPolicy.clean(input).text, input, message)
+        }
+        assertEqual(
+            DictationFillerCleanupPolicy.clean("Er kommt uh morgen um drei Uhr zum Treffen.").text,
+            "Er kommt morgen um drei Uhr zum Treffen.",
+            "'uh' is a filler in any language"
+        )
+        assertEqual(
+            DictationFillerCleanupPolicy.clean("er, can you send me the deck?").text,
+            "Can you send me the deck?",
+            "English 'er' still goes"
+        )
+    }
+
+    runSuite("DictationFillerCleanupPolicy keeps paired answers whole") {
+        assertEqual(DictationFillerCleanupPolicy.clean("Uh-huh, sounds good").text, "Uh-huh, sounds good", "uh-huh is a yes")
+        assertEqual(DictationFillerCleanupPolicy.clean("uh-oh the build broke").text, "Uh-oh the build broke", "uh-oh stays")
+        assertEqual(DictationFillerCleanupPolicy.clean("uh huh that works").text, "Uh huh that works", "spaced uh huh stays")
+        assertEqual(DictationFillerCleanupPolicy.clean("Uh oh, the build broke").text, "Uh oh, the build broke", "spaced uh oh stays")
+        assertEqual(DictationFillerCleanupPolicy.clean("mm hmm, ship it").text, "Mm hmm, ship it", "mm hmm stays")
+    }
+
+    runSuite("DictationFillerCleanupPolicy leaves no orphan punctuation") {
+        for take in ["Uh.", "Hmm?", "um.", "Uh!"] {
+            let cleaned = DictationFillerCleanupPolicy.clean(take)
+            assertEqual(cleaned.text, "", "\(take) is no speech, not a lone mark")
+            assertTrue(cleaned.removedCount > 0, "\(take) counts its filler")
+        }
+        assertEqual(
+            DictationFillerCleanupPolicy.clean("I think we should ship this today. Um.").text,
+            "I think we should ship this today.",
+            "a trailing filler sentence takes its period with it"
+        )
+        assertEqual(
+            DictationFillerCleanupPolicy.clean("Is the build ready? Uh? Let me check the logs.").text,
+            "Is the build ready? Let me check the logs.",
+            "a filler sentence mid-take takes its mark with it"
+        )
+        assertEqual(DictationFillerCleanupPolicy.clean("...").text, "...", "text without fillers is left alone")
+    }
+
     runSuite("DictationFillerCleanupPolicy can reduce filler-only dictation to empty") {
         let cleaned = DictationFillerCleanupPolicy.clean("um uh ah")
 

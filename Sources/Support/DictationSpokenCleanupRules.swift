@@ -63,6 +63,11 @@ enum DictationSpokenCleanupRules {
         working = replaceMatches(compoundRegex, in: working) { match in
             let matched = match.group(0)
             guard !protectedTerms.contains(matched) else { return matched }
+            // "drop down" is also a verb ("we should drop down to the cheaper
+            // plan"); it stays two words where it reads as one.
+            if matched == "drop down", isVerbDropDown(match) {
+                return matched
+            }
             return compounds[matched] ?? matched
         }
         working = replaceMatches(brandRegex, in: working) { match in
@@ -122,6 +127,12 @@ enum DictationSpokenCleanupRules {
         }
         return distinctMarkers.count >= 6
             || ((distinctMarkers.count >= 2 || theCount >= 2) && markerOccurrences * 8 >= words.count)
+    }
+
+    private static func isVerbDropDown(_ match: Match) -> Bool {
+        let previous = match.previousWord()
+        if dropDownNounBefore.contains(previous) { return false }
+        return dropDownVerbBefore.contains(previous) || dropDownVerbAfter.contains(match.nextWord())
     }
 
     // MARK: - Steps

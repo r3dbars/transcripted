@@ -90,10 +90,14 @@ enum CustomDictionaryFormat {
             .map { NSRegularExpression.escapedPattern(for: String($0)) }
             .joined(separator: #"\s+"#)
 
-        let leadingBoundary = startsWithWordCharacter(spoken) ? #"(?<![\p{L}\p{N}_])"# : ""
-        let trailingBoundary = endsWithWordCharacter(spoken) ? #"(?![\p{L}\p{N}_])"# : ""
+        let leadingBoundary = startsWithWordCharacter(spoken) ? "(?<!\(boundaryWordClass))" : ""
+        let trailingBoundary = endsWithWordCharacter(spoken) ? "(?!\(boundaryWordClass))" : ""
         return leadingBoundary + corePattern + trailingBoundary
     }
+
+    /// Letters, digits and "_" end a word, except Chinese and Japanese
+    /// characters: that text has no spaces, so a term next to one still matches.
+    private static let boundaryWordClass = #"[[\p{L}\p{N}_]--[\p{Han}\p{Hiragana}\p{Katakana}\x{30FC}]]"#
 
     /// True when transcription would treat the two heard phrases as one: the
     /// same key, or either one's matcher matches the whole of the other

@@ -201,7 +201,12 @@ extension TranscriptedSettingsView {
         // with the note); the saved text is what the next save compares to.
         customDictionaryRows = rows
         customDictionaryText = saved
-        customDictionaryNote = CustomDictionarySaveNote.text(saveFailed: saveFailed, droppedLocal: droppedLocal, conflicted: conflicted)
+        customDictionaryNote = CustomDictionarySaveNote.text(
+            saveFailed: saveFailed,
+            droppedLocal: droppedLocal,
+            conflicted: conflicted,
+            delimiterRow: rows.contains(where: \.containsRuleDelimiter)
+        )
     }
 
     func updatePreferredTranscriptionModel(
