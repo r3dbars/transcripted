@@ -34,15 +34,19 @@ final class DictationSearchModel: ObservableObject {
     private var keepsLibrary = true
     private var idleRelease: Task<Void, Never>?
     private let idleLibraryRelease: Duration
+    private let typingDebounce: Duration
     private let readLibrary: @Sendable (Int) async -> [SavedDictationEntry]
 
     /// `idleLibraryRelease` is how long a cleared search box keeps the
     /// library read, so quick query edits don't read it again.
+    /// `typingDebounce` is the pause after a keystroke before a search runs.
     init(
         idleLibraryRelease: Duration = .seconds(30),
+        typingDebounce: Duration = .milliseconds(180),
         readLibrary: @escaping @Sendable (Int) async -> [SavedDictationEntry] = readSavedDictationLibrary
     ) {
         self.idleLibraryRelease = idleLibraryRelease
+        self.typingDebounce = typingDebounce
         self.readLibrary = readLibrary
     }
 
@@ -97,17 +101,7 @@ final class DictationSearchModel: ObservableObject {
         idleRelease?.cancel()
         idleRelease = nil
         library = nil
-        if let read = libraryRead {
-            // Stop a library read still under way. It stays tracked so a
-            // quick reopen waits for it instead of overlapping a second
-            // read, and is let go once it ends so its result isn't held.
-            read.cancel()
-            Task { [weak self] in
-                _ = await read.value
-                guard let self, self.libraryRead == read else { return }
-                self.libraryRead = nil
-            }
-        }
+        cancelLibraryRead()
         if isSearching {
             task?.cancel()
             task = nil
@@ -143,7 +137,7 @@ final class DictationSearchModel: ObservableObject {
     private func run(debounce: Bool) {
         task?.cancel()
         guard isActive else {
-            libraryRead?.cancel()
+            cancelLibraryRead()
             task = nil
             matches = []
             sections = []
@@ -156,9 +150,10 @@ final class DictationSearchModel: ObservableObject {
         idleRelease = nil
         isSearching = true
         let passQuery = query
+        let pause = typingDebounce
         task = Task { [weak self] in
             if debounce {
-                try? await Task.sleep(nanoseconds: 180_000_000)
+                try? await Task.sleep(for: pause)
             }
             guard !Task.isCancelled, let entries = await self?.entriesForSearch(),
                   !Task.isCancelled else { return }
@@ -195,7 +190,21 @@ final class DictationSearchModel: ObservableObject {
 
     private func invalidateLibrary() {
         library = nil
-        libraryRead?.cancel()
+        cancelLibraryRead()
+    }
+
+    /// Stops a library read still under way. It stays tracked so the next
+    /// search waits for it instead of overlapping a second read, and is let
+    /// go once it ends so its result isn't held.
+    private func cancelLibraryRead() {
+        // A read already cancelled here already has its cleanup waiting.
+        guard let read = libraryRead, !read.isCancelled else { return }
+        read.cancel()
+        Task { [weak self] in
+            _ = await read.value
+            guard let self, self.libraryRead == read else { return }
+            self.libraryRead = nil
+        }
     }
 
     private func entriesForSearch() async -> [SavedDictationEntry]? {

@@ -433,6 +433,15 @@ func testDictionaryPastMeetingFix() {
             assertEqual(cache.segments(for: small, generation: countStart, read: { ["stale"] }), ["stale"])
             assertEqual(cache.heldFileCount, 0, "a count from before clear keeps nothing it reads after")
 
+            // The same, through the scan the sheet runs: its count started
+            // before the sheet closed.
+            let scanStart = cache.generation
+            cache.clear()
+            let mentionsSmall = CustomDictionaryEntry(spoken: "small", replacement: "Small")
+            _ = DictionaryPastMeetingFix.scan(entries: [mentionsSmall], in: meetings, cache: cache, cacheGeneration: scanStart)
+            assertEqual(cache.heldFileCount, 0, "a scan from before clear keeps no file it reads after")
+            assertEqual(cache.heldBytes, 0, "a scan from before clear holds no bytes")
+
             assertEqual(cache.segments(for: small, read: { ["next"] }), ["next"])
             assertEqual(cache.heldFileCount, 1, "reads after clear cache again")
         }
