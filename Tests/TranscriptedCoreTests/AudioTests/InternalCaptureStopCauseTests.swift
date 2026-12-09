@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreAudio
 import QuartzCore
+import Synchronization
 import XCTest
 @testable import TranscriptedCore
 
@@ -44,6 +45,7 @@ final class InternalCaptureStopCauseTests: XCTestCase {
 /// test goes through the capture's fake HAL hooks, never a real device.
 final class InternalCaptureStopPathTests: XCTestCase {
     private struct WriteFailure: Error {}
+    private struct NoOtherMic: Error {}
 
     private final class FakeClock: @unchecked Sendable {
         var now: TimeInterval = 100
@@ -65,7 +67,23 @@ final class InternalCaptureStopPathTests: XCTestCase {
         ))
         audio.prepareForNewRecordingStart()
         audio.isRecording = true
+        // A failed pinned mic looks for another one first; by default there
+        // is none, so the result never depends on this Mac's devices.
+        audio.pinnedMicrophoneReplacementLookupForTesting = { _ in throw NoOtherMic() }
         return audio
+    }
+
+    private static func device(_ id: AudioDeviceID) -> MeetingAudioDevice {
+        MeetingAudioDevice(id: id, name: "Test mic \(id)", transport: .usb, inputChannelCount: 1)
+    }
+
+    private func waitUntil(_ description: String, _ condition: @escaping () -> Bool) {
+        let met = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in condition() },
+            object: nil
+        )
+        met.expectationDescription = description
+        wait(for: [met], timeout: 15)
     }
 
     /// Drives the stop path that records `cause`, using only what that path
@@ -194,15 +212,18 @@ final class InternalCaptureStopPathTests: XCTestCase {
         try assertStop(reportsCause: .pinnedMicFailed)
     }
 
-    /// A pinned mic that fails while system audio still records keeps the
-    /// meeting going, as the engine path does, and puts the watchdog on its
-    /// slow retry for a replacement mic.
+    /// A pinned mic that fails while system audio still records, with no
+    /// other mic to move to, keeps the meeting going, as the engine path
+    /// does, and puts the watchdog on its slow retry for a replacement mic.
     func testPinnedMicFailureKeepsRecordingWhileSystemAudioRecords() throws {
         let audio = try makeRecordingAudio()
         XCTAssertTrue(audio.currentRecordingCapturesSystemAudio)
         audio.onRecordingComplete = { _, _ in XCTFail("the meeting must keep recording") }
 
         try triggerPinnedMicrophoneFailure(on: audio, generation: audio.recordingSessionGeneration)
+        waitUntil("watchdog on its slow retry") {
+            audio.recoveryAttemptCount == audio.maxRecoveryAttempts
+        }
         settleMainQueue()
 
         XCTAssertTrue(audio.isRecording)
@@ -210,6 +231,41 @@ final class InternalCaptureStopPathTests: XCTestCase {
         XCTAssertEqual(audio.recoveryAttemptCount, audio.maxRecoveryAttempts)
         audio.onRecordingComplete = nil
         audio.withAudioGraphLock { audio.pinnedMicrophoneCapture }?.stop()
+    }
+
+    /// A pinned mic that fails moves to another mic right away when one is
+    /// there, without waiting for the watchdog (never started here) or
+    /// ending the meeting.
+    func testPinnedMicFailureMovesToAnotherMicRightAway() throws {
+        let audio = try makeRecordingAudio()
+        audio.onRecordingComplete = { _, _ in XCTFail("the meeting must keep recording") }
+        let failedMic: AudioDeviceID = 41, otherMic: AudioDeviceID = 77
+        let excluded = Atomic<AudioDeviceID>(0)
+        audio.pinnedMicrophoneReplacementLookupForTesting = { failed in
+            excluded.store(failed, ordering: .relaxed)
+            return MeetingInputDeviceSelection(
+                defaultInput: Self.device(otherMic),
+                selectedInput: Self.device(otherMic),
+                defaultOutput: nil,
+                reason: .defaultIsSafe
+            )
+        }
+        audio.recoveryAttemptCount = 2
+
+        try triggerPinnedMicrophoneFailure(on: audio, generation: audio.recordingSessionGeneration)
+        let capture = try XCTUnwrap(audio.withAudioGraphLock { audio.pinnedMicrophoneCapture })
+        // A working mic again also clears the watchdog's retry count.
+        waitUntil("capture moved to the other mic") {
+            capture.deviceID == otherMic && !capture.hasFailedAwaitingOwner
+                && audio.recoveryAttemptCount == 0
+        }
+        settleMainQueue()
+
+        XCTAssertEqual(excluded.load(ordering: .relaxed), failedMic, "the failed mic is left out of the pick")
+        XCTAssertTrue(audio.isRecording)
+        XCTAssertNil(audio.internalStopCause)
+        audio.onRecordingComplete = nil
+        capture.stop()
     }
 
     func testCriticallyLowDiskReportsItsOwnCause() throws {
