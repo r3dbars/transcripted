@@ -47,21 +47,24 @@ final class WritingController {
         terminationIsSystemInitiated = hasSystemQuitReason
     }
 
+    private nonisolated static let cachedAppDefaults: UserDefaults = UserDefaults(suiteName: appSuiteName) ?? .standard
+    private nonisolated static let cachedKeyboardDefaults: UserDefaults? = UserDefaults(suiteName: TildeSettings.keyboardSuiteName)
+
     nonisolated static func appDefaults() -> UserDefaults {
-        UserDefaults(suiteName: appSuiteName) ?? .standard
+        cachedAppDefaults
     }
 
     nonisolated static func settings() -> TildeSettings {
         TildeSettings(
-            keyboard: UserDefaults(suiteName: TildeSettings.keyboardSuiteName),
-            app: appDefaults()
+            keyboard: cachedKeyboardDefaults,
+            app: cachedAppDefaults
         )
     }
 
     nonisolated static func preferences() -> WritingPreferences {
         WritingPreferences(
-            keyboard: UserDefaults(suiteName: TildeSettings.keyboardSuiteName),
-            app: appDefaults()
+            keyboard: cachedKeyboardDefaults,
+            app: cachedAppDefaults
         )
     }
 

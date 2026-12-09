@@ -158,11 +158,11 @@ private final class WritingAppDisplayNames: @unchecked Sendable {
         if let cached = lock.withLock({ names[bundleIdentifier] }) { return cached }
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier)
             .first?.localizedName
-        let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier).map {
+        let resolved = running ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier).map {
             let name = FileManager.default.displayName(atPath: $0.path)
             return name.hasSuffix(".app") ? String(name.dropLast(4)) : name
         }
-        guard let resolved = running ?? installed, !resolved.isEmpty else { return nil }
+        guard let resolved, !resolved.isEmpty else { return nil }
         lock.withLock { names[bundleIdentifier] = resolved }
         return resolved
     }

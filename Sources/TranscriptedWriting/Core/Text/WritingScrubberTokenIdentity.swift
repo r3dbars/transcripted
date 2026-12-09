@@ -12,6 +12,11 @@ struct WritingScrubberTokenIdentity {
     private let originals: [String: String]
 
     init(_ text: String) {
+        guard text.contains("⟨redacted:") else {
+            markedText = text
+            originals = [:]
+            return
+        }
         var prefix = "existing-"
         while text.contains(prefix) { prefix += "existing-" }
         let matches = Self.pattern.matches(in: text, range: NSRange(text.startIndex..., in: text))
@@ -39,6 +44,7 @@ struct WritingScrubberTokenIdentity {
     /// output retains private identities, so swallowed old tokens still count
     /// as newly emitted redactions. Restore only entry lines, never context.
     func originalText(_ marked: String) -> String {
+        guard !originals.isEmpty else { return marked }
         var result = marked
         let matches = Self.pattern.matches(in: marked, range: NSRange(marked.startIndex..., in: marked))
         for match in matches.reversed() {
@@ -56,6 +62,9 @@ struct WritingScrubberTokenIdentity {
     }
 
     func result(from marked: String) -> WritingSecretScrubber.Result {
+        if originals.isEmpty, !marked.contains("⟨redacted:") {
+            return WritingSecretScrubber.Result(clean: marked, kinds: [], isOnlyRedactions: false)
+        }
         let matches = Self.pattern.matches(in: marked, range: NSRange(marked.startIndex..., in: marked))
         var clean = ""
         var cursor = marked.startIndex

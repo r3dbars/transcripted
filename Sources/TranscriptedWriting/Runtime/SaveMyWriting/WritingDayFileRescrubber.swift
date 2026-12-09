@@ -194,11 +194,69 @@ enum WritingDayFileRescrubber {
             return [newHeading] + newMetadata + [""] + [WritingDayFileFormatter.body(clean)]
         }
 
-        private static func milliseconds(fromISO8601 value: String) -> Int64? {
+        private static let fallbackISOFormatterLock = NSLock()
+        private static let fallbackISOFormatter: ISO8601DateFormatter = {
             let formatter = ISO8601DateFormatter()
             formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            guard let date = formatter.date(from: value) else { return nil }
+            return formatter
+        }()
+
+        private static func milliseconds(fromISO8601 value: String) -> Int64? {
+            if let fast = fastParseUTCISO8601Milliseconds(value) {
+                return fast
+            }
+            guard let date = fallbackISOFormatterLock.withLock({ fallbackISOFormatter.date(from: value) }) else {
+                return nil
+            }
             return Int64((date.timeIntervalSince1970 * 1_000).rounded())
+        }
+
+        /// Fast ASCII integer parser for the exact `YYYY-MM-DDTHH:MM:SS.SSSZ` format
+        /// emitted by `WritingDayFileFormatter.iso8601UTC`. Falls back to Foundation
+        /// on any other timezone offset or fractional length.
+        private static func fastParseUTCISO8601Milliseconds(_ value: String) -> Int64? {
+            let bytes = Array(value.utf8)
+            guard bytes.count == 24,
+                  bytes[4] == 0x2D, bytes[7] == 0x2D,
+                  bytes[10] == 0x54,
+                  bytes[13] == 0x3A, bytes[16] == 0x3A,
+                  bytes[19] == 0x2E, bytes[23] == 0x5A else {
+                return nil
+            }
+            func digits(_ start: Int, _ count: Int) -> Int64? {
+                var result: Int64 = 0
+                for i in start..<(start + count) {
+                    let b = bytes[i]
+                    guard b >= 0x30 && b <= 0x39 else { return nil }
+                    result = result * 10 + Int64(b - 0x30)
+                }
+                return result
+            }
+            guard let year = digits(0, 4),
+                  let month = digits(5, 2), (1...12).contains(month),
+                  let day = digits(8, 2), (1...31).contains(day),
+                  let hour = digits(11, 2), (0...23).contains(hour),
+                  let minute = digits(14, 2), (0...59).contains(minute),
+                  let second = digits(17, 2), (0...59).contains(second),
+                  let ms = digits(20, 3) else {
+                return nil
+            }
+            let isLeap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+            let maxDay: Int64
+            switch month {
+            case 2: maxDay = isLeap ? 29 : 28
+            case 4, 6, 9, 11: maxDay = 30
+            default: maxDay = 31
+            }
+            guard day <= maxDay else { return nil }
+            let y = year - (month <= 2 ? 1 : 0)
+            let era = (y >= 0 ? y : y - 399) / 400
+            let yoe = y - era * 400
+            let doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1
+            let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+            let days = era * 146_097 + doe - 719_468
+            let totalSeconds = days * 86_400 + hour * 3_600 + minute * 60 + second
+            return totalSeconds * 1_000 + ms
         }
     }
 }

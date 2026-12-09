@@ -8,16 +8,22 @@ import Security
 /// Accepts only authenticated writing-capture batches from the signed keyboard
 /// and routes them to the app-owned Markdown day-file recorder.
 final class GhostBrainServerHost: @unchecked Sendable {
-    static var socketPath: String {
+    static let socketPath: String = {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support")
             .appendingPathComponent(TildeProductProfile.current.supportDirectoryName)
             .appendingPathComponent("ghost.sock")
             .path
-    }
+    }()
 
     private let personalHistory: any PersonalHistoryIngesting
     private let queue = DispatchQueue(label: "com.justinbetker.draft.ghost-brain-server")
+    private let connectionQueue = DispatchQueue(
+        label: "com.justinbetker.draft.ghost-brain-server.connection",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
+    private let connectionSlots = DispatchSemaphore(value: 4)
     private var listenerFD: Int32 = -1
     private var lockFD: Int32 = -1
     private var source: DispatchSourceRead?
@@ -135,24 +141,48 @@ final class GhostBrainServerHost: @unchecked Sendable {
         var noSigpipe: Int32 = 1
         setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &noSigpipe, socklen_t(MemoryLayout<Int32>.size))
 
-        Task.detached(priority: .userInitiated) { [weak self] in
-            defer { close(connection) }
-            guard let self else { return }
+        // Blocking socket I/O and SecCode peer checks run on `connectionQueue`
+        // (capped by `connectionSlots`) so they never block Swift's cooperative pool.
+        let slots = connectionSlots
+        connectionQueue.async { [weak self] in
+            slots.wait()
+            guard let self else {
+                close(connection)
+                slots.signal()
+                return
+            }
             guard Self.authorizedPeer(connection) else {
                 _ = Self.write(.unavailable, to: connection)
+                close(connection)
+                slots.signal()
                 return
             }
             guard case let .success(request) = Self.readRequest(connection) else {
                 _ = Self.write(.invalidRequest, to: connection)
+                close(connection)
+                slots.signal()
                 return
             }
             switch request {
             case let .personalHistory(events):
-                let response = await Self.personalHistoryResponse(events, ingest: self.personalHistory)
-                _ = Self.write(response, to: connection)
+                Task.detached(priority: .userInitiated) { [weak self] in
+                    guard let self else {
+                        close(connection)
+                        slots.signal()
+                        return
+                    }
+                    let response = await Self.personalHistoryResponse(events, ingest: self.personalHistory)
+                    self.connectionQueue.async {
+                        _ = Self.write(response, to: connection)
+                        close(connection)
+                        slots.signal()
+                    }
+                }
             case let .unsupportedPersonalHistory(rejectedEventIDs):
                 DiagnosticsLog.shared.record("personal-history-unsupported-version", metadata: [:])
                 _ = Self.write(.unsupported(rejectedEventIDs: rejectedEventIDs), to: connection)
+                close(connection)
+                slots.signal()
             }
         }
     }
@@ -163,6 +193,10 @@ final class GhostBrainServerHost: @unchecked Sendable {
     }
 
     private enum WireError: Error { case invalid }
+
+    private static let wireCodecLock = NSLock()
+    private static let jsonDecoder = JSONDecoder()
+    private static let jsonEncoder = JSONEncoder()
 
     private static func readRequest(_ fd: Int32) -> Result<ValidatedRequest, Error> {
         var data = Data()
@@ -177,7 +211,10 @@ final class GhostBrainServerHost: @unchecked Sendable {
             data.append(contentsOf: buffer[0..<count])
             guard let newline = data.firstIndex(of: 0x0A) else { continue }
             data = data.prefix(upTo: newline)
-            guard let request = try? JSONDecoder().decode(GhostBrainRequest.self, from: data),
+            let decoded = wireCodecLock.withLock {
+                try? jsonDecoder.decode(GhostBrainRequest.self, from: data)
+            }
+            guard let request = decoded,
                   request.v == GhostBrainRequest.version else {
                 if let rejected = GhostBrainRequest.unsupportedPersonalHistoryEventIDs(in: data) {
                     return .success(.unsupportedPersonalHistory(rejected))
@@ -195,7 +232,7 @@ final class GhostBrainServerHost: @unchecked Sendable {
     }
 
     private static func write(_ response: GhostBrainResponse, to fd: Int32) -> Bool {
-        guard var data = try? JSONEncoder().encode(response) else { return false }
+        guard var data = wireCodecLock.withLock({ try? jsonEncoder.encode(response) }) else { return false }
         data.append(0x0A)
         var offset = 0
         return data.withUnsafeBytes { bytes in
@@ -227,7 +264,7 @@ final class GhostBrainServerHost: @unchecked Sendable {
         guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) == 0 else { return false }
         guard let peer = cachedIdentity(pid: pid),
               peer.identifier == TildeProductProfile.current.inputMethodBundleIdentifier,
-              let own = cachedIdentity(pid: getpid()) else { return false }
+              let own = cachedOwnIdentity() else { return false }
 #if DEBUG
         if let ownTeam = own.team, let peerTeam = peer.team {
             return ownTeam == peerTeam
@@ -242,6 +279,12 @@ final class GhostBrainServerHost: @unchecked Sendable {
     }
 
     private static let identityCache = ProcessPeerIdentityCache<CodeSigningIdentity>()
+    private static let ownPID = getpid()
+    private static let ownProcessKey = processKey(pid: ownPID)
+
+    private static func cachedOwnIdentity() -> CodeSigningIdentity? {
+        identityCache.identity(for: ownProcessKey) { identity(pid: ownPID) }
+    }
 
     private static func cachedIdentity(pid: pid_t) -> CodeSigningIdentity? {
         identityCache.identity(for: processKey(pid: pid)) { identity(pid: pid) }

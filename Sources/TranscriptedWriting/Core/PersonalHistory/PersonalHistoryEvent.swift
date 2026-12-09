@@ -262,6 +262,29 @@ public struct PersonalHistoryCapturePolicy: Equatable, Sendable {
         return .allowed(appBundleIdentifier: appBundleIdentifier)
     }
 
+    public func decision(
+        enabled: Bool,
+        secureInput: Bool,
+        appBundleIdentifier: String?,
+        lowercasedExcludedApps: Set<String>,
+        appScope: WritingAppScope = .all
+    ) -> Decision {
+        guard enabled else { return .blocked(.disabled) }
+        guard !secureInput else { return .blocked(.secureInput) }
+        guard let appBundleIdentifier,
+              PersonalHistoryEvent.validBundleIdentifier(appBundleIdentifier) else {
+            return .blocked(.missingOrInvalidApp)
+        }
+        guard !DefaultExcludedApps.isExcluded(
+            appBundleIdentifier,
+            lowercasedExcludedApps: lowercasedExcludedApps
+        ) else {
+            return .blocked(.excludedApp)
+        }
+        guard appScope.includes(appBundleIdentifier) else { return .blocked(.outsideAppScope) }
+        return .allowed(appBundleIdentifier: appBundleIdentifier)
+    }
+
     public static func normalizedExcludedApps(_ values: some Sequence<String>) -> [String] {
         Array(Set(values.filter(PersonalHistoryEvent.validBundleIdentifier))).sorted().prefix(128).map { $0 }
     }
