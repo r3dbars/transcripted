@@ -145,7 +145,7 @@ struct HomeMeetingWhoSpokePopoverContent: View {
 }
 
 /// The review at its own height, following it as rows grow and shrink; past
-/// half the screen its voices scroll (`maximumReviewHeight`).
+/// one side of its pill its voices scroll (`maximumReviewHeight`).
 private struct HomeMeetingWhoSpokeReviewFrame: View {
     let review: NotchIslandSpeakerReviewView
     let invitees: [String]
