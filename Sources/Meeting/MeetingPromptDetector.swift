@@ -19,6 +19,7 @@ final class MeetingPromptDetector {
         /// What convinced us this is a call. Set on ad-hoc (mic / camera /
         /// output) candidates; `.none` for calendar and runtime prompts.
         var callEvidence: MeetingPromptCallEvidence = .none
+        var sourceApp: String? = nil
     }
 
     /// What the island hook did with a candidate.
@@ -484,7 +485,10 @@ final class MeetingPromptDetector {
         // could be any provider, so it only defers to a calendar prompt that
         // is already showing or snoozed.
         guard first.candidate.isGenericBrowserCall else {
-            return calendarCandidate ?? first
+            guard let calendarCandidate else { return first }
+            var candidate = calendarCandidate.candidate
+            candidate.sourceApp = first.candidate.sourceApp
+            return ScoredCandidate(candidate: candidate, score: calendarCandidate.score)
         }
         return sortedCandidates.first {
             $0.candidate.source == .calendarEvent &&

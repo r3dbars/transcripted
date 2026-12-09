@@ -12,6 +12,7 @@ final class MeetingSessionController {
     var isRecording: Bool { state == .recording }
     var activeRecordingIdentity: UUID? = UUID()
     var activeRecordingStartedAt: Date?
+    var activeRecordingSourceApp: String?
     var meetingSplitOffer: MeetingSplitOffer?
     var latestCallActivity = MeetingCallActivitySnapshot.unknown
     var callEndTracking: MeetingCallEndTracking?
@@ -34,7 +35,7 @@ final class MeetingSessionController {
         return true
     }
     func startRecording(trigger: StartTrigger, suggestedTitle: String?,
-                        detectedCallCandidate: MeetingPromptDetector.Candidate?) async -> Bool { false }
+                        detectedCallCandidate: MeetingPromptDetector.Candidate?, sourceAppOverride: String?) async -> Bool { false }
     func applyAudioInactivityEvent(_ event: MeetingAudioInactivityDetector.Event) {}
     func endRecordingFromAudioInactivityPrompt(automatic: Bool, expectedWarning: MeetingAudioInactivityWarning) async {}
     func baseDiagnosticsContext(extra: [String: String]) -> [String: String] { extra }

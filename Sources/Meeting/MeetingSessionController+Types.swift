@@ -53,6 +53,7 @@ extension MeetingSessionController {
         let healthInfo: RecordingHealthInfo
         let pipelineSnapshot: AudioPipelineDiagnosticsSnapshot
         let suggestedTitle: String?
+        var sourceApp: String? = nil
         let recordingStartedAt: Date?
         let languageSelection: TranscriptionLanguageSelection
         let sttModel: TranscriptionModelChoice

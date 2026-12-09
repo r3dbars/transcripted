@@ -36,6 +36,7 @@ extension Audio {
                 primaryMicURL: primaryMicURL,
                 systemURL: systemURL,
                 languageSelection: languageSelectionForCurrentRecording,
+                sourceApp: sourceAppForCurrentRecording,
                 micOnlyByChoice: !currentRecordingCapturesSystemAudio
             ) { session in
                 try journalSessionLock.withLock {

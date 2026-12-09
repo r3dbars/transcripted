@@ -575,7 +575,8 @@ enum RecentMeetingsScanner {
             isStarred: frontmatter.map { MeetingStarFrontmatter.isStarred(values: $0.values) } ?? false,
             captureID: frontmatter.flatMap { TranscriptFrontmatter.captureID(in: $0.values) },
             titles: frontmatter.map { MeetingTitlesFields(frontmatterValues: $0.values) } ?? .empty,
-            recordedAt: frontmatter?.values["recorded_at"].flatMap(CaptureRecordedAt.init(frontmatterValue:))
+            recordedAt: frontmatter?.values["recorded_at"].flatMap(CaptureRecordedAt.init(frontmatterValue:)),
+            sourceApp: frontmatter.flatMap { TranscriptFrontmatter.sourceApp(values: $0.values) }
         )
     }
 

@@ -386,6 +386,10 @@ struct QuietMeetingCard: View {
             .lineLimit(1)
             .fixedSize()
             .allowsHitTesting(false)
+            if let sourceApp = item.sourceApp {
+                MeetingSourceAppIcon(sourceApp: sourceApp)
+                    .id(sourceApp)
+            }
             if !people.isEmpty {
                 separator
                 HomeMeetingPeopleView(people: people, cardIsLifted: isHovering || isExpanded)

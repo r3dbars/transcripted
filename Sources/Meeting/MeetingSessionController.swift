@@ -45,7 +45,8 @@ extension MeetingSessionController {
         trigger: StartTrigger = .unknown,
         suggestedTitle: String? = nil,
         promptTelemetryProperties: [String: String]? = nil,
-        detectedCallCandidate: MeetingPromptDetector.Candidate? = nil
+        detectedCallCandidate: MeetingPromptDetector.Candidate? = nil,
+        sourceAppOverride: String? = nil
     ) async -> Bool {
         guard recordingStartAllowed() else { return false }
         let admission = MeetingSessionStateMachine.startAdmission(
@@ -97,6 +98,7 @@ extension MeetingSessionController {
             if case .recording = state { isRecordingNow = true } else { isRecordingNow = false }
             callAudioAsk.startAttemptEnded(recording: isRecordingNow)
         }
+        let sourceApp = sourceAppOverride ?? recordingSourceAppProvider?(detectedCallCandidate)
         recordingSTTModel = sttRouter.selectedModel
         recordingLanguageSelection = TranscriptionLanguageSelection(
             rawValue: TranscriptionLanguagePreferences.effectiveLanguageCode(for: recordingSTTModel)
@@ -197,6 +199,7 @@ extension MeetingSessionController {
             capturesSystemAudio: startDecision.capturesSystemAudio
         )
         activeRecordingSuggestedTitle = resolvedMeetingTitle
+        activeRecordingSourceApp = sourceApp
         installSharedDictationMicRelay()
 
         cancelFailureRestore.recordingStarting(from: state)
@@ -211,6 +214,7 @@ extension MeetingSessionController {
         let started = await capture.startRecording(
             timeout: startTimeout,
             languageSelection: recordingLanguageSelection,
+            sourceApp: sourceApp,
             capturesSystemAudio: startDecision.capturesSystemAudio
         )
         guard started else {
@@ -219,8 +223,7 @@ extension MeetingSessionController {
             clearSharedDictationMicRelay()
             activeRecordingTrigger = .unknown
             clearActiveRecordingIdentity()
-            activeRecordingSuggestedTitle = nil
-            activeRecordingStartedAt = nil
+            clearActiveRecordingMetadata()
             let rawFailureMessage = capture.errorMessage ?? "Meeting audio didn't start. Check your audio devices, then try again."
             let gatedFailureMessage = MeetingRecordingStartGate.captureFailureMessage(
                 rawFailureMessage,
@@ -454,8 +457,7 @@ extension MeetingSessionController {
             finalizedHealthInfo = finalizedHealthInfo.markingMicrophoneAudioUnusable()
         }
         activeRecordingTrigger = .unknown
-        activeRecordingSuggestedTitle = nil
-        activeRecordingStartedAt = nil
+        clearActiveRecordingMetadata()
         // Stay in `.stoppingRecording` until timeout / missing-files / enqueue
         // decides the outcome. Moving to `.transcribing` here used to hide a
         // failed stop behind a saving state the user could not recover from.
@@ -549,6 +551,7 @@ extension MeetingSessionController {
                 systemAudioURL: files.systemURL,
                 errorMessage: "Recording stop timed out before audio files were finalized.",
                 meetingTitle: recordingSnapshot.suggestedTitle,
+                sourceApp: recordingSnapshot.sourceApp,
                 recordingDate: recordingSnapshot.recordingStartedAt,
                 splitLocalSpeakers: LocalSpeakerPreferences.isEnabled(),
                 languageSelection: recordingSnapshot.languageSelection,
@@ -580,6 +583,7 @@ extension MeetingSessionController {
                 systemAudioURL: files.systemURL,
                 errorMessage: "No meeting audio was captured.",
                 meetingTitle: recordingSnapshot.suggestedTitle,
+                sourceApp: recordingSnapshot.sourceApp,
                 recordingDate: recordingSnapshot.recordingStartedAt,
                 splitLocalSpeakers: LocalSpeakerPreferences.isEnabled(),
                 languageSelection: recordingSnapshot.languageSelection
@@ -662,6 +666,7 @@ extension MeetingSessionController {
             healthInfo: finalizedHealthInfo,
             captureDiagnostics: stopCaptureDiagnostics,
             meetingTitle: recordingSnapshot.suggestedTitle,
+            sourceApp: recordingSnapshot.sourceApp,
             recordingDate: recordingSnapshot.recordingStartedAt ?? Date(),
             startTrigger: recordingSnapshot.trigger,
             languageSelection: recordingSnapshot.languageSelection,
@@ -734,8 +739,7 @@ extension MeetingSessionController {
 
         clearActiveRecordingIdentity()
         activeRecordingTrigger = .unknown
-        activeRecordingSuggestedTitle = nil
-        activeRecordingStartedAt = nil
+        clearActiveRecordingMetadata()
 
         let preserved = await archiveUnexpectedStoppedRecording(
             files: files, failureMessage: failureMessage, snapshot: recordingSnapshot

@@ -354,9 +354,9 @@ public class Audio: ObservableObject, @unchecked Sendable {
     var _meetingRouteStabilityWarningEmitted = false
     let meetingRouteStateLock = NSLock()
 
-    let recordingLanguageLock = NSLock()
-    var requestedRecordingLanguage: TranscriptionLanguageSelection = .automatic
-    var activeRecordingLanguage: TranscriptionLanguageSelection = .automatic
+    let recordingMetadataLock = NSLock()
+    var requestedRecordingMetadata: (language: TranscriptionLanguageSelection, sourceApp: String?) = (.automatic, nil)
+    var activeRecordingMetadata: (language: TranscriptionLanguageSelection, sourceApp: String?) = (.automatic, nil)
 
     let systemAudioCaptureRequestLock = NSLock()
     var requestedCapturesSystemAudio = true

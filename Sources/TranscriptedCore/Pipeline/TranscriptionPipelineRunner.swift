@@ -24,6 +24,7 @@ extension TranscriptionTaskManager {
         healthInfo: RecordingHealthInfo?,
         splitLocalSpeakers: Bool = false,
         meetingTitle: String? = nil,
+        sourceApp: String? = nil,
         recordingDate: Date? = nil,
         sourceFailedTranscriptionId: UUID? = nil,
         removeSourceAudioAfterArchive: Bool = true,
@@ -350,6 +351,7 @@ extension TranscriptionTaskManager {
         }
         // An import is listed by when it was imported. Re-transcribing that
         // file later keeps its original import time instead of dropping it.
+        formatOptions.sourceApp = sourceApp
         formatOptions.importedAt = importedAt
             ?? Self.existingImportedAt(of: targetTranscriptURL)
 

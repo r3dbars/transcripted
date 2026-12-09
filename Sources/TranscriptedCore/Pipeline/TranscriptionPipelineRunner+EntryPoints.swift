@@ -128,6 +128,7 @@ extension TranscriptionTaskManager {
         healthInfo: RecordingHealthInfo?,
         splitLocalSpeakers: Bool = false,
         meetingTitle: String? = nil,
+        sourceApp: String? = nil,
         recordingDate: Date? = nil,
         sourceFailedTranscriptionId: UUID? = nil,
         removeSourceAudioAfterArchive: Bool = true,
@@ -146,6 +147,7 @@ extension TranscriptionTaskManager {
                 taskId: taskId,
                 healthInfo: healthInfo,
                 meetingTitle: meetingTitle,
+                sourceApp: sourceApp,
                 recordingDate: recordingDate,
                 sourceFailedTranscriptionId: sourceFailedTranscriptionId,
                 removeSourceAudioAfterArchive: removeSourceAudioAfterArchive,
@@ -163,6 +165,7 @@ extension TranscriptionTaskManager {
             healthInfo: healthInfo,
             splitLocalSpeakers: splitLocalSpeakers,
             meetingTitle: meetingTitle,
+            sourceApp: sourceApp,
             recordingDate: recordingDate,
             sourceFailedTranscriptionId: sourceFailedTranscriptionId,
             removeSourceAudioAfterArchive: removeSourceAudioAfterArchive,
@@ -177,6 +180,7 @@ extension TranscriptionTaskManager {
         taskId: UUID,
         healthInfo: RecordingHealthInfo?,
         meetingTitle: String? = nil,
+        sourceApp: String? = nil,
         recordingDate: Date? = nil,
         sourceFailedTranscriptionId: UUID? = nil,
         removeSourceAudioAfterArchive: Bool = true,
@@ -351,9 +355,10 @@ extension TranscriptionTaskManager {
             self.displayStatus = .finishing
             return self.notifier
         }
-        let formatOptions = await MainActor.run {
+        var formatOptions = await MainActor.run {
             self.resolvedTranscriptFormatOptions(hasMicAudio: true, hasSystemAudio: false)
         }
+        formatOptions.sourceApp = sourceApp
 
         let transcriptDate = recordingDate ?? Date()
         let micOnlyHealth = healthInfo?.markingSystemAudioMissing()

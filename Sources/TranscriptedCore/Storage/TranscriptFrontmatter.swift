@@ -58,6 +58,28 @@ public enum TranscriptFrontmatter {
         values[titleSetByUserKey]?.lowercased() == "true"
     }
 
+    /// Local meeting metadata: an app bundle ID, or a known browser call
+    /// whose host app could not be attributed.
+    public static let sourceAppKey = "source_app"
+    public static let browserCallSourceApp = "browser-call"
+
+    public static func sourceApp(values: [String: String]) -> String? {
+        validSourceApp(values[sourceAppKey])
+    }
+
+    static func validSourceApp(_ value: String?) -> String? {
+        guard let value else { return nil }
+        if value == browserCallSourceApp { return value }
+        let components = value.split(separator: ".", omittingEmptySubsequences: false)
+        guard components.count > 1, value.utf8.count <= 255,
+              components.allSatisfy({ part in
+                  !part.isEmpty && part.utf8.allSatisfy {
+                      (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45
+                  }
+              }) else { return nil }
+        return value
+    }
+
     /// When an imported file was transcribed, or nil for live meetings and
     /// files saved before the key existed.
     public static func importedAt(values: [String: String]) -> Date? {

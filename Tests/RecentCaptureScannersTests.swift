@@ -31,6 +31,25 @@ func testRecentCaptureScanners() async {
             }
         }
     }
+    await runSuite("Meetings reads the saved call app and keeps it in its row cache") {
+        await withTemporaryRecentCaptureLibrary { captureRoot in
+            let meetingsRoot = captureRoot.appendingPathComponent("meetings", isDirectory: true)
+            for (title, lines) in [("Browser Call", ["source_app: \"com.apple.Safari\""]), ("Old Meeting", [])] {
+                try? writeRecentLoaderMeeting(
+                    title: title, date: recentLoaderDate("2026-06-05T14:00:00Z"),
+                    to: meetingsRoot.appendingPathComponent("\(title).md"),
+                    extraFrontmatterLines: lines
+                )
+            }
+            let cache = RecentMeetingMetadataCache(databaseURL: nil)
+            for _ in 0..<2 {
+                let rows = RecentMeetingsScanner.loadRecent(limit: 10, cache: cache)
+                assertEqual(rows.count, 2, "both the new and old meeting load")
+                assertEqual(rows.first { $0.title == "Browser Call" }?.sourceApp, "com.apple.Safari")
+                assertNil(rows.first { $0.title == "Old Meeting" }?.sourceApp)
+            }
+        }
+    }
     await runSuite("A starred meeting shows as starred on Home, cold and warm") {
         await withTemporaryRecentCaptureLibrary { captureRoot in
             let meetingsRoot = captureRoot.appendingPathComponent("meetings", isDirectory: true)

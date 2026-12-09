@@ -57,6 +57,7 @@ final class TranscriptionQueueCoordinator {
         var sessionLength: TimeInterval?
         /// "Skip meetings with no real talk" as it stood at Stop; nil = keep.
         var minimumSpeechSeconds: TimeInterval?
+        var sourceApp: String? = nil
 
         /// Snapshot of People-in-the-room at enqueue for recorded jobs.
         /// Imports stay `false` (system-channel).
@@ -153,6 +154,7 @@ final class TranscriptionQueueCoordinator {
         healthInfo: RecordingHealthInfo,
         captureDiagnostics: [String: String],
         meetingTitle: String?,
+        sourceApp: String? = nil,
         recordingDate: Date,
         startTrigger: MeetingSessionController.StartTrigger,
         languageSelection: TranscriptionLanguageSelection = .automatic,
@@ -165,7 +167,8 @@ final class TranscriptionQueueCoordinator {
             micURL: micURL,
             systemURL: systemURL,
             meetingTitle: meetingTitle,
-            recordingDate: recordingDate
+            recordingDate: recordingDate,
+            sourceApp: sourceApp
         )
         let job = QueuedTranscriptionJob(
             id: UUID(),
@@ -186,7 +189,8 @@ final class TranscriptionQueueCoordinator {
             promptRecordingStartedAt: promptRecordingStartedAt,
             importedRecoverySession: nil,
             sessionLength: sessionLength,
-            minimumSpeechSeconds: MeetingLowSpeechPreferences.activeMinimumSeconds()
+            minimumSpeechSeconds: MeetingLowSpeechPreferences.activeMinimumSeconds(),
+            sourceApp: request.sourceApp
         )
 
         return enqueue(job)
@@ -423,6 +427,7 @@ final class TranscriptionQueueCoordinator {
                 outputFolder: MeetingStoragePaths.transcriptsFolder,
                 healthInfo: healthInfo,
                 meetingTitle: meetingTitle,
+                sourceApp: job.sourceApp,
                 splitLocalSpeakers: splitLocalSpeakers,
                 recordingDate: recordingDate,
                 languageSelection: job.languageSelection,
@@ -780,6 +785,7 @@ final class TranscriptionQueueCoordinator {
                     systemURL: systemURL,
                     meetingTitle: meetingTitle,
                     recordingDate: recordingDate,
+                    sourceApp: job.sourceApp,
                     options: MeetingTranscriptionOptions(splitLocalSpeakers: splitLocalSpeakers)
                 ),
                 errorMessage: errorMessage,

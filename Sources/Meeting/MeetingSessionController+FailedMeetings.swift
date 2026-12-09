@@ -29,6 +29,7 @@ extension MeetingSessionController {
                     systemAudioURL: files.systemURL,
                     errorMessage: failureMessage,
                     meetingTitle: snapshot.suggestedTitle,
+                    sourceApp: snapshot.sourceApp,
                     recordingDate: snapshot.recordingStartedAt,
                     splitLocalSpeakers: LocalSpeakerPreferences.isEnabled(),
                     languageSelection: snapshot.languageSelection,

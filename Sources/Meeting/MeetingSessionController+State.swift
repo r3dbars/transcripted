@@ -148,6 +148,7 @@ final class MeetingSessionController: ObservableObject {
     let downloader: MeetingModelDownloader
     /// Given the detected call a prompt started the recording for, if any.
     var calendarSuggestedTitleProvider: ((MeetingPromptDetector.Candidate?) -> String?)?
+    var recordingSourceAppProvider: ((MeetingPromptDetector.Candidate?) -> String?)?
     /// The app closes new capture admission while async Quit cleanup runs.
     var recordingStartAllowed: @MainActor () -> Bool = { true }
 
@@ -194,6 +195,7 @@ final class MeetingSessionController: ObservableObject {
     /// `recordingDuration`, which reads 0 once an unexpected stop reset it.
     var unheardPlaybackWarningStartedAt: Date?
     var activeRecordingSuggestedTitle: String?
+    var activeRecordingSourceApp: String?
     /// The user chose "Record Just My Mic" for this recording, so a silent
     /// system track is expected and must not raise the unverified banner.
     var activeRecordingIsMicOnlyByChoice = false
@@ -679,6 +681,12 @@ final class MeetingSessionController: ObservableObject {
             self.transcriptionQueue.recoverImportedAudioJobs()
             await taskManager.recoverOrphanedRecordings(in: scratchDirectory)
         }
+    }
+
+    func clearActiveRecordingMetadata() {
+        activeRecordingSuggestedTitle = nil
+        activeRecordingSourceApp = nil
+        activeRecordingStartedAt = nil
     }
 
     func clearActiveRecordingIdentity(keepingForStopTeardown: Bool = false) {

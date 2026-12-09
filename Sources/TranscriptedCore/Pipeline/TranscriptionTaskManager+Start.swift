@@ -24,6 +24,7 @@ extension TranscriptionTaskManager {
         outputFolder: URL,
         healthInfo: RecordingHealthInfo? = nil,
         meetingTitle: String? = nil,
+        sourceApp: String? = nil,
         splitLocalSpeakers: Bool = false,
         recordingDate: Date? = nil,
         languageSelection: TranscriptionLanguageSelection = .automatic,
@@ -48,6 +49,7 @@ extension TranscriptionTaskManager {
                 systemAudioURL: systemURL,
                 errorMessage: "Transcription already in progress",
                 meetingTitle: meetingTitle,
+                sourceApp: sourceApp,
                 recordingDate: recordingDate,
                 splitLocalSpeakers: splitLocalSpeakers,
                 languageSelection: languageSelection,
@@ -149,6 +151,7 @@ extension TranscriptionTaskManager {
             healthInfo: effectiveHealthInfo,
             splitLocalSpeakers: splitLocalSpeakers,
             meetingTitle: meetingTitle,
+            sourceApp: sourceApp,
             recordingDate: recordingDate,
             languageSelection: languageSelection
         )
@@ -159,6 +162,7 @@ extension TranscriptionTaskManager {
             micURL: micURL,
             systemURL: systemURL,
             meetingTitle: meetingTitle,
+            sourceApp: sourceApp,
             recordingDate: recordingDate,
             importedRecoverySession: nil,
             splitLocalSpeakers: splitLocalSpeakers,
@@ -190,6 +194,7 @@ extension TranscriptionTaskManager {
                             healthInfo: task.healthInfo,
                             splitLocalSpeakers: task.splitLocalSpeakers,
                             meetingTitle: task.meetingTitle,
+                            sourceApp: task.sourceApp,
                             recordingDate: task.recordingDate,
                             languageSelection: task.languageSelection,
                             minimumSpeechSeconds: minimumSpeechSeconds
@@ -289,6 +294,7 @@ extension TranscriptionTaskManager {
                     errorMessage: error.localizedDescription,
                     taskId: task.id,
                     meetingTitle: task.meetingTitle,
+                    sourceApp: task.sourceApp,
                     recordingDate: task.recordingDate,
                     errorKind: errorKind,
                     splitLocalSpeakers: task.splitLocalSpeakers,

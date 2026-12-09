@@ -462,7 +462,8 @@ extension MeetingPromptDetector {
         for provider: MeetingPromptProvider,
         reason: MeetingPromptReason,
         evidence: MeetingPromptCallEvidence,
-        now: Date
+        now: Date,
+        sourceApp: String? = nil
     ) -> ScoredCandidate {
         // A browser call we could not name (a guess from time on the mic, the
         // camera, or a call site in front) keeps the neutral title: it could
@@ -504,7 +505,8 @@ extension MeetingPromptDetector {
                 endDate: now.addingTimeInterval(MeetingPromptHeuristics.runtimeReminderSnoozeInterval),
                 meetingURL: nil,
                 suggestedTranscriptTitle: nil,
-                callEvidence: evidence
+                callEvidence: evidence,
+                sourceApp: sourceApp
             ),
             score: presentation.score
         )

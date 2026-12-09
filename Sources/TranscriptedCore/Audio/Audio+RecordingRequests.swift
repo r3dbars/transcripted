@@ -12,21 +12,31 @@ extension Audio {
     /// to the next recording only, never to an active capture or its recovery.
     public var recordingLanguageSelection: TranscriptionLanguageSelection {
         get {
-            recordingLanguageLock.lock()
-            defer { recordingLanguageLock.unlock() }
-            return requestedRecordingLanguage
+            recordingMetadataLock.lock()
+            defer { recordingMetadataLock.unlock() }
+            return requestedRecordingMetadata.language
         }
         set {
-            recordingLanguageLock.lock()
-            requestedRecordingLanguage = newValue
-            recordingLanguageLock.unlock()
+            recordingMetadataLock.lock()
+            requestedRecordingMetadata.language = newValue
+            recordingMetadataLock.unlock()
         }
     }
 
     var languageSelectionForCurrentRecording: TranscriptionLanguageSelection {
-        recordingLanguageLock.lock()
-        defer { recordingLanguageLock.unlock() }
-        return activeRecordingLanguage
+        recordingMetadataLock.lock()
+        defer { recordingMetadataLock.unlock() }
+        return activeRecordingMetadata.language
+    }
+
+    /// Local source attribution, snapshotted with the next recording's language.
+    public var recordingSourceApp: String? {
+        get { recordingMetadataLock.withLock { requestedRecordingMetadata.sourceApp } }
+        set { recordingMetadataLock.withLock { requestedRecordingMetadata.sourceApp = newValue } }
+    }
+
+    var sourceAppForCurrentRecording: String? {
+        recordingMetadataLock.withLock { activeRecordingMetadata.sourceApp }
     }
 
     /// False when the user chose to record only their mic. The next

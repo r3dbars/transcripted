@@ -68,6 +68,7 @@ struct CachedRecentMeetingMetadata: Codable, Sendable {
     // `recorded_at` miss once and reparse, so travel can't shift their day.
     var recordedAtSchemaVersion: Int = 1
     var recordedAt: CaptureRecordedAt? = nil
+    var sourceApp: String? = nil
 }
 
 extension CachedRecentMeetingMetadata {
@@ -93,6 +94,7 @@ extension CachedRecentMeetingMetadata {
         self.captureID = item.captureID
         self.titles = item.titles
         self.recordedAt = item.recordedAt
+        self.sourceApp = item.sourceApp
     }
 
     /// Rebuild a Home row from a cached payload. The audio attachment is resolved
@@ -117,7 +119,8 @@ extension CachedRecentMeetingMetadata {
             isStarred: isStarred ?? false,
             captureID: captureID,
             titles: titles ?? .empty,
-            recordedAt: recordedAt
+            recordedAt: recordedAt,
+            sourceApp: sourceApp
         )
     }
 }

@@ -125,6 +125,23 @@ final class TranscriptSaverReplacementStarTests: XCTestCase {
         XCTAssertEqual(starLines(in: markdown), 0)
     }
 
+    func testCallAppIsSavedAndSurvivesRetranscription() throws {
+        let savedURL = try XCTUnwrap(TranscriptSaver.saveTranscript(
+            syntheticResult(),
+            transcriptId: UUID(),
+            directory: directory,
+            statsStore: ReplacementStarNoopStatsStore(),
+            transcriptionEngine: .parakeetLocal,
+            formatOptions: TranscriptFormatOptions(sourceApp: "com.apple.Safari")
+        ))
+        let raw = try String(contentsOf: savedURL, encoding: .utf8)
+        XCTAssertEqual(TranscriptFrontmatter.values(in: raw)?["source_app"], "com.apple.Safari")
+
+        XCTAssertEqual(replace(savedURL), savedURL)
+        let replaced = try String(contentsOf: savedURL, encoding: .utf8)
+        XCTAssertEqual(TranscriptFrontmatter.values(in: replaced)?["source_app"], "com.apple.Safari")
+    }
+
     func testStarReadsOnlyTrueAsStarred() {
         XCTAssertTrue(TranscriptFrontmatter.isStarred(values: ["starred": "true"]))
         XCTAssertTrue(TranscriptFrontmatter.isStarred(values: ["starred": "TRUE"]))

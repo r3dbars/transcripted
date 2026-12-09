@@ -639,9 +639,12 @@ final class SpeakerVoiceprintMigrationTests: XCTestCase {
     func testInventoryCountsEachPersonsClipsMeetingsAndSpeech() async throws {
         let fixture = try makeFixture()
         let embedder = LevelEmbedder()
+        let target = makeTarget(fixture, embedder)
+        // Inventory reads only the source. Join target startup before teardown can remove its files.
+        XCTAssertTrue(target.isReadable)
         let migration = try SpeakerVoiceprintMigration(
             sourceDatabaseURL: fixture.sourceURL,
-            targetDatabase: makeTarget(fixture, embedder),
+            targetDatabase: target,
             embedder: embedder,
             sources: fixture.sources
         )

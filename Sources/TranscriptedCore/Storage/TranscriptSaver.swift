@@ -390,6 +390,7 @@ public class TranscriptSaver {
             options.starred = carried.starred
             options.titleSetByUser = carried.titleSetByUser
             options.recordingTimeLines = carried.recordingTimeLines
+            options.sourceApp = carried.sourceApp
             return formatTranscriptMarkdown(
                 result: result,
                 transcriptId: transcriptId,
@@ -407,7 +408,8 @@ public class TranscriptSaver {
         // A replacement reads authoritative metadata inside the write transaction.
         // Unknown metadata must abort before replacing any bytes or publishing success.
         let expectedMetadata = ReplacedTranscriptMetadata(
-            starred: formatOptions.starred, titleSetByUser: formatOptions.titleSetByUser
+            starred: formatOptions.starred, titleSetByUser: formatOptions.titleSetByUser,
+            sourceApp: formatOptions.sourceApp
         )
         var markdown = render(expectedMetadata)
 
@@ -468,6 +470,7 @@ public class TranscriptSaver {
         var starred: Bool
         var titleSetByUser: Bool
         var recordingTimeLines: [String: String] = [:]
+        var sourceApp: String?
     }
 
     /// A leased replacement must retain its captured identity and protection.
@@ -505,7 +508,8 @@ public class TranscriptSaver {
         }
         var metadata = ReplacedTranscriptMetadata(
             starred: TranscriptFrontmatter.isStarred(values: document.values),
-            titleSetByUser: TranscriptFrontmatter.isTitleSetByUser(values: document.values)
+            titleSetByUser: TranscriptFrontmatter.isTitleSetByUser(values: document.values),
+            sourceApp: TranscriptFrontmatter.sourceApp(values: document.values)
         )
         if document.values["recorded_at"]?.isEmpty == false {
             // A Date alone loses the recorded offset. Keep the original lines,

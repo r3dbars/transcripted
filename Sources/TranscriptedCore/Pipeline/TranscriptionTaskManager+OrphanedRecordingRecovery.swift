@@ -203,6 +203,7 @@ extension TranscriptionTaskManager {
                             micAudioURL: micURL,
                             systemAudioURL: systemURL,
                             errorMessage: "Recording was interrupted before it could be saved. The recovered audio is ready to transcribe.",
+                            sourceApp: journal.sourceApp,
                             recordingDate: startedAt,
                             archiveAudio: true,
                             clearRecordingJournalAfterPersistence: false,

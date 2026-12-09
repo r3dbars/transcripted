@@ -22,19 +22,22 @@ public struct TranscriptFormatOptions: Sendable, Equatable {
     public var titleSetByUser: Bool
     /// Original flat timestamp fields for an in-place replacement.
     var recordingTimeLines: [String: String] = [:]
+    public var sourceApp: String?
 
     public init(
         audioSources: [TranscriptAudioSource] = [.microphone, .systemAudio],
         includeObsidianMetadata: Bool = false,
         importedAt: Date? = nil,
         starred: Bool = false,
-        titleSetByUser: Bool = false
+        titleSetByUser: Bool = false,
+        sourceApp: String? = nil
     ) {
         self.audioSources = Self.normalizedAudioSources(audioSources)
         self.includeObsidianMetadata = includeObsidianMetadata
         self.importedAt = importedAt
         self.starred = starred
         self.titleSetByUser = titleSetByUser
+        self.sourceApp = sourceApp
     }
 
     public static let `default` = TranscriptFormatOptions()

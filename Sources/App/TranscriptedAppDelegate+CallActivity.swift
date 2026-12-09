@@ -3,6 +3,9 @@ import Combine
 @available(macOS 14.0, *)
 extension TranscriptedAppDelegate {
     func configureCallActivityMonitors() {
+        appState.meetingSession.recordingSourceAppProvider = { [weak self] candidate in
+            self?.meetingPromptDetector.recordingSourceApp(for: candidate)
+        }
         // Use the published edge directly: @Published emits before state changes,
         // and async evaluation may not finish until after recording has stopped.
         appState.meetingSession.$state
