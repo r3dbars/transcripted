@@ -70,8 +70,11 @@ final class NotchIslandPanel: NSPanel {
     func observeScreenSharingPreference(userDefaults: UserDefaults = .standard) -> NSObjectProtocol {
         NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: userDefaults, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.applyScreenSharingPreference(userDefaults: userDefaults) }
+        ) { [weak self] notification in
+            // The defaults come back as the notification's object rather
+            // than captured, since UserDefaults isn't Sendable.
+            guard let changed = notification.object as? UserDefaults else { return }
+            MainActor.assumeIsolated { self?.applyScreenSharingPreference(userDefaults: changed) }
         }
     }
 
