@@ -192,8 +192,12 @@ class ContextCaptureEngine: ObservableObject {
         }
 
         updateHotkeyError()
-        refreshSecureKeyboardEntryBindingSnapshot()
-        if secureKeyboardEntryMonitor != nil {
+        let previousSnapshot = secureKeyboardEntryBindingSnapshot
+        let nextSnapshot = refreshSecureKeyboardEntryBindingSnapshot()
+        if SecureKeyboardEntryWarningPolicy.shouldReevaluateAfterShortcutStatusRefresh(
+            isWatching: secureKeyboardEntryMonitor != nil,
+            bindingsChanged: previousSnapshot != nextSnapshot
+        ) {
             evaluateSecureKeyboardEntry()
         }
     }

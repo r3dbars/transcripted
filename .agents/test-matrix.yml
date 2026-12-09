@@ -62,6 +62,12 @@ rules:
       - "bash build.sh --no-open"
       - "bash run-tests.sh"
 
+  # build.sh compiles the Cohere bridge.c into the app's Helpers dylib.
+  - paths:
+      - "scripts/models/cohere-nano/**"
+    checks:
+      - "bash build.sh --no-open"
+
   - paths:
       - "Sources/Meeting/**"
       - "Sources/TranscriptedCore/**"

@@ -15,6 +15,10 @@ final class EventReporter {
     private let writer = EventFileWriter()
     private var engineStateSummary: (() -> [String: String])?
     private let pendingAppendTasks = PendingAppendTaskTracker()
+    /// Tail of the append chain: each task sanitizes off main in parallel,
+    /// then waits for the one before it, so lines land in capture order and an
+    /// error's flush covers every info event captured before it.
+    private var lastAppendTask: Task<Void, Never>?
 
     private let appVersion: String = {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
@@ -67,12 +71,15 @@ final class EventReporter {
 
         let appendTaskID = pendingAppendTasks.reserveID()
         let tracker = pendingAppendTasks
+        let previousAppend = lastAppendTask
         let appendTask = Task.detached(priority: .utility) { [writer, rawEntry, tracker] in
             let localEntry = LocalObservabilityPayloadSanitizer.sanitize(rawEntry)
+            await previousAppend?.value
             await writer.append(localEntry)
             tracker.finish(id: appendTaskID)
         }
         pendingAppendTasks.attach(appendTask, id: appendTaskID)
+        lastAppendTask = appendTask
         // Hand the recorder the raw entry, not `localEntry`. The recorder
         // positive-allowlists every key and text-redacts every value itself;
         // feeding it the substring-blanked copy shipped the literal

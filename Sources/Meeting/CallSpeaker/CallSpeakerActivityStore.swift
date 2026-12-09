@@ -73,7 +73,10 @@ struct CallSpeakerActivityStore: Sendable {
     mutating func attach(_ timeline: RecordedSystemAudioTimeline?, recordingStartedAt: Date?) {
         guard let index = index(for: recordingStartedAt) else { return }
         entries[index].timeline = nil
-        guard let timeline, timeline.segmentCount <= maximumTimelineSegments else { return }
+        // Only raw observations use a timeline. A pre-aligned or activity-only
+        // entry would just pin it and count it against the shared quota.
+        guard entries[index].observation != nil,
+              let timeline, timeline.segmentCount <= maximumTimelineSegments else { return }
         entries[index].timeline = timeline
         var storedSegments = storedTimelineSegmentCount
         // Capture artifacts and observed metadata survive. Only optional old
@@ -92,10 +95,12 @@ struct CallSpeakerActivityStore: Sendable {
     /// Replaces an entry's raw `(observation, timeline)` with its pre-aligned
     /// `CallSpeakerActivity` so the up-to-40 MiB `RecordedSystemAudioTimeline`
     /// is released immediately instead of staying resident while queued/failed.
+    /// Kept even if quota eviction cleared the timeline after alignment began:
+    /// the result came from this entry's own timeline, so the outcome doesn't
+    /// depend on whether `take` or this store wins the race.
     mutating func storeAligned(_ aligned: CallSpeakerActivity, forEntryID entryID: UUID) {
         guard let index = entries.lastIndex(where: { $0.id == entryID }),
-              entries[index].observation != nil,
-              entries[index].timeline != nil else { return }
+              entries[index].observation != nil else { return }
         entries[index].activity = aligned
         entries[index].observation = nil
         entries[index].timeline = nil

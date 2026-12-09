@@ -23,9 +23,12 @@ extension ClipboardRestoringTextPaster {
     /// sees. Replaced by every new save and cancelled by every restore.
     private static var clipboardSavedBeforeFallbackExpiry: Task<Void, Never>?
     private static var clipboardSavedBeforeFallbackGeneration: UInt64 = 0
-    /// How the expiry waits. Tests swap in an instant wait; production sleeps.
+    /// How the expiry waits. Tests swap in an instant wait; production sleeps
+    /// on the continuous clock, which keeps counting while the Mac sleeps, like
+    /// the wall-clock age check in the restore. A save that aged out during
+    /// sleep is dropped on wake instead of held for the rest of the window.
     static var clipboardSavedBeforeFallbackExpiryWait: @MainActor (UInt64) async -> Void = { nanoseconds in
-        try? await Task.sleep(nanoseconds: nanoseconds)
+        try? await Task.sleep(for: .nanoseconds(Int64(clamping: nanoseconds)), clock: .continuous)
     }
 
     /// Whether a fallback save is still being held. For tests.

@@ -88,6 +88,9 @@ enum ReliabilityPacketRecorder {
     private static let encoderLock = NSLock()
     private static let encoder = JSONEncoder()
     private static let pendingRecordTasks = PendingReliabilityTaskTracker()
+    /// Tail of the append chain: packets are built off main in parallel, then
+    /// each waits for the one before it so `reliability.jsonl` keeps record order.
+    @MainActor private static var lastRecordTask: Task<Void, Never>?
 
     static func defaultFileURL() -> URL {
         FileManager.default.transcriptedLogsDirURL.appendingPathComponent(fileName)
@@ -98,13 +101,17 @@ enum ReliabilityPacketRecorder {
         guard taxonomy(forEngine: event.engine, event: event.event) != nil else { return }
         let recordTaskID = pendingRecordTasks.reserveID()
         let tracker = pendingRecordTasks
+        let previousRecord = lastRecordTask
         let recordTask = Task.detached(priority: .utility) { [event, tracker] in
-            if let packet = packet(from: event) {
+            let packet = packet(from: event)
+            await previousRecord?.value
+            if let packet {
                 await writer.append(packet)
             }
             tracker.finish(id: recordTaskID)
         }
         pendingRecordTasks.attach(recordTask, id: recordTaskID)
+        lastRecordTask = recordTask
     }
 
     @MainActor

@@ -88,6 +88,29 @@ func testTranscriptionModelPreferences() {
         }
     }
 
+    runSuite("Cohere Transcribe 2B refuses to load under 16 GB with a message that says what to do") {
+        let refusal = TranscriptionModelVisibilityPolicy.cohereLoadRefusal(for: .transcribe2B, physicalMemoryBytes: 8 << 30)
+        assertNotNil(refusal, "a selection that reached an 8 GB Mac (synced, managed or picked before the gate) doesn't load")
+        assertTrue(refusal?.contains("16 GB") == true, refusal ?? "")
+        assertTrue(refusal?.contains("Cohere Nano") == true, "it names a model that works here: \(refusal ?? "")")
+        assertNil(TranscriptionModelVisibilityPolicy.cohereLoadRefusal(for: .transcribe2B, physicalMemoryBytes: 16 << 30))
+        assertNil(TranscriptionModelVisibilityPolicy.cohereLoadRefusal(for: .nano, physicalMemoryBytes: 8 << 30),
+                  "Nano has no memory gate")
+    }
+
+    runSuite("A Cohere download must leave room for recordings on the same disk") {
+        let gib: Int64 = 1 << 30
+        let twoB = CohereModelVariant.transcribe2B
+        assertFalse(twoB.hasRoomToDownload(remainingBytes: 2 * gib, freeBytes: 2 * gib + gib / 2),
+                    "a 2B download that only just fits would leave the next meeting no room")
+        assertTrue(twoB.hasRoomToDownload(remainingBytes: 2 * gib, freeBytes: 4 * gib))
+        assertFalse(CohereModelVariant.nano.hasRoomToDownload(remainingBytes: gib / 2, freeBytes: gib),
+                    "Nano keeps a headroom too")
+        assertTrue(CohereModelVariant.nano.hasRoomToDownload(remainingBytes: gib / 2, freeBytes: 2 * gib))
+        assertTrue(twoB.hasRoomToDownload(remainingBytes: 0, freeBytes: 0), "nothing left to download needs no room")
+        assertTrue(twoB.hasRoomToDownload(remainingBytes: 2 * gib, freeBytes: nil), "a volume that won't say isn't blocked")
+    }
+
     runSuite("The 2B's picker copy says what it's for and what it costs") {
         let summary = TranscriptionModelChoice.cohereTranscribe2B.summary
         assertTrue(summary.contains("non-English and mixed-language speech in those languages"),

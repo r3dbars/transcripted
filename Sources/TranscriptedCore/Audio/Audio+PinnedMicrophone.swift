@@ -152,9 +152,9 @@ extension Audio {
             }
             try capture.start(
                 muteTimeline: writeContext.muteTimeline,
-                roomLevelHandler: { [weak self] level in
+                roomLevelHandler: { [weak self] measure in
                     guard let self, self.recordingSessionGeneration == sessionGeneration else { return }
-                    self.publishMicLevel(level)
+                    self.publishMicLevel(measure())
                 },
                 bufferCallback: { [weak self] buffer, peak in
                     self?.handleMicBuffer(buffer, timing: .redactedBeforeConversion(rawPeak: peak), writeContext: writeContext)
