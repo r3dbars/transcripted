@@ -208,14 +208,18 @@ struct SpeakerPersonRow: View {
                     expandedPersonID = nil
                 }
             }
+            // Merge renames past transcripts: Return cancels, like Delete.
             Button("Cancel", role: .cancel) {}
+                .keyboardShortcut(.defaultAction)
         } message: { _ in
             Text("Combines their voices and renames past transcripts. You can undo it from •••; past transcripts keep the merged name.")
         }
         .alert(unmergeConfirmationTitle, isPresented: $showUnmergeConfirmation) {
             Button("Undo merge") {
+                actionErrorMessage = nil
                 model.unmerge(into: profile) { didUnmerge in
                     if didUnmerge { SpeakerLibraryEditTelemetry.track(.unmergePeople, surface: .speakersPage, wasAutoLabeled: nil) }
+                    actionErrorMessage = didUnmerge ? nil : "Couldn't undo the merge. Try again."
                 }
             }
             Button("Cancel", role: .cancel) {}

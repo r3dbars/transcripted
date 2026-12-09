@@ -63,9 +63,11 @@ enum SpeakerReviewCardProgress {
     }
 
     /// "Weekly sync is done · 2 voices named", or just "Weekly sync is done".
-    static func doneLine(callTitle: String, namedCount: Int) -> String {
+    static func doneLine(callTitle: String, namedCount: Int, skipped: Bool = false) -> String {
         let title = callTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        let head = title.isEmpty ? "This meeting is done" : "\(title) is done"
+        let head = skipped
+            ? (title.isEmpty ? "This meeting was skipped" : "\(title) was skipped")
+            : (title.isEmpty ? "This meeting is done" : "\(title) is done")
         switch namedCount {
         case ..<1: return head
         case 1: return "\(head) · 1 voice named"
