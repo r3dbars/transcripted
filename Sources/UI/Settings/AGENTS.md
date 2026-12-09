@@ -134,6 +134,8 @@ The combined settings page is card-based: four visible groups (Dictation, Meetin
 
 `MeetingTitlesSettingsRow.swift` / `MeetingTitlesSettingsCopy.swift` — Settings › Meetings "Titles and summaries" (off by default), the last row of the visible Meetings group: observes only `MeetingTitlesController.shared`, so download progress redraws this row and nothing else; the words live in the copy file (tested).
 
+`MeetingTitlesLocalEndpointRow.swift` — under it, shown only while titles are on: "Use my own local model" (off by default), the server address and model name in `@AppStorage` (`MeetingTitlesLocalEndpointPreferences`), and the live `MeetingTitlesLocalEndpoint.validate` message (non-loopback addresses are refused there and never contacted).
+
 One file per page split out of the shell: `AboutSettingsPage.swift` (version, Automatic updates, Feedback, Send diagnostics and Email support in Advanced; also `SupportFilesSettingsRow` for Advanced › App), `DictationsSettingsPage.swift`, `GeneralSettingsPage.swift`, `HomeSettingsPage.swift`, `PeopleSettingsPage.swift`, `StorageSettingsPage.swift` (Settings › Library: folder, meeting and dictation audio windows, Free up space with its breakdown, including leftover writing autocomplete models and the meeting titles model, which can go only while Titles and summaries and dictation Smarter cleanup, which shares it, are both off), `TodaySettingsPage.swift`. The Beta, Support, and Writing pages were retired; Nemotron is the diarization default with no toggle (`Sources/Support/DiarizationBackendPreferences.swift`), while Core itself defaults to pyannote (`Sources/TranscriptedCore/AGENTS.md`).
 
 ## Verify
