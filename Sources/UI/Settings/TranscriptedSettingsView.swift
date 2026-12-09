@@ -259,7 +259,7 @@ struct TranscriptedSettingsView: View {
             handleMeetingArtifactRecoveryAlert(alert)
         }
         .onReceive(NotificationCenter.default.publisher(for: .dictationTranscriptDidSave).receive(on: DispatchQueue.main)) { _ in
-            refreshRecentCaptures(isLibraryChange: true)
+            refreshRecentCaptures(isLibraryChange: true, recountTotals: false)
         }
         .onReceive(NotificationCenter.default.publisher(for: .transcriptionModelPreferenceDidChange)) { _ in
             preferredTranscriptionModel = TranscriptionModelPreferences.preferredModel()
@@ -758,7 +758,7 @@ struct TranscriptedSettingsView: View {
                         }
                     },
                     finalize: {
-                        refreshRecentCaptures(force: true)
+                        refreshRecentCaptures(force: true, recountTotals: false)
                         // A deleted meeting must not live on as a dictionary-fix backup.
                         let deletedTranscripts = payload.plan.transcriptURLs
                         Task.detached(priority: .utility) {

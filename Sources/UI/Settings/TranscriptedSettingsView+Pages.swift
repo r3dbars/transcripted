@@ -598,7 +598,7 @@ extension TranscriptedSettingsView {
                                     retry: { refreshRecentCaptures(force: true) }
                                 )
                             }
-                            refreshRecentCaptures(force: true)
+                            refreshRecentCaptures(force: true, recountTotals: false)
                         }
                     },
                     finalize: {
@@ -607,7 +607,7 @@ extension TranscriptedSettingsView {
                             await Task.detached(priority: .utility) {
                                 _ = DictationAudioArchive.deleteKeptAudio(for: entry)
                             }.value
-                            refreshRecentCaptures(force: true)
+                            refreshRecentCaptures(force: true, recountTotals: false)
                         }
                     }
                 )

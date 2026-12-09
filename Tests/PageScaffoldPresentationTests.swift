@@ -178,6 +178,21 @@ func testPageScaffoldPresentation() async {
         assertEqual(probe.loads, 3, "coming back after a change reads it")
     }
 
+    await runSuite("LibraryTotalsModel - one dictation save costs one read") {
+        let probe = LibraryTotalsLoaderProbe()
+        let center = NotificationCenter()
+        let model = LibraryTotalsModel(loader: probe.loader, notificationCenter: center)
+        model.setShown(true)
+        await model.settle()
+        assertEqual(probe.loads, 1, "the first show reads once")
+
+        center.post(name: .dictationTranscriptDidSave, object: nil)
+        await waitForLoads(probe, model: model, atLeast: 2)
+        await yieldToMainActor()
+        await model.settle()
+        assertEqual(probe.loads, 2, "a single save reads the library once, with no trailing repeat")
+    }
+
     await runSuite("LibraryTotalsModel - changes during a read coalesce into one more read") {
         let probe = LibraryTotalsLoaderProbe()
         let model = LibraryTotalsModel(loader: probe.loader, notificationCenter: NotificationCenter())
