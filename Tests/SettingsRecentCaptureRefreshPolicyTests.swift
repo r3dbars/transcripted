@@ -152,7 +152,7 @@ func testSettingsRecentCaptureRefreshPolicy() {
         assertEqual(TranscriptedSettingsPage.today.title, "Stats", "Stats page title")
         assertEqual(TranscriptedSettingsPage.today.systemImage, "chart.bar.fill", "Stats uses the bar chart symbol")
         assertEqual(TranscriptedSettingsPage.today.navigationHelp, "Stats  ⌘5", "Stats row tooltip names its shortcut")
-        assertEqual(TranscriptedSettingsPage.connectAgent.title, "Agent", "agent page title should stay short")
+        assertEqual(TranscriptedSettingsPage.connectAgent.title, "Agents", "agents page title should stay short")
         assertEqual(TranscriptedSettingsPage.people.title, "Speakers", "people page should stay focused on speaker naming")
         assertEqual(
             Set(TranscriptedSettingsPage.allCases.map(\.rawValue)).count,

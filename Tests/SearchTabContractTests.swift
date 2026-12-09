@@ -110,8 +110,15 @@ func testSearchTabContract() async {
         )
     }
 
-    runSuite("TranscriptedSettingsPage keeps Agent as the home for AI search without adding a sixth tab") {
-        assertEqual(TranscriptedSettingsPage.connectAgent.title, "Agent")
+    runSuite("TranscriptedSettingsPage keeps Agents as the home for AI search without adding a sixth tab") {
+        assertEqual(TranscriptedSettingsPage.connectAgent.title, "Agents")
+        assertEqual(TranscriptedSettingsPage.connectAgent.rawValue, "connectAgent", "raw value stays for deep links")
+        assertEqual(TranscriptedSettingsPage.connectAgent.analyticsValue, "connect_agent", "analytics id stays")
+        assertEqual(
+            TranscriptedSettingsPage.connectAgent.automationIdentifier,
+            "transcripted.settings.sidebar.connect-agent",
+            "sidebar automation id stays"
+        )
         assertEqual(TranscriptedSettingsPage.connectAgent.navigationShortcutKey, "4")
         assertEqual(TranscriptedSettingsPage.today.navigationShortcutKey, "5")
     }

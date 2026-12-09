@@ -59,6 +59,11 @@ final class SearchSettingsViewModel: ObservableObject {
     @Published private(set) var meetingFileCount = 0
     @Published private(set) var dictationDayCount = 0
     @Published private(set) var writingDayCount = 0
+    /// Per-source counts and date ranges for the "What agents can see" cards,
+    /// folded from the same snapshot pass as the counts above (no extra scan).
+    @Published private(set) var meetingFacts = AgentSourcePresentation.Facts()
+    @Published private(set) var dictationFacts = AgentSourcePresentation.Facts()
+    @Published private(set) var writingFacts = AgentSourcePresentation.Facts()
     @Published private(set) var embeddedFileCount = 0
     @Published private(set) var totalSearchableFileCount = 0
     @Published private(set) var filteredSearchableFiles: [SearchIndexFile] = []
@@ -416,6 +421,28 @@ final class SearchSettingsViewModel: ObservableObject {
         NSWorkspace.shared.open(url)
     }
 
+    /// The folder a source's files live in, for "Show files". Prefers a
+    /// current folder that exists over a legacy one.
+    func folderPath(for kind: AgentSourcePresentation.Kind) -> String? {
+        let key: String
+        switch kind {
+        case .meetings: key = "meeting"
+        case .dictations: key = "dictation"
+        case .writing: key = "writing"
+        }
+        let matching = folders.filter { $0.kind == key }
+        return (matching.first { $0.exists && !$0.isLegacy } ?? matching.first { $0.exists } ?? matching.first)?.path
+    }
+
+    /// Opens the source's folder in Finder; if it hasn't been created yet,
+    /// the folder above it.
+    func showFiles(for kind: AgentSourcePresentation.Kind) {
+        guard let path = folderPath(for: kind) else { return }
+        let url = URL(fileURLWithPath: path, isDirectory: true)
+        let target = FileManager.default.fileExists(atPath: url.path) ? url : url.deletingLastPathComponent()
+        NSWorkspace.shared.open(target)
+    }
+
     func revealInFinder(at path: String) {
         let url = URL(fileURLWithPath: path)
         let target = FileManager.default.fileExists(atPath: url.path)
@@ -654,11 +681,44 @@ final class SearchSettingsViewModel: ObservableObject {
         }
     }
 
+    /// Running totals for one source while the snapshot is walked once.
+    private struct SourceTally {
+        var files = 0
+        var entries = 0
+        var allFilesReportedEntries = true
+        var firstDay: String?
+        var lastDay: String?
+
+        mutating func add(_ file: SearchIndexFile) {
+            files += 1
+            if let count = file.entryCount {
+                entries += count
+            } else {
+                allFilesReportedEntries = false
+            }
+            guard AgentSourcePresentation.isDay(file.date) else { return }
+            if firstDay.map({ file.date < $0 }) ?? true { firstDay = file.date }
+            if lastDay.map({ file.date > $0 }) ?? true { lastDay = file.date }
+        }
+
+        func facts(countsEntries: Bool) -> AgentSourcePresentation.Facts {
+            AgentSourcePresentation.Facts(
+                fileCount: files,
+                entryCount: countsEntries && files > 0 && allFilesReportedEntries ? entries : nil,
+                firstDay: firstDay,
+                lastDay: lastDay
+            )
+        }
+    }
+
     private func recomputeDerivedFileState() {
         let allFiles = snapshot?.searchableFiles ?? []
         var meetings = 0
         var dictations = 0
         var writing = 0
+        var meetingTally = SourceTally()
+        var dictationTally = SourceTally()
+        var writingTally = SourceTally()
         var enabledTotal = 0
         var embeddedTotal = 0
         var enabledFiles: [SearchIndexFile] = []
@@ -672,12 +732,15 @@ final class SearchSettingsViewModel: ObservableObject {
             switch file.kind {
             case "meeting":
                 meetings += 1
+                meetingTally.add(file)
                 isEnabled = sources.meetings
             case "dictation":
                 dictations += 1
+                dictationTally.add(file)
                 isEnabled = sources.dictations
             case "writing":
                 writing += 1
+                writingTally.add(file)
                 isEnabled = sources.writing
             default:
                 isEnabled = false
@@ -713,6 +776,9 @@ final class SearchSettingsViewModel: ObservableObject {
         meetingFileCount = meetings
         dictationDayCount = dictations
         writingDayCount = writing
+        meetingFacts = meetingTally.facts(countsEntries: false)
+        dictationFacts = dictationTally.facts(countsEntries: true)
+        writingFacts = writingTally.facts(countsEntries: true)
         totalSearchableFileCount = enabledTotal
         embeddedFileCount = embeddedTotal
         filteredSearchableFiles = enabledFiles

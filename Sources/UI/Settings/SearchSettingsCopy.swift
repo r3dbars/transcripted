@@ -6,6 +6,10 @@ enum SearchSettingsCopy {
     static let smartSearchTitle = "Smart search"
     static let smartSearchOnTitle = "Smart search is on"
     static let smartSearchOffTitle = "Smart search is off"
+    /// What Smart search does, said plainly on the Agents page card.
+    static let smartSearchPlainSummary = "Finds meetings, dictations and writing by meaning, not just exact words. Runs on this Mac."
+    /// The model and its download size, as the card's label.
+    static let smartSearchModelLabel = "EmbeddingGemma 2 · 310 MB"
     static let smartSearchOffSummary = "Matching exact words only · 310 MB freed"
     static let smartSearchInfoHowItWorks = "Instead of matching only exact words, your AI can find notes by meaning — for example, searching “pricing pushback” finds a meeting where someone said “they balked at the annual tier.”"
     static let smartSearchInfoDetails = "Powered locally by Google EmbeddingGemma 2 (310 MB, Apache 2.0). Automatically indexes new captures in the background and sleeps when idle. Everything stays on this Mac."

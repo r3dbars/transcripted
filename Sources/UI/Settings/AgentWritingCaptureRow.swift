@@ -1,9 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// Writing source row with compact ⋯ options menu, mounted ONLY while Writing capture
-/// is enabled (so users who haven't opted into Writing incur zero `/Applications`
-/// scans or Carbon probes).
+/// Writing capture controls (status, Resume, the ⋯ options menu and its notices),
+/// under the Writing source card. Mounted ONLY while Writing capture is enabled
+/// (so users who haven't opted into Writing incur zero `/Applications` scans or
+/// Carbon probes). The include-in-search toggle lives on the Writing card.
 struct WritingCaptureEnabledRow: View {
     @ObservedObject var viewModel: SearchSettingsViewModel
     @ObservedObject var model: WritingCaptureCardModel
@@ -18,25 +19,14 @@ struct WritingCaptureEnabledRow: View {
         model.scopeMode == .picked ? model.pickedBundleIdentifiers.count : nil
     }
 
-    private var dotOpacity: Double {
-        if !viewModel.sources.writing { return 0.35 }
-        if model.isPaused { return 0.45 }
-        return 1
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                Circle()
-                    .fill(LibraryTokens.writingStream.opacity(dotOpacity))
-                    .frame(width: 7, height: 7)
-                    .accessibilityHidden(true)
-
-                Text("Writing")
+            HStack(spacing: AgentsPageLayout.compactRowVertical) {
+                Text("Writing capture")
                     .font(LibraryTokens.rowTitle)
                     .foregroundStyle(LibraryTokens.ink)
 
-                Spacer(minLength: 8)
+                Spacer(minLength: AgentsPageLayout.labelToCard)
 
                 Text(SearchSettingsCopy.writingSubtitle(
                     searchEnabled: viewModel.sources.writing,
@@ -47,8 +37,7 @@ struct WritingCaptureEnabledRow: View {
                     pickedAppCount: pickedAppCount,
                     hasLoadedSnapshot: viewModel.snapshot != nil
                 ))
-                .font(LibraryTokens.meta)
-                .monospacedDigit()
+                .font(LibraryTokens.metaNumeric)
                 .foregroundStyle(viewModel.sources.writing ? LibraryTokens.ink2 : LibraryTokens.ink3)
 
                 if model.isPaused {
@@ -62,20 +51,9 @@ struct WritingCaptureEnabledRow: View {
                 }
 
                 writingOptionsMenu
-
-                Toggle("Writing", isOn: Binding(
-                    get: { viewModel.sources.writing },
-                    set: { viewModel.setWritingEnabled($0) }
-                ))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .disabled(!viewModel.hasLoadedSources)
-                .accessibilityLabel("Include Writing in AI search")
-                .accessibilityIdentifier("transcripted.settings.search.source.writing")
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
+            .padding(.horizontal, AgentsPageLayout.rowHorizontal)
+            .padding(.vertical, AgentsPageLayout.rowVertical)
             .help(SearchSettingsCopy.writingHelp(
                 searchEnabled: viewModel.sources.writing,
                 captureEnabled: true,
@@ -86,13 +64,13 @@ struct WritingCaptureEnabledRow: View {
             ))
 
             if hasInlineDetail {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: AgentsPageLayout.compactRowVertical) {
                     if model.keyboardStatus != .ready { keyboardNotice }
                     if model.saveProblem {
                         attentionNotice("Writing couldn't be saved to this folder. Check that your capture folder is writable.")
                     }
                     if model.isDeleting {
-                        HStack(spacing: 8) {
+                        HStack(spacing: AgentsPageLayout.labelToCard) {
                             ProgressView()
                                 .controlSize(.small)
                             Text("Deleting saved writing…")
@@ -106,10 +84,8 @@ struct WritingCaptureEnabledRow: View {
                     if model.scopeMode == .picked && showPickedApps { pickedAppsList }
                     if confirmingStop { stopConfirmationBox }
                 }
-                .padding(.leading, 31)
-                .padding(.trailing, 14)
-                .padding(.bottom, 12)
-                .padding(.top, 2)
+                .padding(.horizontal, AgentsPageLayout.rowHorizontal)
+                .padding(.bottom, AgentsPageLayout.rowVertical)
             }
         }
         .onAppear { model.appear() }
@@ -193,7 +169,7 @@ struct WritingCaptureEnabledRow: View {
             .accessibilityIdentifier("transcripted.settings.agent.writing-capture.delete-all")
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 12, weight: .semibold))
+                .font(TextRole.meta.font(weight: .semibold))
                 .foregroundStyle(isHoveringMenu ? LibraryTokens.ink : LibraryTokens.ink3)
                 .frame(width: 24, height: 24)
                 .background(
@@ -212,13 +188,13 @@ struct WritingCaptureEnabledRow: View {
     }
 
     private var stopConfirmationBox: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AgentsPageLayout.labelToCard) {
             Text("Stop saving what you type? Existing files stay on this Mac unless you delete them.")
                 .font(LibraryTokens.meta)
                 .foregroundStyle(LibraryTokens.ink2)
                 .fixedSize(horizontal: false, vertical: true)
 
-            HStack(spacing: 8) {
+            HStack(spacing: AgentsPageLayout.labelToCard) {
                 Button("Stop, keep files") {
                     confirmingStop = false
                     onStopKeepFiles()
@@ -241,7 +217,7 @@ struct WritingCaptureEnabledRow: View {
                 .buttonStyle(.transcriptedQuiet)
             }
         }
-        .padding(10)
+        .padding(AgentsPageLayout.compactRowVertical)
         .background(
             RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
                 .fill(LibraryTokens.contentBackground)
@@ -254,7 +230,7 @@ struct WritingCaptureEnabledRow: View {
 
     @ViewBuilder
     private var keyboardNotice: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: AgentsPageLayout.labelToCard) {
             switch model.keyboardStatus {
             case .checking:
                 ProgressView().controlSize(.small)
@@ -293,7 +269,7 @@ struct WritingCaptureEnabledRow: View {
     }
 
     private var pickedAppsList: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: AgentsPageLayout.chipHorizontal) {
             HStack {
                 Text("Picked apps")
                     .font(LibraryTokens.meta.weight(.medium))
@@ -311,13 +287,13 @@ struct WritingCaptureEnabledRow: View {
                     .foregroundStyle(LibraryTokens.ink2)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: AgentsPageLayout.lineGap * 2) {
                         ForEach(model.appChoices) { app in
                             let selected = model.pickedBundleIdentifiers.contains(app.bundleIdentifier)
                             Button {
                                 model.togglePickedApp(app.bundleIdentifier)
                             } label: {
-                                HStack(spacing: 8) {
+                                HStack(spacing: AgentsPageLayout.labelToCard) {
                                     Image(systemName: selected ? "checkmark.square.fill" : "square")
                                         .foregroundStyle(selected ? LibraryTokens.ink : LibraryTokens.ink3)
                                     Text(app.name)
@@ -330,7 +306,7 @@ struct WritingCaptureEnabledRow: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    .padding(8)
+                    .padding(AgentsPageLayout.labelToCard)
                 }
                 .frame(maxHeight: 160)
                 .background(

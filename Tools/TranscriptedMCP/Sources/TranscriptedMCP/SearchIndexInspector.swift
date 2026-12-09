@@ -48,6 +48,10 @@ struct SearchInspectFile: Codable {
     let sizeBytes: Int64
     let enabled: Bool
     let indexState: String // "meaning" | "indexing" | "words" | "pending" | "excluded"
+    /// Entries in a dictation or writing day file, from the index; nil for
+    /// meetings and for a file the index hasn't read yet. Additive: the app
+    /// treats a missing key as unknown.
+    var entryCount: Int? = nil
 }
 
 struct SearchInspectSkippedFile: Codable {
@@ -414,7 +418,8 @@ enum SearchIndexInspector {
                 folderPath: folderPath,
                 sizeBytes: sizeBytes,
                 enabled: enabled,
-                indexState: indexState
+                indexState: indexState,
+                entryCount: artifactKind == .meeting ? nil : dbEntry?.entryCount
             ))
         }
 

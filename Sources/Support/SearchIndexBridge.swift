@@ -44,6 +44,9 @@ struct SearchIndexFile: Codable, Equatable, Identifiable, Sendable {
     let sizeBytes: Int64
     let enabled: Bool
     let indexState: String
+    /// Entries in a dictation or writing day file. Nil for a meeting, and for
+    /// a helper from before this field existed.
+    var entryCount: Int? = nil
 }
 
 struct SearchIndexSkippedFile: Codable, Equatable, Identifiable, Sendable {

@@ -67,7 +67,7 @@ enum TranscriptedSettingsPage: String, CaseIterable, Identifiable {
         case .dictations: return "Dictations"
         case .writing: return "Writing"
         case .people: return "Speakers"
-        case .connectAgent: return "Agent"
+        case .connectAgent: return "Agents"
         case .today: return "Stats"
         case .general: return "Settings"
         }
