@@ -82,6 +82,76 @@ func testHomeMeetingSelectableText() async {
         assertNil(fixWord(in: endMenu), "and offers no fix")
     }
 
+    runSuite("Right-clicking inside a selection keeps it, even on a space, punctuation or part of a word") {
+        let line = TranscriptLineInWindow("We saw Cuban eighties films, Kubernetes, and the cloud today.")
+        let phrase = line.range(of: "Cuban eighties")
+        line.view.setSelectedRange(phrase)
+        let spaceInPhrase = NSRange(location: phrase.location + 5, length: 1)
+        let onSpace = line.view.menu(for: line.mouseDown(at: line.midpoint(of: spaceInPhrase)))
+        assertEqual(line.view.selectedRange(), phrase, "a click on the space inside a selected phrase keeps the phrase")
+        assertEqual(fixWord(in: onSpace), "Cuban eighties", "and offers to fix the whole phrase")
+
+        let kubernetes = line.range(of: "Kubernetes,")
+        line.view.setSelectedRange(kubernetes)
+        let comma = NSRange(location: NSMaxRange(kubernetes) - 1, length: 1)
+        let onComma = line.view.menu(for: line.mouseDown(at: line.midpoint(of: comma)))
+        assertEqual(line.view.selectedRange(), kubernetes, "a click on punctuation inside the selection keeps it")
+        assertEqual(fixWord(in: onComma), "Kubernetes", "and offers the selected word without its comma")
+
+        let cloud = line.range(of: "cloud")
+        let loud = NSRange(location: cloud.location + 1, length: 4)
+        line.view.setSelectedRange(loud)
+        let onPart = line.view.menu(for: line.mouseDown(at: line.midpoint(of: loud)))
+        assertEqual(line.view.selectedRange(), loud, "a click inside part of a selected word keeps that part")
+        assertNil(fixWord(in: onPart), "and offers no fix, since part of a word isn't a word")
+
+        let outside = line.view.menu(for: line.mouseDown(at: line.midpoint(of: line.range(of: "films"))))
+        assertEqual(line.view.selectedRange(), line.range(of: "films"), "a click on a word outside the selection selects that word")
+        assertEqual(fixWord(in: outside), "films", "and offers it")
+    }
+
+    runSuite("Control-Return keeps the selection when the menu opens over a space or symbol in it") {
+        // AppKit opens a keyboard menu by sending a right mouse-down at the
+        // selection's middle, which can land on a space or a symbol.
+        let line = TranscriptLineInWindow("We use cloud code and C++ daily.")
+        let phrase = line.range(of: "cloud code")
+        line.view.setSelectedRange(phrase)
+        let phraseMenu = line.view.menu(for: line.mouseDown(at: line.midpoint(of: phrase)))
+        assertEqual(line.view.selectedRange(), phrase, "the selected phrase stays selected")
+        assertEqual(fixWord(in: phraseMenu), "cloud code", "and Fix spelling acts on it")
+
+        let cpp = line.range(of: "C++")
+        line.view.setSelectedRange(cpp)
+        let cppMenu = line.view.menu(for: line.mouseDown(at: line.midpoint(of: cpp)))
+        assertEqual(line.view.selectedRange(), cpp, "a selected symbol word stays selected")
+        assertNotNil(fixWord(in: cppMenu), "and Fix spelling is offered for it")
+    }
+
+    runSuite("The system text menu items keep working after the menu is built") {
+        let line = TranscriptLineInWindow("We deployed it to the cloud today.")
+        let cloud = line.range(of: "cloud")
+        var built: NSMenu?
+        autoreleasepool {
+            built = line.view.menu(for: line.mouseDown(at: line.midpoint(of: cloud)))
+        }
+        guard let menu = built else { return assertNotNil(built, "a menu is built") }
+        menu.update()
+        let systemItems = menu.items.filter { $0.title.hasPrefix("Look Up") || $0.title.hasPrefix("Translate") }
+        for item in systemItems {
+            assertNotNil(item.target, "\(item.title) still has its target once the menu is returned")
+            assertTrue(item.isEnabled, "\(item.title) stays enabled")
+        }
+        assertFalse(
+            (NSTextView.defaultMenu?.items ?? []).contains { $0.title == HomeMeetingTranscriptTextView.fixSpellingTitle },
+            "Fix spelling is never added to the shared default text menu"
+        )
+        let again = line.view.menu(for: line.mouseDown(at: line.midpoint(of: cloud)))
+        assertEqual(
+            again?.items.filter { $0.title == HomeMeetingTranscriptTextView.fixSpellingTitle }.count, 1,
+            "a second menu has Fix spelling once"
+        )
+    }
+
     runSuite("VoiceOver offers Fix spelling only for a whole selected word") {
         let view = HomeMeetingTranscriptTextView.make()
         var fixed: [String] = []
