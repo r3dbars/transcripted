@@ -86,6 +86,16 @@ func testNotchIslandMessageTier() {
         assertNil(tierLayout(dictation: NotchIslandDictationContent(phase: .message(message)), expanded: true).drop,
                   "the wings already say it all, so a hover adds nothing")
 
+        let commandReturn = NotchIslandDictationContent.Message(
+            tone: .notice,
+            text: DictationDeliveryPresentation.likelyPastedAutoSendNotice(for: .commandEnter),
+            actionTitle: nil
+        )
+        let commandLayout = tierLayout(dictation: NotchIslandDictationContent(phase: .message(commandReturn)))
+        assertNil(commandLayout.drop, "the ⌘Return note passes the same way")
+        assertEqual(commandLayout.right, [.text("Press ⌘Return", .secondary)],
+                    "the wing names the key that sends in this app, not a Return that adds a newline")
+
         let withRepair = NotchIslandDictationContent.Message(
             tone: .notice,
             text: "\(DictationDeliveryPresentation.likelyPastedAutoSendNotice) \(DictationDeliveryPresentation.pendingAudioNotice)",

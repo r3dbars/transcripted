@@ -83,6 +83,7 @@ extension DictationSessionController {
                 notification: .announcementRequested,
                 userInfo: [
                     .announcement: DictationSessionCapWarningPolicy.announcement(
+                        remainingSeconds: remainingSeconds,
                         shortcutMode: currentDictationShortcutMode
                     ),
                     .priority: NSAccessibilityPriorityLevel.high.rawValue,

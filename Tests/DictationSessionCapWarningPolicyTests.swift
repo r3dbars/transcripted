@@ -40,8 +40,27 @@ func testDictationSessionCapWarningPolicy() {
             assertTrue(notice.count <= DictationEscapeCancelPolicy.confirmNotice.count + 2, "\(notice) is too long for the mini pill")
         }
         assertFalse(
-            DictationSessionCapWarningPolicy.announcement(shortcutMode: .handsFree).contains("Let go"),
+            DictationSessionCapWarningPolicy.announcement(remainingSeconds: 30, shortcutMode: .handsFree).contains("Let go"),
             "VoiceOver copy follows the shortcut too"
+        )
+    }
+
+    runSuite("The VoiceOver cap warning speaks the seconds actually left") {
+        assertEqual(
+            DictationSessionCapWarningPolicy.announcement(remainingSeconds: 30, shortcutMode: nil),
+            "Dictation stops in 30 seconds.",
+            "on time, it says 30 seconds"
+        )
+        // An Esc confirm prompt held the slot, so the countdown shows late.
+        assertEqual(
+            DictationSessionCapWarningPolicy.announcement(remainingSeconds: 25.4, shortcutMode: .pushToTalk),
+            "Dictation stops in 26 seconds. Let go of the key to finish now.",
+            "a late warning matches the pill's count, not 30"
+        )
+        assertEqual(
+            DictationSessionCapWarningPolicy.announcement(remainingSeconds: 0.3, shortcutMode: nil),
+            "Dictation stops in 1 second.",
+            "the last second is singular"
         )
     }
 

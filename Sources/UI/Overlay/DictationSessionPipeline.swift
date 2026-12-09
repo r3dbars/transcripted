@@ -84,6 +84,9 @@ protocol DictationSessionPipelineHost: AnyObject {
     )
     /// Offers Retry Saving Audio when the text saved but its audio didn't move.
     func showPendingAudioRetention(_ result: DictationTranscriptPersistenceResult)
+    /// Shows how a paste the user asked for went, keeping words that didn't
+    /// land on screen with their Paste or Copy.
+    func presentDelivery(_ presentation: DictationDeliveryPresentation, of text: String)
     func dictationContext(extra: [String: String]) -> [String: String]
 }
 
@@ -553,9 +556,11 @@ extension DictationSessionPipelineHost {
                 switch presentation {
                 case .success:
                     showPasted()
-                case .clipboardNotice(let message), .notPasted(message: let message, unconfirmed: _),
-                     .clipboardBusy(message: let message, hint: _), .error(let message):
+                case .error(let message):
                     showError(message)
+                case .clipboardNotice, .notPasted, .clipboardBusy:
+                    // The words stay one click away, like any take that didn't paste.
+                    self.presentDelivery(presentation, of: heldText)
                 }
                 if presentation.canOfferAudioRetentionRetry { self.showPendingAudioRetention(result) }
             }

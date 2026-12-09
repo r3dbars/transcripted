@@ -197,7 +197,7 @@ extension ClipboardRestoringTextPaster {
                 reason: .focusChanged
             ),
             writeFailed: .failed(
-                "Focus moved, and Transcripted couldn't put the text on your clipboard. It's still saved in your dictation history.",
+                "Focus moved, and Transcripted couldn't put the text on your clipboard. \(DictationPasteSavedClaim.stillSaved)",
                 reason: .focusChangeClipboardWriteFailed
             )
         )

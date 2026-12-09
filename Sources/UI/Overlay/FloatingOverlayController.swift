@@ -391,6 +391,7 @@ class FloatingOverlayController {
         _ text: String,
         fallbackMessage: String,
         unconfirmed: Bool = false,
+        hint: String? = nil,
         openAccessibilitySettings: (() -> Void)? = nil,
         paste: @escaping () -> Void
     ) {
@@ -410,7 +411,7 @@ class FloatingOverlayController {
         showMessage(unconfirmed ? "Maybe pasted" : "Not pasted", tone: .notice, kind: .other, notPasted: NotPastedNotice(
             text: text,
             actionTitle: "Paste",
-            hint: unconfirmed ? "If the words aren\u{2019}t there, paste them again." : nil,
+            hint: hint ?? (unconfirmed ? "If the words aren\u{2019}t there, paste them again." : nil),
             watchesForManualPaste: true,
             action: paste
         ))

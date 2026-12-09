@@ -193,18 +193,32 @@ struct DictationEarlyReleasePresentationPolicy {
 
     static let microphoneNotReadyMessage = "Mic wasn't ready yet. Nothing was recorded. Try again."
     static let shortTapMessage = "Hold the key while you speak. Push to Talk records until you let go."
+    /// The start was waiting on macOS's microphone prompt, not on the mic:
+    /// letting go to click Allow is expected, so say what comes next.
+    static let awaitingPermissionMessage = "Allow microphone access, then press the key again."
 
-    static func message(shortcutMode: DictationShortcutMode?, pendingForMs: Int) -> String {
-        blamesMicrophone(shortcutMode: shortcutMode, pendingForMs: pendingForMs)
+    static func message(
+        shortcutMode: DictationShortcutMode?,
+        pendingForMs: Int,
+        pendingStage: DictationPendingStartStage? = nil
+    ) -> String {
+        if pendingStage == .awaitingMicrophonePermission { return awaitingPermissionMessage }
+        return blamesMicrophone(shortcutMode: shortcutMode, pendingForMs: pendingForMs)
             ? microphoneNotReadyMessage
             : shortTapMessage
     }
 
     /// True when the user is told "Mic wasn't ready": a Hands-Free second
     /// press, a mode we don't know (UI retry), or a Push to Talk release at or
-    /// past `shortTapThresholdMs`. False only for a tapped Push to Talk key.
-    static func blamesMicrophone(shortcutMode: DictationShortcutMode?, pendingForMs: Int) -> Bool {
-        !(shortcutMode == .pushToTalk && pendingForMs < shortTapThresholdMs)
+    /// past `shortTapThresholdMs`. False for a tapped Push to Talk key, and
+    /// for a release while the microphone permission prompt was up.
+    static func blamesMicrophone(
+        shortcutMode: DictationShortcutMode?,
+        pendingForMs: Int,
+        pendingStage: DictationPendingStartStage? = nil
+    ) -> Bool {
+        if pendingStage == .awaitingMicrophonePermission { return false }
+        return !(shortcutMode == .pushToTalk && pendingForMs < shortTapThresholdMs)
     }
 }
 
@@ -228,10 +242,15 @@ struct DictationEarlyReleaseCancelReport: Equatable {
     /// volume. It still goes out as `.error`, so the local log, the
     /// reliability packet and PostHog's `reliability_failure_observed` count
     /// are the same for every early release.
-    static func forwardsToSentry(shortcutMode: DictationShortcutMode?, pendingForMs: Int) -> Bool {
+    static func forwardsToSentry(
+        shortcutMode: DictationShortcutMode?,
+        pendingForMs: Int,
+        pendingStage: DictationPendingStartStage? = nil
+    ) -> Bool {
         DictationEarlyReleasePresentationPolicy.blamesMicrophone(
             shortcutMode: shortcutMode,
-            pendingForMs: pendingForMs
+            pendingForMs: pendingForMs,
+            pendingStage: pendingStage
         )
     }
 
@@ -274,15 +293,22 @@ enum DictationActiveTaskCancellationPolicy {
         cancelRecording: Bool,
         recordingStartWasInFlight: Bool,
         sttIsRecording: Bool,
-        sttIsTranscribing: Bool
+        sttIsTranscribing: Bool,
+        discardsRetainedRecording: Bool = false,
+        hasRecoverableRecording: Bool = false
     ) -> DictationActiveTaskCancellationPlan {
         DictationActiveTaskCancellationPlan(
             // Cancellation is cooperative: queued work can exit immediately,
             // while native inference retains its busy state until it returns.
             cancelStreamingTask: true,
+            // An explicit discard (Esc) after the mic stopped, while the stop
+            // waits on the model or its WAV, also drops the audio still in
+            // memory. Kept there, it would refuse every new take and Quit
+            // after its WAV is deleted.
             cancelSpeechEngine: cancelRecording
                 && !sttIsTranscribing
-                && (sttIsRecording || recordingStartWasInFlight)
+                && (sttIsRecording || recordingStartWasInFlight
+                    || (discardsRetainedRecording && hasRecoverableRecording))
         )
     }
 }
@@ -349,7 +375,13 @@ enum DictationInterruptedAudioReadmission {
         var hasRecoverableRecording: @MainActor () -> Bool
         var audioGone: @MainActor () -> Void
         var resetStopFence: @MainActor () -> Void
+        /// Puts the take back in the listening state the stop pipeline admits.
         var readmit: @MainActor () -> Void
+        /// The stop pipeline on the kept audio.
+        var stop: @MainActor () -> Void
+        /// The mic is already closed, so leave the listening pill right away
+        /// instead of waiting for the saved copy to finish writing.
+        var afterStop: @MainActor () -> Void
     }
 
     static func run(_ steps: Steps) async -> Outcome {
@@ -361,6 +393,8 @@ enum DictationInterruptedAudioReadmission {
         }
         steps.resetStopFence()
         steps.readmit()
+        steps.stop()
+        steps.afterStop()
         return .readmitted
     }
 }

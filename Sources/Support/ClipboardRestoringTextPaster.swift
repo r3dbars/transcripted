@@ -30,7 +30,7 @@ final class ClipboardRestoringTextPaster {
     }
 
     private static let unverifiedClipboardRecoveryFailure =
-        "Transcripted sent paste, but could not confirm it or place a recovery copy on the clipboard. Check your dictation history."
+        "Transcripted sent paste, but could not confirm it or place a recovery copy on the clipboard. \(DictationPasteSavedClaim.stillSaved)"
 
     /// Shown when nothing suggested the paste landed. A slow target can still
     /// paste after the wait (the text stays on the clipboard), so this must not
@@ -163,6 +163,7 @@ final class ClipboardRestoringTextPaster {
         pasteConfirmationWait: TimeInterval = TranscriptedConstants.clipboardPasteConfirmationWait,
         endWaitOnLikelyPaste: Bool = false,
         onLateConfirmation: (@MainActor (ClipboardPasteConfirmationDiagnostic) -> Void)? = nil,
+        onDispatched: (@MainActor () -> Void)? = nil,
         snapshotRead: ClipboardSnapshotReadContext = .production(),
         ownWindowTextInput: @MainActor (String) -> Bool = OwnWindowTextDelivery.insertIntoFocusedField
     ) -> TextPasteOutcome {
@@ -256,7 +257,7 @@ final class ClipboardRestoringTextPaster {
                     reason: .accessibilityMissing
                 ),
                 writeFailed: .failed(
-                    "Accessibility is off, and Transcripted couldn't put the text on your clipboard. It's still saved in your dictation history.",
+                    "Accessibility is off, and Transcripted couldn't put the text on your clipboard. \(DictationPasteSavedClaim.stillSaved)",
                     reason: .accessibilityFallbackClipboardWriteFailed
                 )
             )
@@ -328,7 +329,7 @@ final class ClipboardRestoringTextPaster {
             guard isCurrentOperation() else { return cancelledOutcome }
             guard wroteFallback, pasteboard.string(forType: .string) == text else {
                 return .failed(
-                    "Couldn't paste or copy the text automatically. It's still saved in your dictation history.",
+                    "Couldn't paste or copy the text automatically. \(DictationPasteSavedClaim.stillSaved)",
                     reason: .temporaryClipboardWriteFailed
                 )
             }
@@ -358,7 +359,7 @@ final class ClipboardRestoringTextPaster {
             restorePendingClipboard()
             guard copyTextToClipboard(text, to: pasteboard) else {
                 return .failed(
-                    "Couldn't paste or copy the text automatically. It's still saved in your dictation history.",
+                    "Couldn't paste or copy the text automatically. \(DictationPasteSavedClaim.stillSaved)",
                     reason: .pasteDispatchClipboardRecoveryFailed
                 )
             }
@@ -370,6 +371,8 @@ final class ClipboardRestoringTextPaster {
             )
         }
         timingDispatchFinishedAt = CFAbsoluteTimeGetCurrent()
+        // ⌘V is out: the words are landing in the target from here on.
+        onDispatched?()
 
         let confirmationUnavailable = pasteConfirmed == nil && accessibilityConfirmation?.canObservePaste != true
         let targetRemainsFrontmost = targetIsFrontmost ?? { target.map(targetIsActiveApp) != false }

@@ -334,7 +334,8 @@ extension DictationSessionController {
             ),
             forwardToSentry: DictationEarlyReleaseCancelReport.forwardsToSentry(
                 shortcutMode: shortcutMode,
-                pendingForMs: startPendingForMs
+                pendingForMs: startPendingForMs,
+                pendingStage: ended.stage
             )
         )
         // Same two numbers the diagnostics above already carry. Whether the
@@ -344,7 +345,8 @@ extension DictationSessionController {
         overlayController.showError(
             DictationEarlyReleasePresentationPolicy.message(
                 shortcutMode: shortcutMode,
-                pendingForMs: startPendingForMs
+                pendingForMs: startPendingForMs,
+                pendingStage: ended.stage
             )
         )
     }

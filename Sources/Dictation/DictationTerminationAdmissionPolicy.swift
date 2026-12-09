@@ -25,6 +25,29 @@ enum DictationTerminationAdmissionPolicy {
         return recoveryWAVExists || !hasRecoverableRecording
     }
 
+    /// What a press or Quit refused for audio still only in memory shows.
+    enum RetainedAudioNotice: Equatable {
+        /// The stop's WAV checkpoint failed: Retry saving.
+        case retrySaving
+        /// An interruption kept this take's audio and nothing stopped it yet:
+        /// the interruption's own message and Transcribe captured audio.
+        case interruptedAudio
+        /// Nothing this session can offer.
+        case contactSupport
+    }
+
+    static func retainedAudioNotice(
+        isDictating: Bool,
+        hasRecoverableRecording: Bool,
+        hasCheckpointSignal: Bool,
+        recoveryWAVExists: Bool,
+        interruptionKeptThisSessionsAudio: Bool
+    ) -> RetainedAudioNotice {
+        guard !isDictating, hasRecoverableRecording, !recoveryWAVExists else { return .contactSupport }
+        if hasCheckpointSignal { return .retrySaving }
+        return interruptionKeptThisSessionsAudio ? .interruptedAudio : .contactSupport
+    }
+
     static func canRetrySaving(
         isDictating: Bool,
         checkpointSettled: Bool,

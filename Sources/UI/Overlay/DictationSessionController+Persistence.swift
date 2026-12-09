@@ -6,12 +6,14 @@ import AppKit
 extension DictationSessionController {
     /// Finalize a dictation by saving it to the daily Markdown file without
     /// pasting into the focused app or auto-sending. Used by the 15-minute
-    /// session cap so a walked-away session is recovered instead of discarded.
+    /// session cap so a walked-away session is recovered instead of discarded,
+    /// and by Transcribe captured audio and Retry saving (`reason`).
     func finalizeWithoutPaste(
         text: String,
         appState: TranscriptedAppState,
         overlayController: FloatingOverlayController,
-        sessionID: UUID
+        sessionID: UUID,
+        reason: DictationSaveWithoutPasteReason
     ) async {
         lastCompletedText = text
         let recovery = stoppedAudioRecovery
@@ -30,15 +32,21 @@ extension DictationSessionController {
         let saveFailureMessage = saveResult.failureMessage
         let wordCount = text.split(whereSeparator: \.isWhitespace).count
         let durationSeconds = CFAbsoluteTimeGetCurrent() - sessionStartTime
-        appState.logger.log("DICTATION | session cap reached, saved \(text.count) chars without pasting")
+        appState.logger.log(reason == .sessionCap
+            ? "DICTATION | session cap reached, saved \(text.count) chars without pasting"
+            : "DICTATION | saved \(text.count) chars of captured audio without pasting")
         DiagnosticsTrail.record(
             logger: appState.logger,
             level: saveFailureMessage == nil ? .info : .warning,
             engine: "dictation",
-            event: "dictation_session_cap_saved",
-            message: saveFailureMessage == nil
-                ? "Dictation auto-saved at session cap without pasting"
-                : "Dictation session cap save failed",
+            event: reason.diagnosticEvent,
+            message: reason == .sessionCap
+                ? (saveFailureMessage == nil
+                    ? "Dictation auto-saved at session cap without pasting"
+                    : "Dictation session cap save failed")
+                : (saveFailureMessage == nil
+                    ? "Dictation saved captured audio without pasting"
+                    : "Dictation captured-audio save failed"),
             context: dictationContext(
                 extra: [
                     "dictation_session_id": sessionID.uuidString,
@@ -60,8 +68,8 @@ extension DictationSessionController {
             "dictation_completed",
             properties: dictationAnalyticsProperties(extra: completionProperties)
         )
-        // Hitting the 15-minute cap still saved the text: a notice, not an
-        // error with a warning triangle and a shake.
+        // A take saved without pasting (the 15-minute cap, or captured audio
+        // saved later) is a notice, not an error with a warning triangle.
         switch DictationSessionCapSavePolicy.presentation(
             saveFailureMessage: saveFailureMessage, audioRetentionPending: saveResult.pendingAudioRetention != nil
         ) {
@@ -71,23 +79,23 @@ extension DictationSessionController {
             // Same notice as any take that didn't paste: the words, Dismiss, Paste.
             overlayController.showSavedNotPastedNotice(
                 text,
-                hint: DictationSessionCapSavePolicy.islandHint(audioRetentionPending: saveResult.pendingAudioRetention != nil),
+                hint: DictationSessionCapSavePolicy.islandHint(
+                    audioRetentionPending: saveResult.pendingAudioRetention != nil, reason: reason
+                ),
                 fallbackMessage: message,
                 paste: { [weak self] in
                     guard let self else { return }
-                    switch DictationSessionCapSavePolicy.pasteItResult(self.pasteWithClipboardRestore(text)) {
-                    case .pasted:
-                        overlayController.showSuccessAndDismiss(title: "Pasted")
-                    case .error(let message):
-                        overlayController.showError(message)
-                    }
+                    self.presentDelivery(
+                        DictationSessionCapSavePolicy.pasteItResult(self.pasteWithClipboardRestore(text)),
+                        of: text
+                    )
                 }
             )
         }
         isDictating = false
         appState.runtimeDiagnostics.clearSession(
             kind: "dictation",
-            outcome: saveFailureMessage == nil ? "session_cap_saved" : "session_cap_save_failed"
+            outcome: reason.runtimeOutcome(saveFailed: saveFailureMessage != nil)
         )
     }
 

@@ -109,6 +109,35 @@ func testClipboardRestoringTextPaster() async {
             assertFalse(dispatched, "cancelled activation must never send Cmd+V")
             assertEqual(board.string(forType: .string), "original", "cancelled activation must preserve clipboard")
         }
+        runSuite("ClipboardRestoringTextPaster reports a sent paste only once Cmd+V went out") {
+            let board = FakeClipboardPasteboard(initialString: "original")
+            let paster = ClipboardRestoringTextPaster()
+            var events: [String] = []
+            _ = paster.paste("Hello from Robin", pasteboard: board,
+                accessibilityTrusted: { true }, requestAccessibilityTrust: {},
+                pasteDispatcher: { events.append("dispatch"); return true },
+                pasteConfirmed: { events.append("confirm?"); return true },
+                onDispatched: { events.append("sent") })
+            assertEqual(Array(events.prefix(2)), ["dispatch", "sent"], "the sent signal follows Cmd+V and comes before the confirmation wait")
+
+            var failedDispatchSent = false
+            _ = paster.paste("Hello again", pasteboard: board,
+                accessibilityTrusted: { true }, requestAccessibilityTrust: {},
+                pasteDispatcher: { false }, pasteConfirmed: { true },
+                onDispatched: { failedDispatchSent = true })
+            assertFalse(failedDispatchSent, "a Cmd+V that couldn't be posted never counts as sent")
+
+            var cancelledSent = false
+            CFRunLoopPerformBlock(CFRunLoopGetCurrent(), CFRunLoopMode.defaultMode.rawValue) {
+                MainActor.assumeIsolated { paster.restorePendingClipboardNow() }
+            }
+            _ = paster.paste("cancelled dictation",
+                target: DictationPasteTarget(processIdentifier: -1, bundleIdentifier: "invalid.test.target"),
+                activationWait: 0.2, pasteboard: board,
+                pasteDispatcher: { true },
+                onDispatched: { cancelledSent = true })
+            assertFalse(cancelledSent, "a paste cancelled before Cmd+V never counts as sent")
+        }
         runSuite("ClipboardRestoringTextPaster cancellation during confirmation restores without fallback copy") {
             let board = FakeClipboardPasteboard(initialString: "original")
             let paster = ClipboardRestoringTextPaster()
@@ -437,6 +466,14 @@ func testClipboardRestoringTextPaster() async {
             )
             assertEqual(
                 DictationDeliveryPresentation.resolve(
+                    outcome: .likelyPasted, saveFailureMessage: nil, autoSend: .disabled, autoSendExpected: true,
+                    autoSendKey: .commandEnter
+                ),
+                .clipboardNotice("Pasted. Press ⌘Return to send it."),
+                "with ⌘Return as the send key, the notice names ⌘Return; Return there would add a newline"
+            )
+            assertEqual(
+                DictationDeliveryPresentation.resolve(
                     outcome: .likelyPasted, saveFailureMessage: nil, autoSend: .disabled, autoSendExpected: false
                 ),
                 .success(title: "Pasted"),
@@ -492,6 +529,40 @@ func testClipboardRestoringTextPaster() async {
                 .error("Paste failed. Couldn't save."),
                 "a failed paste and a failed save are both reported"
             )
+        }
+
+        runSuite("A refused paste whose save also failed keeps Copy and never claims the words were saved") {
+            let cause = ClipboardSnapshotCause.timeout
+            let refused = DictationDeliveryPresentation.resolve(
+                outcome: .failed(cause.refusalMessage, reason: .clipboardSnapshotIncomplete(cause)),
+                saveFailureMessage: "Couldn't save a local copy.", autoSend: .disabled, autoSendExpected: false
+            )
+            guard case .clipboardBusy(let message, let hint) = refused else {
+                return assertTrue(false, "the words never reached the clipboard, so Copy is still offered: \(refused)")
+            }
+            // The island shows the hint, not the message, so the save failure must be in the hint.
+            assertTrue(hint.hasPrefix(cause.notPastedHint), "the clipboard cause is still said: \(hint)")
+            assertTrue(hint.hasSuffix("Couldn't save a local copy."), "the island says the save failed: \(hint)")
+            assertFalse(message.contains(DictationPasteSavedClaim.dictationWasSaved), "the save failed: \(message)")
+            assertTrue(message.hasSuffix("Couldn't save a local copy."), "the save failure is said: \(message)")
+            assertFalse(
+                DictationDeliveryPresentation.clipboardBusyCopyFailedMessage(wordsSaved: false).contains("saved"),
+                "a Copy that fails doesn't claim unsaved words are in Dictations"
+            )
+            assertTrue(
+                DictationDeliveryPresentation.clipboardBusyCopyFailedMessage(wordsSaved: true).hasSuffix("They're saved in Dictations."),
+                "a Copy that fails on a saved take still points at Dictations"
+            )
+
+            let writeFailed = DictationDeliveryPresentation.resolve(
+                outcome: .failed(
+                    "Couldn't paste or copy the text automatically. \(DictationPasteSavedClaim.stillSaved)",
+                    reason: .temporaryClipboardWriteFailed
+                ),
+                saveFailureMessage: "Couldn't save.", autoSend: .disabled, autoSendExpected: false
+            )
+            assertEqual(writeFailed, .error("Couldn't paste or copy the text automatically. Couldn't save."),
+                        "no 'still saved in Dictations' beside a save that failed")
         }
 
         runSuite("A confirmed paste shows the Auto Enter result") {
@@ -1045,7 +1116,7 @@ func testClipboardRestoringTextPaster() async {
             assertEqual(
                 outcome,
                 .failed(
-                    "Transcripted sent paste, but could not confirm it or place a recovery copy on the clipboard. Check your dictation history.",
+                    "Transcripted sent paste, but could not confirm it or place a recovery copy on the clipboard. It's still saved in Dictations.",
                     reason: .fallbackClipboardRecoveryUnverified
                 ),
                 "an unconfirmed paste must not claim copied delivery after a different user copy"
@@ -1134,7 +1205,7 @@ func testClipboardRestoringTextPaster() async {
             assertEqual(
                 outcome,
                 .failed(
-                    "Transcripted sent paste, but could not confirm it or place a recovery copy on the clipboard. Check your dictation history.",
+                    "Transcripted sent paste, but could not confirm it or place a recovery copy on the clipboard. It's still saved in Dictations.",
                     reason: .fallbackClipboardRecoveryUnverified
                 ),
                 "text read from a superseded clipboard generation must not count as verified recovery"
@@ -1175,7 +1246,7 @@ func testClipboardRestoringTextPaster() async {
             assertEqual(
                 outcome,
                 .failed(
-                    "Transcripted sent paste, but could not confirm it or place a recovery copy on the clipboard. Check your dictation history.",
+                    "Transcripted sent paste, but could not confirm it or place a recovery copy on the clipboard. It's still saved in Dictations.",
                     reason: .fallbackClipboardRecoveryUnverified
                 ),
                 "an item-query generation change must not be overwritten by recovery"
@@ -1261,7 +1332,7 @@ func testClipboardRestoringTextPaster() async {
             assertEqual(
                 outcome,
                 .failed(
-                    "Couldn't paste or copy the text automatically. It's still saved in your dictation history.",
+                    "Couldn't paste or copy the text automatically. It's still saved in Dictations.",
                     reason: .temporaryClipboardWriteFailed
                 ),
                 "failed clipboard writes should be reported as paste-back failures"
@@ -1341,7 +1412,7 @@ func testClipboardRestoringTextPaster() async {
             assertEqual(
                 outcome,
                 .failed(
-                    "Focus moved, and Transcripted couldn't put the text on your clipboard. It's still saved in your dictation history.",
+                    "Focus moved, and Transcripted couldn't put the text on your clipboard. It's still saved in Dictations.",
                     reason: .focusChangeClipboardWriteFailed
                 ),
                 "focus fallback must not claim copied when its clipboard write failed"
@@ -1375,7 +1446,7 @@ func testClipboardRestoringTextPaster() async {
             assertEqual(
                 outcome,
                 .failed(
-                    "Accessibility is off, and Transcripted couldn't put the text on your clipboard. It's still saved in your dictation history.",
+                    "Accessibility is off, and Transcripted couldn't put the text on your clipboard. It's still saved in Dictations.",
                     reason: .accessibilityFallbackClipboardWriteFailed
                 ),
                 "Accessibility fallback must not claim copied when its clipboard write failed"
@@ -2812,7 +2883,7 @@ func testClipboardRestoringTextPaster() async {
         assertEqual(
             outcome,
             .failed(
-                "Couldn't paste or copy the text automatically. It's still saved in your dictation history.",
+                "Couldn't paste or copy the text automatically. It's still saved in Dictations.",
                 reason: .pasteDispatchClipboardRecoveryFailed
             ),
             "paste dispatch fallback should report failure when the copied fallback cannot be written"

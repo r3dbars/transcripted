@@ -58,6 +58,37 @@ func testDictationRecordingStartOverlayPolicy() async {
         }
     }
 
+    runSuite("Letting go while the microphone prompt is up asks for access, not a mic that wasn't ready") {
+        for mode in [DictationShortcutMode.pushToTalk, .handsFree, nil] {
+            assertEqual(
+                DictationEarlyReleasePresentationPolicy.message(
+                    shortcutMode: mode,
+                    pendingForMs: 4_000,
+                    pendingStage: .awaitingMicrophonePermission
+                ),
+                DictationEarlyReleasePresentationPolicy.awaitingPermissionMessage,
+                "the user let go to click Allow; nothing is wrong with their mic"
+            )
+            assertFalse(
+                DictationEarlyReleaseCancelReport.forwardsToSentry(
+                    shortcutMode: mode,
+                    pendingForMs: 4_000,
+                    pendingStage: .awaitingMicrophonePermission
+                ),
+                "a release during the permission prompt isn't a mic failure for Sentry"
+            )
+        }
+        assertEqual(
+            DictationEarlyReleasePresentationPolicy.message(
+                shortcutMode: .pushToTalk,
+                pendingForMs: 4_000,
+                pendingStage: .openingMicrophone
+            ),
+            DictationEarlyReleasePresentationPolicy.microphoneNotReadyMessage,
+            "a stalled microphone open still gets the honest message"
+        )
+    }
+
     runSuite("An unknown physical shortcut never receives Push to Talk advice") {
         assertEqual(
             DictationEarlyReleasePresentationPolicy.message(shortcutMode: nil, pendingForMs: 22),
@@ -179,8 +210,13 @@ func testDictationRecordingStartOverlayPolicy() async {
         assertEqual(outcome, .readmitted, "the retained recording is readmitted")
         assertEqual(
             events,
-            ["wait for checkpoint", "owner?", "recording?", "reset fence", "readmit"],
+            ["wait for checkpoint", "owner?", "recording?", "reset fence", "readmit", "stop", "after stop"],
             "old checkpoint write/cleanup must finish and session ownership must still hold before readmission"
+        )
+        assertEqual(
+            events.last,
+            "after stop",
+            "the pill leaves Listening right after the kept audio's stop, since the mic is already closed"
         )
 
         events = []
@@ -188,6 +224,7 @@ func testDictationRecordingStartOverlayPolicy() async {
         superseded.stillOwnsRecording = { events.append("owner?"); return false }
         assertEqual(await DictationInterruptedAudioReadmission.run(superseded), .superseded, "a newer take owns the session now")
         assertFalse(events.contains("reset fence"), "the stop fence stays with the newer take")
+        assertFalse(events.contains("stop"), "a superseded retry never stops the newer take")
 
         events = []
         var gone = readmissionSteps(into: { events.append($0) })
@@ -450,6 +487,39 @@ func testDictationRecordingStartOverlayPolicy() async {
         assertFalse(plan.cancelSpeechEngine, "idle overlay cleanup should not reset the speech engine")
     }
 
+    runSuite("Esc after the mic stopped drops the audio still in memory with its WAV") {
+        let discarded = DictationActiveTaskCancellationPolicy.plan(
+            cancelRecording: true,
+            recordingStartWasInFlight: false,
+            sttIsRecording: false,
+            sttIsTranscribing: false,
+            discardsRetainedRecording: true,
+            hasRecoverableRecording: true
+        )
+        assertTrue(discarded.cancelSpeechEngine,
+                   "kept in memory, a discarded take would refuse every new take and Quit")
+
+        let quitKeepsIt = DictationActiveTaskCancellationPolicy.plan(
+            cancelRecording: true,
+            recordingStartWasInFlight: false,
+            sttIsRecording: false,
+            sttIsTranscribing: false,
+            discardsRetainedRecording: false,
+            hasRecoverableRecording: true
+        )
+        assertFalse(quitKeepsIt.cancelSpeechEngine, "Quit's preserving cancel keeps the take's audio")
+
+        let transcribing = DictationActiveTaskCancellationPolicy.plan(
+            cancelRecording: true,
+            recordingStartWasInFlight: false,
+            sttIsRecording: false,
+            sttIsTranscribing: true,
+            discardsRetainedRecording: true,
+            hasRecoverableRecording: true
+        )
+        assertFalse(transcribing.cancelSpeechEngine, "active CoreML transcription still never races engine cleanup")
+    }
+
     runSuite("DictationStartAvailabilityPolicy allows dictation during active meeting capture") {
         assertNil(
             DictationStartAvailabilityPolicy.unavailableReason(
@@ -590,6 +660,8 @@ private func readmissionSteps(into record: @escaping @MainActor (String) -> Void
         hasRecoverableRecording: { record("recording?"); return true },
         audioGone: { record("audio gone") },
         resetStopFence: { record("reset fence") },
-        readmit: { record("readmit") }
+        readmit: { record("readmit") },
+        stop: { record("stop") },
+        afterStop: { record("after stop") }
     )
 }

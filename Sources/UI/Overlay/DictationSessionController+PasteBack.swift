@@ -3,6 +3,12 @@
 
 import AppKit
 
+enum DictationNotPastedCopy {
+    /// The Not pasted notice's hint after Paste was clicked with a
+    /// Transcripted window in front, where it can't paste.
+    static let ownWindowFrontmostHint = "Click where the words go, then Paste."
+}
+
 extension DictationSessionController {
     /// A clipboard paste-back couldn't set aside kept it from running. Copy
     /// replaces it with the words, at the user's request, and then the usual
@@ -11,6 +17,7 @@ extension DictationSessionController {
         _ text: String,
         message: String,
         hint: String,
+        wordsSaved: Bool = true,
         overlayController: FloatingOverlayController
     ) {
         overlayController.showClipboardBusyNotice(text, fallbackMessage: message, hint: hint) { [weak self, weak overlayController] in
@@ -18,7 +25,9 @@ extension DictationSessionController {
             let pasteboard = NSPasteboard.general
             pasteboard.clearContents()
             guard pasteboard.setString(text, forType: .string) else {
-                overlayController.showError("Couldn't copy your words. They're saved in Dictations.")
+                overlayController.showError(
+                    DictationDeliveryPresentation.clipboardBusyCopyFailedMessage(wordsSaved: wordsSaved)
+                )
                 return
             }
             self.showNotPasted(
@@ -35,6 +44,7 @@ extension DictationSessionController {
         _ text: String,
         message: String,
         unconfirmed: Bool = false,
+        hint: String? = nil,
         overlayController: FloatingOverlayController
     ) {
         // Several unconfirmed pastes in a row that no app read, with
@@ -48,19 +58,50 @@ extension DictationSessionController {
             text,
             fallbackMessage: suggestsRegrant ? StaleAccessibilityGrantCopy.fallbackMessage : message,
             unconfirmed: unconfirmed,
+            hint: hint,
             openAccessibilitySettings: suggestsRegrant
                 ? { TranscriptedPermissionAccess.openSettings(for: .accessibility) }
                 : nil
         ) { [weak self, weak overlayController] in
             guard let self, let overlayController else { return }
             let frontmost = NSWorkspace.shared.frontmostApplication
-            guard frontmost?.bundleIdentifier != Bundle.main.bundleIdentifier else { return }
+            guard frontmost?.bundleIdentifier != Bundle.main.bundleIdentifier else {
+                // A Transcripted window is in front: pasting there would go
+                // nowhere, so say what to do instead of doing nothing.
+                self.showNotPasted(
+                    text,
+                    message: message,
+                    unconfirmed: unconfirmed,
+                    hint: DictationNotPastedCopy.ownWindowFrontmostHint,
+                    overlayController: overlayController
+                )
+                return
+            }
             let target = DictationPasteTarget.capture(sourceApp: frontmost)
             let outcome = self.textPaster.paste(text, target: target)
             self.recordStaleAccessibilityGrantObservation(outcome, target: target)
             guard self.overlayController === overlayController else { return }
             _ = self.showPasteAgainOutcome(outcome, text: text)
         }
+    }
+
+    /// A delivery result for words the user asked to paste again (the
+    /// saved-at-cap Paste, Paste Anyway): the same notices as a finished
+    /// take's, so words that didn't land keep their Paste or Copy.
+    func presentDelivery(_ presentation: DictationDeliveryPresentation, of text: String) {
+        guard let overlayController else { return }
+        DictationQueuedStartPolicy.presentDelivery(
+            presentation,
+            DictationQueuedStartPolicy.DeliveryOverlaySteps(
+                showSuccess: { overlayController.showSuccessAndDismiss(title: $0) },
+                showClipboardNotice: { overlayController.showClipboardNotice($0, kind: $1) },
+                showNotPasted: { message, unconfirmed in
+                    self.showNotPasted(text, message: message, unconfirmed: unconfirmed, overlayController: overlayController)
+                },
+                showClipboardBusy: { self.showClipboardBusy(text, message: $0, hint: $1, overlayController: overlayController) },
+                showError: { overlayController.showError($0) }
+            )
+        )
     }
 
     /// Paste again from the island's recent take: its result shows in the
@@ -122,8 +163,10 @@ extension DictationSessionController {
             endWaitOnLikelyPaste: autoSendRequestDecision.pasteMayEndWaitOnLikelyPaste,
             onLateConfirmation: { diagnostic in
                 Self.recordLateConfirmation(diagnostic, sessionID: sessionID, trigger: trigger)
-            }
+            },
+            onDispatched: { [weak self] in self?.pasteAwaitingConfirmationSessionID = sessionID }
         )
+        pasteAwaitingConfirmationSessionID = nil
         recordPasteAttemptOutcome(outcome, attempt: "initial")
         recordStaleAccessibilityGrantObservation(outcome, target: sessionPasteTarget)
         return outcome
@@ -263,6 +306,10 @@ extension DictationSessionController {
         guard DictationSessionCompletionPolicy.canPublish(
             sessionID: sessionID, currentSessionID: currentDictationSessionID,
             isDictating: isDictating, cancelled: Task.isCancelled
+        ) else { return .disabled }
+        // Esc during paste confirmation kept the take but never sends it.
+        guard DictationEscapeCancelPolicy.allowsAutoEnter(
+            sessionID: sessionID, escKeptSessionID: escKeptSessionID
         ) else { return .disabled }
         return autoSender.send(autoSendRequestDecision.key, target: sessionPasteTarget)
     }
