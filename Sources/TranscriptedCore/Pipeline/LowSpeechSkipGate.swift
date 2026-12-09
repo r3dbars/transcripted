@@ -104,8 +104,8 @@ public enum LowSpeechSkipGate {
     /// - a track Phase 1 marked unusable (failed to decode, no signal, or a
     ///   mic whose diarizer or STT threw and was dropped);
     /// - any dropped speech region.
-    /// The caller still checks tracks with no detected speech for sound that
-    /// rises and falls like a voice.
+    /// The caller then scans every track's waveform for sound that rises and
+    /// falls like a voice and counts it too (`LowSpeechSkipCheck.enforce`).
     public static func captureAllowsSkip(
         _ evidence: Evidence,
         healthInfo: RecordingHealthInfo?,
@@ -158,15 +158,20 @@ struct LowSpeechSkipCheck: Sendable {
     }
 
     /// Throws `LowSpeechSkip` only when the detected speech is under the
-    /// minimum, capture was healthy, and no track with no detected speech
-    /// holds sound that rises and falls like a voice (quiet remote speech the
-    /// diarizer missed, for one). Otherwise returns and the meeting is kept.
+    /// minimum, capture was healthy, and a waveform scan of every track
+    /// agrees. The scan (`speechLikeSpans`, floor-relative 30 ms frames)
+    /// catches speech the detectors miss: quiet remote voices the diarizer
+    /// only partly heard, quiet mic speech under the fixed speech threshold,
+    /// and quiet talk next to one loud knock or a louder voice. Its spans are
+    /// added to each track's detected speech before the minimum is checked
+    /// again. A track with no detected speech that the scan hears anything on,
+    /// or a track the scan can't read, keeps the meeting outright. Runs only
+    /// when a meeting is about to be dropped, so kept meetings read no audio.
     func enforce(
         _ evidence: LowSpeechSkipGate.Evidence,
-        tracksHaveSpeechLikeSignal: ([URL]) -> Bool = TranscriptionTaskManager.tracksHaveSpeechLikeSignal
+        speechLikeSpans: (URL) -> [LowSpeechSkipGate.Span]? = LowSpeechSkipCheck.speechLikeSpans(in:)
     ) throws {
-        let seconds = evidence.speechSeconds
-        guard LowSpeechSkipGate.shouldSkip(speechSeconds: seconds, minimum: minimumSeconds) else { return }
+        guard LowSpeechSkipGate.shouldSkip(speechSeconds: evidence.speechSeconds, minimum: minimumSeconds) else { return }
         guard LowSpeechSkipGate.captureAllowsSkip(
             evidence,
             healthInfo: healthInfo,
@@ -176,14 +181,34 @@ struct LowSpeechSkipCheck: Sendable {
             AppLogger.pipeline.info("Kept a low-speech meeting: capture was not clean")
             return
         }
-        var silentTracks: [URL] = []
-        if let micURL, evidence.speech.mic.isEmpty { silentTracks.append(micURL) }
-        if let systemURL, evidence.speech.system.isEmpty { silentTracks.append(systemURL) }
-        guard silentTracks.isEmpty || !tracksHaveSpeechLikeSignal(silentTracks) else {
-            AppLogger.pipeline.info("Kept a low-speech meeting: a track with no detected speech still sounds like speech")
+        var scanned = evidence
+        for (url, isMic) in [(micURL, true), (systemURL, false)] {
+            guard let url else { continue }
+            guard let found = speechLikeSpans(url) else {
+                AppLogger.pipeline.info("Kept a low-speech meeting: a track could not be read for a speech scan")
+                return
+            }
+            let detected = isMic ? evidence.speech.mic : evidence.speech.system
+            guard detected.isEmpty == false || found.isEmpty else {
+                AppLogger.pipeline.info("Kept a low-speech meeting: a track with no detected speech still sounds like speech")
+                return
+            }
+            if isMic { scanned.speech.mic += found } else { scanned.speech.system += found }
+        }
+        let seconds = scanned.speechSeconds
+        guard LowSpeechSkipGate.shouldSkip(speechSeconds: seconds, minimum: minimumSeconds) else {
+            AppLogger.pipeline.info("Kept a low-speech meeting: the waveform scan found enough speech-like sound")
             return
         }
         throw LowSpeechSkip(speechSeconds: seconds, minimumSeconds: minimumSeconds)
+    }
+
+    /// The track's speech-like stretches, or nil when it can't be read (which
+    /// keeps the meeting). Loads the whole track; called only right before a
+    /// skip.
+    nonisolated static func speechLikeSpans(in url: URL) -> [LowSpeechSkipGate.Span]? {
+        guard let samples = try? AudioResampler.loadAndResample(url: url, targetRate: 16000) else { return nil }
+        return AudioSignalRecovery.speechLikeModulatedSpans(samples: samples, sampleRate: 16000)
     }
 }
 

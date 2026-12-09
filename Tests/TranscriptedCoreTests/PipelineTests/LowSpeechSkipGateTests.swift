@@ -198,14 +198,14 @@ final class LowSpeechSkipGateTests: XCTestCase {
     }
 
     func testCleanShortMeetingThrowsTheSkipWithTheMinimumUsed() {
-        XCTAssertThrowsError(try check().enforce(evidence(), tracksHaveSpeechLikeSignal: { _ in false })) { error in
+        XCTAssertThrowsError(try check().enforce(evidence(), speechLikeSpans: { _ in [] })) { error in
             XCTAssertEqual((error as? LowSpeechSkip)?.minimumSeconds, 30)
         }
     }
 
     func testEnoughSpeechNeverThrows() {
         XCTAssertNoThrow(try check().enforce(
-            evidence(systemSpeech: [(start: 0, end: 31)]), tracksHaveSpeechLikeSignal: { _ in false }
+            evidence(systemSpeech: [(start: 0, end: 31)]), speechLikeSpans: { _ in [] }
         ))
     }
 
@@ -214,7 +214,7 @@ final class LowSpeechSkipGateTests: XCTestCase {
         // the minimum, though either track alone is under it.
         let both = evidence(micSpeech: [(start: 0, end: 16)], systemSpeech: [(start: 0, end: 16)])
         XCTAssertEqual(both.speechSeconds, 32, accuracy: 0.0001)
-        XCTAssertNoThrow(try check().enforce(both, tracksHaveSpeechLikeSignal: { _ in false }))
+        XCTAssertNoThrow(try check().enforce(both, speechLikeSpans: { _ in [] }))
     }
 
     func testLowSpeechSkipCountsDetectedSpeechEvenWithNoWordsAnywhere() throws {
@@ -237,24 +237,47 @@ final class LowSpeechSkipGateTests: XCTestCase {
     }
 
     func testUnhealthyShortMeetingIsKept() {
-        XCTAssertNoThrow(try check().enforce(evidence(mic: .unusable), tracksHaveSpeechLikeSignal: { _ in false }))
+        XCTAssertNoThrow(try check().enforce(evidence(mic: .unusable), speechLikeSpans: { _ in [] }))
     }
 
     func testATrackWithNoDetectedSpeechThatSoundsLikeSpeechKeepsTheMeeting() {
-        var probed: [URL] = []
-        XCTAssertNoThrow(try check().enforce(evidence(systemSpeech: []), tracksHaveSpeechLikeSignal: { urls in
-            probed = urls
-            return true
+        XCTAssertNoThrow(try check().enforce(evidence(systemSpeech: []), speechLikeSpans: { url in
+            url.lastPathComponent == "system.wav" ? [(start: 4, end: 4.5)] : []
         }))
-        XCTAssertEqual(probed.map(\.lastPathComponent), ["system.wav"], "only the track with no detected speech is probed")
     }
 
-    func testTracksWithDetectedSpeechAreNotProbed() {
-        var probeCalls = 0
-        XCTAssertThrowsError(try check().enforce(evidence(), tracksHaveSpeechLikeSignal: { _ in
-            probeCalls += 1
-            return true
+    func testLowSpeechSkipScansEveryTrackBeforeSkipping() {
+        var scanned: [String] = []
+        XCTAssertThrowsError(try check().enforce(evidence(), speechLikeSpans: { url in
+            scanned.append(url.lastPathComponent)
+            return []
         }))
-        XCTAssertEqual(probeCalls, 0)
+        XCTAssertEqual(scanned, ["mic.wav", "system.wav"], "tracks with detected speech are scanned too")
+    }
+
+    func testLowSpeechSkipCountsScannedSpeechTheDetectorsMissed() {
+        // The diarizer heard 3 s of the call; the waveform scan hears a
+        // syllable every half second for 40 s, all bridged into talk.
+        let syllables = (0..<80).map { beat -> LowSpeechSkipGate.Span in
+            (start: Double(beat) * 0.5, end: Double(beat) * 0.5 + 0.12)
+        }
+        XCTAssertNoThrow(try check().enforce(evidence(), speechLikeSpans: { url in
+            url.lastPathComponent == "system.wav" ? syllables : []
+        }))
+    }
+
+    func testLowSpeechSkipStillSkipsWhenTheScanFindsOnlyAShortStretch() {
+        // 10 s of talk on the mic, then nothing: under 30 s either way.
+        XCTAssertThrowsError(try check().enforce(evidence(), speechLikeSpans: { url in
+            url.lastPathComponent == "mic.wav" ? [(start: 0, end: 10)] : []
+        })) { error in
+            XCTAssertEqual((error as? LowSpeechSkip)?.speechSeconds ?? 0, 13, accuracy: 0.0001)
+        }
+    }
+
+    func testLowSpeechSkipKeepsAMeetingWhoseTrackCannotBeScanned() {
+        XCTAssertNoThrow(try check().enforce(evidence(), speechLikeSpans: { url in
+            url.lastPathComponent == "system.wav" ? nil : []
+        }))
     }
 }
