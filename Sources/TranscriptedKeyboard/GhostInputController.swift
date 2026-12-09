@@ -17,6 +17,7 @@ final class GhostInputController: IMKInputController {
     }
 
     var historySegmentIdentifier = UUID().uuidString
+    private var segmentNeedsReset = false
     var historyDeletions = PersonalHistoryDeletionTracker()
     var historyContinuity = PersonalHistoryCaretContinuity()
     var defaults: UserDefaults = .standard
@@ -53,9 +54,10 @@ final class GhostInputController: IMKInputController {
             return false
         }
 
+        let currentNow = now()
         let paused = PersonalHistorySettingsContract.isPaused(
             pausedUntil: defaults.double(forKey: PersonalHistorySettingsContract.pausedUntilKey),
-            now: now()
+            now: currentNow
         )
         if paused {
             breakHistorySegment()
@@ -63,9 +65,9 @@ final class GhostInputController: IMKInputController {
         }
 
         if let typedGrapheme = Self.printableGrapheme(from: event) {
-            captureWriting(typedGrapheme, client: client, secureInput: secureInput)
+            captureWriting(typedGrapheme, client: client, secureInput: secureInput, verifiedNow: currentNow)
         } else if event.keyCode == 51 {
-            noteHistoryBackspace(client, secureInput: secureInput)
+            noteHistoryBackspace(client, secureInput: secureInput, verifiedNow: currentNow)
         } else {
             breakHistorySegment()
         }
@@ -96,12 +98,15 @@ final class GhostInputController: IMKInputController {
     private func captureWriting(
         _ text: String,
         client: IMKTextInput,
-        secureInput: Bool
+        secureInput: Bool,
+        verifiedNow: Date
     ) {
         let bundle = client.bundleIdentifier()
+        let verified = capture.usesDefaults(defaults) ? verifiedNow : nil
         guard let permit = capture.permit(
             appBundleIdentifier: bundle,
-            secureInput: secureInput
+            secureInput: secureInput,
+            verifiedEnabledAndUnpausedAt: verified
         ) else {
             breakHistorySegment()
             return
@@ -111,6 +116,7 @@ final class GhostInputController: IMKInputController {
             selection: client.selectedRange()
         )
         guard prepareHistoryInsertion(text, observation: observation) else { return }
+        segmentNeedsReset = true
         capture.record(
             text: text,
             source: .typed,
@@ -144,7 +150,8 @@ final class GhostInputController: IMKInputController {
 
     private func noteHistoryBackspace(
         _ client: IMKTextInput,
-        secureInput: Bool
+        secureInput: Bool,
+        verifiedNow: Date
     ) {
         guard historyContinuity.isTracking, historyDeletions.hasTrackedText else {
             breakHistorySegment()
@@ -154,10 +161,12 @@ final class GhostInputController: IMKInputController {
             bundle: client.bundleIdentifier() ?? "",
             selection: client.selectedRange()
         )
+        let verified = capture.usesDefaults(defaults) ? verifiedNow : nil
         guard historyContinuity.isAtOwnTextEnd(bundle: observation.bundle, selection: observation.selection),
               let permit = capture.permit(
                 appBundleIdentifier: observation.bundle,
-                secureInput: secureInput
+                secureInput: secureInput,
+                verifiedEnabledAndUnpausedAt: verified
               ),
               let backspace = historyDeletions.backspace() else {
             breakHistorySegment()
@@ -169,6 +178,7 @@ final class GhostInputController: IMKInputController {
             )
         }
         historyContinuity.backspaced(utf16Length: backspace.utf16Length, caret: observation.selection.location)
+        segmentNeedsReset = true
         capture.recordDeletion(
             utf16Length: backspace.utf16Length,
             sessionIdentifier: historySegmentIdentifier,
@@ -177,6 +187,8 @@ final class GhostInputController: IMKInputController {
     }
 
     private func breakHistorySegment() {
+        guard segmentNeedsReset || historyDeletions.hasTrackedText || historyContinuity.isTracking else { return }
+        segmentNeedsReset = false
         historySegmentIdentifier = UUID().uuidString
         historyDeletions.reset()
         historyContinuity.reset()
