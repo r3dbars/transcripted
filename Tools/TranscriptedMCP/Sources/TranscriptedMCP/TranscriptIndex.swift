@@ -471,36 +471,6 @@ final class TranscriptIndex: @unchecked Sendable {
 
     private static let reconcileBatchSize = 50
 
-    /// Indexed filenames of every kind with a folder that couldn't be opened
-    /// this pass. Must run on `queue`.
-    private func filenamesOfUnreadableKinds(
-        unreadablePaths: Set<String>,
-        meetingDirs: [URL],
-        dictationDirs: [URL],
-        writingDirs: [URL]
-    ) throws -> Set<String> {
-        guard !unreadablePaths.isEmpty else { return [] }
-        func unreadable(_ dirs: [URL]) -> Bool {
-            dirs.contains { unreadablePaths.contains($0.standardizedFileURL.path) }
-        }
-        var tables: [String] = []
-        if unreadable(meetingDirs) { tables.append("meetings") }
-        if unreadable(dictationDirs) { tables.append("dictation_days") }
-        if unreadable(writingDirs) { tables.append("writing_days") }
-        var result: Set<String> = []
-        for table in tables {
-            var stmt: OpaquePointer?
-            guard sqlite3_prepare_v2(db, "SELECT filename FROM \(table)", -1, &stmt, nil) == SQLITE_OK else {
-                throw MCPIndexError.queryFailed(dbError())
-            }
-            defer { sqlite3_finalize(stmt) }
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                result.insert(colText(stmt, 0))
-            }
-        }
-        return result
-    }
-
     /// Filenames that still have leftover derived rows without a parent row
     /// (for example from an earlier interrupted pass), so brand-new files can
     /// normally skip `deleteIndexedRows` while leftover rows still heal.
