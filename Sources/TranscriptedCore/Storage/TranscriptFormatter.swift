@@ -52,8 +52,8 @@ extension TranscriptSaver {
         format_version: 1
         transcript_style: raw
         transcript_id: "\(transcriptId.uuidString)"
-        date: \(isoDate)
-        time: \(timeString)
+        \(formatOptions.recordingTimeLines["date"] ?? "date: \(isoDate)")
+        \(formatOptions.recordingTimeLines["time"] ?? "time: \(timeString)")
         duration: "\(durationString)"
         processing_time: "\(String(format: "%.1f", result.processingTime))s"
         transcription_engine: \(transcriptionEngine.identifier)
@@ -65,6 +65,10 @@ extension TranscriptSaver {
         system_speakers: \(result.systemSpeakerCount)
         total_word_count: \(totalWordCount)
         """
+
+        if let recordedAtLine = formatOptions.recordingTimeLines["recorded_at"] {
+            yaml += "\n" + recordedAtLine
+        }
 
         if let voiceprintModel = result.diarization?.voiceprintModel, !voiceprintModel.isEmpty {
             yaml += "\nvoiceprint_model: \"\(Self.escapeYAML(voiceprintModel))\""

@@ -385,10 +385,11 @@ public class TranscriptSaver {
             fileURL = candidateURL
         }
 
-        func render(_ carried: ReplacedTranscriptMarks) -> String {
+        func render(_ carried: ReplacedTranscriptMetadata) -> String {
             var options = formatOptions
             options.starred = carried.starred
             options.titleSetByUser = carried.titleSetByUser
+            options.recordingTimeLines = carried.recordingTimeLines
             return formatTranscriptMarkdown(
                 result: result,
                 transcriptId: transcriptId,
@@ -405,10 +406,10 @@ public class TranscriptSaver {
 
         // A replacement reads authoritative metadata inside the write transaction.
         // Unknown metadata must abort before replacing any bytes or publishing success.
-        let expectedMarks = ReplacedTranscriptMarks(
+        let expectedMetadata = ReplacedTranscriptMetadata(
             starred: formatOptions.starred, titleSetByUser: formatOptions.titleSetByUser
         )
-        var markdown = render(expectedMarks)
+        var markdown = render(expectedMetadata)
 
         // Serialize file writes to prevent concurrent corruption with retroactive speaker updates.
         // Uses the reentrancy-safe wrapper (not a raw `.sync`) so this cannot deadlock if it is
@@ -425,8 +426,8 @@ public class TranscriptSaver {
                             throw CocoaError(.fileReadCorruptFile)
                         }
                     }
-                    if let currentMarks = try replacedTranscriptMarks(explicitFileURL, requiredCaptureID: reservedID),
-                       currentMarks != expectedMarks { markdown = render(currentMarks) }
+                    if let currentMetadata = try replacedTranscriptMetadata(explicitFileURL, requiredCaptureID: reservedID),
+                       currentMetadata != expectedMetadata { markdown = render(currentMetadata) }
                 }
                 try markdown.write(to: fileURL, atomically: true, encoding: .utf8)
                 FileManager.default.restrictToOwnerOnly(atPath: fileURL.path)
@@ -462,18 +463,19 @@ public class TranscriptSaver {
         return savedURL
     }
 
-    /// What a replacement keeps from the file it replaces, read inside the
-    /// write transaction: the star, and the mark that a person chose
-    /// `title:` (written by Rename). Neither depends on any optional feature.
-    struct ReplacedTranscriptMarks: Equatable {
+    /// Metadata carried over from the original inside the write transaction.
+    private struct ReplacedTranscriptMetadata: Equatable {
         var starred: Bool
         var titleSetByUser: Bool
+        var recordingTimeLines: [String: String] = [:]
     }
 
     /// A leased replacement must retain its captured identity and protection.
     /// The public explicit-target API also permits a new destination or a plain
     /// readable file; neither claims to replace a reserved meeting capture.
-    private static func replacedTranscriptMarks(_ url: URL, requiredCaptureID: UUID?) throws -> ReplacedTranscriptMarks? {
+    private static func replacedTranscriptMetadata(
+        _ url: URL, requiredCaptureID: UUID?
+    ) throws -> ReplacedTranscriptMetadata? {
         guard FileManager.default.fileExists(atPath: url.path) else {
             if requiredCaptureID != nil { throw CocoaError(.fileReadNoSuchFile) }
             return nil
@@ -482,14 +484,14 @@ public class TranscriptSaver {
               properties.isRegularFile == true, properties.isSymbolicLink != true else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        let values = try TranscriptFrontmatter.readValues(from: url)
+        let document = try TranscriptFrontmatter.readDocument(from: url)
         if let requiredCaptureID {
-            guard let values, values["capture_type"]?.lowercased() == "meeting",
+            guard let values = document?.values, values["capture_type"]?.lowercased() == "meeting",
                   TranscriptFrontmatter.captureID(in: values) == requiredCaptureID else {
                 throw CocoaError(.fileReadCorruptFile)
             }
         }
-        guard let values else {
+        guard let document else {
             // Preserve the existing plain-file API, but an incomplete YAML
             // header could conceal a star and must not be treated as unstarred.
             let handle = try FileHandle(forReadingFrom: url)
@@ -501,10 +503,22 @@ public class TranscriptSaver {
             }
             return nil
         }
-        return ReplacedTranscriptMarks(
-            starred: TranscriptFrontmatter.isStarred(values: values),
-            titleSetByUser: TranscriptFrontmatter.isTitleSetByUser(values: values)
+        var metadata = ReplacedTranscriptMetadata(
+            starred: TranscriptFrontmatter.isStarred(values: document.values),
+            titleSetByUser: TranscriptFrontmatter.isTitleSetByUser(values: document.values)
         )
+        if document.values["recorded_at"]?.isEmpty == false {
+            // A Date alone loses the recorded offset. Keep the original lines,
+            // including date/time for readers that still use those fields.
+            for line in document.lines where line.first?.isWhitespace == false {
+                guard let colon = line.firstIndex(of: ":") else { continue }
+                let key = line[..<colon].trimmingCharacters(in: .whitespaces)
+                if ["recorded_at", "date", "time"].contains(key), document.values[key]?.isEmpty == false {
+                    metadata.recordingTimeLines[key] = line
+                }
+            }
+        }
+        return metadata
     }
 
     /// Keeps only the creation date: the new text must get a fresh mtime so mtime-keyed indexes pick it up.

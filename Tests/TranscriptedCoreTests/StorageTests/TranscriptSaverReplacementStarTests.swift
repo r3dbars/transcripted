@@ -84,6 +84,32 @@ final class TranscriptSaverReplacementStarTests: XCTestCase {
         XCTAssertTrue(TranscriptFrontmatter.isStarred(values: values))
     }
 
+    func testReplacementKeepsTheOriginalRecordingInstantAndOffsetAcrossTimeZones() throws {
+        let url = directory.appendingPathComponent("Late Meeting.md")
+        let recordedAt = "2026-06-05T23:45:00.125-07:00"
+        let utc = ISO8601DateFormatter()
+        utc.timeZone = TimeZone(secondsFromGMT: 0)
+        utc.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let instant = try XCTUnwrap(utc.date(from: "2026-06-06T06:45:00.125Z"))
+        let original = existingMeetingMarkdown(starred: false).replacingOccurrences(
+            of: "time: 09:00", with: "time: 23:45:00\nrecorded_at: \(recordedAt)"
+        )
+        try original.write(to: url, atomically: true, encoding: .utf8)
+        let reservation = try XCTUnwrap(TranscriptSaver.beginReplacingTranscript(at: url))
+        defer { TranscriptSaver.finishReplacingTranscript(reservation) }
+
+        XCTAssertEqual(replace(url, recordingDate: instant), url)
+
+        let markdown = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(markdown.contains("Fresh synthetic transcript."))
+        let values = try XCTUnwrap(TranscriptFrontmatter.values(in: markdown))
+        let persisted = try XCTUnwrap(values["recorded_at"])
+        XCTAssertEqual(persisted, recordedAt)
+        XCTAssertEqual(utc.date(from: persisted), instant)
+        XCTAssertEqual(values["date"], "2026-06-05")
+        XCTAssertEqual(values["time"], "23:45:00")
+    }
+
     func testFreshSaveIsNeverStarred() throws {
         let savedURL = try XCTUnwrap(TranscriptSaver.saveTranscript(
             syntheticResult(),
@@ -265,14 +291,16 @@ final class TranscriptSaverReplacementStarTests: XCTestCase {
     }
 
     @discardableResult
-    private func replace(_ transcriptURL: URL) -> URL? {
+    private func replace(
+        _ transcriptURL: URL, recordingDate: Date = Date(timeIntervalSince1970: 1_780_000_000)
+    ) -> URL? {
         TranscriptSaver.saveTranscript(
             syntheticResult(),
             transcriptId: UUID(uuidString: "4F0C2B9E-6A55-4D7B-9E62-1B2C3D4E5F60")!,
             directory: directory,
             meetingTitle: "Quarterly Planning",
             statsStore: ReplacementStarNoopStatsStore(),
-            recordingDate: Date(timeIntervalSince1970: 1_780_000_000),
+            recordingDate: recordingDate,
             targetURL: transcriptURL,
             transcriptionEngine: .parakeetLocal
         )
