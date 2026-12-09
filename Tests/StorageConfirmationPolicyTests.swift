@@ -64,6 +64,17 @@ func testStorageConfirmationPolicy() {
             StorageConfirmationPolicy.dictationAudioMessage(for: .off),
             "Your dictation text stays. All kept dictation audio is deleted now, and new dictations won't keep any."
         )
+        let onCohere = StorageConfirmationPolicy.freeUpSpaceMessage(whisperIsSelected: false, removesMeetingTitlesModel: false)
+        assertFalse(onCohere.contains("Parakeet model you use"),
+                    "the copy doesn't claim a Parakeet model is in use when the Voice model is Cohere: \(onCohere)")
+        assertTrue(onCohere.contains("The Voice model you use stays."), onCohere)
+        let withCohere = StorageConfirmationPolicy.freeUpSpaceMessage(
+            whisperIsSelected: false, removesMeetingTitlesModel: false,
+            removedCohereModelTitles: ["Cohere Transcribe 2B"]
+        )
+        assertTrue(withCohere.contains("The Cohere Transcribe 2B download goes too"), withCohere)
+        assertFalse(onCohere.contains("Cohere"), "no Cohere sentence when none goes")
+
         let withWritingModels = StorageConfirmationPolicy.freeUpSpaceMessage(
             whisperIsSelected: false,
             removesMeetingTitlesModel: false,
