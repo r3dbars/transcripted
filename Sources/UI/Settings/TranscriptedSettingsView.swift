@@ -762,6 +762,14 @@ struct TranscriptedSettingsView: View {
                     }
                 )
                 trackSettingsAction("delete_meeting_confirm", page: .home)
+            } catch HomeMeetingDeletionError.retranscriptionInProgress {
+                // Refreshing the list can't help here; trying the delete again
+                // once transcription finishes can.
+                presentHomeActionFailure(
+                    title: "Could not delete meeting",
+                    message: HomeMeetingDeletionError.retranscriptionInProgress.localizedDescription,
+                    retry: { deleteMeetingWithUndo(item) }
+                )
             } catch let error as HomeMeetingDeletionError {
                 refreshRecentCaptures(isLibraryChange: true)
                 presentHomeActionFailure(

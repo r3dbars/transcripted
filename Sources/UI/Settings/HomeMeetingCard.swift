@@ -339,9 +339,14 @@ struct QuietMeetingCard: View {
                 .allowsHitTesting(false)
                 .accessibilityIdentifier(isExpanded ? "transcripted.home.expansion.title" : "transcripted.home.meeting.title")
             Spacer(minLength: 8)
+            // While they're invisible, the actions also leave the keyboard
+            // and VoiceOver order, so focus never lands on blank space; the
+            // card's own button opens it, where they show.
             actions
                 .opacity(isHovering || isExpanded ? 1 : 0)
                 .allowsHitTesting(isHovering || isExpanded)
+                .disabled(!(isHovering || isExpanded))
+                .accessibilityHidden(!(isHovering || isExpanded))
         }
         .frame(minHeight: 27)
     }

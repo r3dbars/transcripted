@@ -196,7 +196,10 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
         // Keep previous players intact if rejectsStartPastEnd might still fail
         // on a shorter source; otherwise switch state optimistically right away
         // so Play/Pause and the playhead never snap back while files open.
-        if !rejectsStartPastEnd {
+        // With nothing loaded there is nothing to keep, so a transcript time
+        // clicked on an idle meeting shows it loading at once, and Play then
+        // only pauses that pending start instead of restarting at 0:00.
+        if !rejectsStartPastEnd || players.isEmpty {
             stopProgressTimer()
             releasePlayers()
             loadingAttachmentID = attachment.id
@@ -215,12 +218,6 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
             isPaused = startPaused
             setCurrentTime(initialTime, explicitJump: clampedStart > 0)
         } else {
-            // If a previous optimistic load had not produced live players yet,
-            // clear its state now so cancelling it cannot leave a phantom Pause.
-            if players.isEmpty && activeAttachmentID != nil {
-                isLoading = false
-                clearActivePlaybackState()
-            }
             loadingAttachmentID = attachment.id
             loadingMeetingKey = attachment.meetingKey
             pendingStartTime = clampedStart

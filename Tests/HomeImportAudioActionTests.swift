@@ -39,4 +39,13 @@ func testHomeImportAudioAction() {
             "Home meeting empty copy should name imported-audio transcription directly"
         )
     }
+
+    runSuite("The Meetings header's Import button answers to its visible word") {
+        let action = HomeCaptureListCopy.TranscribeFileAction.self
+        assertEqual(action.headerButtonTitle, "Import")
+        assertTrue(
+            action.headerAccessibilityLabel.hasPrefix(action.headerButtonTitle),
+            "Voice Control's \"Click Import\" needs the spoken name to start with the word on the button"
+        )
+    }
 }
