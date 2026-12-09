@@ -71,6 +71,9 @@ struct SpeakerPeopleSettingsSection: View {
     /// row) so opening one person always closes any other — one person open
     /// at a time, per spec.
     @State private var expandedPersonID: UUID?
+    /// Whether the "Who spoke?" cards are open (Start on the quiet line).
+    @State private var isReviewing = false
+    @ObservedObject private var transcriptRequests = SpeakerTranscriptWhoSpokeRequests.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -88,11 +91,44 @@ struct SpeakerPeopleSettingsSection: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            // "Who spoke?", one meeting at a time, like the island after a
-            // meeting: the top card, and nothing stacked in front of it.
-            SpeakerWhoSpokeSection(model: model)
-                .id(ScrollTarget.reviewQueue)
-                .accessibilityIdentifier("transcripted.speakers.inbox")
+            // The page leads with people. One quiet line says how many
+            // meetings have voices to name; Start opens "Who spoke?", one
+            // meeting at a time, like the island after a meeting: the top
+            // card, and nothing stacked in front of it. The cards stay open
+            // while something on them is live (Undo, a failed save, a
+            // meeting asked for from Meetings) and close after the last one.
+            let meetingsToName = model.reviewStack.calls.count
+            let hasFinishedCard = model.meetingReview.finished != nil
+            VStack(alignment: .leading, spacing: 14) {
+                if SpeakerPeopleQuietList.showsNeedsNamingLine(meetings: meetingsToName, isReviewing: isReviewing),
+                   let line = SpeakerPeopleQuietList.needsNamingLine(meetings: meetingsToName) {
+                    SpeakerNeedsNamingLine(text: line) { isReviewing = true }
+                }
+                if SpeakerPeopleQuietList.showsReviewCards(
+                    isReviewing: isReviewing,
+                    hasFinishedCard: hasFinishedCard,
+                    hasSaveError: model.meetingSaveError != nil,
+                    hasTranscriptCard: transcriptRequests.card != nil
+                ) {
+                    SpeakerWhoSpokeSection(model: model)
+                }
+            }
+            .id(ScrollTarget.reviewQueue)
+            .accessibilityIdentifier("transcripted.speakers.inbox")
+            .onAppear { if model.takeReviewOpenRequest() { isReviewing = true } }
+            .onChange(of: model.reviewOpenRequested) { _, requested in
+                if requested, model.takeReviewOpenRequest() { isReviewing = true }
+            }
+            .onChange(of: meetingsToName) { _, left in
+                isReviewing = SpeakerPeopleQuietList.keepsReviewing(
+                    isReviewing: isReviewing, meetingsLeft: left, hasFinishedCard: model.meetingReview.finished != nil
+                )
+            }
+            .onChange(of: hasFinishedCard) { _, finished in
+                isReviewing = SpeakerPeopleQuietList.keepsReviewing(
+                    isReviewing: isReviewing, meetingsLeft: model.reviewStack.calls.count, hasFinishedCard: finished
+                )
+            }
 
             // Voices on the open card above are left out of Everyone; voices
             // on cards further down stay listed, badged, so they can be
@@ -116,11 +152,10 @@ struct SpeakerPeopleSettingsSection: View {
                     )
                 }
             } else if directoryCount > 0 || !model.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                // Everyone else, by voice print: "Named automatically",
-                // "Still learning", then unnamed voices outside the open card.
-                VStack(alignment: .leading, spacing: 16) {
-                    LibrarySectionLabel(text: SpeakerMeetingReviewPolicy.directoryTitle)
-
+                // One plain list: everyone Transcripted knows, with a quiet
+                // line under each name. Unnamed voices outside the open card
+                // sit in it too, so they can be named, merged or deleted.
+                VStack(alignment: .leading, spacing: 0) {
                     if directoryProfiles.isEmpty {
                         Text(SpeakerPeopleEmptyState.noSearchMatches)
                             .font(LibraryTokens.meta)
@@ -142,6 +177,31 @@ struct SpeakerPeopleSettingsSection: View {
             // A card finished just before leaving saves now, not in a moment.
             model.saveFinishedMeetingNow()
         }
+    }
+}
+
+/// The one quiet line above the list: "8 meetings have voices to name" and
+/// Start, which opens the existing "Who spoke?" cards. Plain text and a quiet
+/// button: no card, no fill.
+struct SpeakerNeedsNamingLine: View {
+    let text: String
+    let onStart: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(text)
+                .font(TextRole.body.font())
+                .foregroundStyle(LibraryTokens.ink2)
+                .lineLimit(1)
+            Button(SpeakerPeopleQuietList.startTitle, action: onStart)
+                .buttonStyle(.transcriptedQuiet)
+                .controlSize(.small)
+                .help(SpeakerPeopleQuietList.startHelp)
+                .accessibilityIdentifier("transcripted.speakers.needs-naming.start")
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("transcripted.speakers.needs-naming")
     }
 }
 

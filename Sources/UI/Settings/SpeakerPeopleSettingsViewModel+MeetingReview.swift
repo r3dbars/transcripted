@@ -52,6 +52,15 @@ extension SpeakerPeopleSettingsViewModel {
     func focusMeeting(transcriptURL: URL?) {
         let key = transcriptURL.flatMap { meetingNamingByTranscriptPath[$0.standardizedFileURL.path]?.callKey }
         meetingReview.focus(key)
+        reviewOpenRequested = true
+    }
+
+    /// The page opening its "Who spoke?" cards for a request from Meetings or
+    /// Home. True once per request.
+    func takeReviewOpenRequest() -> Bool {
+        guard reviewOpenRequested else { return false }
+        reviewOpenRequested = false
+        return true
     }
 
     /// Saved people with a real name, so a merge can keep that name when the
