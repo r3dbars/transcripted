@@ -161,24 +161,20 @@ final class MicActivityMonitor: @unchecked Sendable {
         backstopTimer?.cancel()
         debounceWorkItem?.cancel()
         sustainWorkItem?.cancel()
-        // Listener removal is HAL IPC; never run it on whatever thread drops
-        // the last reference (possibly main). Hand it to `queue`, where
-        // `stop()` removes listeners too.
+        // HAL listener removal is IPC: do it on `queue` like `stop()`, never on
+        // the thread dropping the last reference (possibly main).
         let queue = queue
-        let systemListeners = systemListeners
-        let deviceListener = deviceListener
-        if !systemListeners.isEmpty || deviceListener != nil {
-            queue.async {
-                for var listener in systemListeners {
-                    AudioObjectRemovePropertyListenerBlock(
-                        AudioObjectID(kAudioObjectSystemObject), &listener.address, queue, listener.block
-                    )
-                }
-                if var listener = deviceListener {
-                    AudioObjectRemovePropertyListenerBlock(listener.device, &listener.address, queue, listener.block)
-                }
+        nonisolated(unsafe) let systemListeners = systemListeners, deviceListener = deviceListener
+        if !systemListeners.isEmpty || deviceListener != nil { queue.async {
+            for var listener in systemListeners {
+                AudioObjectRemovePropertyListenerBlock(
+                    AudioObjectID(kAudioObjectSystemObject), &listener.address, queue, listener.block
+                )
             }
-        }
+            if var listener = deviceListener {
+                AudioObjectRemovePropertyListenerBlock(listener.device, &listener.address, queue, listener.block)
+            }
+        } }
         if let token = defaultInputObserverToken, let monitor = defaultInputDeviceMonitor {
             Task { @MainActor [monitor] in
                 monitor.removeObserver(token)
@@ -630,8 +626,7 @@ final class MicActivityMonitor: @unchecked Sendable {
         // Memoize per-object input/output flag reads within this single scan so
         // pass 2 (`probedProcessAudioState`) reuses pass 1's fresh CoreAudio
         // answers instead of querying the same flags twice in one tick. Never
-        // persisted across scans. Only successful reads are kept: a failed
-        // (nil) read in pass 1 gets its own fresh retry in pass 2.
+        // persisted across scans. Only non-nil reads are kept, so a failed one is retried.
         var scanInputFlags: [Object: Bool] = [:]
         var scanOutputFlags: [Object: Bool] = [:]
         let snapshot = MeetingCallActivitySnapshot.read(
