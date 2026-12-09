@@ -193,7 +193,7 @@ enum DictionaryPastMeetingFix {
         fileManager: FileManager = .default,
         isCancelled: () -> Bool = { Task.isCancelled }
     ) -> [CustomDictionaryEntry: DictionaryPastMeetingScan] {
-        scan(offering: entries, allEntries: entries, in: directory, cache: cache, fileManager: fileManager, isCancelled: isCancelled)
+        scan(offering: entries, allEntries: entries, in: directory, cache: cache, cacheGeneration: cacheGeneration, fileManager: fileManager, isCancelled: isCancelled)
     }
 
     /// The saved meetings one correction would still change, or nil when none
@@ -206,7 +206,7 @@ enum DictionaryPastMeetingFix {
         fileManager: FileManager = .default,
         isCancelled: () -> Bool = { Task.isCancelled }
     ) -> DictionaryPastMeetingScan? {
-        scan(offering: [entry], allEntries: allEntries, in: directory, cache: nil, fileManager: fileManager, isCancelled: isCancelled)[entry]
+        scan(offering: [entry], allEntries: allEntries, in: directory, cache: nil, cacheGeneration: nil, fileManager: fileManager, isCancelled: isCancelled)[entry]
     }
 
     private static func scan(
@@ -214,6 +214,7 @@ enum DictionaryPastMeetingFix {
         allEntries: [CustomDictionaryEntry],
         in directory: URL,
         cache: DictionaryPastMeetingTextCache?,
+        cacheGeneration: UInt64?,
         fileManager: FileManager,
         isCancelled: () -> Bool
     ) -> [CustomDictionaryEntry: DictionaryPastMeetingScan] {
