@@ -105,6 +105,9 @@ final class MeaningSearch: @unchecked Sendable {
         /// embedded other text, is unembeddable: counted as done, not tried
         /// again.
         var refusalAttempts = 3
+        /// Drop the in-memory vector matrix after this long without a semantic
+        /// search; the next search reloads it from SQLite.
+        var idleEvictSeconds: TimeInterval = 300
     }
 
     enum PassResult: Equatable {
@@ -150,6 +153,8 @@ final class MeaningSearch: @unchecked Sendable {
     /// The last pass left refused passages to try again later.
     var refusalsWaiting = false
     private var cached: MeaningSnapshot?
+    private var lastSnapshotUseAt: Date?
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
     /// One refresh of `cached` at a time.
     private let refreshLock = NSLock()
     var announcedReady = false
@@ -176,6 +181,20 @@ final class MeaningSearch: @unchecked Sendable {
         self.now = now
         self.settings = settings
         self.enabledKinds = enabledKinds
+        let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global(qos: .utility))
+        pressure.setEventHandler { [weak self] in self?.evictCachedSnapshot() }
+        pressure.resume()
+        self.memoryPressureSource = pressure
+    }
+
+    deinit { memoryPressureSource?.cancel() }
+
+    func evictCachedSnapshot() {
+        let evicted = lock.withLock { () -> Bool in
+            guard cached != nil else { return false }
+            cached = nil; lastSnapshotUseAt = nil; return true
+        }
+        if evicted { store.releaseMemory() }
     }
 
     var identity: EmbeddingIdentity { embedder.identity }
@@ -209,19 +228,21 @@ final class MeaningSearch: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// Five-minute watcher tick: retries a previously backed-off pass or
-    /// waiting refusals without running SQLite sync on a clean index.
+    /// Five-minute watcher tick: retries a backed-off pass / waiting refusals
+    /// and evicts an idle vector snapshot.
     func notePeriodicTick() {
+        let currentNow = now()
+        var releaseStore = false
         lock.lock()
-        guard started else {
-            lock.unlock()
-            return
+        if cached != nil, let lastUse = lastSnapshotUseAt, currentNow.timeIntervalSince(lastUse) >= settings.idleEvictSeconds {
+            cached = nil; lastSnapshotUseAt = nil; releaseStore = true
         }
-        if failures > 0 || refusalsWaiting {
-            dirty = true
+        if started {
+            if failures > 0 || refusalsWaiting { dirty = true }
+            scheduleLocked()
         }
-        scheduleLocked()
         lock.unlock()
+        if releaseStore { store.releaseMemory() }
     }
 
     private func scheduleLocked() {
@@ -251,6 +272,7 @@ final class MeaningSearch: @unchecked Sendable {
                 // writes them. Try again later to pick up anything left.
                 try? await Task.sleep(nanoseconds: UInt64(max(0, settings.lockRetryDelay) * 1_000_000_000))
             case .stop:
+                store.releaseMemory()
                 return
             }
         }
@@ -401,7 +423,11 @@ final class MeaningSearch: @unchecked Sendable {
         }
         if working?.identityKey != key { working = nil }
         store.refresh(&working, identity: key, dimensions: identity.dimensions, maxAttempts: settings.refusalAttempts)
-        lock.withLock { cached = working }
+        let currentNow = now()
+        lock.withLock {
+            cached = working
+            lastSnapshotUseAt = working == nil ? nil : currentNow
+        }
         return working
     }
 

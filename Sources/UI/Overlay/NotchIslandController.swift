@@ -542,6 +542,9 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
             self.hideFallbackTask?.cancel()
             self.hideFallbackTask = nil
             self.panel?.orderOut(nil)
+            // The hide left the content blurred; nothing shows it now, and the
+            // next show resets it anyway, so let the filter go while hidden.
+            self.islandView?.resetBlur()
             self.screen = nil
         }
         guard animated, !NotchIslandPalette.reduceMotion, let screen else {

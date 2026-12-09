@@ -384,7 +384,24 @@ final class MenuBarPanelController: NSViewController {
             await Task.yield()
             guard let self, !Task.isCancelled else { return }
             self.scheduledRefreshTask = nil
-            self.refresh()
+            if self.isViewLoaded, self.view.window != nil {
+                self.refresh()
+            } else {
+                self.refreshWhilePopoverClosed()
+            }
+        }
+    }
+
+    /// Nobody sees the rows while the popover is closed, and opening it always
+    /// runs a full `refresh()` (and sets the popover's size) before it shows,
+    /// so a closed popover skips the row updates and the layout pass. The two
+    /// effects a refresh has outside the popover still run: the shortcut
+    /// status (its hotkey error drives the status item) and the first update
+    /// check for display.
+    private func refreshWhilePopoverClosed() {
+        appState.contextCapture.refreshShortcutStatus()
+        if case .unknown = appState.sparkleUpdater.updateStatus.state {
+            appState.sparkleUpdater.refreshUpdateStatusForDisplay()
         }
     }
 

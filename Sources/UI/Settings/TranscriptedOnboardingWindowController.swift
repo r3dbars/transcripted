@@ -2,26 +2,25 @@ import SwiftUI
 import AppKit
 
 @MainActor
-final class TranscriptedOnboardingWindowController: NSWindowController {
+final class TranscriptedOnboardingWindowController: NSWindowController, NSWindowDelegate {
     private let makeView: () -> PermissionsOnboardingView
     private let onPresent: (String) -> Void
-    private let hostingController: NSHostingController<PermissionsOnboardingView>
+    private let onDidClose: () -> Void
+    private var hostingController: NSHostingController<PermissionsOnboardingView>?
+    private var presentationGeneration: UInt64 = 0
 
     init(
         makeView: @escaping () -> PermissionsOnboardingView,
-        onPresent: @escaping (String) -> Void = { _ in }
+        onPresent: @escaping (String) -> Void = { _ in },
+        onDidClose: @escaping () -> Void = {}
     ) {
         self.makeView = makeView
         self.onPresent = onPresent
-        self.hostingController = NSHostingController(
-            rootView: makeView()
-        )
-
-        let window = TranscriptedOnboardingWindow.make(preferredSize: PermissionsOnboardingView.preferredSize)
-        window.contentViewController = hostingController
-        window.center()
-
-        super.init(window: window)
+        self.onDidClose = onDidClose
+        // Defer NSWindow + NSHostingController creation until `present`:
+        // avoids creating an NSWindow on unused reads or during quit
+        // (Sidecar XPC hang APPLE-MACOS-3K) and allows full teardown on close.
+        super.init(window: nil)
     }
 
     @available(*, unavailable)
@@ -32,9 +31,19 @@ final class TranscriptedOnboardingWindowController: NSWindowController {
     }
 
     func present(entrypoint: String = "unknown") {
-        guard let window else { return }
+        presentationGeneration &+= 1
+        let window = ensureWindow()
         let wasVisible = window.isVisible
-        hostingController.rootView = makeView()
+        if let hostingController {
+            hostingController.rootView = makeView()
+            if window.contentViewController !== hostingController {
+                window.contentViewController = hostingController
+            }
+        } else {
+            let hosting = NSHostingController(rootView: makeView())
+            hostingController = hosting
+            window.contentViewController = hosting
+        }
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -45,5 +54,40 @@ final class TranscriptedOnboardingWindowController: NSWindowController {
 
     func dismiss() {
         window?.close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        let expectedGeneration = presentationGeneration
+        // Tear down on the next main-queue turn once AppKit finishes closing
+        // the window so SwiftUI's `onDisappear` runs cleanly first. Leaving
+        // the hosting view attached to an ordered-out window keeps its backing
+        // store alive, re-renders on every STTRouter change, and runs TCC
+        // `checkAllPermissions()` on every app activation.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                self?.teardownIfHidden(expectedGeneration: expectedGeneration)
+            }
+        }
+    }
+
+    private func ensureWindow() -> NSWindow {
+        if let window {
+            window.delegate = self
+            return window
+        }
+        let window = TranscriptedOnboardingWindow.make(preferredSize: PermissionsOnboardingView.preferredSize)
+        window.delegate = self
+        self.window = window
+        return window
+    }
+
+    private func teardownIfHidden(expectedGeneration: UInt64) {
+        guard presentationGeneration == expectedGeneration else { return }
+        guard let window = self.window, !window.isVisible else { return }
+        window.delegate = nil
+        window.contentViewController = nil
+        hostingController = nil
+        self.window = nil
+        onDidClose()
     }
 }

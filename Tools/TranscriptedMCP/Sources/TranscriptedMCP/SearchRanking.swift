@@ -272,6 +272,11 @@ struct RankedSearchItem {
     let strength: Double
     /// Indexes of the query terms the best passage holds (word matches).
     var terms: TermMask = .empty
+    /// Source SQLite rowid for dictation/writing entries hydrated after ranking.
+    var entryRowID: Int64? = nil
+    /// Character count of the entry's text (`length(e.text)`) so hybrid ranking
+    /// computes `shortPenalty` without loading full text payloads up front.
+    var entryTextLength: Int? = nil
 
     /// Captures only word-snapshot values when meaning ranking may promote
     /// this meeting. Resolve once the final result prefix is known.

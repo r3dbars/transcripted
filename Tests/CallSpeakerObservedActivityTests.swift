@@ -106,4 +106,20 @@ func testCallSpeakerObservedActivity() {
         assertTrue(store.take(recordingStartedAt: first)?.intervals.isEmpty == true, "late old finalization cannot evict a newer recording's map")
         assertEqual(store.take(recordingStartedAt: second)?.intervals.first?.start, 8)
     }
+    runSuite("CallSpeakerActivityStore: pre-aligning releases the timeline while keeping aligned activity") {
+        let started = Date(timeIntervalSince1970: 300)
+        var store = CallSpeakerActivityStore()
+        store.put(observation(), recordingStartedAt: started)
+        store.attach(timeline(), recordingStartedAt: started)
+        assertEqual(store.storedTimelineSegmentCount, 1)
+        guard let entry = store.entry(for: started), let aligned = entry.alignedActivity() else {
+            assertTrue(false, "entry should exist and align")
+            return
+        }
+        store.storeAligned(aligned, forEntryID: entry.id)
+        assertEqual(store.storedTimelineSegmentCount, 0, "storing pre-aligned activity releases the raw timeline immediately")
+        let handedOut = store.take(recordingStartedAt: started)
+        assertEqual(handedOut, aligned, "handoff returns the exact pre-aligned activity")
+        assertNil(store.take(recordingStartedAt: started), "handoff remains one-shot")
+    }
 }

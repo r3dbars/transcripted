@@ -72,6 +72,20 @@ final class CameraActivityMonitor: @unchecked Sendable {
         self.sustainInterval = sustainInterval
     }
 
+    deinit {
+        backstopTimer?.cancel()
+        debounceWorkItem?.cancel()
+        sustainWorkItem?.cancel()
+        for var listener in systemListeners {
+            CMIOObjectRemovePropertyListenerBlock(
+                CMIOObjectID(kCMIOObjectSystemObject), &listener.address, queue, listener.block
+            )
+        }
+        for var listener in deviceListeners {
+            CMIOObjectRemovePropertyListenerBlock(listener.device, &listener.address, queue, listener.block)
+        }
+    }
+
     // MARK: - Lifecycle (called on the main actor)
 
     func start() {
@@ -121,29 +135,31 @@ final class CameraActivityMonitor: @unchecked Sendable {
     }
 
     private func scanAndEmit() {
-        // Same convention as the mic monitor's snapshot: the timestamp describes
-        // the instant the scan began, not when a slow CMIO read finished.
-        let sampledAt = ProcessInfo.processInfo.systemUptime
-        let readings = cameraDeviceIDsIfAvailable()?.map(isRunningSomewhereIfAvailable)
-        let callActivity = MeetingCallActivitySnapshot.cameraInUse(readings: readings)
-        let activityCallback = onCallCameraActivity
-        DispatchQueue.main.async { activityCallback?(callActivity, sampledAt) }
-        let inUse = Self.isCameraInUse(deviceRunningStates: (readings ?? []).map { $0 ?? false })
-        let now = Date()
-        let outcome = SustainedActivityConfirmer.confirm(
-            raw: inUse ? [Self.cameraKey] : [],
-            activeSince: activeSince,
-            now: now,
-            sustain: sustainInterval
-        )
-        activeSince = outcome.activeSince
-        scheduleSustainScan(at: outcome.nextDeadline, now: now)
+        autoreleasepool {
+            // Same convention as the mic monitor's snapshot: the timestamp describes
+            // the instant the scan began, not when a slow CMIO read finished.
+            let sampledAt = ProcessInfo.processInfo.systemUptime
+            let readings = cameraDeviceIDsIfAvailable()?.map(isRunningSomewhereIfAvailable)
+            let callActivity = MeetingCallActivitySnapshot.cameraInUse(readings: readings)
+            let activityCallback = onCallCameraActivity
+            DispatchQueue.main.async { activityCallback?(callActivity, sampledAt) }
+            let inUse = Self.isCameraInUse(deviceRunningStates: (readings ?? []).map { $0 ?? false })
+            let now = Date()
+            let outcome = SustainedActivityConfirmer.confirm(
+                raw: inUse ? [Self.cameraKey] : [],
+                activeSince: activeSince,
+                now: now,
+                sustain: sustainInterval
+            )
+            activeSince = outcome.activeSince
+            scheduleSustainScan(at: outcome.nextDeadline, now: now)
 
-        let confirmedInUse = !outcome.confirmed.isEmpty
-        guard confirmedInUse != lastEmitted else { return }
-        lastEmitted = confirmedInUse
-        let callback = onChange
-        DispatchQueue.main.async { callback?(confirmedInUse) }
+            let confirmedInUse = !outcome.confirmed.isEmpty
+            guard confirmedInUse != lastEmitted else { return }
+            lastEmitted = confirmedInUse
+            let callback = onChange
+            DispatchQueue.main.async { callback?(confirmedInUse) }
+        }
     }
 
     private func scheduleSustainScan(at deadline: Date?, now: Date) {

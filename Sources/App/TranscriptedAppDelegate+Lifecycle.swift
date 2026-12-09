@@ -11,6 +11,27 @@ import TranscriptedCore
 import UniformTypeIdentifiers
 
 extension TranscriptedAppDelegate {
+    var onboardingWindowController: TranscriptedOnboardingWindowController {
+        if let existing = onboardingWindowControllerStorage {
+            return existing
+        }
+        let controller = TranscriptedOnboardingWindowController(
+            makeView: { [unowned self] in self.makeOnboardingView() },
+            onPresent: { [weak self] entrypoint in
+                self?.trackOnboardingShown(entrypoint: entrypoint)
+            },
+            onDidClose: { [weak self] in
+                self?.onboardingWindowControllerStorage = nil
+            }
+        )
+        onboardingWindowControllerStorage = controller
+        return controller
+    }
+
+    var isOnboardingWindowVisible: Bool {
+        onboardingWindowControllerStorage?.isVisible == true
+    }
+
     /// Runs before any window exists, so the registered default is in place for the first drag.
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Private AppKit key (not public API). With `.fullSizeContentView` and a
@@ -32,10 +53,13 @@ extension TranscriptedAppDelegate {
     /// `secondsSinceConsoleLogin()`, also telling launch telemetry whether
     /// this counts as a login start (same 120 s window as the Home window).
     static func secondsSinceConsoleLoginNotingLaunch(launchedAsLoginItem: Bool) -> TimeInterval? {
+        if launchedAsLoginItem {
+            LaunchTimingTelemetry.noteLaunchedAtLogin(true)
+            return nil
+        }
         let secondsSinceLogin = secondsSinceConsoleLogin()
         LaunchTimingTelemetry.noteLaunchedAtLogin(
-            launchedAsLoginItem
-                || (secondsSinceLogin.map { $0 < LaunchWindowPolicy.loginStartWindowSeconds } ?? false)
+            secondsSinceLogin.map { $0 < LaunchWindowPolicy.loginStartWindowSeconds } ?? false
         )
         return secondsSinceLogin
     }
@@ -51,10 +75,11 @@ extension TranscriptedAppDelegate {
             let line = withUnsafeBytes(of: entry.pointee.ut_line) {
                 String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
             }
+            guard line == "console" else { continue }
             let entryUser = withUnsafeBytes(of: entry.pointee.ut_user) {
                 String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
             }
-            guard line == "console", entryUser == user else { continue }
+            guard entryUser == user else { continue }
             let loginTime = Date(timeIntervalSince1970: TimeInterval(entry.pointee.ut_tv.tv_sec))
             if latestLogin.map({ loginTime > $0 }) ?? true {
                 latestLogin = loginTime

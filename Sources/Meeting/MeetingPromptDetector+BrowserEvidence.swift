@@ -341,6 +341,12 @@ extension MeetingPromptDetector {
     func ensureCallShortcutLookup(_ bundleID: String?, activatedAt: Date? = nil) {
         guard let bundleID, MeetingPromptProvider.isBrowserBundleID(bundleID) else { return }
         guard activatedAt != nil || !callShortcutCache.hasLookup(for: bundleID) else { return }
+        if let cached = callShortcutCache.resolveIfCached(bundleID, activatedAt: activatedAt) {
+            if case .resolved = cached {
+                scheduleEvaluation()
+            }
+            return
+        }
         let lookup = callShortcutProvider
         let cache = callShortcutCache
         let request = cache.request(bundleID, activatedAt: activatedAt, resolver: lookup)

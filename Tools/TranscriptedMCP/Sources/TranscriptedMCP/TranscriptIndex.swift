@@ -145,6 +145,7 @@ final class TranscriptIndex: @unchecked Sendable {
                 let result = String(cString: sqlite3_column_text(stmt, 0))
                 if result != "ok" {
                     sqlite3_finalize(stmt)
+                    stmt = nil
                     sqlite3_close(db)
                     db = nil
                     try? FileManager.default.removeItem(at: indexPath)
@@ -249,6 +250,14 @@ final class TranscriptIndex: @unchecked Sendable {
         exec("PRAGMA journal_mode=WAL")
         exec("PRAGMA busy_timeout=5000")
         exec("PRAGMA synchronous=NORMAL")
+        exec("PRAGMA cache_size=-4096")
+    }
+
+    /// Ask SQLite to free clean page-cache pages back to the allocator.
+    func releaseMemory() {
+        queue.sync {
+            if let db { _ = sqlite3_db_release_memory(db) }
+        }
     }
 
     // MARK: - Reconciliation
@@ -343,19 +352,21 @@ final class TranscriptIndex: @unchecked Sendable {
                         var committed = false
                         defer { if !committed { exec("ROLLBACK") } }
                         for item in chunk {
-                            let modDate = item.isUpdate
-                                ? ((try? item.info.url.resourceValues(forKeys: [.contentModificationDateKey])
-                                    .contentModificationDate?.timeIntervalSince1970) ?? item.info.modDate)
-                                : item.info.modDate
-                            let wrote = try indexOneLocked(
-                                file: item.info.url,
-                                filename: item.filename,
-                                modDate: modDate,
-                                kind: item.info.kind,
-                                clearExisting: item.needsDelete
-                            )
-                            if item.isUpdate && !wrote {
-                                try deleteIndexedRows(filename: item.filename)
+                            try autoreleasepool {
+                                let modDate = item.isUpdate
+                                    ? ((try? item.info.url.resourceValues(forKeys: [.contentModificationDateKey])
+                                        .contentModificationDate?.timeIntervalSince1970) ?? item.info.modDate)
+                                    : item.info.modDate
+                                let wrote = try indexOneLocked(
+                                    file: item.info.url,
+                                    filename: item.filename,
+                                    modDate: modDate,
+                                    kind: item.info.kind,
+                                    clearExisting: item.needsDelete
+                                )
+                                if item.isUpdate && !wrote {
+                                    try deleteIndexedRows(filename: item.filename)
+                                }
                             }
                         }
                         try execOrThrow("COMMIT")
@@ -423,6 +434,9 @@ final class TranscriptIndex: @unchecked Sendable {
                             }
                         }
                     }
+                }
+                if let db {
+                    _ = sqlite3_db_release_memory(db)
                 }
             }
         }

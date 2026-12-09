@@ -8,14 +8,12 @@ import Foundation
 /// so in-person meetings count too. Names stay on this Mac and are never
 /// logged or sent anywhere.
 //
-// @unchecked Sendable is safe because EKEventStore is documented thread-safe
-// and every query serializes on `queue`. EKEvent objects never leave it.
+// @unchecked Sendable is safe because every EventKit query runs on
+// `MeetingPromptCalendarReader`'s shared serial utility queue and EKEvent
+// objects never leave it.
 @available(macOS 14.0, *)
 final class MeetingInviteeCalendarReader: @unchecked Sendable {
     static let shared = MeetingInviteeCalendarReader()
-
-    private let queue = DispatchQueue(label: "MeetingInviteeCalendarReader", qos: .utility)
-    private var eventStore: EKEventStore?
 
     /// Everyone but you on the event the recording started with, or an empty
     /// list when there is no access, no such event, or two of them.
@@ -58,14 +56,9 @@ final class MeetingInviteeCalendarReader: @unchecked Sendable {
     private func eventSnapshots(recordingStart: Date) async -> [MeetingInviteeEventSnapshot] {
         let start = recordingStart.addingTimeInterval(-MeetingInviteeSuggestionPolicy.startGrace)
         let end = recordingStart.addingTimeInterval(MeetingInviteeSuggestionPolicy.startLeadTime + 1)
-        return await withCheckedContinuation { continuation in
-            queue.async {
-                let store = self.eventStore ?? EKEventStore()
-                self.eventStore = store
-                let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil)
-                let snapshots = store.events(matching: predicate).compactMap(Self.snapshot(for:))
-                continuation.resume(returning: snapshots)
-            }
+        return await MeetingPromptCalendarReader.withSharedEventStore { store in
+            let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil)
+            return store.events(matching: predicate).compactMap(Self.snapshot(for:))
         }
     }
 

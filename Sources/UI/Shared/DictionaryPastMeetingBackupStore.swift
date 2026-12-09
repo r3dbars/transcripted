@@ -5,15 +5,44 @@ import TranscriptedCore
 
 /// Spoken text per meeting file, reused across counts while the file is
 /// unchanged, so each typing pause doesn't re-read the whole library.
+///
+/// Holds at most `byteBudget` bytes of spoken text: files past the budget are
+/// still read and counted, just not kept, so a big library can't pin hundreds
+/// of megabytes while the Corrections sheet is open. The sheet empties it with
+/// `clear()` when it closes.
 final class DictionaryPastMeetingTextCache: @unchecked Sendable {
     private struct Entry {
         let modified: Date
         let size: Int?
         let segments: [String]
+        let bytes: Int
     }
 
+    /// 24 MB of UTF-8 spoken text.
+    static let defaultByteBudget = 24 * 1024 * 1024
+
     private let lock = NSLock()
+    private let byteBudget: Int
     private var entries: [String: Entry] = [:]
+    private var cachedBytes = 0
+
+    init(byteBudget: Int = DictionaryPastMeetingTextCache.defaultByteBudget) {
+        self.byteBudget = max(0, byteBudget)
+    }
+
+    /// Bytes of spoken text held right now.
+    var heldBytes: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return cachedBytes
+    }
+
+    /// Files held right now.
+    var heldFileCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries.count
+    }
 
     func segments(for url: URL, read: () -> [String]?) -> [String]? {
         let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
@@ -29,8 +58,14 @@ final class DictionaryPastMeetingTextCache: @unchecked Sendable {
 
         guard let segments = read() else { return nil }
         if let modified {
+            let bytes = segments.reduce(0) { $0 + $1.utf8.count }
             lock.lock()
-            entries[url.path] = Entry(modified: modified, size: size, segments: segments)
+            let replaced = entries.removeValue(forKey: url.path)
+            cachedBytes -= replaced?.bytes ?? 0
+            if cachedBytes + bytes <= byteBudget {
+                entries[url.path] = Entry(modified: modified, size: size, segments: segments, bytes: bytes)
+                cachedBytes += bytes
+            }
             lock.unlock()
         }
         return segments
@@ -42,6 +77,15 @@ final class DictionaryPastMeetingTextCache: @unchecked Sendable {
         let keep = Set(urls.map(\.path))
         lock.lock()
         entries = entries.filter { keep.contains($0.key) }
+        cachedBytes = entries.values.reduce(0) { $0 + $1.bytes }
+        lock.unlock()
+    }
+
+    /// Drops everything; the next count reads from disk again.
+    func clear() {
+        lock.lock()
+        entries = [:]
+        cachedBytes = 0
         lock.unlock()
     }
 }

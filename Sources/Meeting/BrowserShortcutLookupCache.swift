@@ -29,6 +29,19 @@ final class BrowserShortcutLookupCache {
         entries[bundleID]?.provider
     }
 
+    /// Synchronous fast path for an entry whose lookup has already completed.
+    /// Avoids allocating Tasks on repeated activations of a cached browser.
+    func resolveIfCached(
+        _ bundleID: String,
+        activatedAt: Date? = nil
+    ) -> LookupResult? {
+        guard let entry = entries[bundleID], entry.task == nil else { return nil }
+        if let activatedAt, let provider = entry.provider {
+            recordActivation(bundleID: bundleID, provider: provider, at: activatedAt)
+        }
+        return .resolved(entry.provider)
+    }
+
     /// Admits the request synchronously, so concurrent callers share one resolver.
     func request(
         _ bundleID: String,
