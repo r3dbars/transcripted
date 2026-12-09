@@ -97,6 +97,26 @@ func testMeetingPromptCalendarRefresh() async {
         }
         assertNil(weakDetector, "pollingTask must not retain MeetingPromptDetector across idle sleeps")
     }
+
+    runSuite("The shared calendar store is rebuilt after calendar access is granted") {
+        final class FakeStore {}
+        var access = "notDetermined"
+        var made = 0
+        let cache = AccessScopedStore<FakeStore, String>(
+            make: { made += 1; return FakeStore() },
+            access: { access }
+        )
+        assertEqual(made, 0, "nothing is built until the first query")
+        let beforeGrant = cache.store()
+        assertTrue(cache.store() === beforeGrant, "queries share one store while access is unchanged")
+        assertEqual(made, 1)
+
+        access = "fullAccess"
+        let afterGrant = cache.store()
+        assertTrue(afterGrant !== beforeGrant, "the first query after the grant gets a fresh store")
+        assertTrue(cache.store() === afterGrant, "and keeps sharing that one")
+        assertEqual(made, 2)
+    }
 }
 
 /// An EventKit-like suspended fetch, entirely in memory. Only the first call

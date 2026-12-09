@@ -288,9 +288,19 @@ final class ParakeetReplaceableSystemInputWorkCoordinator: @unchecked Sendable {
     /// recovery work never queues behind the remaining blocked worker.
     private var currentQueueHasTimedOutWork = false
 
-    init(label: String, scheduleTimeout: @escaping TimeoutScheduler = wallClockTimeouts) {
+    /// Called on the worker's queue right after a timed-out worker returns
+    /// (late cleanup included) and gives back its circuit slot. Tests wait on
+    /// it instead of guessing when the circuit has actually closed.
+    private let timedOutWorkerReleased: (@Sendable () -> Void)?
+
+    init(
+        label: String,
+        scheduleTimeout: @escaping TimeoutScheduler = wallClockTimeouts,
+        timedOutWorkerReleased: (@Sendable () -> Void)? = nil
+    ) {
         self.label = label
         self.scheduleTimeout = scheduleTimeout
+        self.timedOutWorkerReleased = timedOutWorkerReleased
         queue = DispatchQueue(label: "\(label).0", qos: .utility)
     }
 
@@ -431,6 +441,7 @@ final class ParakeetReplaceableSystemInputWorkCoordinator: @unchecked Sendable {
         lock.withLock {
             activeTimedOutWorkerCount = max(0, activeTimedOutWorkerCount - 1)
         }
+        timedOutWorkerReleased?()
     }
 }
 

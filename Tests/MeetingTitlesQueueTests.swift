@@ -483,6 +483,11 @@ func testMeetingTitlesQueue() async {
                     isEnabled: { [weak controller] in controller?.canRunJobs ?? false },
                     isBusy: { false },
                     sleep: { [weak controller] interval in
+                        // The running job's watcher moves nothing; only the
+                        // queue's own waits pass time (see `queueOnlySleep`).
+                        guard interval != TitlesTestClock.parkedWatcherPoll else {
+                            return await clock.queueOnlySleep(interval)
+                        }
                         // Memory frees up a while after the call ended.
                         memory.noteStarts(host.startCount)
                         let current = controller
@@ -491,7 +496,8 @@ func testMeetingTitlesQueue() async {
                         if clock.now >= 1_000 + 60 { memory.bytes = 10 * gigabyte }
                         await clock.sleep(interval)
                     },
-                    now: { clock.now }
+                    now: { clock.now },
+                    runningPollInterval: TitlesTestClock.parkedWatcherPoll
                 )
             }
         )
@@ -537,6 +543,13 @@ func testMeetingTitlesQueue() async {
                     isEnabled: { [weak controller] in controller?.canRunJobs ?? false },
                     isBusy: { false },
                     sleep: { [weak controller] interval in
+                        // The running job's watcher moves nothing and fires
+                        // nothing: the hold below has to be the queue's own
+                        // wait after the deferral, not a watcher poll that
+                        // runs (and frees memory) before the job reaches it.
+                        guard interval != TitlesTestClock.parkedWatcherPoll else {
+                            return await clock.queueOnlySleep(interval)
+                        }
                         if events.fireOnce() {
                             // While the first meeting is held: Marcus is renamed in
                             // it, and a newer meeting is saved.
@@ -549,7 +562,8 @@ func testMeetingTitlesQueue() async {
                         if clock.now >= 1_000 + 60 { memory.bytes = 10 * gigabyte }
                         await clock.sleep(interval)
                     },
-                    now: { clock.now }
+                    now: { clock.now },
+                    runningPollInterval: TitlesTestClock.parkedWatcherPoll
                 )
             }
         )
@@ -585,7 +599,7 @@ func testMeetingTitlesQueue() async {
                 MeetingTitlesJob(transcriptURL: url, titleRule: .appMade("Meeting with Priya and Marcus")),
                 host: FakeTitlesHost(engine: engine)
             )
-            assertEqual(result, .writeSkipped, "\(edit): the stale label is dropped")
+            assertEqual(result, .transcriptChanged, "\(edit): the stale label is dropped and the job says why")
             let values = TranscriptFrontmatter.values(in: (try? String(contentsOf: url, encoding: .utf8)) ?? "") ?? [:]
             assertNil(values["ai_summary_version"], "\(edit): nothing written, so the recheck still runs")
         }

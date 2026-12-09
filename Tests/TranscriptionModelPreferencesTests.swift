@@ -22,13 +22,14 @@ func testTranscriptionModelPreferences() {
             TranscriptionModelVisibilityPolicy.isVisible(
                 model,
                 selectedModel: .parakeetTDTv3,
+                physicalMemoryBytes: 16 << 30,
                 isLocallyInstalled: { _ in false }
             )
         }
         assertEqual(
             visibleWithoutLocalInstall,
             [.parakeetTDTv3, .whisperLargeV3Turbo, .cohereNano, .cohereTranscribe2B],
-            "normal installs see Parakeet, Whisper, Cohere Nano and Cohere Transcribe 2B in the picker, never Ultra"
+            "normal installs on a 16 GB Mac see Parakeet, Whisper, Cohere Nano and Cohere Transcribe 2B, never Ultra"
         )
     }
 
@@ -50,10 +51,11 @@ func testTranscriptionModelPreferences() {
     runSuite("The model picker hides Ultra until it is installed") {
         let installed: (ParakeetModelVariant) -> Bool = { _ in true }
         let missing: (ParakeetModelVariant) -> Bool = { _ in false }
-        for model in TranscriptionModelChoice.allCases where model != .parakeetUltraExperimental {
+        for model in TranscriptionModelChoice.allCases
+        where model != .parakeetUltraExperimental && model != .cohereTranscribe2B {
             assertTrue(TranscriptionModelVisibilityPolicy.isVisible(
-                model, selectedModel: .parakeetTDTv3, isLocallyInstalled: missing
-            ), "\(model.rawValue) is always offered")
+                model, selectedModel: .parakeetTDTv3, physicalMemoryBytes: 8 << 30, isLocallyInstalled: missing
+            ), "\(model.rawValue) is always offered, even on an 8 GB Mac")
         }
         assertFalse(TranscriptionModelVisibilityPolicy.isVisible(
             .parakeetUltraExperimental, selectedModel: .parakeetTDTv3, isLocallyInstalled: missing
@@ -64,6 +66,61 @@ func testTranscriptionModelPreferences() {
         assertTrue(TranscriptionModelVisibilityPolicy.isVisible(
             .parakeetUltraExperimental, selectedModel: .parakeetUltraExperimental, isLocallyInstalled: missing
         ), "a selected model stays listed so the picker never goes blank")
+    }
+
+    runSuite("Cohere Transcribe 2B is offered only on Macs with 16 GB of memory or more") {
+        func visible(_ memory: UInt64, selected: TranscriptionModelChoice = .parakeetTDTv3) -> Bool {
+            TranscriptionModelVisibilityPolicy.isVisible(
+                .cohereTranscribe2B, selectedModel: selected, physicalMemoryBytes: memory, isLocallyInstalled: { _ in false }
+            )
+        }
+        assertEqual(TranscriptionModelVisibilityPolicy.cohereTranscribe2BMinimumMemoryGB, 16)
+        assertFalse(visible(8 << 30), "an 8 GB Mac doesn't see the 2B")
+        assertFalse(visible((16 << 30) - 1), "just under 16 GB hides it")
+        assertTrue(visible(16 << 30), "a 16 GB Mac (reported as exactly 16 GiB) sees it")
+        assertTrue(visible(128 << 30), "a big-memory Mac sees it")
+        assertTrue(visible(8 << 30, selected: .cohereTranscribe2B),
+                   "a Mac under the line that already has it selected (synced or managed prefs) still sees its choice")
+        for model in [TranscriptionModelChoice.cohereNano, .parakeetTDTv3, .whisperLargeV3Turbo] {
+            assertTrue(TranscriptionModelVisibilityPolicy.isVisible(
+                model, selectedModel: .cohereTranscribe2B, physicalMemoryBytes: 8 << 30, isLocallyInstalled: { _ in false }
+            ), "\(model.rawValue) stays offered so someone on the 2B can move off it")
+        }
+    }
+
+    runSuite("Cohere Transcribe 2B refuses to load under 16 GB with a message that says what to do") {
+        let refusal = TranscriptionModelVisibilityPolicy.cohereLoadRefusal(for: .transcribe2B, physicalMemoryBytes: 8 << 30)
+        assertNotNil(refusal, "a selection that reached an 8 GB Mac (synced, managed or picked before the gate) doesn't load")
+        assertTrue(refusal?.contains("16 GB") == true, refusal ?? "")
+        assertTrue(refusal?.contains("Cohere Nano") == true, "it names a model that works here: \(refusal ?? "")")
+        assertNil(TranscriptionModelVisibilityPolicy.cohereLoadRefusal(for: .transcribe2B, physicalMemoryBytes: 16 << 30))
+        assertNil(TranscriptionModelVisibilityPolicy.cohereLoadRefusal(for: .nano, physicalMemoryBytes: 8 << 30),
+                  "Nano has no memory gate")
+    }
+
+    runSuite("A Cohere download must leave room for recordings on the same disk") {
+        let gib: Int64 = 1 << 30
+        let twoB = CohereModelVariant.transcribe2B
+        assertFalse(twoB.hasRoomToDownload(remainingBytes: 2 * gib, freeBytes: 2 * gib + gib / 2),
+                    "a 2B download that only just fits would leave the next meeting no room")
+        assertTrue(twoB.hasRoomToDownload(remainingBytes: 2 * gib, freeBytes: 4 * gib))
+        assertFalse(CohereModelVariant.nano.hasRoomToDownload(remainingBytes: gib / 2, freeBytes: gib),
+                    "Nano keeps a headroom too")
+        assertTrue(CohereModelVariant.nano.hasRoomToDownload(remainingBytes: gib / 2, freeBytes: 2 * gib))
+        assertTrue(twoB.hasRoomToDownload(remainingBytes: 0, freeBytes: 0), "nothing left to download needs no room")
+        assertTrue(twoB.hasRoomToDownload(remainingBytes: 2 * gib, freeBytes: nil), "a volume that won't say isn't blocked")
+    }
+
+    runSuite("The 2B's picker copy says what it's for and what it costs") {
+        let summary = TranscriptionModelChoice.cohereTranscribe2B.summary
+        assertTrue(summary.contains("non-English and mixed-language speech in those languages"),
+                   "the accuracy claim stays inside its 14 languages: \(summary)")
+        assertTrue(summary.contains("Slower"), summary)
+        assertTrue(summary.contains("16 GB+"), summary)
+        assertTrue(summary.contains("Cohere's most accurate model"),
+                   "the accuracy claim is Cohere's own, against Nano, not every Voice model: \(summary)")
+        assertFalse(summary.contains("most accurate model here"),
+                    "no flat claim over Whisper and Parakeet: it ties Nano on English meetings")
     }
 
     runSuite("TranscriptionModelPreferences defaults to Parakeet") {

@@ -95,6 +95,10 @@ enum MeetingTitlesJobResult: Equatable, Sendable {
     case unusableReply
     case unreadable
     case writeSkipped
+    /// The transcript changed while the model was reading it (a speaker
+    /// rename, a text fix). Nothing is written; the queue labels it again
+    /// from the new file, a bounded number of times.
+    case transcriptChanged
     /// The meeting's speaker review still waits for answers. Nothing is
     /// written; the queue holds the job and tries it again later.
     case awaitingSpeakerReview
@@ -213,13 +217,14 @@ enum MeetingTitlesJobRunner {
         let speakers = work.speakers
         let input = ModelInput(turns: work.turns, captureID: work.captureID)
         guard case .labeled(let label, _) = outcome else {
-            _ = await Task.detached(priority: .utility) {
+            let recorded = await Task.detached(priority: .utility) {
                 MeetingTitlesFrontmatterWriter.recordNoSummary(
                     .noUsableReply, speakers: speakers, at: url, generatedAt: stamp,
                     shouldWrite: { !flag.isCancelled }, isStillCurrent: { Self.readsTheSame($0, as: input) }
                 )
             }.value
-            return flag.isCancelled ? .cancelled : .unusableReply
+            if flag.isCancelled { return .cancelled }
+            return recorded == .transcriptChanged ? .transcriptChanged : .unusableReply
         }
         let replaceableTitle = work.replaceableTitle
         let written = await Task.detached(priority: .utility) {
@@ -234,8 +239,9 @@ enum MeetingTitlesJobRunner {
         case .skipped:
             // Nothing in the reply could be written (say, only a title for a
             // meeting whose title stays). Record it like an unusable reply so
-            // the meeting isn't sent to the model on every launch. A stale
-            // file or an already-current one is skipped here too.
+            // the meeting isn't sent to the model on every launch. An
+            // already-current file is skipped here too; a file that changed
+            // meanwhile is labeled again from the new file.
             let recorded = await Task.detached(priority: .utility) {
                 MeetingTitlesFrontmatterWriter.recordNoSummary(
                     .noUsableReply, speakers: speakers, at: url, generatedAt: stamp,
@@ -243,7 +249,12 @@ enum MeetingTitlesJobRunner {
                 )
             }.value
             if flag.isCancelled { return .cancelled }
-            return recorded == .written ? .unusableReply : .writeSkipped
+            switch recorded {
+            case .written: return .unusableReply
+            case .transcriptChanged: return .transcriptChanged
+            case .skipped, .failed: return .writeSkipped
+            }
+        case .transcriptChanged: return .transcriptChanged
         case .failed: return .unreadable
         }
     }
@@ -269,7 +280,8 @@ enum MeetingTitlesJobRunner {
 
     /// True when the file on disk still reads as what the model read. A rename,
     /// an edit or a replacement while the job waited or ran makes the result
-    /// stale, so it isn't written; the change notice queues the meeting again.
+    /// stale, so it isn't written (`.transcriptChanged`); the queue labels the
+    /// meeting again from the new file.
     static func readsTheSame(_ raw: String, as input: ModelInput) -> Bool {
         ModelInput(raw: raw) == input
     }
@@ -301,11 +313,11 @@ enum MeetingTitlesJobRunner {
         if MeetingTitlesFrontmatterWriter.isCurrent(values: document.values, speakers: speakers) { return .skip(.alreadyCurrent) }
         guard MeetingTitlesTranscript.wordCount(turns) >= MeetingTitlesTranscript.minimumWords else {
             let input = ModelInput(turns: turns, captureID: TranscriptFrontmatter.captureID(in: document.values))
-            MeetingTitlesFrontmatterWriter.recordNoSummary(
+            let recorded = MeetingTitlesFrontmatterWriter.recordNoSummary(
                 .tooShort, speakers: speakers, at: url, generatedAt: generatedAt(), shouldWrite: { !flag.isCancelled },
                 isStillCurrent: { readsTheSame($0, as: input) }
             )
-            return .skip(.tooShort)
+            return .skip(recorded == .transcriptChanged ? .transcriptChanged : .tooShort)
         }
         let decision = MeetingTitlesTitleOwnership.decide(values: document.values, rule: job.titleRule) {
             MeetingTranscriptStyler.ruleTitle(forMeetingMarkdown: raw, fallbackURL: url)

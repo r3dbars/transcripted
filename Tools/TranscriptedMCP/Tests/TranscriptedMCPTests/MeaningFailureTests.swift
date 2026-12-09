@@ -112,6 +112,24 @@ final class MeaningFailureTests: MeaningFixtureCase {
         XCTAssertEqual(embedder.queries.count, 2)
     }
 
+    func testAQueryRightAfterAnAnsweredOneIsNotRefusedAsBusy() async throws {
+        try writeLibrary()
+        let clock = TestClock()
+        let index = try makeMeaningIndex(clock: clock)
+        await indexMeaning(index)
+        let meaning = try XCTUnwrap(index.meaning)
+
+        // Back-to-back queries, each started the moment the last one answers.
+        // None may find the answered one still marked as running.
+        // A refusal also pauses meaning search, so stop at the first one.
+        for attempt in 1...300 where meaning.queryVector("pricing pushback \(attempt)") == nil {
+            XCTFail("query \(attempt) was refused")
+            break
+        }
+        XCTAssertEqual(embedder.queries.count, 300)
+        XCTAssertEqual(try hybrid(index, "pricing pushback").modeUsed, "hybrid")
+    }
+
     func testAFailedQueryAlsoPauses() async throws {
         try writeLibrary()
         let clock = TestClock()

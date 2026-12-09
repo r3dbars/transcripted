@@ -31,6 +31,8 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
     var agentSearchIsAvailable = false
     /// No agent uses the agent search model (or this build doesn't), so it can go.
     var agentSearchModelIsReclaimable = true
+    /// The Voice model's Cohere variant, if it is one; other Cohere downloads can go.
+    var selectedCohereVariant: CohereModelVariant?
 
     let onChooseCaptureLibrary: () -> Void
     let onResetCaptureLibrary: () -> Void
@@ -242,7 +244,8 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
                     let reclaimableBytes = snapshot.reclaimableBytes(
                         includeWhisper: includeWhisperInCleanup,
                         includeMeetingTitles: meetingTitlesModelIsReclaimable,
-                        includeAgentSearch: agentSearchModelIsReclaimable
+                        includeAgentSearch: agentSearchModelIsReclaimable,
+                        includeCohere: snapshot.reclaimableCohereVariants(selected: selectedCohereVariant)
                     )
                     // Both cleanups close the Review… panel first, so the
                     // row itself says a removal is running.
@@ -287,7 +290,8 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
         let reclaimableBytes = snapshot.reclaimableBytes(
             includeWhisper: includeWhisperInCleanup,
             includeMeetingTitles: meetingTitlesModelIsReclaimable,
-            includeAgentSearch: agentSearchModelIsReclaimable
+            includeAgentSearch: agentSearchModelIsReclaimable,
+            includeCohere: snapshot.reclaimableCohereVariants(selected: selectedCohereVariant)
         )
         return VStack(alignment: .leading, spacing: 10) {
             Text("Voice models on this Mac")
@@ -308,6 +312,11 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
                         ? "\(ModelCacheInventory.formattedByteCount(whisperDisplayBytes)), can go"
                         : "\(ModelCacheInventory.formattedByteCount(whisperDisplayBytes)), in use")
                     : "None")
+                ForEach(CohereModelVariant.allCases) { variant in
+                    if let line = snapshot.cohereStorageLine(for: variant, selected: selectedCohereVariant) {
+                        breakdownLine(variant.modelChoice.title, line)
+                    }
+                }
                 breakdownLine("App cache", snapshot.formattedTranscriptedCacheSize)
                 breakdownLine("Meeting titles", snapshot.meetingTitlesModelBytes > 0
                     ? (meetingTitlesModelIsReclaimable
@@ -507,7 +516,9 @@ private extension StorageSettingsPage {
                 removesWritingModels: (modelCacheSnapshot?.writingModelBytes ?? 0) > 0,
                 removesAgentSearchModel: agentSearchModelIsReclaimable
                     && (modelCacheSnapshot?.agentSearchModelBytes ?? 0) > 0,
-                agentSearchIsAvailable: agentSearchIsAvailable
+                agentSearchIsAvailable: agentSearchIsAvailable,
+                removedCohereModelTitles: (modelCacheSnapshot?.reclaimableCohereVariants(selected: selectedCohereVariant) ?? [])
+                    .map(\.modelChoice.title)
             ))
         }
     }

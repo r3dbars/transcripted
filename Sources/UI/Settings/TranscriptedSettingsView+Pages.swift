@@ -674,6 +674,7 @@ extension TranscriptedSettingsView {
             meetingTitlesModelIsReclaimable: !MeetingTitlesController.shared.isEnabled,
             agentSearchIsAvailable: AgentSearchModelController.shared.isFeatureAvailable,
             agentSearchModelIsReclaimable: !AgentSearchModelController.shared.modelIsInUse,
+            selectedCohereVariant: effectiveTranscriptionModel.cohereVariant,
             onChooseCaptureLibrary: {
                 trackSettingsAction("choose_capture_library", page: .general)
                 chooseCaptureLibrary()
