@@ -113,10 +113,12 @@ extension TranscriptedSettingsView {
                     // Same capture-safety gate as About and the menu bar.
                     guard settingsFooterVersionCheckBlockedHelp == nil else { return }
                     trackSettingsAction("footer_version_check_updates", page: navigation.selectedPage)
-                    footerVersionCheckActive = true
+                    footerVersionCheck.start()
                     // The shared click path parks or explains a click that
                     // lands while a background check is reading the feed.
                     sparkleUpdater.performUserUpdateAction(surface: "settings_footer")
+                    // A click that changed nothing still lets "Up to date" settle.
+                    if case .noUpdateAvailable = sparkleUpdater.updateStatus.state { lingerFooterVersionCheck() }
                 } label: {
                     Text(footerVersionLabel(phase: phase, downloadsAutomatically: downloadsAutomatically))
                         .textRole(.small)
@@ -138,20 +140,30 @@ extension TranscriptedSettingsView {
         .padding(.horizontal, 11)
         .padding(.top, 2)
         .padding(.bottom, 8)
-        .onChange(of: sparkleUpdater.updateStatus) { _, status in
+        .onChange(of: sparkleUpdater.updateStatus) { old, status in
             // Let "Up to date" linger briefly, then settle back to the
-            // plain version number.
-            guard footerVersionCheckActive, case .noUpdateAvailable = status.state else { return }
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(4))
-                footerVersionCheckActive = false
+            // plain version number. Any other end of the check settles now.
+            if footerVersionCheck.statusChanged(
+                wasChecking: old.state == .checking,
+                isChecking: status.state == .checking,
+                isUpToDate: status.state == .noUpdateAvailable
+            ) {
+                lingerFooterVersionCheck()
             }
         }
     }
 
+    private func lingerFooterVersionCheck() {
+        footerVersionCheck.linger(Task { @MainActor in
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            footerVersionCheck.settle()
+        })
+    }
+
     /// The version alone, or what the check the person started found.
     private func footerVersionLabel(phase: UpdateStatusWords.Phase, downloadsAutomatically: Bool) -> String {
-        guard footerVersionCheckActive else { return appVersionText }
+        guard footerVersionCheck.isActive else { return appVersionText }
         let checkedUpToDate: Bool
         if case .noUpdateAvailable = sparkleUpdater.updateStatus.state { checkedUpToDate = true } else { checkedUpToDate = false }
         return UpdateStatusWords.versionNote(
@@ -749,7 +761,7 @@ extension TranscriptedSettingsView {
                 feedbackIsPresented = true
             },
             diagnosticsRow: SendDiagnosticsSettingsRow(
-                status: diagnosticsActionStatus,
+                status: diagnosticsActionStatus?.text,
                 crashReportingEnabled: crashReportingEnabled,
                 isSending: diagnosticEventSendInFlight,
                 onSend: {

@@ -17,27 +17,22 @@ enum TranscriptedSupportActions {
     }
 
     /// The last diagnostic event sent this session. Email Support includes
-    /// it for an hour so the email and the event can be matched up; after
-    /// that it is probably about something else.
-    private static var lastDiagnosticReport: (id: String, sentAt: Date)?
-    private static let diagnosticReportEmailWindow: TimeInterval = 60 * 60
+    /// its ID for `SupportDiagnosticReport.emailWindow`.
+    private static var lastDiagnosticReport: SupportDiagnosticReport?
 
     static var lastDiagnosticReportID: String? {
-        guard let report = lastDiagnosticReport,
-              Date().timeIntervalSince(report.sentAt) < diagnosticReportEmailWindow else { return nil }
-        return report.id
+        lastDiagnosticReport?.idForEmail(at: Date())
     }
 
-    static func sendDiagnosticEvent(appState: TranscriptedAppState) async -> String? {
+    static func sendDiagnosticEvent(appState: TranscriptedAppState) async -> SupportDiagnosticReport? {
         let snapshot = await diagnosticsSnapshot(appState: appState)
         let context = SupportDiagnosticsBundle.sentryContext(snapshot: snapshot)
 
         AnalyticsReporter.track("support_diagnostic_event_sent")
-        let eventID = CrashReporter.shared.captureSupportDiagnosticEvent(extra: context)
-        if let eventID {
-            lastDiagnosticReport = (id: eventID, sentAt: Date())
-        }
-        return eventID
+        guard let eventID = CrashReporter.shared.captureSupportDiagnosticEvent(extra: context) else { return nil }
+        let report = SupportDiagnosticReport(id: eventID, sentAt: Date())
+        lastDiagnosticReport = report
+        return report
     }
 
     static func feedbackEmailURL(appState: TranscriptedAppState) async -> URL? {

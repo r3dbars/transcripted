@@ -65,7 +65,7 @@ struct TranscriptedSettingsView: View {
     @State var autoEnterCandidatesRefreshGeneration = SupersessionEpoch()
     @State var crashReportingEnabled = CrashReportingPreferences.isEnabled()
     @State var anonymousAnalyticsEnabled = AnalyticsPreferences.isEnabled()
-    @State var diagnosticsActionStatus: String?
+    @State var diagnosticsActionStatus: SupportDiagnosticsStatus?
     @State var diagnosticEventSendInFlight = false
     @State var permissionStates = PermissionSnapshot.current()
     @State var permissionRevalidationTask: Task<Void, Never>?
@@ -104,9 +104,8 @@ struct TranscriptedSettingsView: View {
     })
     @State var feedbackIsPresented = false
     @State var homeFindIsVisible = false
-    /// True while a footer-initiated update check is in flight or its
-    /// "Up to date" answer is lingering.
-    @State var footerVersionCheckActive = false
+    /// The footer's own update check; see `SettingsFooterVersionCheck`.
+    @State var footerVersionCheck = SettingsFooterVersionCheck()
     @State var homeFindConsumedFocusToken = 0
     @State var homeRevealConsumedToken = 0
     /// A meeting the pill's Open asked Home to expand, waiting for it to

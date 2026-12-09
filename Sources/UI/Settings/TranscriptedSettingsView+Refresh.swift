@@ -186,6 +186,9 @@ extension TranscriptedSettingsView {
         refreshAutoEnterPreferences(includeCandidates: pageShowsAutoEnterSettings(navigation.selectedPage))
         crashReportingEnabled = CrashReportingPreferences.isEnabled()
         anonymousAnalyticsEnabled = AnalyticsPreferences.isEnabled()
+        // "Sent" promises the report ID goes along with Email support, which
+        // stops after an hour.
+        diagnosticsActionStatus = diagnosticsActionStatus?.current(at: Date())
         if case .unknown = sparkleUpdater.updateStatus.state {
             sparkleUpdater.refreshUpdateStatusForDisplay()
         }

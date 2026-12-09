@@ -118,9 +118,44 @@ func testFeedbackComposerModel() async {
         assertEqual(successful.replyEmail, "", "the sent address is not kept")
         assertEqual(successful.area, "meetings", "the new report takes the area it was opened from")
     }
+    await feedbackCopiedReportSuites(diagnostics: diagnostics)
     await feedbackScreenshotProviderSuites()
     await feedbackDropTransferSuites()
     await feedbackDiagnosticConsentSuites()
+}
+
+@MainActor
+private func feedbackCopiedReportSuites(diagnostics: FeedbackDiagnostics) async {
+    let pasteboard = NSPasteboard(name: NSPasteboard.Name("transcripted.tests.feedback-\(UUID().uuidString)"))
+    defer { pasteboard.releaseGlobally() }
+    let model = FeedbackComposerModel(appVersion: "synthetic", diagnostics: diagnostics, pasteboard: pasteboard, sender: { _ in
+        throw FeedbackSubmissionError.uncertain
+    })
+    model.message = "The first wording."
+    model.review()
+    await model.send()
+    model.copyReport()
+    await runSuite("Report copied only describes the report that is on screen") {
+        assertTrue(model.copiedReport, "copying after a failure says so")
+        assertTrue(pasteboard.string(forType: .string)?.contains("The first wording.") == true, "the copy holds the reviewed report")
+        model.edit()
+        assertFalse(model.copiedReport, "editing the report clears the copied note")
+        model.message = "The second wording."
+        model.review()
+        await model.send()
+        assertFalse(model.copiedReport, "a changed report after a second failure offers a fresh copy")
+        model.copyReport()
+        assertTrue(pasteboard.string(forType: .string)?.contains("The second wording.") == true, "the fresh copy holds the edited report")
+    }
+    runSuite("Every way of adding a fourth screenshot gives the same limit message") {
+        let picker = FeedbackComposerModel(appVersion: "synthetic", diagnostics: diagnostics, pasteboard: pasteboard)
+        picker.addScreenshots((0..<4).map { URL(fileURLWithPath: "/synthetic/\($0).png") })
+        let pickedMessage = picker.errorMessage
+        let dropper = FeedbackComposerModel(appVersion: "synthetic", diagnostics: diagnostics, pasteboard: pasteboard)
+        assertFalse(dropper.addScreenshotProviders((0..<4).map { _ in NSItemProvider() }), "four dropped images are refused before loading")
+        assertEqual(pickedMessage, FeedbackSubmissionError.tooManyAttachments.localizedDescription, "the picker uses the shared limit message")
+        assertEqual(dropper.errorMessage, pickedMessage, "a drop says the same thing as the picker")
+    }
 }
 
 @MainActor

@@ -835,6 +835,7 @@ APP_SOURCES=(
     "Sources/UI/Settings/OnboardingNavigation.swift"
     "Sources/UI/Settings/OnboardingPracticePresentation.swift"
     "Sources/UI/Shared/UpdateStatusWords.swift"
+    "Sources/UI/Settings/SettingsFooterVersionCheck.swift"
     "Sources/UI/Settings/AgentSetupFailureCopy.swift"
     "Sources/UI/Settings/SpeakerNameAutocompleteField.swift"
     "Sources/UI/Settings/SettingsRecentCaptureRefreshPolicy.swift"

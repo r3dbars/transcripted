@@ -96,7 +96,7 @@ enum FeedbackSubmissionError: LocalizedError, Equatable {
         case .imageTooLarge: return "That image is too large. Choose a smaller screenshot."
         case .rateLimited: return "Too many reports were sent recently. Keep this draft and try later."
         case .unavailable: return "Support couldn't be reached. Your draft is still here. Try again or copy the report."
-        case .uncertain: return "We couldn't confirm receipt. Keep this report ID and email support before sending again."
+        case .uncertain: return "We couldn't confirm receipt. Copy the report (it includes its ID) and email support before sending again."
         case .rejected: return "The report wasn't accepted. Your draft is still here. Try copying it into an email."
         }
     }

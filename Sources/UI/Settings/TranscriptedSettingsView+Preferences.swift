@@ -215,12 +215,12 @@ extension TranscriptedSettingsView {
 
     func sendDiagnosticEvent() {
         guard CrashReporter.isAvailable else {
-            diagnosticsActionStatus = "Diagnostics aren't available in this build. Use Email support below and tell us what happened instead."
+            diagnosticsActionStatus = SupportDiagnosticsStatus("Diagnostics aren't available in this build. Use Email support below and tell us what happened instead.")
             return
         }
 
         guard crashReportingEnabled else {
-            diagnosticsActionStatus = "Turn on Crash reports first, then try again."
+            diagnosticsActionStatus = SupportDiagnosticsStatus("Turn on Crash reports first, then try again.")
             return
         }
 
@@ -228,12 +228,12 @@ extension TranscriptedSettingsView {
         diagnosticEventSendInFlight = true
         Task { @MainActor in
             defer { diagnosticEventSendInFlight = false }
-            guard let eventID = await actions.sendDiagnosticEvent() else {
-                diagnosticsActionStatus = "Diagnostics didn't send. Use Email support below and tell us what happened instead."
+            guard let report = await actions.sendDiagnosticEvent() else {
+                diagnosticsActionStatus = SupportDiagnosticsStatus("Diagnostics didn't send. Use Email support below and tell us what happened instead.")
                 return
             }
 
-            diagnosticsActionStatus = SupportDiagnosticsStatusCopy.sent(eventID: eventID)
+            diagnosticsActionStatus = .sent(report)
         }
     }
 

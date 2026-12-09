@@ -100,6 +100,22 @@ func testFeedbackIssueBuilder() {
         assertTrue(status.contains("1a2b3c4d"), "the status should show the short report ID")
         assertFalse(status.contains("5e6f47a8"), "the status should only show the short form of the ID")
     }
+
+    runSuite("The Sent line lasts only while Email support still carries its report ID") {
+        let sentAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let report = SupportDiagnosticReport(id: "1a2b3c4d5e6f47a8", sentAt: sentAt)
+        let sent = SupportDiagnosticsStatus.sent(report)
+        assertEqual(sent.text, SupportDiagnosticsStatusCopy.sent(eventID: report.id), "the sent line keeps its words")
+        let halfHour = sentAt.addingTimeInterval(30 * 60)
+        let nextMorning = sentAt.addingTimeInterval(14 * 60 * 60)
+        assertEqual(report.idForEmail(at: halfHour), report.id, "an email within the hour carries the ID")
+        assertEqual(sent.current(at: halfHour), sent, "the sent line stays while the ID goes along")
+        assertNil(report.idForEmail(at: sentAt.addingTimeInterval(SupportDiagnosticReport.emailWindow)), "the ID stops at the hour")
+        assertNil(report.idForEmail(at: nextMorning), "next morning's email has no ID")
+        assertNil(sent.current(at: nextMorning), "the sent line goes once the email no longer carries its ID")
+        let failed = SupportDiagnosticsStatus("Turn on Crash reports first, then try again.")
+        assertEqual(failed.current(at: nextMorning), failed, "a line that promises no ID stays")
+    }
 }
 
 private func feedbackBody(from url: URL?) -> String {
