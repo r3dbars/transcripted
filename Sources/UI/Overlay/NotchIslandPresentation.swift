@@ -161,6 +161,8 @@ struct NotchIslandMeetingContent: Equatable {
     /// "Discard this recording?" is asking, with this many seconds before
     /// it gives up and keeps the recording. Nil while nobody asked.
     var discardConfirmSecondsLeft: Double? = nil
+    /// `.stoppingRecording`: keep the recording shape, say "Saving…" like the menu bar.
+    var isSaving = false
 
     var isRecording: Bool { phase == .recording }
 
@@ -761,6 +763,9 @@ enum NotchIslandPresentation {
         case .preparing(let title, _):
             return ([.spinner, .text(title, .title)], [])
         case .recording:
+            if meeting.isSaving {
+                return (meetingLeading, [.text("Saving…", .secondary)])
+            }
             var right: [NotchIslandItem]
             if meeting.systemAudioUnverified {
                 right = [.text("Can't confirm call", .warning)]

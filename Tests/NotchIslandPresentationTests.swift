@@ -352,6 +352,21 @@ func testNotchIslandPresentation() {
         assertEqual(layout.drop, .meetingPrompt(meeting.prompt!))
     }
 
+    runSuite("NotchIslandPresentation acknowledges Stop at once while the meeting saves") {
+        let recording = notchLayout(meeting: NotchIslandMeetingContent(phase: .recording))
+        var stopping = NotchIslandMeetingContent(phase: .recording)
+        stopping.isSaving = true
+        let saving = notchLayout(meeting: stopping)
+        assertEqual(saving.right, [.text("Saving…", .secondary)], "Stop shows Saving… instead of live meters")
+        assertFalse(saving.right.contains(.meetingMeters))
+        assertEqual(saving.left, recording.left, "the recording side stays put so the island keeps its shape")
+
+        var stoppingMicOnly = stopping
+        stoppingMicOnly.callAudioNote = .off
+        assertEqual(notchLayout(meeting: stoppingMicOnly).right, [.text("Saving…", .secondary)],
+                    "a mic-only chip can't be tapped once Stop was pressed")
+    }
+
     runSuite("NotchIslandPresentation finishes a meeting") {
         let preparing = notchLayout(meeting: NotchIslandMeetingContent(phase: .preparing(title: "Starting meeting…", detail: "Checking permissions and audio")))
         assertEqual(preparing.left, [.spinner, .text("Starting meeting…", .title)])
