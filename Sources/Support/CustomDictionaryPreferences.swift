@@ -185,10 +185,19 @@ enum CustomDictionaryApproval {
         _ request: CustomDictionaryRequest,
         commit: ((String) throws -> String?) throws -> String = { try CustomDictionaryPreferences.commit($0) }
     ) -> Outcome {
+        add(request.entries, commit: commit)
+    }
+
+    /// The same add for rules the user typed elsewhere in the app (fixing a
+    /// word in a meeting's transcript): never overwrites a different fix.
+    static func add(
+        _ entries: [CustomDictionaryEntry],
+        commit: ((String) throws -> String?) throws -> String = { try CustomDictionaryPreferences.commit($0) }
+    ) -> Outcome {
         var outcome = Outcome.saved(added: 0, conflicts: 0)
         do {
             _ = try commit { current in
-                let plan = CustomDictionaryMergePlan(requested: request.entries, existingRaw: current)
+                let plan = CustomDictionaryMergePlan(requested: entries, existingRaw: current)
                 if let problem = plan.capacityProblem {
                     outcome = .full(problem)
                     return nil

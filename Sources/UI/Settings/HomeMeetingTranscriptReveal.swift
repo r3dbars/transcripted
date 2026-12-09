@@ -193,6 +193,7 @@ struct HomeMeetingTranscriptReveal: View {
                                 let lineStart = index < starts.count ? starts[index] : line.startSeconds
                                 HomeMeetingTranscriptLineRow(
                                     meetingID: item.id,
+                                    transcriptURL: item.transcriptURL,
                                     line: line,
                                     index: index,
                                     audio: item.audio,
@@ -382,6 +383,7 @@ struct HomeMeetingTranscriptReveal: View {
 
 private struct HomeMeetingTranscriptLineRow: View, Equatable {
     let meetingID: String
+    let transcriptURL: URL
     let line: HomeMeetingTranscriptLine
     let index: Int
     let audio: MeetingAudioAttachment?
@@ -394,6 +396,8 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
     let onAssign: (HomeMeetingSpeakerAssignment, @escaping (Bool) -> Void) -> Void
 
     @State private var isHovering = false
+    /// The open word-fix popover, or nil.
+    @State private var wordFix: MeetingWordFixModel?
 
     static let nameColumnWidth: CGFloat = 68
     static let timeSlotWidth: CGFloat = 52
@@ -404,6 +408,7 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
             && lhs.isSavedPerson == rhs.isSavedPerson
             && lhs.startSeconds == rhs.startSeconds
             && lhs.meetingID == rhs.meetingID
+            && lhs.transcriptURL == rhs.transcriptURL
             && lhs.audio?.id == rhs.audio?.id
             && lhs.line == rhs.line else {
             return false
@@ -443,13 +448,35 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
                 )
             }
 
-            Text(line.text)
+            // Each word is a link that opens the word-fix popover; tinted
+            // like the text so the line reads the same. Drag still selects.
+            let textColor = isActive ? LibraryTokens.ink : LibraryTokens.ink.opacity(0.86)
+            Text(Self.clickableWords(in: line.text))
                 .font(LibraryTokens.body)
-                .foregroundStyle(isActive ? LibraryTokens.ink : LibraryTokens.ink.opacity(0.86))
+                .foregroundStyle(textColor)
+                .tint(textColor)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
+                .environment(\.openURL, OpenURLAction { url in
+                    guard url.scheme == Self.wordLinkScheme else { return .systemAction }
+                    openWordFix(url)
+                    return .handled
+                })
+                // VoiceOver reads the line as text, not as one link per word.
+                .accessibilityLabel(Text(line.text))
+                .popover(
+                    isPresented: Binding(
+                        get: { wordFix != nil },
+                        set: { if !$0 { wordFix = nil } }
+                    ),
+                    arrowEdge: .bottom
+                ) {
+                    if let wordFix {
+                        MeetingWordFixPopover(model: wordFix) { self.wordFix = nil }
+                    }
+                }
 
             if let clock, let start = playableStart {
                 Button {
@@ -484,6 +511,46 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
         .modifier(LinePlayAccessibilityAction(clock: clock) {
             if let start = playableStart { play(from: start) }
         })
+    }
+
+    private static let wordLinkScheme = "transcripted-word-fix"
+
+    /// The line with every word as an in-app link carrying its UTF-16 range.
+    private static func clickableWords(in text: String) -> AttributedString {
+        let ns = text as NSString
+        var result = AttributedString()
+        var cursor = 0
+        for range in MeetingTranscriptWordFix.wordRanges(in: text) {
+            if range.location > cursor {
+                result += AttributedString(ns.substring(with: NSRange(location: cursor, length: range.location - cursor)))
+            }
+            var word = AttributedString(ns.substring(with: range))
+            word.link = URL(string: "\(wordLinkScheme):\(range.location)-\(range.length)")
+            result += word
+            cursor = NSMaxRange(range)
+        }
+        if cursor < ns.length {
+            result += AttributedString(ns.substring(from: cursor))
+        }
+        return result
+    }
+
+    private func openWordFix(_ url: URL) {
+        guard url.scheme == Self.wordLinkScheme else { return }
+        let parts = url.absoluteString
+            .dropFirst(Self.wordLinkScheme.count + 1)
+            .split(separator: "-")
+            .compactMap { Int($0) }
+        guard parts.count == 2, parts[1] > 0,
+              parts[0] + parts[1] <= (line.text as NSString).length else { return }
+        wordFix = MeetingWordFixModel(
+            spot: MeetingWordFixSpot(
+                lineIndex: index,
+                lineText: line.text,
+                wordRange: NSRange(location: parts[0], length: parts[1])
+            ),
+            transcriptURL: transcriptURL
+        )
     }
 
     private func play(from start: TimeInterval) {

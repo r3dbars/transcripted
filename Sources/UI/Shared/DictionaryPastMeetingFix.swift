@@ -365,7 +365,7 @@ enum DictionaryPastMeetingFix {
         )
     }
 
-    private static func writePreservingCreationDate(_ text: String, to url: URL, fileManager: FileManager) throws {
+    static func writePreservingCreationDate(_ text: String, to url: URL, fileManager: FileManager) throws {
         try TranscriptFileRewrite.write(text, to: url, fileManager: fileManager)
         fileManager.restrictFileToOwnerOnly(at: url)
     }
@@ -524,7 +524,7 @@ enum DictionaryPastMeetingFix {
     /// a `---` rule, or the footer, the same place the transcript styler ends
     /// the transcript.
     @discardableResult
-    private static func forEachSpokenSegment(
+    static func forEachSpokenSegment(
         in markdown: String,
         _ transform: (String) -> String?
     ) -> String {
