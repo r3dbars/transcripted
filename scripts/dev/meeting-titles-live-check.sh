@@ -40,6 +40,7 @@ done
 SOURCES+=(
     "$ROOT_DIR/Tests/Labs/MeetingTitlesLiveCheck.swift"
     "$ROOT_DIR/Sources/Meeting/MeetingTitlesPrompt.swift"
+    "$ROOT_DIR/Sources/Meeting/MeetingTitlesSummaryOptions.swift"
     "$ROOT_DIR/Sources/Meeting/MeetingTitlesGuards.swift"
     "$ROOT_DIR/Sources/Meeting/MeetingTitlesFrontmatterWriter.swift"
     "$ROOT_DIR/Sources/Meeting/MeetingTitlesBody.swift"

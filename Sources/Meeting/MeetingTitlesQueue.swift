@@ -53,6 +53,8 @@ final class MeetingTitlesQueue {
         /// means the other helper is still active, so the queue treats the app
         /// as busy and waits instead of starting the titles helper.
         var beforeEngineStart: (@MainActor () async -> Bool)? = nil
+        /// The person's summary length and instruction, read as each job starts.
+        var summaryOptions: @MainActor () -> MeetingTitlesSummaryOptions = { .standard }
     }
 
     enum Activity: Equatable {
@@ -448,7 +450,8 @@ final class MeetingTitlesQueue {
             },
             mayStartEngine: { [weak self] in
                 await self?.waitForQuietPeriod() ?? .cancelled
-            }
+            },
+            summaryOptions: environment.summaryOptions()
         )
         let task = Task.detached(priority: .utility) { await runner(job, host, hooks) }
         runningJob = task

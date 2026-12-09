@@ -141,6 +141,8 @@ enum MeetingTitlesJobRunner {
         /// Waits until the engine may start.
         var mayStartEngine: @Sendable () async -> MeetingTitlesEngineGate = { .start }
         var generatedAt: @Sendable () -> Date = { Date() }
+        /// The person's summary length and instruction, read when the job starts.
+        var summaryOptions: MeetingTitlesSummaryOptions = .standard
     }
 
     static func run(
@@ -196,7 +198,7 @@ enum MeetingTitlesJobRunner {
         let outcome: MeetingTitlesLabeler.Outcome
         let requestStartedAt = ProcessInfo.processInfo.systemUptime
         do {
-            outcome = try await MeetingTitlesLabeler.label(work.turns, engine: engine)
+            outcome = try await MeetingTitlesLabeler.label(work.turns, engine: engine, options: hooks.summaryOptions)
         } catch {
             return flag.isCancelled ? .cancelled : .requestFailed
         }
@@ -222,9 +224,11 @@ enum MeetingTitlesJobRunner {
             return flag.isCancelled ? .cancelled : .unusableReply
         }
         let replaceableTitle = work.replaceableTitle
+        let length = hooks.summaryOptions.length
         let written = await Task.detached(priority: .utility) {
             MeetingTitlesFrontmatterWriter.apply(
-                label, replaceableTitle: replaceableTitle, speakers: speakers, at: url, generatedAt: stamp,
+                label, replaceableTitle: replaceableTitle, speakers: speakers, summaryLength: length,
+                at: url, generatedAt: stamp,
                 shouldWrite: { !flag.isCancelled }, isStillCurrent: { Self.readsTheSame($0, as: input) }
             )
         }.value

@@ -12,6 +12,8 @@ struct MeetingTitlesFields: Equatable, Sendable, Codable {
     var aiTitleReplaces: String?
     var line: String?
     var summary: String?
+    /// `ai_summary_model`: the on-device model that wrote the line and summary.
+    var model: String?
     var titleSetByUser = false
 
     static let empty = MeetingTitlesFields()
@@ -21,12 +23,14 @@ struct MeetingTitlesFields: Equatable, Sendable, Codable {
         aiTitleReplaces: String? = nil,
         line: String? = nil,
         summary: String? = nil,
+        model: String? = nil,
         titleSetByUser: Bool = false
     ) {
         self.aiTitle = aiTitle
         self.aiTitleReplaces = aiTitleReplaces
         self.line = line
         self.summary = summary
+        self.model = model
         self.titleSetByUser = titleSetByUser
     }
 
@@ -36,6 +40,7 @@ struct MeetingTitlesFields: Equatable, Sendable, Codable {
         aiTitleReplaces = values[MeetingTitlesKeys.titleReplaces].map(MeetingTitlesKeys.normalizedTitle)
         line = Self.nonEmpty(values[MeetingTitlesKeys.line])
         summary = Self.nonEmpty(values[MeetingTitlesKeys.summary])
+        model = Self.nonEmpty(values[MeetingTitlesKeys.model])
         titleSetByUser = values[MeetingTitlesKeys.titleSetByUser] == "true"
     }
 
@@ -43,6 +48,13 @@ struct MeetingTitlesFields: Equatable, Sendable, Codable {
         guard !titleSetByUser, let aiTitle, let aiTitleReplaces,
               MeetingTitlesKeys.normalizedTitle(savedTitle) == aiTitleReplaces else { return savedTitle }
         return aiTitle
+    }
+
+    /// "Summary by Gemma 4 E2B", when the model wrote a line
+    /// or summary and the file names it.
+    var modelCredit: String? {
+        guard let model, line != nil || summary != nil else { return nil }
+        return "Summary by \(MeetingTitlesModelName.displayName(for: model))"
     }
 
     private static func nonEmpty(_ value: String?) -> String? {
@@ -57,6 +69,9 @@ enum MeetingTitlesKeys {
     static let line = "ai_summary_line"
     static let summary = "ai_summary"
     static let model = "ai_summary_model"
+    /// `detailed` when the summary was written at the Detailed length;
+    /// absent for the default Short.
+    static let summaryLength = "ai_summary_length"
     static let version = "ai_summary_version"
     static let generatedAt = "ai_summary_generated_at"
     /// Set instead of a summary when there was nothing to write (`too_short`,
@@ -70,7 +85,9 @@ enum MeetingTitlesKeys {
     static let titleSetByUser = "title_set_by_user"
 
     /// Every key the titles writer owns and may replace.
-    static let all: Set<String> = [title, titleReplaces, line, summary, model, version, generatedAt, status, speakers]
+    static let all: Set<String> = [
+        title, titleReplaces, line, summary, summaryLength, model, version, generatedAt, status, speakers,
+    ]
 
     /// Adds `title_set_by_user: true` after the frontmatter's `title:` line
     /// (or at the end of the frontmatter) unless it is already there. Text
@@ -93,5 +110,16 @@ enum MeetingTitlesKeys {
     /// name shows them.
     static func normalizedTitle(_ title: String) -> String {
         title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+}
+
+/// A readable name for the `ai_summary_model` id a meeting was labeled with.
+/// Unknown ids (a model this build doesn't know) show as written.
+enum MeetingTitlesModelName {
+    static func displayName(for id: String) -> String {
+        switch id {
+        case "gemma-4-e2b-it-q4km": return "Gemma 4 E2B"
+        default: return id
+        }
     }
 }

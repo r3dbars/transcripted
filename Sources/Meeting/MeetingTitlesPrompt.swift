@@ -192,32 +192,57 @@ enum MeetingTitlesTranscript {
 
 /// The tested request: system prompt, user wrapper, sampling, and schema.
 enum MeetingTitlesPrompt {
-    static let system = "You label recorded meetings for the person who recorded them, shown in the transcript as \"You\". You read the transcript and reply with JSON only.\n\n"
+    static let system = systemOpening + shortSummaryRule + systemClosing
+
+    private static let systemOpening = "You label recorded meetings for the person who recorded them, shown in the transcript as \"You\". You read the transcript and reply with JSON only.\n\n"
         + "title: 2 to 5 words naming what the meeting was about, like a file name a person would pick. "
         + "Name the topic, not the people, unless the whole point was meeting one outside person or company. "
         + "Skip small talk. Never use the words Meeting, Call, Discussion, Updates, Summary, or a date. No quotes, no period, no commas, no \"and\" lists.\n"
         + "line: one or two plain sentences, 30 words at most in total, saying what was decided or worked out. "
         + "Lead with the outcome. Say what was decided or found, not who will do what next. Do not start with \"The meeting\", \"The team discussed\" or \"Discussion\".\n"
-        + "summary: 2 or 3 short sentences on what was talked about and where it landed. Plain words. "
+    private static let shortSummaryRule = "summary: 2 or 3 short sentences on what was talked about and where it landed. Plain words. "
         + "Do not list tasks and do not say who owes what.\n\n"
-        + "Only say what the transcript supports. The transcript comes from speech recognition, so ignore garbled words and keep names exactly as written."
+    private static let detailedSummaryRule = "summary: one paragraph of 5 to 8 plain sentences covering each main topic in the order it came up and where it landed. "
+        + "Do not list tasks and do not say who owes what.\n\n"
+    private static let systemClosing = "Only say what the transcript supports. The transcript comes from speech recognition, so ignore garbled words and keep names exactly as written."
+
+    /// The system prompt for the person's summary choices. The standard
+    /// options give `system` exactly; Detailed swaps the summary rule, and an
+    /// instruction is added last, ahead of the rules above where they clash.
+    static func system(for options: MeetingTitlesSummaryOptions) -> String {
+        var prompt = systemOpening
+            + (options.length == .detailed ? detailedSummaryRule : shortSummaryRule)
+            + systemClosing
+        if !options.instruction.isEmpty {
+            prompt += "\n\nThe person who recorded the meeting asked this of the line and summary. "
+                + "Follow it where it differs from the rules above, but still only say what the transcript supports and still reply with the same JSON: "
+                + options.instruction
+        }
+        return prompt
+    }
 
     static func user(transcript: String) -> String {
         "<transcript>\n\(transcript)\n</transcript>\n\nReply with the JSON now."
     }
 
     static let maxTokens = 400
+    /// Room for a 5-to-8-sentence summary on top of the title and line.
+    static let detailedMaxTokens = 900
+
+    static func maxTokens(for length: MeetingTitlesSummaryLength) -> Int {
+        length == .detailed ? detailedMaxTokens : maxTokens
+    }
 
     /// `/v1/chat/completions` body as fixed bytes. Greedy decoding, thinking
     /// off, and a strict JSON schema so the reply is always `{title, line,
     /// summary}`. Written out by hand, not through a dictionary: llama-server
     /// builds its grammar in the schema's property order, and a dictionary's
     /// order changes from run to run. Keys are in the tested order.
-    static func chatRequestBody(transcript: String) -> Data {
+    static func chatRequestBody(transcript: String, options: MeetingTitlesSummaryOptions = .standard) -> Data {
         let body = "{"
-            + #""messages":[{"role":"system","content":"# + jsonString(system) + "},"
+            + #""messages":[{"role":"system","content":"# + jsonString(system(for: options)) + "},"
             + #"{"role":"user","content":"# + jsonString(user(transcript: transcript)) + "}],"
-            + #""max_tokens":\#(maxTokens),"#
+            + #""max_tokens":\#(maxTokens(for: options.length)),"#
             + #""response_format":{"type":"json_schema","json_schema":{"name":"label","strict":true,"schema":"# + schemaJSON + "}},"
             + #""temperature":0,"top_k":40,"top_p":0.9,"repeat_penalty":1.0,"#
             + #""chat_template_kwargs":{"enable_thinking":false},"cache_prompt":false"#

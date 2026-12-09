@@ -694,6 +694,7 @@ APP_SOURCES=(
     "Sources/Meeting/MeetingQuickSummaryExtractor.swift"
     "Sources/Meeting/MeetingQuickSummaryWriter.swift"
     "Sources/Meeting/MeetingTitlesPrompt.swift"
+    "Sources/Meeting/MeetingTitlesSummaryOptions.swift"
     "Sources/Meeting/MeetingTitlesGuards.swift"
     "Sources/Meeting/MeetingTitlesFrontmatterWriter.swift"
     "Sources/Meeting/MeetingTitlesBody.swift"

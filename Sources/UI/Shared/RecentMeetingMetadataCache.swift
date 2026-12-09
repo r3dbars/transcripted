@@ -64,6 +64,9 @@ struct CachedRecentMeetingMetadata: Codable, Sendable {
     // Optional on decode: rows cached before on-device titles came from
     // files without `ai_*` keys, and writing those keys changes the stamp.
     var titles: MeetingTitlesFields? = nil
+    // Required schema marker: rows cached before `titles` carried the
+    // summary's model miss once and reparse, so the "Summary by" line shows.
+    var titlesModelSchemaVersion: Int = 1
     // Required schema marker: rows cached before Stats read the offset in
     // `recorded_at` miss once and reparse, so travel can't shift their day.
     var recordedAtSchemaVersion: Int = 1

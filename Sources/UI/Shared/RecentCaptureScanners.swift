@@ -48,6 +48,9 @@ struct RecentMeetingItem: Identifiable, Equatable, Sendable {
     /// Two or three sentences on the meeting, when the model wrote them.
     var summary: String? { titles.summary }
 
+    /// "Summary by <model>", when the file names the model that wrote it.
+    var summaryModelCredit: String? { titles.modelCredit }
+
     /// Where Home lists the row: an import sits under the day it was
     /// imported, so it shows up at the top instead of weeks back. Everything
     /// else (Today, copy for agents, row times) keeps using the recording

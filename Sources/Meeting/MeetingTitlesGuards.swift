@@ -18,6 +18,8 @@ enum MeetingTitlesGuards {
     static let maxLineSentences = 2
     static let maxLineWords = 45
     static let maxSummarySentences = 3
+    /// The Detailed summary length (`MeetingTitlesSummaryLength.detailed`).
+    static let maxDetailedSummarySentences = 8
     /// Caps for text written without spaces (Chinese, Japanese), where a
     /// word count means nothing.
     static let maxUnspacedTitleCharacters = 20
@@ -25,9 +27,12 @@ enum MeetingTitlesGuards {
 
     /// Parses `{title, line, summary}` and runs every guard. Nil when the
     /// reply isn't that JSON object.
-    static func label(fromModelReply reply: String) -> MeetingTitlesLabel? {
+    static func label(
+        fromModelReply reply: String,
+        length: MeetingTitlesSummaryLength = .short
+    ) -> MeetingTitlesLabel? {
         guard let fields = parseReply(reply) else { return nil }
-        let summary = self.summary(fields.summary)
+        let summary = self.summary(fields.summary, length: length)
         return MeetingTitlesLabel(
             title: title(fields.title),
             line: line(fields.line, summaryFallback: fields.summary),
@@ -159,9 +164,11 @@ enum MeetingTitlesGuards {
         return cjk >= 2 && cjk * 3 >= text.count
     }
 
-    /// At most three sentences, with the same recorder-task rule.
-    static func summary(_ raw: String) -> String? {
-        let kept = Array(cleanSentences(raw).prefix(maxSummarySentences))
+    /// At most three sentences (eight for Detailed), with the same
+    /// recorder-task rule.
+    static func summary(_ raw: String, length: MeetingTitlesSummaryLength = .short) -> String? {
+        let limit = length == .detailed ? maxDetailedSummarySentences : maxSummarySentences
+        let kept = Array(cleanSentences(raw).prefix(limit))
         return kept.isEmpty ? nil : joined(kept)
     }
 

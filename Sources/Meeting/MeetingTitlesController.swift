@@ -209,6 +209,7 @@ final class MeetingTitlesController: ObservableObject {
         environment.beforeEngineStart = { [weak self] in
             await self?.prepareHelperStart() ?? false
         }
+        environment.summaryOptions = { MeetingTitlesSummaryOptions.load(from: defaults) }
         queue = MeetingTitlesQueue(host: host, environment: environment)
         // The same check once more right before the spawn: the first start
         // verifies the 3.1 GB model, and memory can fill up meanwhile.
