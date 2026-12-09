@@ -79,6 +79,62 @@ final class ContextChronologyTests: XCTestCase {
         XCTAssertNil(parser.date(from: "not a timestamp"))
     }
 
+    func testFastInstantParserMatchesFoundationFormattersOnRealAndEdgeStamps() throws {
+        let zones: [TimeZone] = [
+            try XCTUnwrap(TimeZone(secondsFromGMT: 0)),
+            try XCTUnwrap(TimeZone(identifier: "America/Chicago")),
+            try XCTUnwrap(TimeZone(secondsFromGMT: 5 * 3600 + 1800)),
+        ]
+        let samples = [
+            "2026-04-07T14:15:00Z",
+            "2026-04-07T14:15:00.000Z",
+            "2026-04-07T14:15:00.250Z",
+            "2026-04-07T14:15:00.5Z",
+            "2026-04-07T09:15:00-05:00",
+            "2026-04-07T09:15:00-0500",
+            "2026-04-07T19:45:00+05:30",
+            "2026-04-07T19:45:00.750+05:30",
+            "2026-04-07T09:15:00",
+            "2026-04-07T09:15",
+            "2026-03-08T02:30:00", // US spring-forward DST gap
+            "2026-11-01T01:30:00", // US fall-back DST overlap
+            "2024-02-29T23:59:59.999Z",
+            "2026-02-29T12:00:00Z", // invalid leap day
+            "2026-13-01T00:00:00Z",
+            "",
+            "garbage",
+        ]
+        for zone in zones {
+            let parser = CLIContextInstantParser(timeZone: zone)
+            let refZoned: [ISO8601DateFormatter] = ([
+                [.withInternetDateTime, .withFractionalSeconds], [.withInternetDateTime],
+            ] as [ISO8601DateFormatter.Options]).map { opts in
+                let f = ISO8601DateFormatter()
+                f.formatOptions = opts
+                return f
+            }
+            let refLocal: [DateFormatter] = ["yyyy-MM-dd'T'HH:mm:ssZ", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm"].map { fmt in
+                let f = DateFormatter()
+                f.locale = Locale(identifier: "en_US_POSIX")
+                f.calendar = Calendar(identifier: .gregorian)
+                f.timeZone = zone
+                f.dateFormat = fmt
+                return f
+            }
+            for sample in samples {
+                var expected: Date?
+                for f in refZoned where expected == nil { expected = f.date(from: sample) }
+                for f in refLocal where expected == nil { expected = f.date(from: sample) }
+                let actual = parser.date(from: sample)
+                if let expected, let actual {
+                    XCTAssertEqual(actual.timeIntervalSince1970, expected.timeIntervalSince1970, accuracy: 0.0005, "Mismatch for \(sample) in \(zone.identifier)")
+                } else {
+                    XCTAssertEqual(actual, expected, "Nil mismatch for \(sample) in \(zone.identifier)")
+                }
+            }
+        }
+    }
+
     private func day(kind: String, captured: String) -> String {
         """
         ---
