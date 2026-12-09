@@ -84,8 +84,8 @@ final class PasteLastDictationFeedbackPresenter {
         self.panel = panel
         let view = PasteLastDictationFeedbackView(feedback: feedback)
         panel.contentView = view
-        panel.setContentSize(PasteLastDictationFeedbackView.size)
-        panel.setFrameOrigin(origin(for: PasteLastDictationFeedbackView.size))
+        panel.setContentSize(view.preferredSize)
+        panel.setFrameOrigin(origin(for: view.preferredSize))
         // Ease the notice in instead of snapping to full opacity. If it is already
         // on screen (a back-to-back notice, maybe mid fade-out), retarget the
         // fade from wherever it is instead of jumping to full opacity.
@@ -186,9 +186,28 @@ final class PasteLastDictationFeedbackPanel: NSPanel {
 final class PasteLastDictationFeedbackView: NSView {
     private static let padding: CGFloat = 14
     private static let titleHeight: CGFloat = 18
-    private static let detailHeight: CGFloat = 34
+    /// Two lines of detail: the card's height for a short message.
+    private static let minDetailHeight: CGFloat = 34
+    /// Four lines of detail at the small role (about 13.5 pt a line), so a
+    /// long fallback message still ends with what to do ("press ⌘V").
+    private static let maxDetailHeight: CGFloat = 58
+    static let maxDetailLines = 4
     private static let textSpacing: CGFloat = 4
-    static let size = NSSize(width: 292, height: padding * 2 + titleHeight + textSpacing + detailHeight)
+    private static let indicatorWidth: CGFloat = 8
+    private static let indicatorGap: CGFloat = 10
+    /// The card's size with a two-line detail; longer details make it taller.
+    static let size = NSSize(width: 292, height: padding * 2 + titleHeight + textSpacing + minDetailHeight)
+    private static let textWidth: CGFloat = size.width - padding - indicatorWidth - indicatorGap - padding
+
+    /// How tall the detail row is for this card's text, measured in `init`.
+    private var detailHeight: CGFloat = PasteLastDictationFeedbackView.minDetailHeight
+    /// The card's size for its text: the fixed width, tall enough for the detail.
+    var preferredSize: NSSize {
+        NSSize(
+            width: Self.size.width,
+            height: Self.padding * 2 + Self.titleHeight + Self.textSpacing + detailHeight
+        )
+    }
 
     private let titleLabel = NSTextField(labelWithString: "")
     private let detailLabel = NSTextField(wrappingLabelWithString: "")
@@ -220,9 +239,14 @@ final class PasteLastDictationFeedbackView: NSView {
         detailLabel.textColor = DesignTokens.NS.ink2
         detailLabel.cell?.usesSingleLineMode = false
         detailLabel.lineBreakMode = .byWordWrapping
-        detailLabel.maximumNumberOfLines = 2
+        detailLabel.maximumNumberOfLines = Self.maxDetailLines
         detailLabel.cell?.truncatesLastVisibleLine = true
         addSubview(detailLabel)
+        let measured = detailLabel.cell?.cellSize(
+            forBounds: NSRect(x: 0, y: 0, width: Self.textWidth, height: .greatestFiniteMagnitude)
+        ).height ?? Self.minDetailHeight
+        detailHeight = min(max(measured.rounded(.up), Self.minDetailHeight), Self.maxDetailHeight)
+        setFrameSize(preferredSize)
 
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -251,7 +275,7 @@ final class PasteLastDictationFeedbackView: NSView {
     override func layout() {
         super.layout()
         let pad = Self.padding
-        let indicatorSize = NSSize(width: 8, height: 32)
+        let indicatorSize = NSSize(width: Self.indicatorWidth, height: 32)
         indicator.frame = NSRect(
             x: pad,
             y: (bounds.height - indicatorSize.height) / 2,
@@ -259,12 +283,12 @@ final class PasteLastDictationFeedbackView: NSView {
             height: indicatorSize.height
         )
 
-        let textX = indicator.frame.maxX + 10
+        let textX = indicator.frame.maxX + Self.indicatorGap
         let textWidth = bounds.width - textX - pad
         titleLabel.frame = NSRect(
-            x: textX, y: pad + Self.detailHeight + Self.textSpacing, width: textWidth, height: Self.titleHeight
+            x: textX, y: pad + detailHeight + Self.textSpacing, width: textWidth, height: Self.titleHeight
         )
-        detailLabel.frame = NSRect(x: textX, y: pad, width: textWidth, height: Self.detailHeight)
+        detailLabel.frame = NSRect(x: textX, y: pad, width: textWidth, height: detailHeight)
     }
 
     private func indicatorColor(for tone: PasteLastDictationFeedbackTone) -> NSColor {

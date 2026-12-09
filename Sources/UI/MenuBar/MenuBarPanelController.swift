@@ -328,6 +328,7 @@ final class MenuBarPanelController: NSViewController {
             hotkeyWarning = MenuBarShortcutWarningPresentation.resolve(
                 hotkeyError: hotkeyError,
                 accessibilityErrorMessage: ContextCaptureEngine.accessibilityPermissionErrorMessage,
+                failedToStartMessage: PhysicalShortcutTriggerStatus.failedToStartMessage,
                 functionKeyConflictWarning: PhysicalDictationTriggerPreferences.functionKeyConflictWarning(
                     for: PhysicalDictationTriggerPreferences.pushToTalkBinding(),
                     systemAction: PhysicalDictationTriggerPreferences.functionKeySystemAction()
@@ -426,12 +427,16 @@ final class MenuBarPanelController: NSViewController {
 
     private func startMeetingFromMenu() {
         let meetingSession = appState.meetingSession
-        trackMenuAction(MenuBarMeetingMenuAction.resolve(meetingSession.state).analyticsActionID)
+        // Resolve the click once, so a Stop clicked as the capture ends on its
+        // own can't turn into a Start when the Task runs.
+        let clicked = MenuBarMeetingMenuAction.resolve(meetingSession.state)
+        trackMenuAction(clicked.analyticsActionID)
         let sourceApp = resolvedSourceApp()
         dismissPopover()
         sourceApp?.activate(options: [])
         Task { [meetingSession] in
-            switch MenuBarMeetingMenuAction.resolve(meetingSession.state) {
+            guard let action = MenuBarMeetingMenuAction.confirmed(clicked, in: meetingSession.state) else { return }
+            switch action {
             case .stopJoiningPendingStart:
                 await meetingSession.stopRecordingJoiningPendingStart(reason: .menuBarStopButton)
             case .stop:

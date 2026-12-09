@@ -22,14 +22,30 @@ enum MenuBarHeaderLayoutPolicy {
     static let nonReadyIntrinsicHeight: CGFloat = detailTop + detailHeight
     static let recordingIntrinsicHeight: CGFloat = statusRowHeight
 
-    static func warmupDetailTop(showsProgress: Bool) -> CGFloat {
-        showsProgress ? detailTop : progressTop
+    /// Where the warmup progress bar starts: under the status line, or at the
+    /// top when a steady recording or a save hides that line, so the bar
+    /// never sits under an empty strip.
+    static func warmupProgressTop(showsWarmupStatus: Bool = true) -> CGFloat {
+        showsWarmupStatus ? progressTop : 0
+    }
+
+    static func warmupDetailTop(showsProgress: Bool, showsWarmupStatus: Bool = true) -> CGFloat {
+        let top = showsProgress ? detailTop : progressTop
+        return showsWarmupStatus ? top : top - progressTop
     }
 
     /// Where the warning starts: at the top when it is the only thing in the
     /// header, otherwise below the status line or the warmup block.
-    static func warningTop(isReady: Bool, showsStatus: Bool, showsProgress: Bool = true) -> CGFloat {
-        if !isReady { return warmupDetailTop(showsProgress: showsProgress) + detailHeight + 4 }
+    static func warningTop(
+        isReady: Bool,
+        showsStatus: Bool,
+        showsProgress: Bool = true,
+        showsWarmupStatus: Bool = true
+    ) -> CGFloat {
+        if !isReady {
+            return warmupDetailTop(showsProgress: showsProgress, showsWarmupStatus: showsWarmupStatus)
+                + detailHeight + 4
+        }
         return showsStatus ? statusRowHeight + 2 : 2
     }
 
@@ -43,15 +59,21 @@ enum MenuBarHeaderLayoutPolicy {
         hasWarning: Bool,
         isRecording: Bool = false,
         warningTextHeight: CGFloat = minWarningTextHeight,
-        showsProgress: Bool = true
+        showsProgress: Bool = true,
+        showsWarmupStatus: Bool = true
     ) -> CGFloat {
         if hasWarning {
-            let top = warningTop(isReady: isReady, showsStatus: isRecording, showsProgress: showsProgress)
+            let top = warningTop(
+                isReady: isReady,
+                showsStatus: isRecording,
+                showsProgress: showsProgress,
+                showsWarmupStatus: showsWarmupStatus
+            )
             return top + warningTextHeight + 2
         }
         if isReady {
             return isRecording ? recordingIntrinsicHeight : 0
         }
-        return warmupDetailTop(showsProgress: showsProgress) + detailHeight
+        return warmupDetailTop(showsProgress: showsProgress, showsWarmupStatus: showsWarmupStatus) + detailHeight
     }
 }

@@ -137,7 +137,11 @@ func testFirstRunExperience() {
             meetingsStatus: "On demand"
         )
 
-        assertEqual(failed.subtitle, "Couldn't load the voice model. Try again.", "failed meeting warmup should offer a retry path")
+        assertEqual(
+            failed.subtitle,
+            "Couldn't load the voice model for meetings. Try again.",
+            "failed meeting warmup should name meetings, not dictation, and offer a retry path"
+        )
         assertEqual(lazy.subtitle, "Sets up the first time you use it", "cold startup should explain lazy meeting setup")
     }
 

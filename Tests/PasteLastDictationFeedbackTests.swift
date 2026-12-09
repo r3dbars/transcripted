@@ -70,11 +70,44 @@ func testPasteLastDictationFeedback() {
             return
         }
         assertEqual(detail.cell?.usesSingleLineMode, false, "the detail should allow wrapping in the AppKit cell")
-        assertEqual(detail.maximumNumberOfLines, 2, "the detail should allow two lines")
+        assertEqual(
+            detail.maximumNumberOfLines,
+            PasteLastDictationFeedbackView.maxDetailLines,
+            "the detail should allow up to four lines"
+        )
+        assertEqual(view.preferredSize, PasteLastDictationFeedbackView.size, "a short detail keeps the two-line card")
         assertTrue(detail.frame.maxY < title.frame.minY, "the detail should have space below the title")
         assertTrue(view.bounds.contains(detail.frame), "the detail should fit inside the toast")
         let measured = detail.cell?.cellSize(forBounds: detail.frame).height ?? 0
         assertTrue(measured > 17 && measured <= detail.frame.height, "the wrapped detail should fit completely")
         assertEqual(view.accessibilityValue() as? String, feedback.accessibilityValue, "VoiceOver should read the full feedback")
+    }
+
+    runSuite("Paste feedback grows to show a long fallback message to the end") {
+        _ = NSApplication.shared
+        let message = "Couldn't paste automatically without risking your current clipboard. "
+            + "It holds something too big to set aside. The dictation was saved."
+        let feedback = PasteLastDictationFeedback.presentation(for: .copied(message, reason: .pasteEventCreationFailed))
+        let view = PasteLastDictationFeedbackView(feedback: feedback)
+        view.layoutSubtreeIfNeeded()
+
+        let labels = view.subviews.compactMap { $0 as? NSTextField }
+        guard let title = labels.first(where: { $0.stringValue == feedback.title }),
+              let detail = labels.first(where: { $0.stringValue == feedback.detail }) else {
+            assertTrue(false, "the toast should contain both title and detail")
+            return
+        }
+        assertTrue(
+            view.preferredSize.height > PasteLastDictationFeedbackView.size.height,
+            "a message longer than two lines should make the card taller"
+        )
+        assertEqual(view.bounds.size, view.preferredSize, "the view should be the size the panel is given")
+        assertEqual(view.preferredSize.width, PasteLastDictationFeedbackView.size.width, "the card keeps its width")
+        assertTrue(detail.frame.maxY < title.frame.minY, "the detail should stay below the title")
+        assertTrue(view.bounds.contains(detail.frame), "the detail should fit inside the toast")
+        let measured = detail.cell?.cellSize(
+            forBounds: NSRect(x: 0, y: 0, width: detail.frame.width, height: .greatestFiniteMagnitude)
+        ).height ?? .greatestFiniteMagnitude
+        assertTrue(measured <= detail.frame.height, "the whole message should fit, not end in an ellipsis")
     }
 }

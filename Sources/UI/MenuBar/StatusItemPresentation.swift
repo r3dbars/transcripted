@@ -12,8 +12,27 @@ enum StatusItemPresentation {
     enum Attention: Equatable {
         /// The dictation and meeting keys can't work until Accessibility is on.
         case shortcutsNeedAccessibility
-        /// An update needs a click (install, or restart to finish).
-        case updateNeedsClick
+        /// An update is available but not downloaded; it needs a click to
+        /// install (automatic downloads are off).
+        case updateAvailable
+        /// A downloaded update needs a restart to finish.
+        case updateReadyToInstall
+
+        var isUpdate: Bool {
+            self == .updateAvailable || self == .updateReadyToInstall
+        }
+    }
+
+    /// Whether a meeting state is work the status item shows as the working
+    /// ring: the audio being handed off after Stop, then the transcript being
+    /// made. Without the hand-off the icon dropped to idle between the two.
+    static func meetingShowsWork(_ state: MeetingSessionState) -> Bool {
+        switch state {
+        case .stoppingRecording, .transcribing:
+            return true
+        case .idle, .loadingModels, .ready, .startingRecording, .recording, .error:
+            return false
+        }
     }
 
     /// Capture outranks everything: a meeting, then dictation. Then a meeting
@@ -36,7 +55,9 @@ enum StatusItemPresentation {
         switch attention {
         case .shortcutsNeedAccessibility:
             return (.attention, "Transcripted — your key needs Accessibility")
-        case .updateNeedsClick:
+        case .updateAvailable:
+            return (.attention, "Transcripted — update available")
+        case .updateReadyToInstall:
             return (.attention, "Transcripted — update ready")
         case nil:
             return (.idle, idleLabel)
@@ -74,8 +95,9 @@ enum StatusItemPresentation {
             button.toolTip = label
             return
         }
-        // When the dot is the update, the update note replaces "update ready".
-        let showsUpdateDot = glyph == .attention && attention == .updateNeedsClick
+        // When the dot is the update, the update note replaces the label's
+        // own "update available" or "update ready".
+        let showsUpdateDot = glyph == .attention && attention?.isUpdate == true
         button.toolTip = "\(showsUpdateDot ? idleLabel : label) — \(updateTooltip)"
     }
 }

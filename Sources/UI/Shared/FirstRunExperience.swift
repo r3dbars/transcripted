@@ -350,7 +350,7 @@ enum FirstRunExperience {
         case "Ready":
             subtitle = ""
         case "Failed":
-            subtitle = "Couldn't load the voice model. Try again."
+            subtitle = "Couldn't load the voice model for meetings. Try again."
         default:
             subtitle = dictationReady
                 ? "Loading the voice model for meetings"

@@ -99,4 +99,44 @@ func testMenuBarHeaderLayoutPolicy() {
             "the shortcut warning should sit below the failure explanation"
         )
     }
+
+    runSuite("A recording that hides the status line keeps the warmup block at the top") {
+        assertEqual(
+            MenuBarHeaderLayoutPolicy.warmupProgressTop(showsWarmupStatus: false),
+            0,
+            "with no status line the progress bar should start at the top, not under an empty strip"
+        )
+        assertEqual(
+            MenuBarHeaderLayoutPolicy.warmupProgressTop(),
+            MenuBarHeaderLayoutPolicy.progressTop,
+            "with a status line the progress bar stays under it"
+        )
+        let hiddenDetailTop = MenuBarHeaderLayoutPolicy.warmupDetailTop(showsProgress: true, showsWarmupStatus: false)
+        assertTrue(
+            hiddenDetailTop >= 8,
+            "the detail should still sit below the progress bar"
+        )
+        let hiddenHeight = MenuBarHeaderLayoutPolicy.intrinsicHeight(
+            isReady: false, hasWarning: false, showsWarmupStatus: false
+        )
+        assertEqual(
+            hiddenHeight,
+            hiddenDetailTop + MenuBarHeaderLayoutPolicy.detailHeight,
+            "the header height should match where the detail is laid out"
+        )
+        assertTrue(
+            hiddenHeight < MenuBarHeaderLayoutPolicy.nonReadyIntrinsicHeight,
+            "no room should be reserved for a status line that isn't shown"
+        )
+        let warningTop = MenuBarHeaderLayoutPolicy.warningTop(
+            isReady: false, showsStatus: false, showsWarmupStatus: false
+        )
+        assertTrue(warningTop > hiddenDetailTop + MenuBarHeaderLayoutPolicy.detailHeight, "a warning sits below the detail")
+        assertTrue(
+            MenuBarHeaderLayoutPolicy.intrinsicHeight(
+                isReady: false, hasWarning: true, showsWarmupStatus: false
+            ) >= warningTop + MenuBarHeaderLayoutPolicy.minWarningTextHeight,
+            "the header should reserve room for the whole warning"
+        )
+    }
 }

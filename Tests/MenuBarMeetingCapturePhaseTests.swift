@@ -15,4 +15,34 @@ func testMenuBarMeetingCapturePhase() {
         assertEqual(MenuBarMeetingCapturePhase.recording.headerText, "Recording", "steady capture keeps the Recording label")
         assertEqual(MenuBarMeetingCapturePhase.saving.headerText, "Saving…", "saving should not claim to still be recording")
     }
+
+    runSuite("MenuBarMeetingMenuAction — a click keeps its meaning when the state moves before it runs") {
+        assertEqual(
+            MenuBarMeetingMenuAction.confirmed(.stop, in: .transcribing),
+            nil,
+            "a Stop that lands after the capture ended on its own must not start a new recording"
+        )
+        assertEqual(MenuBarMeetingMenuAction.confirmed(.stop, in: .ready), nil, "a Stop never becomes a Start")
+        assertEqual(MenuBarMeetingMenuAction.confirmed(.stop, in: .error("boom")), nil, "a Stop after a capture error does nothing")
+        assertEqual(MenuBarMeetingMenuAction.confirmed(.stop, in: .recording), .stop, "a Stop while recording stops")
+        assertEqual(MenuBarMeetingMenuAction.confirmed(.stop, in: .stoppingRecording), .stop, "a Stop while saving joins the stop")
+        assertEqual(
+            MenuBarMeetingMenuAction.confirmed(.stopJoiningPendingStart, in: .recording),
+            .stop,
+            "a Stop clicked while starting stops the capture once it is recording"
+        )
+        assertEqual(
+            MenuBarMeetingMenuAction.confirmed(.stopJoiningPendingStart, in: .startingRecording),
+            .stopJoiningPendingStart,
+            "a Stop while the mic engages still joins the pending start"
+        )
+        assertEqual(MenuBarMeetingMenuAction.confirmed(.start, in: .ready), .start, "a Start when nothing records starts")
+        assertEqual(MenuBarMeetingMenuAction.confirmed(.start, in: .idle), .start, "a Start before models load still starts")
+        assertEqual(
+            MenuBarMeetingMenuAction.confirmed(.start, in: .startingRecording),
+            nil,
+            "a Start must not stop a capture that began meanwhile"
+        )
+        assertEqual(MenuBarMeetingMenuAction.confirmed(.start, in: .recording), nil, "a Start never becomes a Stop")
+    }
 }
