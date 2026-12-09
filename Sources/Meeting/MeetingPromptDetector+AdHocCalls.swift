@@ -109,6 +109,9 @@ extension MeetingPromptDetector {
         /// candidate id. Their quiet covers this call only, so the end of the
         /// call lifts it (`nativeNotNowCallEnded`).
         var nativeNotNows: [String: NativeNotNow] = [:]
+        /// Native prompts ignored past the re-offer cap during this call.
+        /// Their quiet also covers this call only, but they are not declines.
+        var expiredNativeQuiets: [String: NativeNotNow] = [:]
         // A signal gap can carry a decline into a new session, but cannot
         // extend the original quiet window or count as a fresh user answer.
         var inheritedNativeDeclinesUntil: [String: Date] = [:]
@@ -217,6 +220,7 @@ extension MeetingPromptDetector {
             detectedCallSession = nil
             recordedCallSessionEnded(now: now)
             nativeNotNowCallEnded(session.nativeNotNows, now: now)
+            expiredNativeQuietsCallEnded(session.expiredNativeQuiets, now: now)
             finishDetectedCallSession(session, endedAt: now)
         } else {
             let ended = session.nativeNotNows.filter { !activeNative.contains($0.value.provider) }
@@ -226,6 +230,9 @@ extension MeetingPromptDetector {
                 session.inheritedNativeDeclinesUntil[decline.kind] = nil
             }
             nativeNotNowCallEnded(ended, now: now)
+            let endedExpiries = session.expiredNativeQuiets.filter { !activeNative.contains($0.value.provider) }
+            endedExpiries.keys.forEach { session.expiredNativeQuiets[$0] = nil }
+            expiredNativeQuietsCallEnded(endedExpiries, now: now)
             session.activeNativeProviders = activeNative
             carryOverEndedNativeNotNows(into: &session, now: now)
             session.providers.formUnion(providers)
@@ -268,10 +275,13 @@ extension MeetingPromptDetector {
         let duration = endedAt.timeIntervalSince(session.startedAt)
         let provider: MeetingPromptProvider
         let isBrowserCall: Bool
+        let isNamedBrowserCall: Bool
         if session.providers == [.googleMeet], let named = session.namedBrowserProvider {
             provider = named
             isBrowserCall = true
+            isNamedBrowserCall = true
         } else {
+            isNamedBrowserCall = false
             provider = session.providers.sorted { $0.rawValue < $1.rawValue }.first ?? .googleMeet
             // Browser signals map to `.googleMeet`; native apps never do.
             isBrowserCall = provider == .googleMeet
@@ -316,7 +326,13 @@ extension MeetingPromptDetector {
         ) else { return }
 
         lastMissedCallNudgeAt = endedAt
-        onUnrecordedCallEnded?(MeetingPromptUnrecordedCall(provider: provider, duration: duration))
+        onUnrecordedCallEnded?(MeetingPromptUnrecordedCall(
+            provider: provider,
+            duration: duration,
+            // Named the way the prompt named it: a Meet tab's title said
+            // "Google Meet", an unnamed browser call said "browser".
+            isGenericBrowserCall: isBrowserCall && !isNamedBrowserCall
+        ))
     }
 
     func micInputCandidates(now: Date, frontmostBundleID: String?) -> [ScoredCandidate] {

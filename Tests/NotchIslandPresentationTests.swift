@@ -535,6 +535,33 @@ func testNotchIslandPresentation() {
         assertNil(notchLayout(meeting: meeting, collapsedStickyKey: key).drop)
     }
 
+    runSuite("A missed-call nudge behind a call prompt is not on screen") {
+        var meeting = NotchIslandMeetingContent(phase: .none, duration: 0)
+        meeting.prompt = NotchIslandMeetingContent.Prompt(
+            title: "Zoom call not recorded",
+            detail: "42 min. Next time, click Record or press ⌥M.",
+            countdown: "",
+            primaryTitle: "Dismiss",
+            secondaryTitle: "Don't show again",
+            tertiaryTitle: nil
+        )
+        let callPrompt = NotchIslandCallPromptContent(title: "Zoom call detected", detail: "Or press ⌥M anytime.", secondsLeft: 60)
+
+        assertEqual(
+            notchLayout(meeting: meeting, callPrompt: callPrompt).drop,
+            .callPrompt(title: callPrompt.title, detail: callPrompt.detail),
+            "the call prompt has the drop-down"
+        )
+        assertFalse(
+            NotchIslandPresentation.meetingPromptIsOnScreen(dictation: nil, meeting: meeting, callPrompt: callPrompt),
+            "so the nudge behind it can't be seen and must not run out"
+        )
+        assertTrue(
+            NotchIslandPresentation.meetingPromptIsOnScreen(dictation: nil, meeting: meeting, callPrompt: nil),
+            "once the call prompt goes, the nudge is on screen"
+        )
+    }
+
     runSuite("Only a visible review with an open name field can take the keyboard") {
         let naming = NotchIslandSpeakerReviewContent(reviewID: UUID(), meetingTitle: "Standup", stage: .naming)
         let done = NotchIslandSpeakerReviewContent(reviewID: UUID(), meetingTitle: "Standup", stage: .done(leftForLater: 0))

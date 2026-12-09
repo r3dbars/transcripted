@@ -41,7 +41,7 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
     /// dictation message or an in-progress take. The overlay's auto-stop
     /// countdown only ticks while this is true.
     var isMeetingPromptOnScreen: Bool {
-        NotchIslandPresentation.meetingPromptIsOnScreen(dictation: dictation, meeting: meeting)
+        NotchIslandPresentation.meetingPromptIsOnScreen(dictation: dictation, meeting: meeting, callPrompt: callPrompt)
     }
     private var callPrompt: NotchIslandCallPromptContent?
     private var speakerReview: NotchIslandSpeakerReviewContent?

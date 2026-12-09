@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 
 /// When an unanswered call prompt closes by itself. The clock stops while
 /// the pointer is over the island or while the prompt waits behind a
@@ -99,6 +100,10 @@ final class CapturePillController {
     /// When the unanswered prompt closes by itself; it holds while the
     /// island is hovered or the prompt waits behind a dictation.
     private var timeoutClock = CallPromptTimeoutClock()
+    private var meetingStateSubscription: AnyCancellable?
+
+    /// The candidate the prompt on the island is for, if one is up.
+    var representedCandidateID: String? { representedCandidate?.id }
 
     var onRecord: ((MeetingPromptDetector.Candidate) -> Void)?
     var onDismiss: ((MeetingPromptDetector.Candidate) -> Void)?
@@ -189,6 +194,29 @@ final class CapturePillController {
         guard !title.isEmpty, detail.hasPrefix(prefix), detail.count > prefix.count else { return detail }
         let rest = detail.dropFirst(prefix.count)
         return rest.prefix(1).uppercased() + rest.dropFirst()
+    }
+
+    /// A meeting that starts another way (⌥M, the menu, Today) takes the
+    /// prompt down unanswered. It is no longer a question, and Skip on it
+    /// would teach a Not now for the call now being recorded.
+    func takeDownWhenMeetingStarts(_ states: AnyPublisher<MeetingSessionState, Never>) {
+        meetingStateSubscription = states.sink { [weak self] state in
+            guard Self.meetingStateTakesDownPrompt(state) else { return }
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.dismiss(notify: false) }
+            } else {
+                DispatchQueue.main.async { self?.dismiss(notify: false) }
+            }
+        }
+    }
+
+    nonisolated static func meetingStateTakesDownPrompt(_ state: MeetingSessionState) -> Bool {
+        switch state {
+        case .startingRecording, .recording:
+            return true
+        case .idle, .loadingModels, .ready, .stoppingRecording, .transcribing, .error:
+            return false
+        }
     }
 
     func dismiss(notify: Bool) {

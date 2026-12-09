@@ -5,6 +5,7 @@
 // island's buttons, so a dropped connection fails here instead of shipping with
 // the suite green.
 
+import Combine
 import Foundation
 
 @MainActor
@@ -76,6 +77,38 @@ func testDetectedMeetingPromptWiring() async {
         assertEqual(rig.answers, ["record:wiring-e", "dismiss:wiring-e", "remind:wiring-e"], "Record, Not now and Remind soon each land once")
     }
 
+    runSuite("a prompt still on the island is not shown a second time") {
+        let rig = WiringRig()
+        rig.install()
+        let candidate = wiringCandidate(id: "wiring-g", reason: .micInput)
+
+        let first = rig.detector.onPromptRequest?(candidate)
+        let again = rig.detector.onPromptRequest?(candidate)
+
+        assertEqual(first, .presented, "the first request shows the prompt")
+        assertEqual(again, .presented, "the detector is told it is still showing")
+        assertEqual(rig.shown, ["wiring-g"], "one prompt on screen is one shown event")
+    }
+
+    runSuite("a meeting started another way takes the call prompt down unanswered") {
+        for (state, takesDown) in [
+            (MeetingSessionState.startingRecording, true),
+            (.recording, true),
+            (.transcribing, false),
+            (.ready, false),
+        ] {
+            let rig = WiringRig()
+            rig.install()
+            _ = rig.detector.onPromptRequest?(wiringCandidate(id: "wiring-h", reason: .micInput))
+
+            rig.meetingStates.send(state)
+
+            assertEqual(rig.island.prompt == nil, takesDown,
+                        "\(state.diagnosticName): the prompt is \(takesDown ? "taken down" : "kept")")
+            assertEqual(rig.answers, [], "taking the prompt down is not a Not now, Record, Remind or expiry")
+        }
+    }
+
     runSuite("the expiry callback is the app's") {
         let rig = WiringRig()
         rig.install()
@@ -104,6 +137,7 @@ private final class WiringRig {
     var detailOverride: String?
     var shown: [String] = []
     var answers: [String] = []
+    let meetingStates = PassthroughSubject<MeetingSessionState, Never>()
 
     init() {
         detector.frontmostBundleIDProvider = { nil }
@@ -120,7 +154,8 @@ private final class WiringRig {
             onRecord: { [weak self] in self?.answers.append("record:\($0.id)") },
             onDismiss: { [weak self] in self?.answers.append("dismiss:\($0.id)") },
             onExpired: { [weak self] in self?.answers.append("expire:\($0.id)") },
-            onRemind: { [weak self] in self?.answers.append("remind:\($0.id)") }
+            onRemind: { [weak self] in self?.answers.append("remind:\($0.id)") },
+            meetingStates: meetingStates.eraseToAnyPublisher()
         ).install(on: detector, pill: pill)
     }
 }

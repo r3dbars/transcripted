@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// Connects the meeting prompt detector to the call prompt on the island:
@@ -18,12 +19,16 @@ struct DetectedMeetingPromptWiring {
     var onDismiss: (MeetingPromptDetector.Candidate) -> Void
     var onExpired: (MeetingPromptDetector.Candidate) -> Void
     var onRemind: (MeetingPromptDetector.Candidate) -> Void
+    /// The meeting session's state: a meeting that starts some other way
+    /// takes the prompt down.
+    var meetingStates: AnyPublisher<MeetingSessionState, Never> = Empty().eraseToAnyPublisher()
 
     func install(on detector: MeetingPromptDetector, pill: CapturePillController) {
         pill.onRecord = onRecord
         pill.onDismiss = onDismiss
         pill.onExpired = onExpired
         pill.onRemind = onRemind
+        pill.takeDownWhenMeetingStarts(meetingStates)
 
         let onboardingCompleted = onboardingCompleted
         let detailOverride = detailOverride
@@ -34,6 +39,10 @@ struct DetectedMeetingPromptWiring {
                 return .skipped
             }
             guard let pill else { return .skipped }
+            // Still up from before (it waited behind a dictation past the
+            // detector's pending window): showing it again would restart its
+            // countdown and count a second impression.
+            if pill.representedCandidateID == candidate.id { return .presented }
             let promptTimeout = MeetingPromptHeuristics.promptTimeoutSeconds(
                 for: candidate.reason,
                 calendarDefault: 60

@@ -206,12 +206,15 @@ enum MeetingPromptProvider: String, CaseIterable, Hashable {
     /// native conferencing app. A frontmost browser → `.googleMeet` (the generic
     /// browser call); a frontmost native conferencing app → that provider; a
     /// frontmost Photo Booth / QuickTime / anything else → `nil` (no prompt).
+    /// FaceTime turns the camera on just for being open (its preview), so the
+    /// camera alone never names a FaceTime call; a real one holds the mic or
+    /// plays audio, which are stronger signals anyway.
     static func cameraCallProvider(forFrontmostBundleID frontmostBundleID: String?) -> MeetingPromptProvider? {
         guard let frontmostBundleID else { return nil }
         if let native = allCases.first(where: { provider in
             provider.activeBundleIdentifiers.contains { frontmostBundleID.matchesBundleFamily($0) }
         }) {
-            return native
+            return native == .facetime ? nil : native
         }
         if isBrowserBundleID(frontmostBundleID) {
             return .googleMeet
@@ -317,6 +320,8 @@ struct MeetingPromptBackoffDecision: Equatable {
 struct MeetingPromptUnrecordedCall: Equatable {
     let provider: MeetingPromptProvider
     let duration: TimeInterval
+    /// A browser call no tab title named ("Call detected in your browser").
+    var isGenericBrowserCall = false
 }
 
 /// What the ad-hoc sensors see at one moment, attached to prompt telemetry so

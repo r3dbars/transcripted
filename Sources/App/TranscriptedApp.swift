@@ -221,8 +221,8 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
         if #available(macOS 14.0, *) {
             let meetingSession = appState.meetingSession
             meetingSession.recordingStartAllowed = { [weak self] in self?.terminationCleanupStarted == false }
-            meetingSession.calendarSuggestedTitleProvider = { [weak self] in
-                self?.meetingPromptDetector.currentSuggestedTranscriptTitle()
+            meetingSession.calendarSuggestedTitleProvider = { [weak self] detectedCall in
+                self?.meetingPromptDetector.currentSuggestedTranscriptTitle(for: detectedCall)
             }
             meetingPromptDetector.shouldSkipPromptEvaluation = { [weak self] in
                 guard let self else { return false }
@@ -364,7 +364,8 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
                 onRecord: recordPrompt,
                 onDismiss: dismissPrompt,
                 onExpired: expirePrompt,
-                onRemind: remindPrompt
+                onRemind: remindPrompt,
+                meetingStates: meetingSession.$state.eraseToAnyPublisher()
             ).install(on: meetingPromptDetector, pill: capturePillController)
             // Capture-funnel denominator: one event per detected call at its
             // end, recorded or not, so capture rate is measured against calls

@@ -51,25 +51,64 @@ extension MeetingPromptDetector {
         endedNativeDeclines = endedNativeDeclines.filter { $0.value.graceEndsAt > now }
         for (id, notNow) in notNows {
             endedNativeDeclines[id] = EndedNativeNotNowCall(decline: notNow, graceEndsAt: until)
-            if notNow.candidateReason != nil, cooldownReasons[id] == notNow.candidateReason {
+            learnedBackoff.endQuiet(kind: notNow.kind, by: until)
+        }
+        cutNativeCallQuiet(notNows, until: until, now: now)
+    }
+
+    /// The call an ignored native prompt went quiet for (past the re-offer
+    /// cap) has ended. Cut that quiet like a Not now's, so the next call
+    /// prompts. Like a Not now, a session for the same provider inside the
+    /// grace gets the quiet back (`carryOverEndedNativeNotNows`), but nothing
+    /// is learned or declined: it was never a Not now.
+    func expiredNativeQuietsCallEnded(_ quiets: [String: NativeNotNow], now: Date) {
+        guard !quiets.isEmpty else { return }
+        let until = now.addingTimeInterval(recordedCallEndGrace)
+        endedNativeExpiredQuiets = endedNativeExpiredQuiets.filter { $0.value.graceEndsAt > now }
+        for (id, quiet) in quiets {
+            endedNativeExpiredQuiets[id] = EndedNativeNotNowCall(decline: quiet, graceEndsAt: until)
+        }
+        cutNativeCallQuiet(quiets, until: until, now: now)
+    }
+
+    /// Cuts the candidate and provider quiet each entry wrote to `until` and
+    /// re-checks then. Quiet something else wrote since (a calendar Not now,
+    /// a Record) keeps its own window.
+    private func cutNativeCallQuiet(_ quiets: [String: NativeNotNow], until: Date, now: Date) {
+        guard !quiets.isEmpty else { return }
+        for (id, quiet) in quiets {
+            if quiet.candidateReason != nil, cooldownReasons[id] == quiet.candidateReason {
                 if let current = snoozedUntil[id], current > until { snoozedUntil[id] = until }
                 if let current = pendingUntil[id], current > until { pendingUntil[id] = until }
             }
-            if notNow.providerReason != nil,
-               runtimeSuppressionReasons[notNow.provider] == notNow.providerReason,
-               let current = runtimeSuppressedUntil[notNow.provider], current > until {
-                runtimeSuppressedUntil[notNow.provider] = until
+            if let reason = quiet.providerReason,
+               runtimeSuppressionReasons[quiet.provider] == reason,
+               let current = runtimeSuppressedUntil[quiet.provider], current > until {
+                runtimeSuppressedUntil[quiet.provider] = until
+                keepOpenAppReminderQuiet(for: quiet.provider, until: current, reason: reason)
             }
-            learnedBackoff.endQuiet(kind: notNow.kind, by: until)
         }
         scheduleQuietEndRecheck(at: until, now: now)
+    }
+
+    /// A call's quiet was cut because the call ended, but its app is still
+    /// open. The "<App> is open" reminder keeps the quiet it had, so hanging
+    /// up doesn't ask to record the app a minute later; the next call still
+    /// prompts through its own call candidate.
+    private func keepOpenAppReminderQuiet(for provider: MeetingPromptProvider, until: Date, reason: String) {
+        guard provider.supportsRuntimeOnlyPrompt else { return }
+        if let existing = openAppReminderQuiet[provider], existing.until >= until { return }
+        openAppReminderQuiet[provider] = (until, reason)
     }
 
     /// A detected-call session is starting. If a call with a native Not now
     /// ended within the grace and this one is the same provider, it's that
     /// call coming back after a signal gap (AirPods connecting restart the
     /// app's audio): it stays declined, and its end cuts the quiet again.
+    /// A prompt that call ignored past the cap gets its uncut quiet back the
+    /// same way, still without counting as a decline.
     func carryOverEndedNativeNotNows(into session: inout DetectedCallSession, now: Date) {
+        carryOverEndedNativeExpiredQuiets(into: &session, now: now)
         endedNativeDeclines = endedNativeDeclines.filter {
             $0.value.graceEndsAt > now && $0.value.decline.quietUntil > now
         }
@@ -80,6 +119,30 @@ extension MeetingPromptDetector {
             session.inheritedNativeDeclinesUntil[notNow.kind] = notNow.quietUntil
             scheduleQuietEndRecheck(at: notNow.quietUntil, now: now)
             endedNativeDeclines[id] = nil
+        }
+    }
+
+    private func carryOverEndedNativeExpiredQuiets(into session: inout DetectedCallSession, now: Date) {
+        endedNativeExpiredQuiets = endedNativeExpiredQuiets.filter {
+            $0.value.graceEndsAt > now && $0.value.decline.quietUntil > now
+        }
+        for (id, ended) in endedNativeExpiredQuiets where session.activeNativeProviders.contains(ended.decline.provider) {
+            let quiet = ended.decline
+            // Put back only the quiet the cut lowered: anything written since
+            // (a prompt shown again, a Record) keeps its own window.
+            if quiet.candidateReason != nil, cooldownReasons[id] == quiet.candidateReason {
+                snoozedUntil[id] = max(snoozedUntil[id] ?? .distantPast, quiet.quietUntil)
+                pendingUntil[id] = max(pendingUntil[id] ?? .distantPast, quiet.quietUntil)
+            }
+            if let reason = quiet.providerReason, runtimeSuppressionReasons[quiet.provider] == reason {
+                runtimeSuppressedUntil[quiet.provider] = max(
+                    runtimeSuppressedUntil[quiet.provider] ?? .distantPast,
+                    quiet.quietUntil
+                )
+            }
+            session.expiredNativeQuiets[id] = quiet
+            scheduleQuietEndRecheck(at: quiet.quietUntil, now: now)
+            endedNativeExpiredQuiets[id] = nil
         }
     }
 
@@ -150,6 +213,9 @@ extension MeetingPromptDetector {
         snoozedUntil[candidate.id] = until
         pendingUntil[candidate.id] = until
         cooldownReasons[candidate.id] = decision.kind.rawValue
+        // Remind me comes back when its window ends, not at the next slow
+        // poll (up to two minutes later, past a calendar prompt's window).
+        scheduleQuietEndRecheck(at: until, now: now)
         return decision
     }
 
@@ -176,7 +242,16 @@ extension MeetingPromptDetector {
             // Quiet suppress only. The public `dismiss(candidate:)` path is
             // the user's Not now tap — it sets userDeclined and grows the
             // streak. An unattended countdown past the cap must not.
-            return dismiss(candidate: candidate, interval: nil)
+            // A native call's quiet keeps the calendar window: unlike a Not
+            // now, nothing else holds it for the rest of the call, and the
+            // call's end cuts it anyway.
+            let decision = dismiss(
+                candidate: candidate,
+                interval: nil,
+                callEndCutsQuiet: holdsExpiredQuietForThisCall(candidate)
+            )
+            holdExpiredNativeQuietForThisCall(candidate: candidate, decision: decision, now: now)
+            return decision
         }
 
         // Candidate-level cooldown only — no `suppressRuntimePrompts` — so the
@@ -186,10 +261,48 @@ extension MeetingPromptDetector {
         snoozedUntil[candidate.id] = until
         pendingUntil[candidate.id] = until
         cooldownReasons[candidate.id] = decision.kind.rawValue
+        // Re-offer when the interval ends, not at the next slow poll.
+        scheduleQuietEndRecheck(at: until, now: now)
         return decision
     }
 
-    private func dismiss(candidate: Candidate, interval: TimeInterval?) -> MeetingPromptBackoffDecision {
+    /// A native call app's prompt ignored past the cap goes quiet like a Not
+    /// now, and like a Not now that quiet covers this call only: the end of
+    /// the call cuts it (`expiredNativeQuietsCallEnded`). It stays out of
+    /// `nativeNotNows`, so it never counts as a decline.
+    private func holdExpiredNativeQuietForThisCall(
+        candidate: Candidate,
+        decision: MeetingPromptBackoffDecision,
+        now: Date
+    ) {
+        guard holdsExpiredQuietForThisCall(candidate), let kind = candidate.learnedBackoffKind else { return }
+        let quiet = NativeNotNow(
+            provider: candidate.provider,
+            kind: kind,
+            candidateReason: cooldownReasons[candidate.id],
+            providerReason: runtimeSuppressionReasons[candidate.provider],
+            declinedAt: now,
+            quietUntil: decision.until
+        )
+        if detectedCallSession?.activeNativeProviders.contains(candidate.provider) == true {
+            detectedCallSession?.expiredNativeQuiets[candidate.id] = quiet
+        } else {
+            // The prompt outlived its call: cut now.
+            expiredNativeQuietsCallEnded([candidate.id: quiet], now: now)
+        }
+    }
+
+    private func holdsExpiredQuietForThisCall(_ candidate: Candidate) -> Bool {
+        candidate.callEvidence == .nativeApp && candidate.learnedBackoffKind != nil
+    }
+
+    /// `callEndCutsQuiet`: the end of the call lifts this quiet, so a call
+    /// happening now may keep the calendar window.
+    private func dismiss(
+        candidate: Candidate,
+        interval: TimeInterval?,
+        callEndCutsQuiet: Bool = false
+    ) -> MeetingPromptBackoffDecision {
         let now = Date()
         let baseInterval = MeetingPromptHeuristics.snoozeInterval(
             for: candidate.source,
@@ -214,7 +327,12 @@ extension MeetingPromptDetector {
             )
             suppressRuntimePrompts(for: candidate.provider, until: until, reason: decision.kind.rawValue)
         case .runtimeApp:
-            if let resumeDate = nextRuntimePromptResumeDate(for: candidate.provider, now: now) {
+            // Waiting for the next calendar event fits an app that is merely
+            // open. A call happening now (mic, output, camera) backs off on
+            // the normal window instead: a Not now to a browser call at 10:00
+            // must not silence browser calls until a Meet event at 4 pm.
+            if !candidate.reason.isAdHocCallSignal || callEndCutsQuiet,
+               let resumeDate = nextRuntimePromptResumeDate(for: candidate.provider, now: now) {
                 until = resumeDate
                 decision = MeetingPromptBackoffDecision(
                     kind: MeetingPromptHeuristics.backoffKind(for: candidate.provider, source: .runtimeApp, hasResumeDate: true),
@@ -363,6 +481,7 @@ extension MeetingPromptDetector {
         for (provider, reason) in runtimeSuppressionReasons where reason == "record_selected" {
             if let current = runtimeSuppressedUntil[provider], current > until {
                 runtimeSuppressedUntil[provider] = until
+                keepOpenAppReminderQuiet(for: provider, until: current, reason: reason)
             }
         }
         for id in recordSelectedAdHocCandidateIDs where cooldownReasons[id] == "record_selected" {
