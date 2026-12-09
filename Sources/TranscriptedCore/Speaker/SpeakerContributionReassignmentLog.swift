@@ -25,6 +25,9 @@ extension SpeakerDatabase {
         );
         """)
         executeSQL("CREATE INDEX IF NOT EXISTS idx_reassign_contribution ON speaker_contribution_reassignments(contribution_id);")
+        // Delete, prune and un-merge look rows up by profile on either side.
+        executeSQL("CREATE INDEX IF NOT EXISTS idx_reassign_from_profile ON speaker_contribution_reassignments(from_profile_id);")
+        executeSQL("CREATE INDEX IF NOT EXISTS idx_reassign_to_profile ON speaker_contribution_reassignments(to_profile_id);")
     }
 
     /// Logs a move. Call on `queue`, inside the reassign transaction, before the
@@ -38,7 +41,7 @@ extension SpeakerDatabase {
         """
         let statement = try prepareStatement(sql, operation: "prepare reassignment log insert")
         defer { sqlite3_finalize(statement) }
-        let now = ISO8601DateFormatter().string(from: Date())
+        let now = Self.isoFormatter.string(from: Date())
         for (index, value) in [contributionId.uuidString, fromProfileId.uuidString, toProfileId.uuidString].enumerated() {
             sqlite3_bind_text(statement, Int32(index + 1), (value as NSString).utf8String, -1, SQLITE_TRANSIENT)
         }

@@ -62,7 +62,7 @@ extension SpeakerDatabase {
 
         // Scrub merge-event snapshots in place instead of DELETE so SQLite never reuses
         // `speaker_merge_events.rowid` values referenced by `speaker_contribution_reassignments`.
-        let now = ISO8601DateFormatter().string(from: Date())
+        let now = Self.isoFormatter.string(from: Date())
         let scrubMergeEventsSQL = """
         UPDATE speaker_merge_events
         SET source_snapshot = '',

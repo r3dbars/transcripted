@@ -117,7 +117,7 @@ extension SpeakerDatabase {
                 return []
             }
             defer { sqlite3_finalize(statement) }
-            let iso = ISO8601DateFormatter()
+            let iso = Self.isoFormatter
             var entries: [SpeakerVoiceprintMigrationLedgerEntry] = []
             while sqlite3_step(statement) == SQLITE_ROW {
                 guard let id = sqlite3_column_text(statement, 0).flatMap({ UUID(uuidString: String(cString: $0)) }),
@@ -415,7 +415,7 @@ extension SpeakerDatabase {
             sqlite3_bind_null(statement, 7)
         }
         bindOptionalText(statement, 8, heldJSON)
-        let now = ISO8601DateFormatter().string(from: Date())
+        let now = Self.isoFormatter.string(from: Date())
         sqlite3_bind_text(statement, 9, (now as NSString).utf8String, -1, SQLITE_TRANSIENT)
         try requireDone(statement, operation: "write voiceprint migration ledger", expectedChanges: 1)
     }
@@ -427,7 +427,7 @@ extension SpeakerDatabase {
         WHERE profile_id = ?;
         """, operation: "release held voiceprint")
         defer { sqlite3_finalize(statement) }
-        let now = ISO8601DateFormatter().string(from: Date())
+        let now = Self.isoFormatter.string(from: Date())
         sqlite3_bind_text(
             statement, 1,
             (SpeakerVoiceprintMigrationStatus.carried.rawValue as NSString).utf8String, -1, SQLITE_TRANSIENT
