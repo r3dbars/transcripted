@@ -88,7 +88,7 @@ class STTRouter: ObservableObject {
         // 1.1.83's separate Nano dictation switch becomes the Voice model
         // before anything reads the selection.
         TranscriptionModelPreferences.migrateLegacyCohereNanoSwitch(
-            cohereNanoIsDownloaded: { CohereNanoEngine.shared.isDownloaded }
+            cohereNanoIsDownloaded: { CohereNanoEngine.shared.isDownloaded(.nano) }
         )
         selectedModel = TranscriptionModelPreferences.preferredModel()
         let audioLevels = DictationAudioLevels()
@@ -130,7 +130,11 @@ class STTRouter: ObservableObject {
         cohereNano.$modelDownloadState
             .sink { [weak self] state in
                 guard let self else { return }
-                self.refreshModelDownloadState(publishedState: self.selectedModel == .cohereNano ? state : nil)
+                self.refreshModelDownloadState(
+                    publishedState: self.selectedModel.cohereVariant.map {
+                        self.cohereNano.modelDownloadState(for: $0, emittedState: state)
+                    }
+                )
             }
             .store(in: &cancellables)
 
@@ -152,7 +156,9 @@ class STTRouter: ObservableObject {
         case .whisperLargeV3Turbo:
             return whisperEngine.isModelLoaded(for: model)
         case .cohereNano:
-            return cohereNano.isReady()
+            return cohereNano.isReady(for: .nano)
+        case .cohereTranscribe2B:
+            return cohereNano.isReady(for: .transcribe2B)
         }
     }
 
@@ -181,7 +187,9 @@ class STTRouter: ObservableObject {
         case .whisperLargeV3Turbo:
             whisperEngine.cleanup()
         case .cohereNano:
-            cohereNano.release()
+            cohereNano.release(variant: .nano)
+        case .cohereTranscribe2B:
+            cohereNano.release(variant: .transcribe2B)
         }
     }
 
@@ -319,7 +327,9 @@ class STTRouter: ObservableObject {
         case .whisperLargeV3Turbo:
             await whisperEngine.initialize(model: model)
         case .cohereNano:
-            await cohereNano.initialize()
+            await cohereNano.initialize(variant: .nano)
+        case .cohereTranscribe2B:
+            await cohereNano.initialize(variant: .transcribe2B)
         }
         refreshModelDownloadState()
     }
@@ -344,7 +354,7 @@ class STTRouter: ObservableObject {
             changes = parakeetEngine.$modelDownloadState.dropFirst().map { _ in () }.eraseToAnyPublisher()
         case .whisper:
             changes = whisperEngine.$modelDownloadState.dropFirst().map { _ in () }.eraseToAnyPublisher()
-        case .cohereNano:
+        case .cohere:
             changes = cohereNano.$modelDownloadState.dropFirst().map { _ in () }.eraseToAnyPublisher()
         }
         await ModelLoadProgressWaiter.wait(for: changes, until: deadline)
@@ -483,12 +493,13 @@ class STTRouter: ObservableObject {
                     model: model
                 )
             }
-        case .cohereNano:
+        case .cohereNano, .cohereTranscribe2B:
+            guard let variant = model.cohereVariant else { return nil }
             return await transcribeUsingExternalEngine(
                 model: model,
                 preparedRecording: preparedRecording
             ) { [self] recording in
-                try await transcribeDictationWithCohereNano(recording.samples16k)
+                try await transcribeDictationWithCohere(recording.samples16k, variant: variant)
             }
         }
     }
@@ -589,11 +600,13 @@ class STTRouter: ObservableObject {
         }
         isTranscribingSavedDictation = true
         defer { isTranscribingSavedDictation = false }
-        if selectedModel == .cohereNano {
-            let resolvedModel = beginForegroundUse(of: .cohereNano)
+        if selectedModel.isCohere {
+            let resolvedModel = beginForegroundUse(of: selectedModel)
             defer { endForegroundUse(of: resolvedModel) }
             await initializeModel(resolvedModel)
-            return try await transcribeDictationWithCohereNano(samples)
+            if let variant = resolvedModel.cohereVariant {
+                return try await transcribeDictationWithCohere(samples, variant: variant)
+            }
         }
         return try await transcribeSegment(samples: samples, source: .microphone, model: selectedModel, language: nil)
     }
@@ -636,7 +649,9 @@ class STTRouter: ObservableObject {
                 languageCode: language?.languageCode
             )
         case .cohereNano:
-            return try await transcribeCohereNanoSegment(samples, language: language)
+            return try await transcribeCohereSegment(samples, variant: .nano, language: language)
+        case .cohereTranscribe2B:
+            return try await transcribeCohereSegment(samples, variant: .transcribe2B, language: language)
         }
     }
 
@@ -651,7 +666,7 @@ class STTRouter: ObservableObject {
             return ASRConstants.maxModelSamples - ASRConstants.samplesPerEncoderFrame
         case .whisperLargeV3Turbo:
             return Self.whisperWindowSamples * WhisperMeetingBatchPolicy.windowsPerBatch
-        case .parakeetUltraExperimental, .cohereNano:
+        case .parakeetUltraExperimental, .cohereNano, .cohereTranscribe2B:
             return nil
         }
     }
@@ -707,8 +722,12 @@ class STTRouter: ObservableObject {
         let resolvedModel = beginForegroundUse(of: model)
         defer { endForegroundUse(of: resolvedModel) }
         try Task.checkCancellation()
-        if resolvedModel == .cohereNano {
-            return try await resolveCohereNanoLanguage(representativeSamples: representativeSamples, selection: selection)
+        if let variant = resolvedModel.cohereVariant {
+            return try await resolveCohereLanguage(
+                representativeSamples: representativeSamples,
+                selection: selection,
+                variant: variant
+            )
         }
         guard resolvedModel.isWhisper else {
             if case .explicit = selection { throw TranscriptionLanguageModelErrors.savedLanguageNeedsLanguageModel() }
@@ -769,7 +788,9 @@ class STTRouter: ObservableObject {
         case .whisperLargeV3Turbo:
             return whisperEngine.modelDownloadState(for: model)
         case .cohereNano:
-            return cohereNano.modelDownloadState
+            return cohereNano.modelDownloadState(for: .nano)
+        case .cohereTranscribe2B:
+            return cohereNano.modelDownloadState(for: .transcribe2B)
         }
     }
 

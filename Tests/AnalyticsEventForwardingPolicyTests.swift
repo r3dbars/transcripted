@@ -26,7 +26,10 @@ func testAnalyticsEventForwardingPolicy() {
         }
 
         var produced: Set<String> = []
-        let sources = pinnedSourceEvents.map { ("parakeet", $0) } + [("cohere_nano", "partial_transcript")]
+        let sources = pinnedSourceEvents.map { ("parakeet", $0) } + [
+            ("cohere_nano", "partial_transcript"),
+            ("cohere_transcribe_2b", "partial_transcript"),
+        ]
         for (engine, event) in sources {
             let forwarded = AnalyticsEventForwardingPolicy.forwardedEvent(engine: engine, event: event, context: [:])
             assertNotNil(forwarded, "\(engine).\(event) should be forwarded")
@@ -260,25 +263,32 @@ func testAnalyticsEventForwardingPolicy() {
         assertEqual(leaky?.properties, ["reason": "repetition"], "only the reason key leaves the Mac")
     }
 
-    runSuite("A Cohere Nano early-stop reason outside the known set is sent as unknown, not verbatim") {
-        for context in [
-            ["reason": "Bonjour Camille"],
-            ["reason": "REPETITION"],
-            ["reason": ""],
-            [:],
-        ] as [[String: String]] {
-            assertEqual(
-                AnalyticsEventForwardingPolicy.forwardedEvent(engine: "cohere_nano", event: "partial_transcript", context: context),
-                AnalyticsEventForwardingPolicy.ForwardedEvent(name: "cohere_nano_partial", properties: ["reason": "unknown"]),
-                "reason \(context["reason"] ?? "(missing)") becomes unknown"
-            )
+    runSuite("A Cohere early-stop reason outside the known set is sent as unknown, not verbatim") {
+        for (engine, expectedEvent) in [
+            ("cohere_nano", "cohere_nano_partial"),
+            ("cohere_transcribe_2b", "cohere_transcribe_2b_partial"),
+        ] {
+            for context in [
+                ["reason": "Bonjour Camille"],
+                ["reason": "REPETITION"],
+                ["reason": ""],
+                [:],
+            ] as [[String: String]] {
+                assertEqual(
+                    AnalyticsEventForwardingPolicy.forwardedEvent(engine: engine, event: "partial_transcript", context: context),
+                    AnalyticsEventForwardingPolicy.ForwardedEvent(name: expectedEvent, properties: ["reason": "unknown"]),
+                    "\(engine) reason \(context["reason"] ?? "(missing)") becomes unknown"
+                )
+            }
         }
     }
 
-    runSuite("Only Cohere Nano's early stop is forwarded for Nano") {
+    runSuite("Only Cohere early stops are forwarded for Cohere engines") {
         for (engine, event) in [
             ("cohere_nano", "transcription_failed"),
             ("cohere_nano", "model_load_failed"),
+            ("cohere_transcribe_2b", "transcription_failed"),
+            ("cohere_transcribe_2b", "model_load_failed"),
             ("whisper", "partial_transcript"),
             ("parakeet", "partial_transcript"),
             ("dictation", "partial_transcript"),
@@ -307,6 +317,29 @@ func testAnalyticsEventForwardingPolicy() {
             plan.forwarded,
             AnalyticsEventForwardingPolicy.ForwardedEvent(name: "cohere_nano_partial", properties: ["reason": "truncated"]),
             "engine state never rides along on the forwarded event"
+        )
+    }
+
+    runSuite("EventReporter forwards a Cohere 2B early-stop warning as cohere_transcribe_2b_partial") {
+        let plan = ObservabilityEventCapturePlan.make(
+            level: .warning,
+            engine: TranscriptionModelChoice.cohereTranscribe2B.engineName,
+            event: "partial_transcript",
+            message: "stopped early",
+            context: [
+                "reason": "repetition",
+                "text": "sensitive transcript text must never leave",
+            ],
+            engineState: ["selected_input_class": "built_in"],
+            infoDictionary: nil,
+            timestamp: "2026-05-26T12:00:00.000Z",
+            appVersion: "1.2.3",
+            osVersion: "Version 26.0"
+        )
+        assertEqual(
+            plan.forwarded,
+            AnalyticsEventForwardingPolicy.ForwardedEvent(name: "cohere_transcribe_2b_partial", properties: ["reason": "repetition"]),
+            "only the bounded reason leaves the Mac for Cohere Transcribe 2B"
         )
     }
 
