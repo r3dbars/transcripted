@@ -80,6 +80,16 @@ public enum SpeakerMergeKind {
 @available(macOS 14.0, *)
 extension SpeakerDatabase {
 
+    /// The name a merge leaves on the kept profile: its own, else the
+    /// absorbed profile's (with that profile's source, or `user_manual`).
+    static func mergedName(
+        target: (displayName: String?, nameSource: String?),
+        source: (displayName: String?, nameSource: String?)
+    ) -> (displayName: String?, nameSource: String?) {
+        guard target.displayName == nil, let sourceName = source.displayName else { return target }
+        return (sourceName, source.nameSource ?? NameSource.userManual)
+    }
+
     // MARK: - Snapshot coding
 
     struct ProfileSnapshot: Codable {
@@ -92,6 +102,30 @@ extension SpeakerDatabase {
         let callCount: Int
         let confidence: Double
         let disputeCount: Int
+
+        /// The keeper's pre-merge snapshot for an undo, carrying `current`'s
+        /// name and name source when they no longer match what the merge of
+        /// `source` into it left (the `SpeakerProfileMerger` rule): the
+        /// person was renamed after the merge.
+        func keepingNameChangedAfterMerge(absorbing source: ProfileSnapshot, current: SpeakerProfile?) -> ProfileSnapshot {
+            guard let current else { return self }
+            let merged = SpeakerDatabase.mergedName(
+                target: (displayName, nameSource),
+                source: (source.displayName, source.nameSource)
+            )
+            guard current.displayName != merged.displayName || current.nameSource != merged.nameSource else { return self }
+            return ProfileSnapshot(
+                id: id,
+                displayName: current.displayName,
+                nameSource: current.nameSource,
+                embedding: embedding,
+                firstSeen: firstSeen,
+                lastSeen: lastSeen,
+                callCount: callCount,
+                confidence: confidence,
+                disputeCount: disputeCount
+            )
+        }
     }
 
     static func encodeProfileSnapshot(_ profile: SpeakerProfile) -> String? {

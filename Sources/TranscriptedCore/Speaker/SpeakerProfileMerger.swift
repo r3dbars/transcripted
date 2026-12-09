@@ -391,10 +391,10 @@ extension SpeakerDatabase {
         let newCallCount = target.callCount + source.callCount
         let newConfidence = min(1.0, target.confidence + 0.15)
 
-        let mergedDisplayName = target.displayName ?? source.displayName
-        let mergedNameSource = target.displayName == nil && source.displayName != nil
-            ? (source.nameSource ?? NameSource.userManual)
-            : target.nameSource
+        let (mergedDisplayName, mergedNameSource) = Self.mergedName(
+            target: (target.displayName, target.nameSource),
+            source: (source.displayName, source.nameSource)
+        )
 
         let performMerge = { [self] in
             // Safety net: snapshot both profiles + re-point provenance BEFORE the blend

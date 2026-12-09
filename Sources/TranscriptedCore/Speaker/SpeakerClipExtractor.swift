@@ -69,77 +69,85 @@ public enum SpeakerClipExtractor {
         let speakerGroups = Dictionary(grouping: utterances, by: { $0.speakerId })
 
         var results: [ClipResult] = []
-
-        for (speakerId, speakerUtterances) in speakerGroups.sorted(by: { $0.key < $1.key }) {
-            // One pool per speaker: each clip's PCM buffers, file handles and
-            // sidecar hashing temporaries are freed before the next speaker.
-            let clip: ClipResult? = try autoreleasepool {
-                // Find the persistent ID and profile for this speaker
-                guard let firstWithId = speakerUtterances.first(where: { $0.persistentSpeakerId != nil }),
-                      let persistentId = firstWithId.persistentSpeakerId else {
-                    // Speaker has no persistent ID — skip (shouldn't happen but be safe)
-                    AppLogger.pipeline.warning("Speaker has no persistent ID, skipping clip extraction", ["speakerId": "\(speakerId)", "channel": channel.rawValue])
-                    return nil
-                }
-
-                let profile = speakerDB.getSpeaker(id: persistentId)
-                let similarity = firstWithId.matchSimilarity
-
-                // Pick the best segment(s) for the clip
-                let clipSegments = SpeakerClipSamplePolicy.selectClipSegments(utterances: speakerUtterances)
-                let sourceDuration = Double(audioFile.length) / sampleRate
-                let written = SpeakerClipSamplePolicy.writtenSegments(
-                    from: clipSegments,
-                    sourceDuration: sourceDuration
-                )
-                guard !written.isEmpty else { return nil }
-
-                // Extract audio and write to temp file
-                let (clipURL, actuallyWritten) = try writeClip(
-                    from: audioFile,
-                    segments: written,
-                    sampleRate: sampleRate,
-                    speakerId: speakerId,
-                    channel: channel,
-                    clipsDirectory: clipsDirectory,
-                    readClipFrames: readClipFrames
-                )
-                guard !actuallyWritten.isEmpty else {
-                    removeClipAndSidecar(at: clipURL, label: "empty speaker clip")
-                    return nil
-                }
-
-                let sampleText = SpeakerClipSamplePolicy.sampleText(from: actuallyWritten)
-                do {
-                    var sidecar = SpeakerClipSamplePolicy.sidecar(
-                        channel: channel.rawValue,
-                        diarizerSpeakerId: String(speakerId),
-                        written: actuallyWritten
-                    )
-                    if let stamped = sidecar.stamped(withWavAt: clipURL) {
-                        sidecar = stamped
-                        try sidecar.write(nextTo: clipURL)
+        // A throw skips this channel's review, so nothing keeps the clips
+        // already cut for other voices; remove them before rethrowing.
+        do {
+            for (speakerId, speakerUtterances) in speakerGroups.sorted(by: { $0.key < $1.key }) {
+                // One pool per speaker: each clip's PCM buffers, file handles and
+                // sidecar hashing temporaries are freed before the next speaker.
+                let clip: ClipResult? = try autoreleasepool {
+                    // Find the persistent ID and profile for this speaker
+                    guard let firstWithId = speakerUtterances.first(where: { $0.persistentSpeakerId != nil }),
+                          let persistentId = firstWithId.persistentSpeakerId else {
+                        // Speaker has no persistent ID — skip (shouldn't happen but be safe)
+                        AppLogger.pipeline.warning("Speaker has no persistent ID, skipping clip extraction", ["speakerId": "\(speakerId)", "channel": channel.rawValue])
+                        return nil
                     }
-                } catch {
-                    AppLogger.pipeline.warning("Failed to write speaker clip sidecar", [
-                        "speakerId": "\(speakerId)",
-                        "channel": channel.rawValue,
-                        "error": error.localizedDescription
-                    ])
-                }
 
-                return ClipResult(
-                    clipURL: clipURL,
-                    persistentSpeakerId: persistentId,
-                    diarizerSpeakerId: String(speakerId),
-                    channel: channel,
-                    sampleText: sampleText,
-                    matchSimilarity: similarity,
-                    currentName: profile?.displayName,
-                    callCount: profile?.callCount ?? 1
-                )
+                    let profile = speakerDB.getSpeaker(id: persistentId)
+                    let similarity = firstWithId.matchSimilarity
+
+                    // Pick the best segment(s) for the clip
+                    let clipSegments = SpeakerClipSamplePolicy.selectClipSegments(utterances: speakerUtterances)
+                    let sourceDuration = Double(audioFile.length) / sampleRate
+                    let written = SpeakerClipSamplePolicy.writtenSegments(
+                        from: clipSegments,
+                        sourceDuration: sourceDuration
+                    )
+                    guard !written.isEmpty else { return nil }
+
+                    // Extract audio and write to temp file
+                    let (clipURL, actuallyWritten) = try writeClip(
+                        from: audioFile,
+                        segments: written,
+                        sampleRate: sampleRate,
+                        speakerId: speakerId,
+                        channel: channel,
+                        clipsDirectory: clipsDirectory,
+                        readClipFrames: readClipFrames
+                    )
+                    guard !actuallyWritten.isEmpty else {
+                        removeClipAndSidecar(at: clipURL, label: "empty speaker clip")
+                        return nil
+                    }
+
+                    let sampleText = SpeakerClipSamplePolicy.sampleText(from: actuallyWritten)
+                    do {
+                        var sidecar = SpeakerClipSamplePolicy.sidecar(
+                            channel: channel.rawValue,
+                            diarizerSpeakerId: String(speakerId),
+                            written: actuallyWritten
+                        )
+                        if let stamped = sidecar.stamped(withWavAt: clipURL) {
+                            sidecar = stamped
+                            try sidecar.write(nextTo: clipURL)
+                        }
+                    } catch {
+                        AppLogger.pipeline.warning("Failed to write speaker clip sidecar", [
+                            "speakerId": "\(speakerId)",
+                            "channel": channel.rawValue,
+                            "error": error.localizedDescription
+                        ])
+                    }
+
+                    return ClipResult(
+                        clipURL: clipURL,
+                        persistentSpeakerId: persistentId,
+                        diarizerSpeakerId: String(speakerId),
+                        channel: channel,
+                        sampleText: sampleText,
+                        matchSimilarity: similarity,
+                        currentName: profile?.displayName,
+                        callCount: profile?.callCount ?? 1
+                    )
+                }
+                if let clip { results.append(clip) }
             }
-            if let clip { results.append(clip) }
+        } catch {
+            for result in results {
+                removeClipAndSidecar(at: result.clipURL, label: "speaker clip from failed extraction")
+            }
+            throw error
         }
 
         AppLogger.pipeline.info("Extracted speaker clips", ["count": "\(results.count)", "channel": channel.rawValue])
@@ -401,6 +409,30 @@ public enum SpeakerClipExtractor {
             throw ClipError.invalidAudioFormat
         }
 
+        do {
+            return try writeClipFrames(
+                from: audioFile,
+                to: clipURL,
+                outputFormat: outputFormat,
+                segments: segments,
+                sampleRate: sampleRate,
+                readClipFrames: readClipFrames
+            )
+        } catch {
+            // Don't leave a half-written voice sample behind.
+            removeClipAndSidecar(at: clipURL, label: "partial speaker clip")
+            throw error
+        }
+    }
+
+    private static func writeClipFrames(
+        from audioFile: AVAudioFile,
+        to clipURL: URL,
+        outputFormat: AVAudioFormat,
+        segments: [SpeakerClipSamplePolicy.WrittenSegment],
+        sampleRate: Double,
+        readClipFrames: ((AVAudioFile, AVAudioPCMBuffer, AVAudioFrameCount) throws -> Void)?
+    ) throws -> (url: URL, written: [SpeakerClipSamplePolicy.WrittenSegment]) {
         let outputFile = try AVAudioFile(forWriting: clipURL, settings: outputFormat.settings)
         FileManager.default.restrictToOwnerOnly(atPath: clipURL.path)
         let inputFormat = audioFile.processingFormat

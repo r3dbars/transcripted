@@ -94,21 +94,26 @@ extension TranscriptSaver {
                 break
             }
 
+            var key = trimmed
             if trimmed.hasPrefix("- ") {
                 if let row = current { rows.append(row) }
                 current = FrontmatterSpeakerRow()
+                key = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
             }
             guard current != nil else { continue }
 
-            if let value = extractYAMLQuotedString(from: line, prefix: "db_id: ") {
-                current?.dbId = UUID(uuidString: value)
-            } else if let value = extractYAMLQuotedString(from: line, prefix: "name: ") {
+            // Keys match at the start of the line, so `call_app_name:` is never
+            // read as the row's `name:`.
+            if key.hasPrefix("db_id: ") {
+                current?.dbId = extractYAMLQuotedString(from: key, prefix: "db_id: ").flatMap(UUID.init(uuidString:))
+            } else if key.hasPrefix("name: ") {
+                guard let value = extractYAMLQuotedString(from: key, prefix: "name: ") else { continue }
                 current?.name = value
                 current?.nameLineIndex = index
-            } else if trimmed.hasPrefix("name_source:") {
+            } else if key.hasPrefix("name_source:") {
                 current?.nameSourceLineIndex = index
-            } else if trimmed.hasPrefix("channel: ") {
-                let raw = String(trimmed.dropFirst("channel: ".count)).trimmingCharacters(in: .whitespaces)
+            } else if key.hasPrefix("channel: ") {
+                let raw = String(key.dropFirst("channel: ".count)).trimmingCharacters(in: .whitespaces)
                 current?.channel = UtteranceChannel(rawValue: raw)
             }
         }

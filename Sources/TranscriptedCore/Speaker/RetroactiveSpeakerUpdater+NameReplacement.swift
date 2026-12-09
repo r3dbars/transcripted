@@ -166,9 +166,26 @@ extension TranscriptSaver {
     /// Pass `updateSpeakerTag: true` when the old name also has an Obsidian tag to rename.
     static func applyNameReplacement(in content: inout String, oldName: String, newName: String, updateSpeakerTag: Bool) {
         // Security: YAML-escape both names before matching and replacing double-quoted scalars.
-        let yamlSafeOldName = escapeYAML(oldName)
-        let yamlSafeName = escapeYAML(newName)
-        content = content.replacingOccurrences(of: "name: \"\(yamlSafeOldName)\"", with: "name: \"\(yamlSafeName)\"")
+        let oldNameLine = "name: \"\(escapeYAML(oldName))\""
+        let newNameLine = "name: \"\(escapeYAML(newName))\""
+        let oldTagLine = "- speaker/\(speakerTagSlug(oldName))"
+        let newTagLine = "- speaker/\(speakerTagSlug(newName))"
+        // Whole lines only: a `call_app_name:` row with the same value is the
+        // call app's evidence, and `speaker/alex-kim` is not `speaker/alex`.
+        var lines = content.components(separatedBy: "\n")
+        for index in lines.indices {
+            let line = lines[index]
+            let indent = line.prefix(while: { $0 == " " })
+            let trimmed = line.dropFirst(indent.count).trimmingCharacters(in: .whitespaces)
+            if trimmed == oldNameLine {
+                lines[index] = "\(indent)\(newNameLine)"
+            } else if trimmed == "- \(oldNameLine)" {
+                lines[index] = "\(indent)- \(newNameLine)"
+            } else if updateSpeakerTag, trimmed == oldTagLine {
+                lines[index] = "\(indent)\(newTagLine)"
+            }
+        }
+        content = lines.joined(separator: "\n")
         content = content.replacingOccurrences(of: "[System/\(oldName)]", with: "[System/\(newName)]")
         content = content.replacingOccurrences(of: "[Mic/\(oldName)]", with: "[Mic/\(newName)]")
         // v2 rows, qualified by `TranscriptFrontmatterDialogue.withQualifiedLabels`.
@@ -176,12 +193,11 @@ extension TranscriptSaver {
         content = content.replacingOccurrences(of: "**Mic/\(oldName):**", with: "**Mic/\(newName):**")
         content = content.replacingOccurrences(of: "[[\(oldName)]]", with: "[[\(newName)]]")
         content = content.replacingOccurrences(of: "**\(oldName):**", with: "**\(newName):**")
+    }
 
-        if updateSpeakerTag {
-            let oldTag = "speaker/\(oldName.replacingOccurrences(of: " ", with: "-").lowercased())"
-            let newTag = "speaker/\(newName.replacingOccurrences(of: " ", with: "-").lowercased())"
-            content = content.replacingOccurrences(of: oldTag, with: newTag)
-        }
+    /// The Obsidian tag slug the formatter writes for a named speaker.
+    private static func speakerTagSlug(_ name: String) -> String {
+        name.replacingOccurrences(of: " ", with: "-").lowercased()
     }
 
     static func applyScopedNameReplacement(

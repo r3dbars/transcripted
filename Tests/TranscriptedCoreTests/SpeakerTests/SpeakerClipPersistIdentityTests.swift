@@ -171,6 +171,42 @@ final class SpeakerClipPersistIdentityTests: XCTestCase {
         )
     }
 
+    func testAFailedExtractionLeavesNoVoiceSamplesBehind() throws {
+        let directory = temporaryIdentityClipsDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let db = SpeakerDatabase(path: directory.appendingPathComponent("speakers.sqlite").path)
+        let first = db.addOrUpdateSpeaker(embedding: [1, 0], existingId: nil)
+        let second = db.addOrUpdateSpeaker(embedding: [0, 1], existingId: nil)
+        let sourceURL = directory.appendingPathComponent("damaged-source.wav")
+        try writeIdentitySilentWav(to: sourceURL, seconds: 4, sampleRate: 16_000)
+        let utterances = [
+            TranscriptionUtterance(start: 0, end: 2, channel: 1, speakerId: 1, persistentSpeakerId: first.id, matchSimilarity: nil, transcript: "First voice."),
+            TranscriptionUtterance(start: 2, end: 4, channel: 1, speakerId: 2, persistentSpeakerId: second.id, matchSimilarity: nil, transcript: "Second voice."),
+        ]
+        struct DamagedRegion: Error {}
+        var reads = 0
+
+        XCTAssertThrowsError(try SpeakerClipExtractor.extractClips(
+            sourceAudioURL: sourceURL,
+            utterances: utterances,
+            channel: .system,
+            speakerDB: db,
+            clipsDirectory: directory,
+            readClipFrames: { file, buffer, requested in
+                reads += 1
+                // The first voice's clip is cut; the second voice's region is damaged.
+                guard reads == 1 else { throw DamagedRegion() }
+                try file.read(into: buffer, frameCount: requested)
+            }
+        ))
+
+        XCTAssertEqual(reads, 2, "both voices were attempted")
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+            .filter { $0.hasPrefix("speaker_") }
+        XCTAssertEqual(leftovers, [], "no clip or sidecar from the failed extraction stays behind")
+    }
+
     func testRollbackCopiedClipRemovesOnlyTheMatchingHash() throws {
         let directory = temporaryIdentityClipsDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
