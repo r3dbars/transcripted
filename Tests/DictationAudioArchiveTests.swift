@@ -25,12 +25,96 @@ private final class DictationArchiveFailureFileManager: FileManager, @unchecked 
     }
 }
 
+/// Records compressions in order. A held file parks inside its compression
+/// until released, so a test can line up the queue while it's in flight.
 private actor DictationArchiveCompressionLog {
     var running = 0
     var mostAtOnce = 0
     var order: [String] = []
-    func begin(_ name: String) { running += 1; mostAtOnce = max(mostAtOnce, running); order.append(name) }
+    private var heldNames: Set<String> = []
+    private var parked: [String: [CheckedContinuation<Void, Never>]] = [:]
+    private var startWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+
+    func hold(_ name: String) { heldNames.insert(name) }
+
+    func release(_ name: String) {
+        heldNames.remove(name)
+        parked.removeValue(forKey: name)?.forEach { $0.resume() }
+    }
+
+    func begin(_ name: String) async {
+        running += 1
+        mostAtOnce = max(mostAtOnce, running)
+        order.append(name)
+        let started = order.count
+        startWaiters.removeAll { waiter in
+            guard started >= waiter.count else { return false }
+            waiter.continuation.resume()
+            return true
+        }
+        if heldNames.contains(name) {
+            await withCheckedContinuation { parked[name, default: []].append($0) }
+        }
+    }
+
     func end() { running -= 1 }
+
+    func waitUntilStarted(count: Int) async {
+        if order.count >= count { return }
+        await withCheckedContinuation { startWaiters.append((count, $0)) }
+    }
+}
+
+/// Stands in for the queue's per-file timeout. Each sleep waits until the
+/// test fires the sleepers registered so far, or until it's cancelled.
+private final class DictationArchiveTimeoutSwitch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var nextID = 0
+    private var sleepers: [Int: CheckedContinuation<Void, Error>] = [:]
+    private var cancelledEarly: Set<Int> = []
+    private var countWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func sleep() async throws {
+        let id: Int = lock.withLock { nextID += 1; return nextID }
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                let (cancelNow, waiters): (Bool, [CheckedContinuation<Void, Never>]) = lock.withLock {
+                    if cancelledEarly.remove(id) != nil { return (true, []) }
+                    sleepers[id] = continuation
+                    defer { countWaiters.removeAll() }
+                    return (false, countWaiters)
+                }
+                waiters.forEach { $0.resume() }
+                if cancelNow { continuation.resume(throwing: CancellationError()) }
+            }
+        } onCancel: {
+            let sleeper: CheckedContinuation<Void, Error>? = lock.withLock {
+                if let sleeper = sleepers.removeValue(forKey: id) { return sleeper }
+                cancelledEarly.insert(id)
+                return nil
+            }
+            sleeper?.resume(throwing: CancellationError())
+        }
+    }
+
+    func waitForSleeper() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let ready: Bool = lock.withLock {
+                if !sleepers.isEmpty { return true }
+                countWaiters.append(continuation)
+                return false
+            }
+            if ready { continuation.resume() }
+        }
+    }
+
+    func fireCurrentSleepers() {
+        let due: [CheckedContinuation<Void, Error>] = lock.withLock {
+            defer { sleepers.removeAll() }
+            return Array(sleepers.values)
+        }
+        due.forEach { $0.resume() }
+    }
 }
 
 func testDictationAudioArchive() async {
@@ -665,27 +749,35 @@ func testDictationAudioArchive() async {
 
     await runSuite("Background compression runs one kept file at a time and never queues the same file twice") {
         let log = DictationArchiveCompressionLog()
-        let queue = DictationAudioArchive.SerialCompressionQueue { url in
+        let queue = DictationAudioArchive.SerialCompressionQueue(compressOne: { url in
             await log.begin(url.lastPathComponent)
-            await Task.yield()
             await log.end()
-        }
+        })
         let folder = makeRoot("serial-compress")
+        defer { try? fm.removeItem(at: folder) }
         let first = folder.appendingPathComponent("\(UUID().uuidString).wav")
         let second = folder.appendingPathComponent("\(UUID().uuidString).wav")
         let third = folder.appendingPathComponent("\(UUID().uuidString).wav")
+
+        // Hold the first file mid-compression so the rest of the backlog
+        // arrives while it is still in flight.
+        await log.hold(first.lastPathComponent)
         queue.enqueue(first)
+        await log.waitUntilStarted(count: 1)
         queue.enqueue(second)
         queue.enqueue(first)
+        queue.enqueue(second)
         queue.enqueue(third)
+        await log.release(first.lastPathComponent)
         await queue.waitUntilIdle()
+
         let mostAtOnce = await log.mostAtOnce
         let order = await log.order
         assertEqual(mostAtOnce, 1, "a backlog never opens more than one export at once")
         assertEqual(
             order,
             [first.lastPathComponent, second.lastPathComponent, third.lastPathComponent],
-            "files compress in the order they were kept, and a file already waiting isn't compressed twice"
+            "files compress in the order they were kept, and a file waiting or compressing isn't compressed twice"
         )
 
         queue.enqueue(first)
@@ -693,6 +785,40 @@ func testDictationAudioArchive() async {
         let orderAfterRequeue = await log.order
         assertEqual(orderAfterRequeue.last, first.lastPathComponent, "a file can be queued again once its compression finished")
         assertEqual(orderAfterRequeue.count, 4)
+    }
+
+    await runSuite("A stuck background compression times out so later kept files still compress") {
+        let log = DictationArchiveCompressionLog()
+        let timeout = DictationArchiveTimeoutSwitch()
+        let queue = DictationAudioArchive.SerialCompressionQueue(
+            sleep: { _ in try await timeout.sleep() },
+            compressOne: { url in
+                await log.begin(url.lastPathComponent)
+                await log.end()
+            }
+        )
+        let folder = makeRoot("serial-compress-timeout")
+        defer { try? fm.removeItem(at: folder) }
+        let stuck = folder.appendingPathComponent("\(UUID().uuidString).wav")
+        let next = folder.appendingPathComponent("\(UUID().uuidString).wav")
+
+        await log.hold(stuck.lastPathComponent)
+        queue.enqueue(stuck)
+        queue.enqueue(next)
+        await log.waitUntilStarted(count: 1)
+        await timeout.waitForSleeper()
+        timeout.fireCurrentSleepers()
+        await queue.waitUntilIdle()
+
+        let order = await log.order
+        assertEqual(order, [stuck.lastPathComponent, next.lastPathComponent], "the file behind a stuck export still compresses")
+
+        queue.enqueue(stuck)
+        await log.waitUntilStarted(count: 3)
+        let orderAfterRequeue = await log.order
+        assertEqual(orderAfterRequeue.last, stuck.lastPathComponent, "a timed-out file can be queued again")
+        await log.release(stuck.lastPathComponent)
+        await queue.waitUntilIdle()
     }
 
     runSuite("Dictation audio is kept for 30 days unless the user picks otherwise") {

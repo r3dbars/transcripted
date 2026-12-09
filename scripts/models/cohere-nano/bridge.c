@@ -8,17 +8,21 @@
 struct cohere_nano {
     struct transcribe_model *model;
     struct transcribe_session *session;
-    // Set from any thread to stop the run in progress between decode steps.
-    atomic_int cancel_requested;
 };
 
 // Set at process exit so a run in progress stops instead of holding the
 // engine lock (and quitting) until it finishes.
 static atomic_int exit_requested;
 
+// Set from any thread to stop the run in progress between decode steps.
+// Static, not in the engine: at most one engine is open and runs are
+// serialized, and a cancel can race close_at_exit freeing the engine, so the
+// cancel calls must never touch engine memory.
+static atomic_int cancel_requested;
+
 static bool should_abort(void *user_data) {
-    struct cohere_nano *engine = user_data;
-    return atomic_load(&exit_requested) != 0 || atomic_load(&engine->cancel_requested) != 0;
+    (void)user_data;
+    return atomic_load(&exit_requested) != 0 || atomic_load(&cancel_requested) != 0;
 }
 
 static pthread_mutex_t engine_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -93,14 +97,17 @@ struct cohere_nano *transcripted_cohere_nano_open(const char *path) {
     return engine;
 }
 
-// Asks the run in progress, if any, to stop. Safe from any thread while the
-// caller keeps the engine open; the Swift session clears it before each run.
+// Asks the run in progress, if any, to stop. Safe from any thread, even after
+// the engine was freed (it never dereferences `engine`); the Swift session
+// clears it before each run.
 void transcripted_cohere_nano_cancel(struct cohere_nano *engine) {
-    if (engine) atomic_store(&engine->cancel_requested, 1);
+    (void)engine;
+    atomic_store(&cancel_requested, 1);
 }
 
 void transcripted_cohere_nano_reset_cancel(struct cohere_nano *engine) {
-    if (engine) atomic_store(&engine->cancel_requested, 0);
+    (void)engine;
+    atomic_store(&cancel_requested, 0);
 }
 
 // The caller owns the returned copy. Native session text stays inside the lock.

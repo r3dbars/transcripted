@@ -81,11 +81,18 @@ enum StorageConfirmationPolicy {
         removesMeetingTitlesModel: Bool,
         removesWritingModels: Bool = false,
         removesAgentSearchModel: Bool = false,
-        agentSearchIsAvailable: Bool = true
+        agentSearchIsAvailable: Bool = true,
+        removedCohereModelTitles: [String] = []
     ) -> String {
         var message = whisperIsSelected
             ? "Transcripted will remove known old Parakeet folders. Whisper stays because it is selected."
-            : "Transcripted will remove known old Parakeet folders and downloaded Whisper model files. The Parakeet model you use stays."
+            : "Transcripted will remove known old Parakeet folders and downloaded Whisper model files. The Voice model you use stays."
+        if !removedCohereModelTitles.isEmpty {
+            let names = removedCohereModelTitles.joined(separator: " and ")
+            message += removedCohereModelTitles.count == 1
+                ? " The \(names) download goes too, since it isn't your Voice model; picking it again downloads it again."
+                : " The \(names) downloads go too, since neither is your Voice model; picking one again downloads it again."
+        }
         if removesMeetingTitlesModel {
             message += " The meeting titles model goes too, since Titles and summaries is off. Your saved titles and summaries stay."
         }

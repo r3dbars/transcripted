@@ -9,12 +9,15 @@ import Foundation
 extension AnalyticsReporter {
     static let activeDayStorageKey = "analyticsLastActiveDay"
 
-    /// Work for the reporter's 60-second timer, which runs on the delivery queue.
+    /// Work for the reporter's tick (launch + 60 s, day change, opt-in, every
+    /// 60 s while captures are buffered, and on a capped backoff while a daily
+    /// task is unsettled).
     func runMinuteTick() {
         trackActiveDayIfNeeded()
         // Other modules' once-a-day events share this tick and day throttle.
-        if self === AnalyticsReporter.shared { AnalyticsDailyTasks.shared.runDue() }
+        let dailyWorkUnsettled = runDailyTasks()
         enqueueUsageDigests(includeCurrentDay: false)
+        scheduleFollowUpTickIfNeeded(dailyWorkUnsettled: dailyWorkUnsettled)
     }
 
     func trackActiveDayIfNeeded() {

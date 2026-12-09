@@ -268,6 +268,33 @@ final class MeaningIndexingTests: MeaningFixtureCase {
         XCTAssertEqual(try encoded(after), try encoded(before))
     }
 
+    func testStatusReadsDoNotKeepAnIdleSnapshotFromBeingEvicted() async throws {
+        try writeLibrary()
+        let clock = TestClock()
+        var settings = MeaningSearch.Settings()
+        settings.idleEvictSeconds = 60
+        let index = try makeMeaningIndex(settings: settings, clock: clock)
+        await indexMeaning(index)
+        let meaning = try XCTUnwrap(index.meaning)
+
+        _ = try hybrid(index, "pricing pushback")
+        XCTAssertTrue(meaning.hasLoadedSnapshot)
+
+        // A status poll and a finished indexing pass are not searches.
+        clock.advance(30)
+        XCTAssertEqual(meaning.state(), .ready)
+        await indexMeaning(index)
+        clock.advance(31)
+        meaning.notePeriodicTick()
+        XCTAssertFalse(meaning.hasLoadedSnapshot, "60 s after the last search the matrix is dropped")
+
+        // A search does count: the snapshot stays warm inside the window.
+        _ = try hybrid(index, "pricing pushback")
+        clock.advance(30)
+        meaning.notePeriodicTick()
+        XCTAssertTrue(meaning.hasLoadedSnapshot)
+    }
+
     func testMultiBlockSnapshotDotsMatchScalarDotProductsAcrossBlockBoundary() {
         let dims = 8
         let rows = MeaningSnapshot.blockRows + 137

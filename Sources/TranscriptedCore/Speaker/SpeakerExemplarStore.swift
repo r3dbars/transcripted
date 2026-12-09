@@ -119,15 +119,19 @@ extension SpeakerDatabase {
     /// Replace all of a profile's exemplar rows with `exemplars`. Simple delete-then-insert keeps the
     /// stored set an exact image of the policy output without diff bookkeeping. Records mutation
     /// failures so callers running inside a transaction roll back instead of committing a partial set.
+    /// If a statement error ends the caller's transaction partway, the rest is
+    /// skipped: those writes would otherwise commit alone in autocommit.
     func persistExemplarsImpl(profileId: UUID, exemplars: [SpeakerExemplarPolicy.Exemplar]) {
+        let inTransaction = isInTransaction
         deleteExemplarsImpl(profileId: profileId)
-        guard !exemplars.isEmpty else { return }
+        guard !exemplars.isEmpty, !leftTransaction(since: inTransaction) else { return }
         let now = Self.isoFormatter.string(from: Date())
         let sql = """
         INSERT INTO speaker_exemplars (id, profile_id, embedding, segment_count, updated_at)
         VALUES (?, ?, ?, ?, ?);
         """
         for exemplar in exemplars {
+            if leftTransaction(since: inTransaction) { return }
             var statement: OpaquePointer?
             if sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK {
                 let embeddingData = exemplar.embedding.withUnsafeBufferPointer { Data(buffer: $0) }

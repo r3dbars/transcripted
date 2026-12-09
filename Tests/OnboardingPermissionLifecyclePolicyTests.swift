@@ -73,4 +73,15 @@ func testOnboardingPermissionLifecyclePolicy() {
             "an explicit denial should show as denied"
         )
     }
+
+    runSuite("Closing onboarding mid-setup keeps its window so a reopen resumes the same session") {
+        assertFalse(
+            Policy.shouldTearDownWindowOnClose(onboardingCompleted: false),
+            "closing mid-setup must keep the step, a skipped mic, practice progress and the one abandonment report"
+        )
+        assertTrue(
+            Policy.shouldTearDownWindowOnClose(onboardingCompleted: true),
+            "a finished setup frees its window and view on close"
+        )
+    }
 }

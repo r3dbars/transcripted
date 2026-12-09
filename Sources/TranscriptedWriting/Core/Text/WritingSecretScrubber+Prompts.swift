@@ -82,10 +82,11 @@ extension WritingSecretScrubber {
 
     /// What `line`'s commands ask for, or `nil` when nothing on it prompts.
     static func promptingCommand(_ line: String) -> Prompt? {
-        let prompts = simpleCommands(in: line).compactMap(prompt(of:))
+        let commands = shellCommands(in: line)
+        let prompts = commands.compactMap { prompt(of: $0.words) }
             + activeShellSubstitutions(in: line).compactMap(promptingCommand)
         let asked = prompts.reduce(nil) { $0?.merged(with: $1) ?? $1 }
-        guard runsDownloadedScript(line) else { return asked }
+        guard runsDownloadedScript(commands: commands) else { return asked }
         return asked?.merged(with: .elevation) ?? .elevation
     }
 
@@ -139,6 +140,7 @@ extension WritingSecretScrubber {
     /// Each substitution gets its own quote scope; nesting cannot inherit the
     /// surrounding double quote or mistake its closing parenthesis for ours.
     static func activeShellSubstitutions(in line: String) -> [String] {
+        guard line.utf8.contains(0x28) else { return [] }
         let characters = Array(line)
         var result: [String] = [], index = 0, quote = 0
         var scopes: [Int] = []
@@ -223,7 +225,10 @@ extension WritingSecretScrubber {
     /// `curl … | bash`, `bash -c "$(curl …)"`, `sh <(curl …)`. These often
     /// ask for the sudo password.
     static func runsDownloadedScript(_ line: String) -> Bool {
-        let commands = shellCommands(in: line)
+        runsDownloadedScript(commands: shellCommands(in: line))
+    }
+
+    private static func runsDownloadedScript(commands: [(words: [String], piped: Bool, raw: String)]) -> Bool {
         for (index, segment) in commands.enumerated() {
             let words = invocationWords(segment.words)
             guard let first = words.first else { continue }
@@ -297,12 +302,18 @@ extension WritingSecretScrubber {
         return false
     }
 
+    private static let makeValueOptions: Set<String> = [
+        "-C", "--directory", "-f", "--file", "--makefile", "-I", "--include-dir",
+        "-j", "--jobs", "-l", "--load-average", "-o", "--old-file", "--assume-old",
+        "-W", "--what-if", "--new-file", "--assume-new", "--eval",
+    ]
+    private static let scriptQuoteChars = CharacterSet(charactersIn: "\"\'")
+
     /// A brew, make or install-script command (`indirectElevation`,
     /// `installScriptPattern`): it may run sudo, or may not ask at all.
     static func asksSudoItself(_ command: String, _ arguments: [String]) -> Bool {
         let sub = arguments.first(where: { !$0.hasPrefix("-") })?.lowercased()
         if command == "make" || command == "gmake" {
-            let valueOptions: Set<String> = ["-C", "--directory", "-f", "--file", "--makefile", "-I", "--include-dir", "-j", "--jobs", "-l", "--load-average", "-o", "--old-file", "--assume-old", "-W", "--what-if", "--new-file", "--assume-new", "--eval"]
             var index = 0
             var installTarget = false
             while index < arguments.count {
@@ -312,7 +323,7 @@ extension WritingSecretScrubber {
                     makeNonexecutingShortOption(argument) {
                     return false
                 }
-                if valueOptions.contains(argument) {
+                if makeValueOptions.contains(argument) {
                     // -j and -l may omit a numeric value.
                     if ["-j", "--jobs", "-l", "--load-average"].contains(argument) {
                         if index < arguments.count, Double(arguments[index]) != nil { index += 1 }
@@ -326,7 +337,7 @@ extension WritingSecretScrubber {
         }
         if let subcommands = indirectElevation[command], let sub, subcommands.contains(sub) { return true }
         let script = shells.contains(command) ? shellScript(arguments).map { ($0 as NSString).lastPathComponent } : command
-        return script.map { matchesWhole($0.trimmingCharacters(in: CharacterSet(charactersIn: "\"\'")), installScriptPattern) } ?? false
+        return script.map { matchesWhole($0.trimmingCharacters(in: scriptQuoteChars), installScriptPattern) } ?? false
     }
 
     static let commandPrefixes: Set<String> = ["time", "env", "nohup", "command", "exec", "builtin", "caffeinate"]

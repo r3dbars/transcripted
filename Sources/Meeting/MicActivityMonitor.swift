@@ -161,14 +161,20 @@ final class MicActivityMonitor: @unchecked Sendable {
         backstopTimer?.cancel()
         debounceWorkItem?.cancel()
         sustainWorkItem?.cancel()
-        for var listener in systemListeners {
-            AudioObjectRemovePropertyListenerBlock(
-                AudioObjectID(kAudioObjectSystemObject), &listener.address, queue, listener.block
-            )
-        }
-        if var listener = deviceListener {
-            AudioObjectRemovePropertyListenerBlock(listener.device, &listener.address, queue, listener.block)
-        }
+        // HAL listener removal is IPC: do it on `queue` like `stop()`, never on
+        // the thread dropping the last reference (possibly main).
+        let queue = queue
+        nonisolated(unsafe) let systemListeners = systemListeners, deviceListener = deviceListener
+        if !systemListeners.isEmpty || deviceListener != nil { queue.async {
+            for var listener in systemListeners {
+                AudioObjectRemovePropertyListenerBlock(
+                    AudioObjectID(kAudioObjectSystemObject), &listener.address, queue, listener.block
+                )
+            }
+            if var listener = deviceListener {
+                AudioObjectRemovePropertyListenerBlock(listener.device, &listener.address, queue, listener.block)
+            }
+        } }
         if let token = defaultInputObserverToken, let monitor = defaultInputDeviceMonitor {
             Task { @MainActor [monitor] in
                 monitor.removeObserver(token)
@@ -620,7 +626,7 @@ final class MicActivityMonitor: @unchecked Sendable {
         // Memoize per-object input/output flag reads within this single scan so
         // pass 2 (`probedProcessAudioState`) reuses pass 1's fresh CoreAudio
         // answers instead of querying the same flags twice in one tick. Never
-        // persisted across scans.
+        // persisted across scans. Only non-nil reads are kept, so a failed one is retried.
         var scanInputFlags: [Object: Bool] = [:]
         var scanOutputFlags: [Object: Bool] = [:]
         let snapshot = MeetingCallActivitySnapshot.read(
@@ -634,12 +640,12 @@ final class MicActivityMonitor: @unchecked Sendable {
             },
             input: { object in
                 let value = input(object)
-                scanInputFlags[object] = value ?? false
+                if let value { scanInputFlags[object] = value }
                 return value
             },
             output: { object in
                 let value = output(object)
-                scanOutputFlags[object] = value ?? false
+                if let value { scanOutputFlags[object] = value }
                 return value
             }
         )

@@ -7,13 +7,13 @@ import Security
 /// Authenticated client for sending writing-capture batches to Transcripted's
 /// owner-only unix socket.
 enum GhostBrainClient {
-    static var socketPath: String {
+    static let socketPath: String = {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support")
             .appendingPathComponent(TildeProductProfile.current.supportDirectoryName)
             .appendingPathComponent("ghost.sock")
             .path
-    }
+    }()
 
     private static let timeoutNanoseconds: UInt64 = 2_000_000_000
     private static let worker = DispatchQueue(
@@ -21,37 +21,83 @@ enum GhostBrainClient {
         qos: .userInitiated,
         attributes: .concurrent
     )
+    private static let encoderLock = NSLock()
+    private static let jsonEncoder = JSONEncoder()
 
     static func recordPersonalHistory(
         _ events: [PersonalHistoryEvent]
     ) async -> GhostBrainResponse {
-        guard PersonalHistoryEvent.validBatch(events) else { return .invalidRequest }
-        return await send(GhostBrainRequest(personalHistoryEvents: events))
+        guard let payload = encodePersonalHistoryBatch(events) else { return .invalidRequest }
+        return await sendEncodedPersonalHistory(payload)
     }
 
-    static func personalHistoryPayloadFits(_ events: [PersonalHistoryEvent]) -> Bool {
-        PersonalHistoryEvent.validBatch(events)
-            && encoded(GhostBrainRequest(personalHistoryEvents: events)) != nil
+    static func encodePersonalHistoryBatch(_ events: [PersonalHistoryEvent]) -> Data? {
+        guard PersonalHistoryEvent.validBatch(events) else { return nil }
+        return encoded(GhostBrainRequest(personalHistoryEvents: events))
     }
 
-    private static func send(_ request: GhostBrainRequest) async -> GhostBrainResponse {
-        guard let payload = encoded(request) else { return .invalidRequest }
-        guard let connection = Connection(path: socketPath) else { return .unavailable }
+    static func sendEncodedPersonalHistory(_ payload: Data) async -> GhostBrainResponse {
+        guard payload.count + 1 <= GhostBrainRequest.maximumWireBytes else { return .invalidRequest }
+        let cancelState = PendingConnection()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 worker.async {
+                    if cancelState.isCancelled {
+                        continuation.resume(returning: .unavailable)
+                        return
+                    }
+                    guard let connection = Connection(path: socketPath) else {
+                        continuation.resume(returning: .unavailable)
+                        return
+                    }
+                    guard cancelState.attach(connection) else {
+                        connection.finish()
+                        continuation.resume(returning: .unavailable)
+                        return
+                    }
                     continuation.resume(returning: connection.run(payload: payload))
                 }
             }
         } onCancel: {
-            connection.cancel()
+            cancelState.cancel()
         }
     }
 
+    static func personalHistoryPayloadFits(_ events: [PersonalHistoryEvent]) -> Bool {
+        encodePersonalHistoryBatch(events) != nil
+    }
+
     private static func encoded(_ request: GhostBrainRequest) -> Data? {
-        guard let payload = try? JSONEncoder().encode(request),
+        let payload = encoderLock.withLock { try? jsonEncoder.encode(request) }
+        guard let payload,
               payload.count + 1 <= GhostBrainRequest.maximumWireBytes else { return nil }
         return payload
+    }
+
+    private final class PendingConnection: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelled = false
+        private var connection: Connection?
+
+        var isCancelled: Bool {
+            lock.withLock { cancelled }
+        }
+
+        func attach(_ connection: Connection) -> Bool {
+            lock.withLock {
+                if cancelled { return false }
+                self.connection = connection
+                return true
+            }
+        }
+
+        func cancel() {
+            let active = lock.withLock { () -> Connection? in
+                cancelled = true
+                return connection
+            }
+            active?.cancel()
+        }
     }
 
     private final class Connection: @unchecked Sendable {
@@ -145,7 +191,7 @@ enum GhostBrainClient {
             guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) == 0 else { return false }
             guard let peer = Self.cachedIdentity(pid: pid),
                   peer.identifier == TildeProductProfile.current.appBundleIdentifier,
-                  let own = Self.cachedIdentity(pid: getpid()) else { return false }
+                  let own = Self.cachedOwnIdentity() else { return false }
 #if DEBUG
             if let ownTeam = own.team, let peerTeam = peer.team {
                 return ownTeam == peerTeam
@@ -160,6 +206,12 @@ enum GhostBrainClient {
         }
 
         private static let identityCache = ProcessPeerIdentityCache<CodeSigningIdentity>()
+        private static let ownPID = getpid()
+        private static let ownProcessKey = processKey(pid: ownPID)
+
+        private static func cachedOwnIdentity() -> CodeSigningIdentity? {
+            identityCache.identity(for: ownProcessKey) { identity(pid: ownPID) }
+        }
 
         private static func cachedIdentity(pid: pid_t) -> CodeSigningIdentity? {
             identityCache.identity(for: processKey(pid: pid)) { identity(pid: pid) }
@@ -265,7 +317,12 @@ enum GhostBrainClient {
             return cancelled
         }
 
-        private func finish() {
+        // A connection dropped without `run` (cancelled before it attached)
+        // must still close its socket; the keyboard process is long-lived.
+        deinit { finish() }
+
+        /// Closes the socket once; safe to call again.
+        func finish() {
             lock.lock()
             if !closed {
                 closed = true
