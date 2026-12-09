@@ -144,7 +144,7 @@ final class MeetingTitlesLlamaServer: MeetingTitlesEngineHost, MeetingTitlesEngi
         }
         let ports = configuration.ports
         await Task.detached(priority: .utility) {
-            for port in ports { Self.reapOrphanedHelper(helperPath: helperPath, port: port) }
+            Self.reapOrphanedHelpers(helperPath: helperPath, ports: ports)
         }.value
         for port in ports where Self.portIsFree(port) {
             do {
@@ -239,6 +239,7 @@ final class MeetingTitlesLlamaServer: MeetingTitlesEngineHost, MeetingTitlesEngi
     }
 
     deinit {
+        session.invalidateAndCancel()
         let fd: Int32 = lock.withLock {
             defer { activeLockFD = -1 }
             return activeLockFD
@@ -264,7 +265,7 @@ final class MeetingTitlesLlamaServer: MeetingTitlesEngineHost, MeetingTitlesEngi
         guard FileManager.default.isExecutableFile(atPath: helperPath), !isRunning else { return }
         let ports = configuration.ports
         await Task.detached(priority: .utility) {
-            for port in ports { Self.reapOrphanedHelper(helperPath: helperPath, port: port) }
+            Self.reapOrphanedHelpers(helperPath: helperPath, ports: ports)
         }.value
     }
 
@@ -435,13 +436,28 @@ final class MeetingTitlesLlamaServer: MeetingTitlesEngineHost, MeetingTitlesEngi
     /// only when it is the port's sole listener, runs this exact helper
     /// binary, and launchd has adopted it. Anything else is left alone.
     static func reapOrphanedHelper(helperPath: String, port: Int) {
-        let listeners = allPIDs().filter { holdsListeningSocket(pid: $0, port: port) }
-        guard listeners.count == 1, let pid = listeners.first,
-              processPath(pid: pid) == URL(fileURLWithPath: helperPath).standardizedFileURL.path,
-              parentPID(of: pid) == 1 else { return }
-        kill(pid, SIGTERM)
-        usleep(300_000)
-        if holdsListeningSocket(pid: pid, port: port) { kill(pid, SIGKILL) }
+        reapOrphanedHelpers(helperPath: helperPath, ports: port...port)
+    }
+
+    /// Single-pass orphan sweep across `ports`: enumerates all PIDs and each
+    /// PID's socket descriptors once instead of once per port.
+    static func reapOrphanedHelpers(helperPath: String, ports: ClosedRange<Int>) {
+        var listenersByPort: [Int: [pid_t]] = [:]
+        for pid in allPIDs() {
+            for port in listeningPorts(pid: pid, in: ports) {
+                listenersByPort[port, default: []].append(pid)
+            }
+        }
+        let normalizedHelperPath = URL(fileURLWithPath: helperPath).standardizedFileURL.path
+        for port in ports {
+            let listeners = listenersByPort[port] ?? []
+            guard listeners.count == 1, let pid = listeners.first,
+                  processPath(pid: pid) == normalizedHelperPath,
+                  parentPID(of: pid) == 1 else { continue }
+            kill(pid, SIGTERM)
+            usleep(300_000)
+            if holdsListeningSocket(pid: pid, port: port) { kill(pid, SIGKILL) }
+        }
     }
 
     private static func allPIDs() -> [pid_t] {
@@ -471,27 +487,37 @@ final class MeetingTitlesLlamaServer: MeetingTitlesEngineHost, MeetingTitlesEngi
 
     /// True when `pid` holds a TCP socket in LISTEN on `port`. Fails closed.
     static func holdsListeningSocket(pid: pid_t, port: Int) -> Bool {
+        !listeningPorts(pid: pid, in: port...port, stopOnFirst: true).isEmpty
+    }
+
+    /// TCP ports in `ports` on which `pid` currently holds a LISTEN socket.
+    /// Scans `pid`'s descriptor table once. Fails closed (returns empty).
+    private static func listeningPorts(pid: pid_t, in ports: ClosedRange<Int>, stopOnFirst: Bool = false) -> Set<Int> {
         let entrySize = MemoryLayout<proc_fdinfo>.stride
         let sized = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
-        guard sized > 0 else { return false }
+        guard sized > 0 else { return [] }
         var descriptors = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(sized) / entrySize)
-        guard !descriptors.isEmpty else { return false }
+        guard !descriptors.isEmpty else { return [] }
         let capacity = Int32(descriptors.count * entrySize)
         let written = descriptors.withUnsafeMutableBufferPointer { buffer -> Int32 in
             proc_pidinfo(pid, PROC_PIDLISTFDS, 0, buffer.baseAddress, capacity)
         }
-        guard written > 0 else { return false }
+        guard written > 0 else { return [] }
         let wanted = Int32(MemoryLayout<socket_fdinfo>.stride)
         let usable = min(descriptors.count, Int(written) / entrySize)
+        var matched: Set<Int> = []
         for index in 0..<usable where descriptors[index].proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) {
             var info = socket_fdinfo()
             guard proc_pidfdinfo(pid, descriptors[index].proc_fd, PROC_PIDFDSOCKETINFO, &info, wanted) == wanted,
                   info.psi.soi_kind == SOCKINFO_TCP else { continue }
             let tcp = info.psi.soi_proto.pri_tcp
             guard tcp.tcpsi_state == TSI_S_LISTEN else { continue }
-            let listening = UInt16(bigEndian: UInt16(truncatingIfNeeded: tcp.tcpsi_ini.insi_lport))
-            if Int(listening) == port { return true }
+            let listening = Int(UInt16(bigEndian: UInt16(truncatingIfNeeded: tcp.tcpsi_ini.insi_lport)))
+            if ports.contains(listening) {
+                matched.insert(listening)
+                if stopOnFirst { return matched }
+            }
         }
-        return false
+        return matched
     }
 }
