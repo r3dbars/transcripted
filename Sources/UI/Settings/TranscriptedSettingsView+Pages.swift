@@ -178,6 +178,11 @@ extension TranscriptedSettingsView {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                // A meeting page's transcript pauses following while the reader scrolls.
+                .onScrollPhaseChange { oldPhase, newPhase in
+                    meetingPageScroll.readerPhaseChanged(from: oldPhase, to: newPhase)
+                }
+                .environment(meetingPageScroll)
                 .onChange(of: speakerInboxScrollRequest) { _, _ in
                     speakerInboxScrollAwaitingQueue = speakerPeopleModel.reviewStack.calls.isEmpty
                     scrollToSpeakerInbox(using: proxy)

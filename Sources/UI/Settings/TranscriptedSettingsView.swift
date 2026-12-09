@@ -116,6 +116,8 @@ struct TranscriptedSettingsView: View {
     @State var homeOpenCardNeedsReread = false
     /// The open Meetings card's transcript reveal; Rename carries it over.
     @State var homeMeetingOpenState = MeetingsPageOpenState()
+    /// The reader's scrolling, so a meeting page's transcript stops following.
+    @State var meetingPageScroll = MeetingPageScrollActivity()
     @ObservedObject var captureUndo = CaptureUndoManager.shared
     @State var homeDeletionIDs: Set<String> = []  // meeting ids and dictation undo ids being deleted
     @State var homeMeetingSearchQuery = ""

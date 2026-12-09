@@ -380,7 +380,9 @@ struct HomeMeetingTranscriptReveal: View {
 
 // MARK: - Transcript line
 
-private struct HomeMeetingTranscriptLineRow: View, Equatable {
+/// One transcript line: speaker label (with its quick fix), text, and the time
+/// that plays from there. Shared by the card and the meeting page.
+struct HomeMeetingTranscriptLineRow: View, Equatable {
     let meetingID: String
     let line: HomeMeetingTranscriptLine
     let index: Int
