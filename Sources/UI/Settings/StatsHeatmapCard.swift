@@ -66,7 +66,7 @@ struct StatsHeatmapCard: View {
                 Spacer(minLength: 8)
                 legend
             }
-            .font(.system(size: 10.5))
+            .textRole(.small)
             .foregroundStyle(LibraryTokens.ink3)
             .padding(.top, 10)
         }
@@ -153,7 +153,7 @@ struct StatsHeatmapCard: View {
                 if !label.isEmpty {
                     let rect = layout.rect(column: 0, row: row)
                     Text(label)
-                        .font(.system(size: 9.5))
+                        .textRole(.small)
                         .foregroundStyle(LibraryTokens.ink3)
                         .lineLimit(1)
                         .fixedSize()
@@ -170,7 +170,7 @@ struct StatsHeatmapCard: View {
         ZStack(alignment: .topLeading) {
             ForEach(heatmap.monthLabels, id: \.column) { label in
                 Text(label.title)
-                    .font(.system(size: 10))
+                    .textRole(.small)
                     .foregroundStyle(LibraryTokens.ink3)
                     .fixedSize()
                     .offset(x: layout.rect(column: label.column, row: 0).minX)
@@ -274,7 +274,7 @@ struct StatsHoverPill: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 11, weight: .medium))
+            .textRole(.small, weight: .medium)
             .monospacedDigit()
             .foregroundStyle(Color.white.opacity(0.92))
             .lineLimit(1)

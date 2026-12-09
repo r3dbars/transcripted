@@ -68,7 +68,7 @@ struct QuietMeetingSpeakerLabel: View {
                     .lineLimit(1)
                 if canRename {
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 8, weight: .semibold))
+                        .font(DesignTokens.IconSize.chevron.font(weight: .semibold))
                         .foregroundStyle(speakerColor.opacity(0.75))
                         .opacity((isHovering || showsPicker) ? 1 : (showsChevronAtRest ? 0.34 : 0))
                 }

@@ -64,7 +64,7 @@ struct SpeakerNameAutocompleteField: View {
             session.toggleBrowseAll()
         } label: {
             Image(systemName: session.isBrowsingAll ? "chevron.up" : "chevron.down")
-                .font(.system(size: 9, weight: .semibold))
+                .font(DesignTokens.IconSize.chevron.font(weight: .semibold))
                 .foregroundStyle(LibraryTokens.ink3)
                 .contentTransition(.symbolEffect(.replace))
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: session.isBrowsingAll)
@@ -445,7 +445,7 @@ private struct SpeakerNameSuggestionRow: View {
 
     var body: some View {
         Text(label)
-            .font(.system(size: 13))
+            .textRole(.body)
             .foregroundStyle(.primary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 8)

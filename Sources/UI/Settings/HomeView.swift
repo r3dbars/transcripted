@@ -86,7 +86,7 @@ struct HomeRowActionButtons: View {
     private func iconButton(systemName: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 12, weight: .medium))
+                .font(DesignTokens.IconSize.control.font(weight: .medium))
                 .foregroundStyle(.secondary)
                 // Copy flips to a check; the row's copied state animates it.
                 .contentTransition(.symbolEffect(.replace))
@@ -740,7 +740,7 @@ struct HomeLoadMoreButton: View {
 
             Button(action: action) {
                 Text(isLoading ? "Loading\u{2026}" : title)
-                    .font(.system(size: 12, weight: .medium))
+                    .textRole(.meta, weight: .medium)
                     .foregroundStyle(isLoading ? Color.secondary : Color.secondary.opacity(isHovering ? 1 : 0.82))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)

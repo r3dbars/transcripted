@@ -73,7 +73,7 @@ struct HeaderSearchControl: View {
     private var field: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 11, weight: .medium))
+                .font(DesignTokens.IconSize.glyph.font(weight: .medium))
                 .foregroundStyle(LibraryTokens.ink3)
                 .accessibilityHidden(true)
             TextField(
@@ -95,7 +95,7 @@ struct HeaderSearchControl: View {
                 close()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(DesignTokens.IconSize.chevron.font(weight: .bold))
                     .foregroundStyle(LibraryTokens.ink3)
                     .frame(width: 24, height: 24)
                     .contentShape(Rectangle())

@@ -349,7 +349,7 @@ struct HomeMeetingTranscriptReveal: View {
         return Button(action: onToggle) {
             HStack(spacing: 6) {
                 Image(systemName: isShown ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(DesignTokens.IconSize.chevron.font(weight: .semibold))
                 Text(isShown ? "Show less" : "Expand transcript")
                     .fontWeight(.medium)
                 if let countText {

@@ -388,7 +388,7 @@ private struct HomeMeetingRailClockButton: View {
                 Text(texts.trailing)
                     .foregroundStyle(LibraryTokens.ink3)
             }
-            .font(.system(size: 11.5))
+            .textRole(.small)
             .monospacedDigit()
             .lineLimit(1)
             .frame(minWidth: 86, alignment: .trailing)
@@ -483,7 +483,7 @@ private struct HomeRailSkipButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: seconds < 0 ? "gobackward.15" : "goforward.15")
-                .font(.system(size: 13.5, weight: .medium))
+                .font(DesignTokens.IconSize.large.font(weight: .medium))
                 .foregroundStyle(
                     isDisabled
                         ? LibraryTokens.ink3.opacity(0.45)
@@ -516,7 +516,7 @@ private struct HomeRailSpeedButton: View {
     var body: some View {
         Button(action: action) {
             Text(HomeMeetingRailPresentation.speedLabel(rate))
-                .font(.system(size: 11, weight: .semibold))
+                .textRole(.small, weight: .semibold)
                 .monospacedDigit()
                 .foregroundStyle(isFast ? accent : (isHovering ? LibraryTokens.ink : LibraryTokens.ink2))
                 .frame(width: 38, height: 24)
