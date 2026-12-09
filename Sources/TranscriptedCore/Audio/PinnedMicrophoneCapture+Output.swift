@@ -162,9 +162,6 @@ extension PinnedMicrophoneCapture {
         deliverInOrder(.event(.silentInput))
     }
 
-    /// The 2 ms zero-leeway startup poll ends at the first buffer, or after
-    /// this long without one, so a dead or slow mic does not keep waking the
-    /// queue 500 times a second. A mic that starts later is drained every 10 ms.
     func resetSilentInputDetection() {
         silentInputRunSeconds = 0
         silentInputReported = false
