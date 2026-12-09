@@ -889,6 +889,7 @@ APP_SOURCES=(
     "Sources/UI/Overlay/MeetingPromptPriority.swift"
     "Sources/UI/Overlay/DictationEscapeCancelPolicy.swift"
     "Sources/UI/Overlay/DictationManualPasteKeystroke.swift"
+    "Sources/UI/Overlay/DictationMessageActionFollowUp.swift"
     "Sources/Dictation/DictationSessionCapWarningPolicy.swift"
     "Sources/UI/Overlay/DictationQueuedStartPolicy.swift"
     "Sources/Speech/DictationTrigger.swift"

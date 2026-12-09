@@ -82,6 +82,9 @@ class FloatingOverlayController {
     var messageCanGiveWayToNextStart = false
     private var errorActionTitle: String?
     private var errorActionHandler: (() -> Void)?
+    /// The shown action hands off elsewhere and shows nothing next
+    /// (`DictationMessageActionFollowUp`).
+    private var errorActionShowsNothingNext = false
     /// A dictation that didn't paste: its words, shown in the island, and
     /// what the island's Paste button does. Kept apart from the actionable
     /// error handler so closing the notice leaves the text on the clipboard.
@@ -266,12 +269,15 @@ class FloatingOverlayController {
                 return
             }
             let handler = errorActionHandler
+            let showsNothingNext = errorActionShowsNothingNext
             clearActionableErrorWithoutHiding()
             handler?()
-            // An action that shows nothing next (Open microphone settings, a
-            // retry with nothing to do) closes the island instead of leaving
-            // it on "Writing" with nothing being written.
-            if state == .drafting, errorMessage.isEmpty { _performHide() }
+            if DictationMessageActionFollowUp.closesIsland(
+                actionShowsNothingNext: showsNothingNext,
+                stillOnClearedMessage: isOnClearedMessage
+            ) {
+                _performHide()
+            }
         case .dictationDismissMessage:
             dismissError()
         default:
@@ -377,12 +383,32 @@ class FloatingOverlayController {
         }
     }
 
+    /// `actionShowsNothingNext` is for an action that hands off to another
+    /// window (Open microphone settings): the island closes after it instead
+    /// of falling back to "Writing". Leave it false for an action that starts
+    /// work, even async work, so the island stays up until that work shows.
     func showError(
         _ message: String,
         actionTitle: String? = nil,
+        actionShowsNothingNext: Bool = false,
         action: (() -> Void)? = nil
     ) {
-        showMessage(message, tone: .error, kind: .other, actionTitle: actionTitle, action: action)
+        showMessage(
+            message, tone: .error, kind: .other, actionTitle: actionTitle,
+            actionShowsNothingNext: actionShowsNothingNext, action: action
+        )
+    }
+
+    /// Closes the island when an action found nothing to do after all (a
+    /// retry whose take can no longer be retried) and left it on the
+    /// "Writing" its cleared message fell back to.
+    func closeIfOnClearedMessage() {
+        guard isOnClearedMessage else { return }
+        _performHide()
+    }
+
+    private var isOnClearedMessage: Bool {
+        state == .drafting && errorMessage.isEmpty
     }
 
     /// Calm variant of showError for "your text is on the clipboard" fallbacks:
@@ -505,6 +531,7 @@ class FloatingOverlayController {
         tone: MessageTone,
         kind: DictationQueuedStartPolicy.MessageKind,
         actionTitle: String? = nil,
+        actionShowsNothingNext: Bool = false,
         action: (() -> Void)? = nil,
         notPasted: NotPastedNotice? = nil
     ) {
@@ -532,6 +559,7 @@ class FloatingOverlayController {
         messageCanGiveWayToNextStart = DictationQueuedStartPolicy.messageCanGiveWayToNextStart(kind)
         errorActionTitle = actionTitle
         errorActionHandler = action
+        errorActionShowsNothingNext = action != nil && actionShowsNothingNext
         state = .drafting
         if !isVisible {
             showPanel(near: nil)
@@ -618,6 +646,7 @@ class FloatingOverlayController {
         let hadAction = errorActionHandler != nil
         errorActionTitle = nil
         errorActionHandler = nil
+        errorActionShowsNothingNext = false
         if hadAction {
             onActionableMessageDiscarded?()
         }
@@ -631,6 +660,7 @@ class FloatingOverlayController {
         errorMessage = ""
         errorActionTitle = nil
         errorActionHandler = nil
+        errorActionShowsNothingNext = false
         pushStateToIsland()
     }
 

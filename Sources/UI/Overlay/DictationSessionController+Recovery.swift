@@ -35,7 +35,8 @@ extension DictationSessionController {
     /// recording up once its transcript is saved.
     func savedDictationAudioAction(for url: URL) -> (title: String, action: () -> Void) {
         guard let onTranscribeSavedAudio else {
-            return ("Show in Finder", {
+            return ("Show in Finder", { [weak self] in
+                self?.overlayController?.hideWithConfirmAnimation()
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             })
         }
@@ -75,10 +76,13 @@ extension DictationSessionController {
 
     private func retrySavingRetainedDictationAudio() {
         let sessionID = currentDictationSessionID
-        guard let checkpointSignal = stoppedAudioCheckpointSignal else { return }
+        guard let checkpointSignal = stoppedAudioCheckpointSignal else {
+            overlayController?.closeIfOnClearedMessage()
+            return
+        }
         Task { @MainActor [weak self] in
             guard let self else { return }
-            await DictationRetainedAudioRetry.run(
+            let outcome = await DictationRetainedAudioRetry.run(
                 DictationRetainedAudioRetry.Steps(
                     waitForCheckpoint: {
                         await checkpointSignal.waitForCompletion(timeoutNanoseconds: 2_000_000_000)
@@ -131,6 +135,11 @@ extension DictationSessionController {
                     }
                 )
             )
+            // Nothing left to retry, and no newer take owns the island: close
+            // the "Writing" the cleared Retry message fell back to.
+            if outcome == .notRetried, self.currentDictationSessionID == sessionID, !self.isDictating {
+                self.overlayController?.closeIfOnClearedMessage()
+            }
         }
     }
 
