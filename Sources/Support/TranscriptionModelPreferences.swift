@@ -123,7 +123,10 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
         case .cohereNano:
             return "Cohere Labs' Transcribe 2.0 Nano (Apache-2.0), run on this Mac in 14 languages."
         case .cohereTranscribe2B:
-            return "Cohere Labs' Transcribe 2.0 2B (Apache-2.0), run on this Mac in 14 languages."
+            // Cohere's published results put the 2B ahead of Nano mostly on
+            // non-English and code-switched speech; on English meetings our
+            // bench found them tied. No claim against Whisper's languages.
+            return "Cohere Labs' Transcribe 2.0 2B (Apache-2.0) in 14 languages. Cohere's most accurate model, best on non-English and mixed-language speech in those languages. Slower and needs more memory (\(TranscriptionModelVisibilityPolicy.cohereTranscribe2BMinimumMemoryGB) GB+)."
         }
     }
 
@@ -274,16 +277,39 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
 }
 
 /// Experimental script-installed models stay out of the picker until they are
-/// installed, so nobody can pick a model that cannot load. The current choice
-/// always stays listed so the picker never shows a blank selection.
+/// installed, so nobody can pick a model that cannot load. Cohere
+/// Transcribe 2B is offered only on Macs with enough unified memory. The
+/// current choice always stays listed so the picker never shows a blank
+/// selection.
 enum TranscriptionModelVisibilityPolicy {
+    /// Cohere Transcribe 2B's threshold. Measured on Apple Silicon
+    /// (2026-12-09, through the bundled bridge), a loaded 2B session holds
+    /// about 3-3.5 GB of unified memory: its 2.24 GB of weights are
+    /// memory-mapped and read in place by the GPU, so the process footprint
+    /// alone (~0.4 GB on a 25 min meeting) hides most of it. Add the
+    /// meeting's speaker models (1-2 GB), macOS (3-4 GB) and a call app and
+    /// browser, and an 8 GB Mac runs out; at 16 GB it's about a fifth of
+    /// memory. Nano (~1 GB) has no gate and matched the 2B's English meeting
+    /// accuracy in that bench.
+    static let cohereTranscribe2BMinimumMemoryGB = 16
+
     static func isVisible(
         _ model: TranscriptionModelChoice,
         selectedModel: TranscriptionModelChoice,
+        physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory,
         isLocallyInstalled: (ParakeetModelVariant) -> Bool
     ) -> Bool {
+        if model == selectedModel { return true }
+        if model == .cohereTranscribe2B {
+            return hasMemoryForCohereTranscribe2B(physicalMemoryBytes: physicalMemoryBytes)
+        }
         guard let variant = model.parakeetVariant, variant.isLocalInstallOnly else { return true }
-        return model == selectedModel || isLocallyInstalled(variant)
+        return isLocallyInstalled(variant)
+    }
+
+    static func hasMemoryForCohereTranscribe2B(physicalMemoryBytes: UInt64) -> Bool {
+        // macOS reports a 16 GB Mac as exactly 16 GiB.
+        physicalMemoryBytes >= UInt64(cohereTranscribe2BMinimumMemoryGB) << 30
     }
 }
 
