@@ -126,6 +126,45 @@ func testAnalyticsReporter() {
         assertEqual(work.runs, runsAfterSettling, "no idle ticks once every task is settled")
     }
 
+    runSuite("A daily task that never gets ready stops getting ticks once the retry budget is spent") {
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _runs = 0
+            var runs: Int { lock.withLock { _runs } }
+            func run() -> Bool { lock.withLock { _runs += 1 }; return true }
+        }
+        let counter = Counter()
+        let fixture = makeAnalyticsReporterFixture(
+            responses: Array(repeating: .networkFailure, count: 8),
+            includeUsageStore: true,
+            runDailyTasks: { counter.run() },
+            followUpTickInterval: 0.001,
+            maxFollowUpTicks: 4
+        )
+        defer { fixture.cleanup() }
+
+        fixture.reporter.runMinuteTick()
+        assertTrue(waitUntil { counter.runs >= 5 && !fixture.reporter.hasScheduledFollowUpTickForTesting() },
+                   "the follow-up streak ends")
+        _ = fixture.reporter.submittedCaptureCountForTesting() // delivery-queue barrier
+        assertEqual(counter.runs, 5, "the first tick plus at most four follow-ups")
+        assertFalse(fixture.reporter.hasScheduledFollowUpTickForTesting(), "no tick armed past the cap")
+    }
+
+    runSuite("Opting out cancels an armed follow-up tick") {
+        let fixture = makeAnalyticsReporterFixture(
+            responses: Array(repeating: .networkFailure, count: 8),
+            observePreferenceChanges: true,
+            includeUsageStore: true,
+            runDailyTasks: { true }
+        )
+        defer { fixture.cleanup() }
+        fixture.reporter.runMinuteTick()
+        assertTrue(fixture.reporter.hasScheduledFollowUpTickForTesting(), "an unsettled task arms a follow-up")
+        AnalyticsPreferences.setEnabled(false, userDefaults: fixture.userDefaults)
+        assertTrue(waitUntil { !fixture.reporter.hasScheduledFollowUpTickForTesting() }, "opt-out cancels it")
+    }
+
     runSuite("Turning analytics on mid-session sends app_active_day right away, not at midnight") {
         let fixture = makeAnalyticsReporterFixture(
             responses: Array(repeating: .networkFailure, count: 8),
@@ -1008,7 +1047,8 @@ private func makeAnalyticsReporterFixture(
     holdsSendsFor: TimeInterval? = nil,
     uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
     runDailyTasks: @escaping () -> Bool = { false },
-    followUpTickInterval: TimeInterval = 60
+    followUpTickInterval: TimeInterval = 60,
+    maxFollowUpTicks: Int = AnalyticsReporter.defaultMaxFollowUpTicks
 ) -> AnalyticsReporterFixture {
     AnalyticsReporterTestURLProtocol.reset(responses: responses)
 
@@ -1047,7 +1087,8 @@ private func makeAnalyticsReporterFixture(
                 holdsSendsFor: holdsSendsFor,
                 uptime: uptime,
                 runDailyTasks: runDailyTasks,
-                followUpTickInterval: followUpTickInterval
+                followUpTickInterval: followUpTickInterval,
+                maxFollowUpTicks: maxFollowUpTicks
             )
         }
     )

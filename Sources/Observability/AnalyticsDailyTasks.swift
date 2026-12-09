@@ -10,7 +10,7 @@ import Foundation
 /// reporter's delivery queue, so it may read a database. It returns `.send`,
 /// `.nothingToday` (send nothing and use up the day) or `.notReady` (send
 /// nothing and try again next tick; `runDue` reports it as unsettled so the
-/// reporter keeps a 60 s tick going until it settles). Only the last sent day key is stored. Each task sends its own
+/// reporter keeps retrying on a capped backoff until it settles). Only the last sent day key is stored. Each task sends its own
 /// event through `AnalyticsReporter.track` with a literal name, so the
 /// analytics toggle applies and `check-analytics-emitters.py` sees it.
 final class AnalyticsDailyTasks: @unchecked Sendable { // mutable state is guarded by `lock`

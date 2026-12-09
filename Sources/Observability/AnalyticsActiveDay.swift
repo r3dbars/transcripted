@@ -10,7 +10,8 @@ extension AnalyticsReporter {
     static let activeDayStorageKey = "analyticsLastActiveDay"
 
     /// Work for the reporter's tick (launch + 60 s, day change, opt-in, every
-    /// 60 s while captures are buffered or a daily task is unsettled).
+    /// 60 s while captures are buffered, and on a capped backoff while a daily
+    /// task is unsettled).
     func runMinuteTick() {
         trackActiveDayIfNeeded()
         // Other modules' once-a-day events share this tick and day throttle.

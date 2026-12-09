@@ -226,11 +226,13 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
         holdsSendsFor: TimeInterval? = nil,
         uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         runDailyTasks: @escaping () -> Bool = { false },
-        followUpTickInterval: TimeInterval = 60
+        followUpTickInterval: TimeInterval = 60,
+        maxFollowUpTicks: Int = AnalyticsReporter.defaultMaxFollowUpTicks
     ) {
         self.apiKey = apiKey
         self.runDailyTasks = runDailyTasks
         self.followUpTickInterval = followUpTickInterval
+        self.maxFollowUpTicks = maxFollowUpTicks
         self.uptime = uptime
         self.sendsHeldUntilUptime = holdsSendsFor.map { uptime() + max(0, $0) }
         self.usageStore = usageStore
@@ -290,6 +292,8 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
                 queue: nil
             ) { [weak self] _ in
                 self?.deliveryQueue.async { [weak self] in
+                    // A new day gets a fresh retry budget.
+                    self?.resetFollowUpTicksLocked()
                     self?.runMinuteTick()
                     self?.flushPendingCapturesLocked()
                 }
@@ -354,8 +358,16 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
     private var startupTickWorkItem: DispatchWorkItem?
     /// One-shot retry tick, re-armed by each tick while a daily task is
     /// unsettled (`.notReady` or still building). Idle once all are settled.
+    /// The delay doubles from `followUpTickInterval` up to 30x it (60 s to
+    /// 30 min), and a streak stops after `maxFollowUpTicks` until the day
+    /// changes, analytics is turned back on, or the work settles, so a task
+    /// that can never get ready doesn't wake the app all day.
     private var followUpTickWorkItem: DispatchWorkItem?
     private let followUpTickInterval: TimeInterval
+    private let maxFollowUpTicks: Int
+    private var followUpTicksInStreak = 0
+    static let defaultMaxFollowUpTicks = 12
+    static let followUpTickCeilingMultiplier: Double = 30
     /// Runs the shared `AnalyticsDailyTasks` (shared reporter only) and says
     /// whether any is still unsettled for today.
     let runDailyTasks: () -> Bool
@@ -544,15 +556,31 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
         pendingCaptures = []
         hasLoadedPendingCaptures = true
         syncDigestTimerLocked()
+        resetFollowUpTicksLocked()
         bufferStore.remove()
+    }
+
+    private func resetFollowUpTicksLocked() {
+        followUpTickWorkItem?.cancel()
+        followUpTickWorkItem = nil
+        followUpTicksInStreak = 0
     }
 
     /// Keeps the minute-tick retry alive while a daily task is unsettled,
     /// as the old always-on timer did, without waking when nothing is due.
     func scheduleFollowUpTickIfNeeded(dailyWorkUnsettled: Bool) {
         syncOnDeliveryQueue {
-            guard dailyWorkUnsettled, usageStore != nil, analyticsEnabled(),
-                  followUpTickWorkItem == nil else { return }
+            guard dailyWorkUnsettled else {
+                followUpTicksInStreak = 0
+                return
+            }
+            guard usageStore != nil, analyticsEnabled(), followUpTickWorkItem == nil,
+                  followUpTicksInStreak < maxFollowUpTicks else { return }
+            let delay = min(
+                followUpTickInterval * pow(2, Double(followUpTicksInStreak)),
+                followUpTickInterval * Self.followUpTickCeilingMultiplier
+            )
+            followUpTicksInStreak += 1
             let item = DispatchWorkItem { [weak self] in
                 guard let self else { return }
                 self.followUpTickWorkItem = nil
@@ -560,7 +588,7 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
                 self.flushPendingCapturesLocked()
             }
             followUpTickWorkItem = item
-            deliveryQueue.asyncAfter(deadline: .now() + followUpTickInterval, execute: item)
+            deliveryQueue.asyncAfter(deadline: .now() + delay, execute: item)
         }
     }
 
