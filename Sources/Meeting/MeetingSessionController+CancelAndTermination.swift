@@ -162,6 +162,17 @@ extension MeetingSessionController {
         // Let an admitted copy close its descriptors and remove partial output.
         // A model wait is fenced by the invalidated action before any Core launch.
         await cancelSavedAudioPreparation()?.value
+        // An import still copying or extracting into scratch has no journal
+        // yet, so nothing would clean up its partial file after Quit. Cancel
+        // it and give the preparer a moment to remove that file.
+        if let importPreparation = importPreparationTask {
+            importPreparation.cancel()
+            _ = try? await TranscriptedConstants.withDetachedTimeout(
+                seconds: TranscriptedConstants.importPreparationTerminationWait
+            ) {
+                _ = try? await importPreparation.value
+            }
+        }
         var didPreserveRecording = false
         var recordingTrigger = activeRecordingTrigger
         var stoppedFiles: (micURL: URL?, systemURL: URL?) = (nil, nil)

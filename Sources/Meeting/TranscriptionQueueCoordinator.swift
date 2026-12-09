@@ -224,6 +224,7 @@ final class TranscriptionQueueCoordinator {
             sttModelRawValue: job.sttModel.rawValue,
             languageRawValue: job.languageSelection.rawValue,
             sourceContentKey: sourceContentKey,
+            suggestedTitle: suggestedTitle,
             journalDirectory: importedQueueJournalDirectory,
             scratchDirectory: importedAudioScratchDirectory
         )
@@ -650,7 +651,7 @@ final class TranscriptionQueueCoordinator {
                     micAudioURL: nil,
                     systemAudioURL: audioURL,
                     errorMessage: "The transcript was saved. Imported audio was preserved because recovery could not confirm scratch cleanup.",
-                    meetingTitle: "Imported audio",
+                    meetingTitle: record.recoveredTitle,
                     recordingDate: record.recordingDate,
                     languageSelection: TranscriptionLanguageSelection(rawValue: record.languageRawValue) ?? .automatic,
                     confirmationMeetingId: confirmationMeetingId
@@ -669,7 +670,7 @@ final class TranscriptionQueueCoordinator {
                     id: record.id,
                     kind: .imported(
                         audioURL: audioURL,
-                        suggestedTitle: "Imported audio",
+                        suggestedTitle: record.recoveredTitle,
                         recordingDate: record.recordingDate
                     ),
                     startTrigger: .fileImport,
@@ -684,6 +685,12 @@ final class TranscriptionQueueCoordinator {
             recoveredJobIDs.insert(record.id)
             recoveredAudioURLs.insert(audioURL.standardizedFileURL)
             recovered += 1
+        }
+        // Partial copies an import left when the app quit or crashed mid-copy.
+        if controller.importPreparationTask == nil {
+            for orphan in ImportedTranscriptionQueueJournal.orphanedImportScratchFiles(
+                in: importedAudioScratchDirectory
+            ) { _ = removeRecoveredImportedScratchFile(orphan) }
         }
         if recovered > 0 {
             handleBackgroundTranscriptionWorkChanged()

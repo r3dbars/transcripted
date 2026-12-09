@@ -142,6 +142,10 @@ enum TranscriptedConstants {
     /// not give up while the macOS dialog is still up.
     static let meetingTerminationFinishWaitTimeout: TimeInterval = 145.0
 
+    /// How long Quit waits for a cancelled import copy or audio extraction
+    /// to remove its partial scratch file. The copy stops within one chunk.
+    static let importPreparationTerminationWait: TimeInterval = 5.0
+
     /// Failed meeting audio is recoverable, but old unretried files should not grow forever.
     /// This is the floor: a shorter user retention window never prunes failed audio sooner.
     static let failedMeetingAudioRetentionDays = 30

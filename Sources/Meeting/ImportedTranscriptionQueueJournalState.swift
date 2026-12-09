@@ -29,6 +29,10 @@ struct ImportedTranscriptionQueueJournalRecord: Codable, Equatable, Sendable {
     /// from re-imports of the same audio count once. Nil in journals written
     /// before this field existed. Local only: never logged or sent.
     let sourceContentKey: String?
+    /// The title the import gave the meeting (the source file's name), so a
+    /// job recovered after a quit keeps it. Nil in journals written before
+    /// this field existed. Local only: never logged or sent.
+    let suggestedTitle: String?
     var phase: ImportedTranscriptionQueueJournalPhase
     var owner: ImportedTranscriptionQueueJournalOwner?
 
@@ -40,6 +44,7 @@ struct ImportedTranscriptionQueueJournalRecord: Codable, Equatable, Sendable {
         sttModelRawValue: String,
         languageRawValue: String = "auto",
         sourceContentKey: String? = nil,
+        suggestedTitle: String? = nil,
         phase: ImportedTranscriptionQueueJournalPhase = .queued,
         owner: ImportedTranscriptionQueueJournalOwner? = nil
     ) {
@@ -50,6 +55,7 @@ struct ImportedTranscriptionQueueJournalRecord: Codable, Equatable, Sendable {
         self.sttModelRawValue = sttModelRawValue
         self.languageRawValue = languageRawValue
         self.sourceContentKey = sourceContentKey
+        self.suggestedTitle = suggestedTitle
         self.phase = phase
         self.owner = owner
     }
@@ -62,6 +68,7 @@ struct ImportedTranscriptionQueueJournalRecord: Codable, Equatable, Sendable {
         case sttModelRawValue
         case languageRawValue
         case sourceContentKey
+        case suggestedTitle
         case phase
         case owner
     }
@@ -75,6 +82,7 @@ struct ImportedTranscriptionQueueJournalRecord: Codable, Equatable, Sendable {
         sttModelRawValue = try values.decode(String.self, forKey: .sttModelRawValue)
         languageRawValue = try values.decodeIfPresent(String.self, forKey: .languageRawValue) ?? "auto"
         sourceContentKey = try values.decodeIfPresent(String.self, forKey: .sourceContentKey)
+        suggestedTitle = try values.decodeIfPresent(String.self, forKey: .suggestedTitle)
         phase = try values.decodeIfPresent(
             ImportedTranscriptionQueueJournalPhase.self,
             forKey: .phase
@@ -84,6 +92,15 @@ struct ImportedTranscriptionQueueJournalRecord: Codable, Equatable, Sendable {
             forKey: .owner
         )
     }
+
+    /// The title a recovered job uses: the import's own, or the generic
+    /// "Imported audio" for journals that didn't keep one.
+    var recoveredTitle: String {
+        let title = suggestedTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return title.isEmpty ? Self.fallbackTitle : title
+    }
+
+    static let fallbackTitle = "Imported audio"
 }
 
 enum ImportedTranscriptionQueueJournalError: Error {

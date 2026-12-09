@@ -10,8 +10,9 @@ import TranscriptedCore
 /// (`processing_time`, `transcription_engine`, healthy capture defaults, raw
 /// gap events, ...) out of the Markdown and into this file, keyed by the
 /// capture id so a title rename never orphans it. It holds no transcript
-/// text, titles or names. Writes are best effort: a failure never fails the
-/// transcript save. See docs/capture-format.md.
+/// text, titles or names (`rule_title_hash` is a short hash, see
+/// `MeetingRuleTitleMemory`). Writes are best effort: a failure never fails
+/// the transcript save. See docs/capture-format.md.
 enum MeetingMetadataSidecar {
     static let directoryName = ".meta"
     static let schemaVersion = 1
@@ -42,11 +43,15 @@ enum MeetingMetadataSidecar {
         var schemaVersion: Int
         var captureID: String
         var frontmatter: [String: Value]
+        /// Set while `title:` is the "Meeting with <names>" title the restyle
+        /// made from the speaker names; nil in sidecars written before it.
+        var ruleTitleHash: String? = nil
 
         enum CodingKeys: String, CodingKey {
             case schemaVersion = "schema_version"
             case captureID = "capture_id"
             case frontmatter
+            case ruleTitleHash = "rule_title_hash"
         }
     }
 
@@ -73,6 +78,33 @@ enum MeetingMetadataSidecar {
         fileManager: FileManager = .default
     ) -> Bool {
         guard !values.isEmpty else { return true }
+        return update(forTranscript: transcriptURL, captureID: captureID, fileManager: fileManager) {
+            $0.frontmatter.merge(values) { _, new in new }
+        }
+    }
+
+    /// Sets (or with nil clears) `rule_title_hash`, keeping everything else.
+    /// Writes nothing when the value is already there (so clearing never
+    /// creates a sidecar).
+    @discardableResult
+    static func setRuleTitleHash(
+        _ hash: String?,
+        forTranscript transcriptURL: URL,
+        captureID: UUID,
+        fileManager: FileManager = .default
+    ) -> Bool {
+        guard read(forTranscript: transcriptURL, captureID: captureID)?.ruleTitleHash != hash else { return true }
+        return update(forTranscript: transcriptURL, captureID: captureID, fileManager: fileManager) {
+            $0.ruleTitleHash = hash
+        }
+    }
+
+    private static func update(
+        forTranscript transcriptURL: URL,
+        captureID: UUID,
+        fileManager: FileManager,
+        _ change: (inout Payload) -> Void
+    ) -> Bool {
         let directory = transcriptURL.deletingLastPathComponent()
             .appendingPathComponent(directoryName, isDirectory: true)
         let url = url(forTranscript: transcriptURL, captureID: captureID)
@@ -94,7 +126,7 @@ enum MeetingMetadataSidecar {
                 ?? Payload(schemaVersion: schemaVersion, captureID: captureID.uuidString, frontmatter: [:])
             payload.schemaVersion = schemaVersion
             payload.captureID = captureID.uuidString
-            payload.frontmatter.merge(values) { _, new in new }
+            change(&payload)
 
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

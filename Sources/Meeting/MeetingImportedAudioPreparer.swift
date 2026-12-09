@@ -48,6 +48,14 @@ enum MeetingImportedAudioPreparationError: LocalizedError, Equatable {
 }
 
 enum MeetingImportedAudioPreparer {
+    /// Every scratch copy an import makes starts with this.
+    static let scratchFilenamePrefix = "imported-"
+    /// An import copies or extracts into `imported-<id>.partial.<ext>` and
+    /// renames it to `imported-<id>.<ext>` only once it's complete, so a
+    /// file still named like this was never finished (a quit or crash
+    /// mid-copy) and nothing else refers to it.
+    static let partialFilenameMarker = ".partial"
+
     static func prepareImportedAudio(
         from sourceURL: URL,
         scratchDirectory: URL = MeetingStoragePaths.recordingsScratch
@@ -107,6 +115,7 @@ enum MeetingImportedAudioPreparer {
             fileManager: fileManager,
             preferredExtension: mediaKind == .audiovisual ? "m4a" : nil
         )
+        let partialURL = partialScratchURL(for: destinationURL)
 
         var sourceContentKey: String?
         do {
@@ -114,25 +123,28 @@ enum MeetingImportedAudioPreparer {
             case .audio:
                 sourceContentKey = try copyInterruptibly(
                     from: resolvedSourceURL,
-                    to: destinationURL,
+                    to: partialURL,
                     fileManager: fileManager
                 )
             case .audiovisual:
                 sourceContentKey = try ImportedAudioContentKey.ofFile(at: resolvedSourceURL)
                 try await extractAudioTrack(
                     from: resolvedSourceURL,
-                    to: destinationURL
+                    to: partialURL
                 )
             }
-            fileManager.restrictFileToOwnerOnly(at: destinationURL)
+            fileManager.restrictFileToOwnerOnly(at: partialURL)
+            try Task.checkCancellation()
+            // Same folder, so this is one atomic rename.
+            try fileManager.moveItem(at: partialURL, to: destinationURL)
         } catch is CancellationError {
-            try? fileManager.removeItem(at: destinationURL)
+            try? fileManager.removeItem(at: partialURL)
             throw CancellationError()
         } catch let error as MeetingImportedAudioPreparationError {
-            try? fileManager.removeItem(at: destinationURL)
+            try? fileManager.removeItem(at: partialURL)
             throw error
         } catch {
-            try? fileManager.removeItem(at: destinationURL)
+            try? fileManager.removeItem(at: partialURL)
             throw MeetingImportedAudioPreparationError.copyFailed
         }
 
@@ -253,13 +265,14 @@ enum MeetingImportedAudioPreparer {
     ) -> URL {
         let originalExtension = sourceURL.pathExtension
         let safeExtension = preferredExtension ?? (originalExtension.isEmpty ? "m4a" : originalExtension)
-        let stem = "imported-\(UUID().uuidString)"
+        let stem = "\(scratchFilenamePrefix)\(UUID().uuidString)"
         var candidate = directory
             .appendingPathComponent(stem, isDirectory: false)
             .appendingPathExtension(safeExtension)
         var suffix = 2
 
-        while fileManager.fileExists(atPath: candidate.path) {
+        while fileManager.fileExists(atPath: candidate.path)
+            || fileManager.fileExists(atPath: partialScratchURL(for: candidate).path) {
             candidate = directory
                 .appendingPathComponent("\(stem)-\(suffix)", isDirectory: false)
                 .appendingPathExtension(safeExtension)
@@ -267,6 +280,15 @@ enum MeetingImportedAudioPreparer {
         }
 
         return candidate
+    }
+
+    /// `imported-<id>.partial.<ext>` for the finished copy `imported-<id>.<ext>`.
+    /// The extension stays last so the export still sees the file type.
+    static func partialScratchURL(for destinationURL: URL) -> URL {
+        let stem = destinationURL.deletingPathExtension().lastPathComponent
+        return destinationURL.deletingLastPathComponent()
+            .appendingPathComponent(stem + partialFilenameMarker, isDirectory: false)
+            .appendingPathExtension(destinationURL.pathExtension)
     }
 
     private static func suggestedTitle(from sourceURL: URL) -> String {

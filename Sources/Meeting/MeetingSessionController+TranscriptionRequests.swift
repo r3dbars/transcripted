@@ -10,8 +10,11 @@ import TranscriptedCore
 @available(macOS 14.0, *)
 @MainActor
 extension MeetingSessionController {
+    /// `continuingImportBatch` is true for every file after the first that
+    /// one run of the app's import queue hands over, so an earlier file's
+    /// preparation error in that batch isn't hidden by a later file's Saved.
     @discardableResult
-    func importAudioFile(from sourceURL: URL) async -> Bool {
+    func importAudioFile(from sourceURL: URL, continuingImportBatch: Bool = false) async -> Bool {
         let importModel = sttRouter.selectedModel
         let importLanguage = TranscriptionLanguageSelection(
             rawValue: TranscriptionLanguagePreferences.effectiveLanguageCode(for: importModel)
@@ -43,6 +46,19 @@ extension MeetingSessionController {
             context: baseDiagnosticsContext(extra: ["trigger": StartTrigger.fileImport.rawValue])
         )
         Self.runtimeDiagnosticsRecorder?.recordSession(kind: "meeting", stage: "file_import_requested")
+
+        // An earlier file in this batch failed to prepare and its error is
+        // still on screen: this file's work would replace it, so show it
+        // again once the queue settles. An error from an earlier batch isn't
+        // carried; this file starts a new batch.
+        let carriedImportFailure = MeetingSessionStateMachine.importFailureToCarry(
+            current: state,
+            lastImportFailure: lastImportFailureMessage,
+            continuingImportBatch: continuingImportBatch
+        )
+        if !continuingImportBatch {
+            lastImportFailureMessage = nil
+        }
 
         if case .idle = state {
             await prepareModels()
@@ -156,7 +172,14 @@ extension MeetingSessionController {
             // A separate recording can be actively capturing by the time
             // this detached preparation task finishes (this call is not
             // gated the way the entry guard above is) — do not stomp it.
-            reportUnrelatedFailure(displayMessage, reason: "import_preparation_failed")
+            // While other files still transcribe, a "Saved" when they finish
+            // would hide this one; show it when the queue settles instead.
+            lastImportFailureMessage = displayMessage
+            if hasVisibleBackgroundTranscriptionWork {
+                pendingImportFailureMessage = displayMessage
+            } else {
+                reportUnrelatedFailure(displayMessage, reason: "import_preparation_failed")
+            }
             Self.runtimeDiagnosticsRecorder?.clearSession(kind: "meeting", outcome: "file_import_failed")
             return false
         }
@@ -210,6 +233,9 @@ extension MeetingSessionController {
                 ]
             )
         )
+        if let carriedImportFailure, pendingImportFailureMessage == nil {
+            pendingImportFailureMessage = carriedImportFailure
+        }
         AnalyticsReporter.track(
             "meeting_file_imported",
             properties: [
@@ -239,6 +265,8 @@ extension MeetingSessionController {
         importPreparationTask?.cancel()
         importPreparationTask = nil
         importPreparationToken = nil
+        pendingImportFailureMessage = nil
+        lastImportFailureMessage = nil
 
         let queuedJobs = transcriptionQueue.queuedTranscriptionJobs
         transcriptionQueue.queuedTranscriptionJobs.removeAll()

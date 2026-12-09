@@ -105,7 +105,8 @@ extension TranscriptedAppDelegate {
 
     /// Home's Cancel stops the whole batch, not just the file being
     /// transcribed. The pump loop finds the queue empty after its current
-    /// hand-off and ends.
+    /// hand-off and ends. Quit calls it too, so no new copy starts while the
+    /// app shuts down; files not handed over yet are untouched on disk.
     func cancelPendingAudioImports() {
         audioImportGeneration += 1
         pendingAudioImports = AudioImportQueue()
@@ -115,6 +116,9 @@ extension TranscriptedAppDelegate {
     private func pumpAudioImports() {
         guard audioImportPumpTask == nil else { return }
         audioImportPumpTask = Task { @MainActor [weak self] in
+            // Files after the first in one pump run are one batch: an earlier
+            // file's preparation error stays visible past a later file's save.
+            var continuingImportBatch = false
             while let self {
                 guard !self.appState.meetingSession.isCaptureSessionActive else {
                     self.startAudioImportsWhenCaptureEnds()
@@ -122,7 +126,12 @@ extension TranscriptedAppDelegate {
                 }
                 guard let url = self.pendingAudioImports.popFirst() else { break }
                 let generation = self.audioImportGeneration
-                let started = await self.appState.meetingSession.importAudioFile(from: url)
+                let started = await self.appState.meetingSession.importAudioFile(
+                    from: url,
+                    continuingImportBatch: continuingImportBatch
+                )
+                continuingImportBatch = true
+                self.pendingAudioImports.finishHandOff(url)
                 // A meeting can start while the previous file was being
                 // copied. importAudioFile's entry guard refuses then; keep
                 // the file and hand it over after that recording instead,

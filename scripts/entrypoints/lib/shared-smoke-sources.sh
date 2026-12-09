@@ -53,6 +53,7 @@ SHARED_TEST_STORAGE_SOURCES=(
     "Sources/Meeting/MeetingArtifactRecoveryStore.swift"
     "Sources/Meeting/MeetingArtifactRenameTransaction.swift"
     "Sources/Meeting/MeetingTranscriptStyler.swift"
+    "Sources/Meeting/MeetingRuleTitleMemory.swift"
     "Sources/Meeting/MeetingTranscriptDialogue.swift"
     "Sources/Meeting/MeetingTranscriptV2Frontmatter.swift"
     "Sources/Meeting/MeetingMetadataSidecar.swift"

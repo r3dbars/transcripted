@@ -455,7 +455,13 @@ atomic write):
 ```
 
 Values are the original frontmatter strings (`gap_events` and `sources` as
-string lists). It holds no transcript text, titles or names. It is keyed by
+string lists). An optional top-level `rule_title_hash` (first 12 hex digits of
+a SHA-256 over the normalized title) marks that `title:` is the
+`Meeting with <names>` title the restyle made from the speaker names; when a
+speaker review later renames one of those voices and `title_set_by_user` isn't
+set, the next restyle rebuilds the title (and filename) from the current names.
+It is not a frontmatter value, so readers that only use `frontmatter` ignore
+it. The sidecar holds no transcript text, titles or names. It is keyed by
 `capture_id`, so title renames never orphan it; a later restyle merges into
 it, and deleting the meeting from Home moves it to the Trash with the
 transcript (Undo restores it). Writing it is best effort: a failure never fails

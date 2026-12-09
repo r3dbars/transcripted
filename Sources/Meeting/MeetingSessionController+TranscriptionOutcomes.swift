@@ -50,8 +50,10 @@ extension MeetingSessionController {
     func transcriptionQueueSettled() {
         guard let settled = MeetingSessionStateMachine.settledTransition(
             after: lastTerminalTranscriptionOutcome,
-            current: state
+            current: state,
+            pendingImportFailure: pendingImportFailureMessage
         ) else { return }
+        pendingImportFailureMessage = nil
         transition(to: settled.state, reason: settled.reason)
     }
 

@@ -999,6 +999,108 @@ func testMeetingImportedAudioPreparer() async {
         assertNotNil(decoded, "a journal written before content keys existed still loads")
         assertEqual(decoded?.sourceContentKey, nil, "an older journal has no content key")
     }
+
+    runSuite("Launch finds only unfinished import copies a quit left in scratch") {
+        let root = temporaryImportAudioPreparerRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let scratch = root.appendingPathComponent("scratch", isDirectory: true)
+        let outside = root.appendingPathComponent("outside", isDirectory: true)
+        try! FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        try! FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        let written = Date(timeIntervalSince1970: 1_800_000_000)
+        func file(_ name: String, in directory: URL? = nil) -> URL {
+            let url = (directory ?? scratch).appendingPathComponent(name)
+            try! Data([1, 2, 3]).write(to: url)
+            try! FileManager.default.setAttributes([.modificationDate: written], ofItemAtPath: url.path)
+            return url
+        }
+        let finished = file("imported-finished.m4a")
+        _ = file("imported-cut-off.partial.m4a")
+        // A finished copy no journal or failed row can be matched to (say the
+        // failed queue file didn't decode) is still the only copy: kept.
+        _ = file("imported-unreferenced.mp3")
+        _ = file("system_audio.partial.wav")
+        let elsewhere = file("imported-elsewhere.partial.m4a", in: outside)
+        let link = scratch.appendingPathComponent("imported-link.partial.m4a")
+        try! FileManager.default.createSymbolicLink(at: link, withDestinationURL: elsewhere)
+
+        assertEqual(
+            ImportedTranscriptionQueueJournal.orphanedImportScratchFiles(
+                in: scratch, now: written.addingTimeInterval(60 * 60)
+            ).map(\.lastPathComponent),
+            ["imported-cut-off.partial.m4a"],
+            "only the copy that never finished; finished copies, recordings and links stay"
+        )
+        assertEqual(
+            ImportedTranscriptionQueueJournal.orphanedImportScratchFiles(
+                in: scratch, now: written.addingTimeInterval(60)
+            ),
+            [],
+            "a copy written moments ago may still be in progress"
+        )
+        assertTrue(FileManager.default.fileExists(atPath: finished.path))
+    }
+
+    await runSuite("A finished import copy never keeps the in-progress name") {
+        let root = temporaryImportAudioPreparerRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let scratch = root.appendingPathComponent("scratch", isDirectory: true)
+        let source = root.appendingPathComponent("Design review.wav")
+        try! FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: source.path, contents: Data([0, 1, 2, 3]))
+
+        let prepared = try? await MeetingImportedAudioPreparer.prepareImportedAudio(
+            from: source, scratchDirectory: scratch
+        )
+        assertNotNil(prepared, "the import prepares")
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: scratch.path)) ?? []
+        assertEqual(names, prepared.map { [$0.copiedAudioURL.lastPathComponent] } ?? [],
+                    "scratch holds just the finished copy")
+        assertFalse(names.contains { $0.contains(MeetingImportedAudioPreparer.partialFilenameMarker) },
+                    "nothing is left under the in-progress name")
+        let longAgo = Date(timeIntervalSince1970: 1_800_000_000)
+        if let copied = prepared?.copiedAudioURL {
+            try? FileManager.default.setAttributes([.modificationDate: longAgo], ofItemAtPath: copied.path)
+        }
+        assertEqual(
+            ImportedTranscriptionQueueJournal.orphanedImportScratchFiles(
+                in: scratch, now: longAgo.addingTimeInterval(24 * 60 * 60)
+            ),
+            [],
+            "launch cleanup never takes a finished copy, however old"
+        )
+    }
+
+    runSuite("An import recovered after a quit keeps the title it was given, and older journals fall back") {
+        let root = temporaryImportAudioPreparerRoot()
+        let scratchURL = root.appendingPathComponent("scratch", isDirectory: true)
+        let journalURL = root.appendingPathComponent("state/queue", isDirectory: true)
+        let audioURL = scratchURL.appendingPathComponent("titled.wav")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try! FileManager.default.createDirectory(at: scratchURL, withIntermediateDirectories: true)
+        try! Data([0, 1, 2, 3]).write(to: audioURL)
+        var owner: ImportedTranscriptionQueueJournalSession? = try! ImportedTranscriptionQueueJournal.createClaimed(
+            id: UUID(),
+            audioURL: audioURL,
+            recordingDate: Date(timeIntervalSince1970: 1_704_067_200),
+            sttModelRawValue: "parakeet",
+            suggestedTitle: "Quarterly design review",
+            journalDirectory: journalURL,
+            scratchDirectory: scratchURL
+        )
+        assertNotNil(owner, "the import's journal is written")
+        owner = nil
+
+        let records = ImportedTranscriptionQueueJournal.load(journalDirectory: journalURL)
+        assertEqual(records.map(\.recoveredTitle), ["Quarterly design review"],
+                    "after a relaunch the job keeps the file's name, not 'Imported audio'")
+
+        let legacy = """
+        {"id":"\(UUID().uuidString)","audioFilename":"old.wav","recordingDate":0,"enqueuedAt":0,"sttModelRawValue":"parakeet"}
+        """
+        let decoded = try? JSONDecoder().decode(ImportedTranscriptionQueueJournalRecord.self, from: Data(legacy.utf8))
+        assertEqual(decoded?.recoveredTitle, "Imported audio", "a journal written before titles were kept uses the generic title")
+    }
 }
 
 private func importedJournalLeaseProbe(lockURL: URL, expectLocked: Bool) -> Int32 {

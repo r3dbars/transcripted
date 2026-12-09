@@ -236,7 +236,24 @@ enum MeetingTitlesJobRunner {
         if flag.isCancelled { return .cancelled }
         switch written {
         case .written: return .written
-        case .skipped: return .writeSkipped
+        case .skipped:
+            // Nothing in the reply could be written (say, only a title for a
+            // meeting whose title stays). Record it like an unusable reply so
+            // the meeting isn't sent to the model on every launch. An
+            // already-current file is skipped here too; a file that changed
+            // meanwhile is labeled again from the new file.
+            let recorded = await Task.detached(priority: .utility) {
+                MeetingTitlesFrontmatterWriter.recordNoSummary(
+                    .noUsableReply, speakers: speakers, at: url, generatedAt: stamp,
+                    shouldWrite: { !flag.isCancelled }, isStillCurrent: { Self.readsTheSame($0, as: input) }
+                )
+            }.value
+            if flag.isCancelled { return .cancelled }
+            switch recorded {
+            case .written: return .unusableReply
+            case .transcriptChanged: return .transcriptChanged
+            case .skipped, .failed: return .writeSkipped
+            }
         case .transcriptChanged: return .transcriptChanged
         case .failed: return .unreadable
         }

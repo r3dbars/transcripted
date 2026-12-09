@@ -264,13 +264,33 @@ extension MeetingSessionStateMachine {
         )
     }
 
+    /// The import preparation error a file about to be imported should keep
+    /// for the queue's settle: the one on screen, when an earlier file of
+    /// the same batch (`continuingImportBatch`) left it there.
+    static func importFailureToCarry(
+        current state: MeetingSessionState,
+        lastImportFailure: String?,
+        continuingImportBatch: Bool
+    ) -> String? {
+        guard continuingImportBatch, let lastImportFailure,
+              case .error(let shown) = state, shown == lastImportFailure else { return nil }
+        return shown
+    }
+
     /// Where the session lands once the transcription queue has nothing left.
     /// nil means stay put: capture is live, or nothing finished while idle.
+    /// `pendingImportFailure` is an imported file that couldn't be prepared
+    /// while other files were still transcribing; it shows once they finish,
+    /// so a later "Saved" doesn't hide that one file was dropped.
     static func settledTransition(
         after outcome: MeetingTerminalTranscriptionOutcome?,
-        current state: MeetingSessionState
+        current state: MeetingSessionState,
+        pendingImportFailure: String? = nil
     ) -> (state: MeetingSessionState, reason: StaticString)? {
         guard !isCaptureSessionActive(state) else { return nil }
+        if let pendingImportFailure {
+            return (.error(pendingImportFailure), "transcription_queue_settled_import_failed")
+        }
         switch outcome {
         case .failed(let message):
             return (.error(message), "transcription_queue_settled_failed")

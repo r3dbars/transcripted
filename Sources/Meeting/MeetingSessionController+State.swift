@@ -172,6 +172,12 @@ final class MeetingSessionController: ObservableObject {
         Error
     >?
     var importPreparationToken: UUID?
+    /// An import that failed to prepare while other files were transcribing
+    /// (or whose error was on screen when the next file of the same batch
+    /// started); shown when the queue settles. `lastImportFailureMessage`
+    /// recognizes that error and is cleared when a new batch starts.
+    var pendingImportFailureMessage: String?
+    var lastImportFailureMessage: String?
     var lastTerminalTranscriptionOutcome: TerminalTranscriptionOutcome? {
         didSet { cancelFailureRestore.terminalOutcomeChanged() }
     }
