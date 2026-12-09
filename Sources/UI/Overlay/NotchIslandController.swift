@@ -99,6 +99,12 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
                 self.screen = nil
                 self.targetFrame = nil
                 if self.isShown { self.render(animated: false) }
+                // The bars' frame rate follows the screen it started on; a
+                // new screen (or a new refresh rate) needs a fresh link.
+                if self.dictationBarsClock.isRunning {
+                    self.dictationBarsClock.stop()
+                    self.updateDictationBarsClock()
+                }
             }
         }
     }
