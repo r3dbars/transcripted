@@ -43,7 +43,10 @@ enum ShortcutRecordingTarget: CaseIterable {
 
     func save(_ binding: PhysicalDictationTriggerBinding) {
         switch self {
-        case .dictation: PhysicalDictationTriggerPreferences.savePushToTalk(binding)
+        case .dictation:
+            // A key the user picked replaces the "moved to Right Option" note.
+            if binding != defaultBinding { DictationShortcutUpgrade.dismissMovedToRightOptionNotice() }
+            PhysicalDictationTriggerPreferences.savePushToTalk(binding)
         case .meeting: PhysicalDictationTriggerPreferences.saveMeeting(binding)
         }
     }
@@ -166,7 +169,7 @@ final class ShortcutRecorderModel: ObservableObject {
             // system-wide by the event tap (a ⌘V paste-last binding turns every
             // paste on the Mac into Transcripted's popup). Refuse it, say why,
             // and keep listening for an acceptable chord.
-            if let reason = PhysicalDictationTriggerPreferences.rejectionReason(for: candidate) {
+            if let reason = PhysicalDictationTriggerPreferences.recordingRejectionReason(for: candidate) {
                 NSSound.beep()
                 self.rejectionHint = reason
                 return nil
@@ -283,7 +286,7 @@ struct ShortcutKeyRow<Footer: View>: View {
                     .buttonStyle(.borderless)
                     .foregroundStyle(.secondary)
                     .help("Reset to \(PhysicalDictationTriggerPreferences.displayString(for: target.defaultBinding))")
-                    .accessibilityLabel(Text("Reset \(target.name)"))
+                    .accessibilityLabel(Text("Reset \(target.rowTitle)"))
                 }
 
                 Button {

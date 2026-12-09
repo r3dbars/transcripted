@@ -94,6 +94,38 @@ func testHotkeyDisplayName() {
         ), "⌃Home is already used for Dictation key. Choose a different key.")
     }
 
+    runSuite("Tab, Help and ISO/JIS keys show names, not raw key codes") {
+        let named: [(code: Int, title: String)] = [
+            (kVK_Tab, "Tab"), (kVK_Help, "Help"), (kVK_Escape, "Esc"),
+            (kVK_ISO_Section, "§"), (kVK_JIS_Yen, "¥"), (kVK_JIS_Underscore, "_"),
+            (kVK_JIS_KeypadComma, "Keypad ,"), (kVK_JIS_Eisu, "英数"), (kVK_JIS_Kana, "かな"),
+        ]
+        for key in named {
+            assertEqual(HotkeyPreferences.keyName(for: UInt32(key.code)), key.title)
+        }
+        assertEqual(
+            PhysicalDictationTriggerPreferences.displayString(for:
+                PhysicalDictationTriggerBinding(keyCode: UInt32(kVK_Tab), modifiers: PhysicalDictationTriggerModifiers.control)),
+            "⌃Tab",
+            "a recorded Control-Tab reads ⌃Tab, not ⌃Key48"
+        )
+    }
+
+    runSuite("F-keys and arrows leave out the Fn macOS adds on its own; real Fn chords keep it") {
+        let function = PhysicalDictationTriggerModifiers.function
+        let control = PhysicalDictationTriggerModifiers.control
+        func display(_ keyCode: Int, _ modifiers: UInt32) -> String {
+            PhysicalDictationTriggerPreferences.displayString(for:
+                PhysicalDictationTriggerBinding(keyCode: UInt32(keyCode), modifiers: modifiers)) { _ in nil }
+        }
+        assertEqual(display(kVK_F8, function), "F8", "a recorded F8 doesn't ask the user to hold Fn")
+        assertEqual(display(kVK_F8, function | control), "⌃F8")
+        assertEqual(display(kVK_LeftArrow, function | control), "⌃←", "arrows always carry Fn from macOS")
+        assertEqual(display(kVK_Home, function | control), "⌃Home")
+        assertEqual(display(kVK_Space, function), "Fn Space", "Fn is a real part of a Space chord")
+        assertEqual(display(kVK_ANSI_D, function), "Fn D")
+    }
+
     runSuite("Existing shortcut names modifiers and unknown-key fallback remain stable") {
         assertEqual(HotkeyPreferences.keyName(for: UInt32(kVK_F12)), "F12")
         assertEqual(HotkeyPreferences.keyName(for: UInt32(kVK_LeftArrow)), "←")

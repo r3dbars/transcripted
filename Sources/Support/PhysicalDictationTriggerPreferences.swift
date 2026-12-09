@@ -242,12 +242,18 @@ enum PhysicalDictationTriggerPreferences {
 
     /// Letter and punctuation keys are labeled by what they type in the
     /// current keyboard layout (⌥, for the default Meetings key on French
-    /// AZERTY); matching stays on the key's position.
+    /// AZERTY); matching stays on the key's position. F-keys and navigation
+    /// keys leave out the Fn flag macOS sets on them by itself, so a recorded
+    /// F8 reads "F8", not "Fn F8".
     static func displayString(
         for binding: PhysicalDictationTriggerBinding,
         layoutKeyLabel: (UInt32) -> String? = KeyboardLayoutKeyLabels.currentLabel(for:)
     ) -> String {
-        var parts = modifierDisplayParts(for: binding.modifiers)
+        var modifiers = binding.modifiers
+        if isFunctionKey(binding.keyCode) || navigationKeyCodes.contains(binding.keyCode) {
+            modifiers &= ~PhysicalDictationTriggerModifiers.function
+        }
+        var parts = modifierDisplayParts(for: modifiers)
         parts.append(layoutKeyLabel(binding.keyCode) ?? keyName(for: binding.keyCode))
         return parts.joined()
     }
@@ -486,11 +492,7 @@ enum PhysicalDictationTriggerPreferences {
             // macOS sets the Fn flag on arrow and navigation keys by itself, so
             // Fn cannot count as the user's modifier here, and ⌘/⌥ alone are
             // line/word movement in every text field.
-            let explicit = chordModifiers & ~PhysicalDictationTriggerModifiers.function
-            let hasControl = explicit & PhysicalDictationTriggerModifiers.control != 0
-            let commandOption = PhysicalDictationTriggerModifiers.command | PhysicalDictationTriggerModifiers.option
-            let hasCommandOption = explicit & commandOption == commandOption
-            if !hasControl && !hasCommandOption {
+            if !hasTextEditingSafeModifiers(binding) {
                 return "Arrow and navigation keys need ⌃, or ⌘ with ⌥, so text editing isn't captured."
             }
             return nil
@@ -503,6 +505,30 @@ enum PhysicalDictationTriggerPreferences {
             return "\(displayString(for: binding)) is a macOS shortcut. Choose a different combination."
         }
         return nil
+    }
+
+    /// Why the Settings recorder refuses `binding`, or nil. On top of
+    /// `rejectionReason`, ⌥⌫ and ⌘⌫ (word and line delete) need ⌃, or ⌘ with
+    /// ⌥, like the arrow keys. Only new recordings are refused: a Delete chord
+    /// already on disk keeps working rather than silently resetting.
+    static func recordingRejectionReason(for binding: PhysicalDictationTriggerBinding) -> String? {
+        if let reason = rejectionReason(for: binding) { return reason }
+        if binding.keyCode == UInt32(kVK_Delete), !hasTextEditingSafeModifiers(binding) {
+            return "Delete needs ⌃, or ⌘ with ⌥, so text editing isn't captured."
+        }
+        return nil
+    }
+
+    /// ⌃, or ⌘ with ⌥: the chords on text-editing keys that no text field
+    /// uses for movement or deletion. Fn and Shift don't count.
+    private static func hasTextEditingSafeModifiers(_ binding: PhysicalDictationTriggerBinding) -> Bool {
+        let explicit = binding.modifiers
+            & ~(PhysicalDictationTriggerModifiers.function
+                | PhysicalDictationTriggerModifiers.shift
+                | PhysicalDictationTriggerModifiers.capsLock)
+        let commandOption = PhysicalDictationTriggerModifiers.command | PhysicalDictationTriggerModifiers.option
+        return explicit & PhysicalDictationTriggerModifiers.control != 0
+            || explicit & commandOption == commandOption
     }
 
     /// Why `binding` can't be saved for one shortcut when another shortcut

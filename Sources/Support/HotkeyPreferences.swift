@@ -233,7 +233,10 @@ enum HotkeyPreferences {
         case kVK_ANSI_9: return "9"
         // Special keys
         case kVK_Space:         return "Space"
+        case kVK_Tab:           return "Tab"
         case kVK_Return:        return "Return"
+        case kVK_Escape:        return "Esc"
+        case kVK_Help:          return "Help"
         case kVK_Delete:        return "Delete"
         case kVK_ForwardDelete: return "Fwd Delete"
         case kVK_LeftArrow:     return "←"
@@ -278,6 +281,13 @@ enum HotkeyPreferences {
         case kVK_ANSI_Slash:        return "/"
         case kVK_ANSI_Grave:        return "`"
         case kVK_ANSI_KeypadEnter:  return "Keypad Enter"
+        // ISO and JIS keyboards
+        case kVK_ISO_Section:       return "§"
+        case kVK_JIS_Yen:           return "¥"
+        case kVK_JIS_Underscore:    return "_"
+        case kVK_JIS_KeypadComma:   return "Keypad ,"
+        case kVK_JIS_Eisu:          return "英数"
+        case kVK_JIS_Kana:          return "かな"
         case kVK_Command:           return "Left ⌘"
         case kVK_RightCommand:      return "Right ⌘"
         case kVK_Shift:             return "Left ⇧"
@@ -309,6 +319,7 @@ enum KeyboardLayoutKeyLabels {
         kVK_ANSI_Minus, kVK_ANSI_Equal, kVK_ANSI_LeftBracket, kVK_ANSI_RightBracket,
         kVK_ANSI_Backslash, kVK_ANSI_Semicolon, kVK_ANSI_Quote, kVK_ANSI_Comma,
         kVK_ANSI_Period, kVK_ANSI_Slash, kVK_ANSI_Grave,
+        kVK_ISO_Section, kVK_JIS_Yen, kVK_JIS_Underscore,
     ]
 
     /// Letter and punctuation keys, whose character moves between layouts.

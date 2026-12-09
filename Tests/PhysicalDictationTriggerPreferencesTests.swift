@@ -443,6 +443,45 @@ func testPhysicalDictationTriggerPreferences() {
         }
     }
 
+    runSuite("The recorder refuses word and line delete chords but keeps a stored one working") {
+        let command = PhysicalDictationTriggerModifiers.command
+        let shift = PhysicalDictationTriggerModifiers.shift
+        let option = PhysicalDictationTriggerModifiers.option
+        let control = PhysicalDictationTriggerModifiers.control
+        func delete(_ modifiers: UInt32) -> PhysicalDictationTriggerBinding {
+            PhysicalDictationTriggerBinding(keyCode: UInt32(kVK_Delete), modifiers: modifiers)
+        }
+
+        for (name, binding) in [("⌥⌫", delete(option)), ("⌘⌫", delete(command)), ("⇧⌘⌫", delete(command | shift))] {
+            assertEqual(
+                PhysicalDictationTriggerPreferences.recordingRejectionReason(for: binding),
+                "Delete needs ⌃, or ⌘ with ⌥, so text editing isn't captured.",
+                "\(name) is text deletion in every app, so the recorder refuses it"
+            )
+        }
+        for (name, binding) in [("⌃⌫", delete(control)), ("⌥⌘⌫", delete(command | option))] {
+            assertNil(
+                PhysicalDictationTriggerPreferences.recordingRejectionReason(for: binding),
+                "\(name) isn't text editing, so it can still be recorded"
+            )
+        }
+        assertNotNil(
+            PhysicalDictationTriggerPreferences.recordingRejectionReason(
+                for: PhysicalDictationTriggerBinding(keyCode: UInt32(kVK_ANSI_V), modifiers: command)
+            ),
+            "the recorder still refuses everything the event tap refuses"
+        )
+
+        let (defaults, suiteName) = makePhysicalTriggerDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        PhysicalDictationTriggerPreferences.saveMeeting(delete(option), userDefaults: defaults)
+        assertEqual(
+            PhysicalDictationTriggerPreferences.meetingBinding(userDefaults: defaults),
+            delete(option),
+            "a ⌥⌫ Meetings key saved by an older build keeps working instead of resetting"
+        )
+    }
+
     runSuite("PhysicalDictationTriggerPreferences falls back to the default when the stored chord is unsafe") {
         let (defaults, suiteName) = makePhysicalTriggerDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }
