@@ -613,6 +613,8 @@ extension TranscriptedSettingsView {
                 }
             }
             .task {
+                // A sheet dismissed before this ran already called sheetClosed.
+                guard !Task.isCancelled else { return }
                 pastMeetingsModel.sheetOpened(rows: pastMeetingsRows)
             }
             .onDisappear {
