@@ -63,6 +63,9 @@ struct OnboardingPracticeStage: View {
         }
         .onAppear { fieldFocused = true }
         .onDisappear { fillTask?.cancel() }
+        .onChange(of: phase) { _, newPhase in
+            announceIfNeeded(newPhase)
+        }
         .onChange(of: sttRouter.isRecording) { _, isRecording in
             guard isRecording, !isDone else { return }
             takeInFlight = true
@@ -161,6 +164,28 @@ struct OnboardingPracticeStage: View {
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("transcripted.onboarding.practice.status")
         }
+    }
+
+    /// VoiceOver users otherwise don't learn that Continue is ready or that
+    /// the take needs another try.
+    private func announceIfNeeded(_ phase: OnboardingPracticePresentation.Phase) {
+        guard OnboardingPracticePresentation.announcesArrival(phase),
+              let status = OnboardingPracticePresentation.make(
+                  kind: kind,
+                  phase: phase,
+                  keyDisplay: keyDisplay,
+                  keyBehavior: keyBehavior
+              ).status else { return }
+        let element: Any
+        if let window = NSApp.keyWindow { element = window } else { element = NSApp as Any }
+        NSAccessibility.post(
+            element: element,
+            notification: .announcementRequested,
+            userInfo: [
+                .announcement: status,
+                .priority: NSAccessibilityPriorityLevel.high.rawValue,
+            ]
+        )
     }
 
     private func statusColor(for phase: OnboardingPracticePresentation.Phase) -> Color {

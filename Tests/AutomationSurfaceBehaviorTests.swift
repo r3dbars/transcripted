@@ -328,6 +328,26 @@ func testAutomationSurfaceBehavior() async {
         assertEqual(nav(.done, skipped: true).previousStep, .promise, "after a mic skip, Back goes to the promise")
         assertFalse(nav(.promise, skipped: true).isShown(.tryIt), "no practice without the microphone")
         assertFalse(nav(.promise, skipped: true).isShown(.accessibility), "a mic skip leaves the other asks too")
+        assertEqual(
+            nav(.microphone, granted: true, blocked: true, skipped: true).nextStep,
+            .accessibility,
+            "granting the mic after a skip brings paste access back instead of jumping to Done"
+        )
+        assertTrue(nav(.promise, granted: true, skipped: true).isShown(.tryIt), "granting the mic after a skip brings practice back")
+        assertTrue(nav(.promise, granted: true, skipped: true).isShown(.systemAudio), "granting the mic after a skip brings call audio back")
+    }
+
+    runSuite("Onboarding drops the second click of a double-click on the footer") {
+        assertTrue(OnboardingNavigation.acceptsFooterAction(at: 50, lastStepChange: nil), "the first click on a step acts")
+        assertFalse(
+            OnboardingNavigation.acceptsFooterAction(at: 100.15, lastStepChange: 100),
+            "a click right after a step change belongs to the previous step's double-click"
+        )
+        assertTrue(
+            OnboardingNavigation.acceptsFooterAction(at: 100 + OnboardingNavigation.actionSettleInterval + 0.05, lastStepChange: 100),
+            "a click once the step has settled acts"
+        )
+        assertTrue(OnboardingNavigation.acceptsFooterAction(at: 5, lastStepChange: 100), "a step-change stamp later than the click never blocks it")
     }
 
     // MARK: Failure copy

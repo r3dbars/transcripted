@@ -650,6 +650,15 @@ func testTranscriptedPermissionAccess() async {
             "Allow Calendar Access",
             "calendar action should stay prompt-like before the first decision"
         )
+        for status: EKAuthorizationStatus in [.notDetermined, .denied, .restricted, .writeOnly] {
+            assertEqual(
+                TranscriptedPermissionKind.calendarActionTitle(
+                    accessBlocked: status == .denied || status == .restricted || status == .writeOnly
+                ),
+                TranscriptedPermissionKind.calendarActionTitle(for: status),
+                "the cached calendar title should match the live one for status \(status.rawValue)"
+            )
+        }
     }
 
     runSuite("TranscriptedPermissionKind.requiredForCurrentUse — meetings-first setup requires system audio, not Accessibility") {

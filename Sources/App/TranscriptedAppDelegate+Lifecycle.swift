@@ -40,6 +40,17 @@ extension TranscriptedAppDelegate {
         // from the pointer. NO turns that snap off. `register(defaults:)` only holds
         // the value in memory; nothing is written to the user's preferences.
         UserDefaults.standard.register(defaults: ["NSScreenLayoutAdjustOnWindowMove": false])
+        // With Show in Dock off, go accessory now rather than at the end of
+        // launch, so the Dock tile doesn't flash up and vanish at every login.
+        // `ActivationPolicyController` takes over in didFinishLaunching.
+        let launchPolicy = ActivationPolicyDecision.desiredPolicy(
+            showInDock: DockVisibilityPreferences.isVisible(),
+            isMeetingRecording: false,
+            isDictationRecording: false
+        )
+        if launchPolicy == .accessory {
+            NSApp.setActivationPolicy(.accessory)
+        }
     }
 
     /// macOS tags a login-item start on the open-application event.

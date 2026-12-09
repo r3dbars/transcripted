@@ -76,6 +76,15 @@ func testOnboardingPracticePresentation() {
         assertTrue(downloading.showsProgress, "the wait shows a bar")
     }
 
+    runSuite("Practice tells VoiceOver when a take lands, comes back empty or can't run") {
+        assertTrue(P.announcesArrival(.done), "a landed take says Continue is ready")
+        assertTrue(P.announcesArrival(.heardNothing), "an empty take says to try again")
+        assertTrue(P.announcesArrival(.failed), "a failed model says to skip")
+        assertFalse(P.announcesArrival(.listening), "the island already says it's listening")
+        assertFalse(P.announcesArrival(.downloading(progress: 0.4)), "download progress isn't read out on every tick")
+        assertFalse(P.announcesArrival(.ready), "a ready screen is read with the page")
+    }
+
     runSuite("Practice teaches the key the way it's set") {
         let hold = P.make(kind: .first, phase: .ready, keyDisplay: "Right ⌥", keyBehavior: .holdOrTap)
         assertEqual(hold.instruction, "Hold Right ⌥ and say anything. Let go to paste.", "the first take is a hold")
