@@ -204,7 +204,7 @@ extension TranscriptedSettingsView {
             } catch {
                 refreshRecentCaptures(force: true)
                 presentHomeDeleteFailure(
-                    title: "Could not rename meeting",
+                    title: "Couldn't rename meeting",
                     error: error,
                     retry: {
                         renameMeetingPreview(preview, to: rawTitle)

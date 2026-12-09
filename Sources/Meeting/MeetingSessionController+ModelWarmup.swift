@@ -163,7 +163,7 @@ extension MeetingSessionController {
         guard warmupDiagnosticsSignature(for: oldValue) != warmupDiagnosticsSignature(for: newValue) else { return }
 
         DiagnosticsTrail.record(
-            level: newValue.title.contains("Couldn’t") ? .warning : .info,
+            level: newValue.title.contains("Couldn't") ? .warning : .info,
             engine: "meeting",
             event: "warmup_status_changed",
             message: newValue.subtitle,

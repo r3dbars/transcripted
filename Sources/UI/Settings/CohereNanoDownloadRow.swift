@@ -59,7 +59,7 @@ struct CohereNanoDownloadRow: View {
             do {
                 try await router.removeCohereDownload(for: variant)
             } catch {
-                failure = "Couldn’t remove the \(title) download. Try again when nothing is being transcribed."
+                failure = "Couldn't remove the \(title) download. Try again when nothing is being transcribed."
             }
         }
     }

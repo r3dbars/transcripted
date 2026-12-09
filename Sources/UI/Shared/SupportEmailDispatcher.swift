@@ -52,7 +52,7 @@ enum SupportEmailDispatcher {
 
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Couldn’t open your email app"
+        alert.messageText = "Couldn't open your email app"
         alert.informativeText = "You can email \(FeedbackIssueBuilder.supportEmailAddress) from your browser or set up a default email app, then try again. Nothing has been sent."
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Copy Address")

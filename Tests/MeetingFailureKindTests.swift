@@ -277,7 +277,7 @@ func testMeetingFailureKind() {
             )
             let copy = MeetingFailureCopy.make(forMessage: message, shortErrorMessage: message, isRetryable: true)
             assertEqual(copy.title, "Choose a compatible model", "Home and the overlay should name the fix")
-            assertTrue(copy.detail.contains("Voice model in Settings"), "the copy should say where the model picker is")
+            assertTrue(copy.detail.contains("Voice model in Settings › Advanced"), "the copy should say where the model picker is")
         }
     }
 

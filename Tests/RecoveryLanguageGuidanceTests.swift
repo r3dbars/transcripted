@@ -5,7 +5,7 @@ import Foundation
 func testRecoveryLanguageGuidance() {
     let guidance = "Select a model in Settings that supports this recording's saved language, then retry."
     let title = "Choose a compatible model"
-    let detail = "This meeting's saved language isn't supported by the selected model. Pick a model that supports it under Voice model in Settings, then retry."
+    let detail = "This meeting's saved language isn't supported by the selected model. Pick a model that supports it under Voice model in Settings › Advanced, then retry."
 
     runSuite("Saved-language recovery guidance describes compatibility instead of prescribing one engine") {
         assertEqual(PipelineFailureDisplayCopy.languageModelGuidance, guidance, "the canonical guidance leaves model choice to language compatibility")
