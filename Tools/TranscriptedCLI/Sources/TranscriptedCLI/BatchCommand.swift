@@ -42,16 +42,10 @@ struct Batch: AsyncParsableCommand {
         let outDirURL = URL(fileURLWithPath: outputDir ?? audioDir)
 
         // Find audio files
-        let contents = try FileManager.default.contentsOfDirectory(
-            at: dirURL,
-            includingPropertiesForKeys: nil
-        )
-        let audioFiles = contents
-            .filter { $0.pathExtension.lowercased() == ext.lowercased() }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let audioFiles = try CLIBatchFiles.audioFiles(in: dirURL, ext: ext)
 
         guard !audioFiles.isEmpty else {
-            throw ValidationError("No .\(ext) files found in \(audioDir)")
+            throw ValidationError("No .\(CLIBatchFiles.normalizedExtension(ext)) files found in \(audioDir)")
         }
 
         // Create output directory if needed
@@ -90,8 +84,8 @@ struct Batch: AsyncParsableCommand {
         // Initialize diarizer once
         DiarizerCompatibility.keepUnpinnedDiarizerCaches()
         let manager = OfflineDiarizerManager(config: diarizerConfig)
-        if let dir = modelsDir {
-            let models = try await OfflineDiarizerModels.load(from: URL(fileURLWithPath: dir))
+        if let directory = CLIDiarizationModels.pyannoteLoadDirectory(modelsDir: modelsDir) {
+            let models = try await OfflineDiarizerModels.load(from: directory)
             manager.initialize(models: models)
         } else {
             try await manager.prepareModels()
@@ -100,7 +94,7 @@ struct Batch: AsyncParsableCommand {
         // Process each file
         let batchStart = Date()
 
-        for (index, audioURL) in audioFiles.enumerated() {
+        let outcome = try await CLIBatchFiles.runEach(audioFiles, onFailure: Self.reportFailure) { index, audioURL in
             let fileId = audioURL.deletingPathExtension().lastPathComponent
             let progress = "[\(index + 1)/\(audioFiles.count)]"
 
@@ -120,12 +114,38 @@ struct Batch: AsyncParsableCommand {
         }
 
         let batchElapsed = Date().timeIntervalSince(batchStart)
-        writeSummary(fileCount: audioFiles.count, elapsed: batchElapsed, outputDir: outDirURL, engine: engine)
+        try finish(outcome, total: audioFiles.count, elapsed: batchElapsed, outputDir: outDirURL, engine: engine)
     }
 
-    private func writeSummary(fileCount: Int, elapsed: TimeInterval, outputDir: URL, engine: String) {
+    /// The progress line for a file has no newline yet; end it with the reason.
+    private static func reportFailure(_ index: Int, _ error: Error) {
+        FileHandle.standardError.write(Data(" failed: \(message(for: error))\n".utf8))
+    }
+
+    /// Prints the summary for every run, then exits nonzero if any file failed.
+    private func finish(
+        _ outcome: CLIBatchFiles.Outcome<Void>,
+        total: Int,
+        elapsed: TimeInterval,
+        outputDir: URL,
+        engine: String
+    ) throws {
+        writeSummary(
+            fileCount: outcome.outputs.count,
+            failedCount: outcome.failures.count,
+            elapsed: elapsed,
+            outputDir: outputDir,
+            engine: engine
+        )
+        if !outcome.failures.isEmpty {
+            throw CLIBatchFiles.SomeFilesFailed(failed: outcome.failures.count, total: total)
+        }
+    }
+
+    private func writeSummary(fileCount: Int, failedCount: Int, elapsed: TimeInterval, outputDir: URL, engine: String) {
         let summary: [String: Any] = [
             "files_processed": fileCount,
+            "files_failed": failedCount,
             "total_processing_seconds": (elapsed * 10).rounded() / 10,
             "output_dir": outputDir.path,
             "engine": engine,
@@ -145,7 +165,7 @@ struct Batch: AsyncParsableCommand {
         CLIDiarization.writeFallbackNote(ready.selection.fallbackNote)
         let service = ready.service
         let batchStart = Date()
-        for (index, audioURL) in audioFiles.enumerated() {
+        let outcome = try await CLIBatchFiles.runEach(audioFiles, onFailure: Self.reportFailure) { index, audioURL in
             let fileId = audioURL.deletingPathExtension().lastPathComponent
             let progress = "[\(index + 1)/\(audioFiles.count)]"
             FileHandle.standardError.write(Data("\(progress) \(audioURL.lastPathComponent)...".utf8))
@@ -159,8 +179,9 @@ struct Batch: AsyncParsableCommand {
         }
         let batchElapsed = Date().timeIntervalSince(batchStart)
         await MainActor.run { service.cleanup() }
-        writeSummary(
-            fileCount: audioFiles.count,
+        try finish(
+            outcome,
+            total: audioFiles.count,
             elapsed: batchElapsed,
             outputDir: outDirURL,
             engine: ready.selection.engine

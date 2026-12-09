@@ -171,7 +171,7 @@ enum MeetingImportWorkflow {
             log("\(label): \(identities.reasons[key] ?? "")")
         }
         let captureID = UUID()
-        let title = command.title ?? input.deletingPathExtension().lastPathComponent
+        let title = command.title ?? defaultTitle(forPath: command.mediaPath)
         // Same note date as the app's "Transcribe a file": when the recording was
         // made (embedded date, else a file timestamp that predates this import),
         // not when it was transcribed.
@@ -193,6 +193,13 @@ enum MeetingImportWorkflow {
         )
         log("Saved \(result.systemWordCount) words, \(result.systemSpeakerCount) speaker(s). Original input preserved.")
         return receipt
+    }
+
+    /// The title comes from the name the caller gave, not a symlink's target:
+    /// `standup.m4a -> REC0042.WAV` saves as "standup". Decoding and the note
+    /// date still use the resolved file.
+    static func defaultTitle(forPath path: String) -> String {
+        URL(fileURLWithPath: path).standardizedFileURL.deletingPathExtension().lastPathComponent
     }
 
     static func validatedInput(_ path: String) throws -> URL {
@@ -291,10 +298,7 @@ enum MeetingImportModels {
         var nemotronAvailable: Bool { nemotron != nil || nemotronCache != nil }
     }
 
-    static let diarizationRequiredPaths = [
-        "Segmentation.mlmodelc", "Embedding.mlmodelc", "FBank.mlmodelc",
-        "PldaRho.mlmodelc", "plda-parameters.json", "xvector-transform.json"
-    ]
+    static let diarizationRequiredPaths = CLIDiarizationModels.requiredPaths
 
     static let nemotronCacheMarkerName = DiarizationBackend.nemotronCacheMarkerName
     static let nemotronCacheSilenceName = DiarizationBackend.nemotronCacheSilenceName
@@ -588,27 +592,20 @@ enum MeetingImportModels {
         }
     }
 
+    // pyannote folder rules are shared with `diarize` / `batch` in
+    // CLIDiarizationModels (CLIModelPaths.swift).
     static func bundledDiarizationModels(
         in resourceDirectories: [URL] = CLIModelPaths.bundledResourceDirectories()
     ) -> URL? {
-        resourceDirectories.map { resources in
-            let bundle = resources.appendingPathComponent("offline-diarizer-models", isDirectory: true)
-            return bundle
-        }.first { completeDiarizationModels(at: $0.appendingPathComponent("speaker-diarization", isDirectory: true)) }
+        CLIDiarizationModels.bundled(in: resourceDirectories)
     }
 
-    /// FluidAudio appends `speaker-diarization` to the directory passed to
-    /// OfflineDiarizerModels.load(from:). Passing the model folder itself can
-    /// create a second folder inside a signed app and invalidate its signature.
     static func fluidAudioRoot(for directory: URL) -> URL? {
-        let root = directory.lastPathComponent == "speaker-diarization"
-            ? directory.deletingLastPathComponent() : directory
-        let models = root.appendingPathComponent("speaker-diarization", isDirectory: true)
-        return completeDiarizationModels(at: models) ? root : nil
+        CLIDiarizationModels.fluidAudioRoot(for: directory)
     }
 
     static func completeDiarizationModels(at directory: URL) -> Bool {
-        diarizationRequiredPaths.allSatisfy { FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path) }
+        CLIDiarizationModels.complete(at: directory)
     }
 
     // Voiceprint resolution lives in MeetingImportVoiceprint.swift.

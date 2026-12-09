@@ -27,6 +27,13 @@ struct AddDictionaryWords: ParsableCommand {
     @Flag(name: .long, help: "Output JSON instead of text.")
     var json: Bool = false
 
+    func validate() throws {
+        // The kit's own message shows the MCP request shape; say it the CLI way.
+        guard !words.isEmpty else {
+            throw ValidationError("Give at least one word, like: add-dictionary-words \"PostHog\" \"post hog -> PostHog\"")
+        }
+    }
+
     func run() throws {
         let additions = DictionaryCommandInput.additions(from: words)
         let location: CustomDictionaryLocation

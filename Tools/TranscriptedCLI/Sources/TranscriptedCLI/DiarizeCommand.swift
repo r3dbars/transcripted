@@ -24,7 +24,7 @@ struct Diarize: AsyncParsableCommand {
     @Option(name: .long, help: "Diarization engine: app (default; follows the app's Nemotron unless changed), nemotron, or pyannote.")
     var diarizationEngine = "app"
 
-    @Option(name: .shortAndLong, help: "Output RTTM file path. Prints to stdout if omitted.")
+    @Option(name: .shortAndLong, help: "Output file path (RTTM, or JSON with --json). Prints to stdout if omitted.")
     var output: String?
 
     @Flag(name: .long, help: "Output JSON with full segment data instead of RTTM.")
@@ -76,8 +76,8 @@ struct Diarize: AsyncParsableCommand {
         // Initialize diarizer
         DiarizerCompatibility.keepUnpinnedDiarizerCaches()
         let manager = OfflineDiarizerManager(config: diarizerConfig)
-        if let dir = modelsDir {
-            let models = try await OfflineDiarizerModels.load(from: URL(fileURLWithPath: dir))
+        if let directory = CLIDiarizationModels.pyannoteLoadDirectory(modelsDir: modelsDir) {
+            let models = try await OfflineDiarizerModels.load(from: directory)
             manager.initialize(models: models)
         } else {
             try await manager.prepareModels()
@@ -181,7 +181,7 @@ struct Diarize: AsyncParsableCommand {
     @Option(name: .long, help: "Diarization engine: app (default; follows the app's Nemotron unless changed), nemotron, or pyannote.")
     var diarizationEngine = "app"
 
-    @Option(name: .shortAndLong, help: "Output RTTM file path. Prints to stdout if omitted.")
+    @Option(name: .shortAndLong, help: "Output file path (RTTM, or JSON with --json). Prints to stdout if omitted.")
     var output: String?
 
     @Flag(name: .long, help: "Output JSON with full segment data instead of RTTM.")

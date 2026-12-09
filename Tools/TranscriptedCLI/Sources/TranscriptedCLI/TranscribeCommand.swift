@@ -74,9 +74,12 @@ struct Transcribe: AsyncParsableCommand {
             log: Self.logProgress
         )
 
-        var stdoutJSONOutputs: [TranscribeFileOutput] = []
-
-        for (index, mediaURL) in mediaURLs.enumerated() {
+        // One file failing (an undecodable .webm, say) must not throw away the
+        // ones that finished: keep going, print what worked, then exit nonzero.
+        let outcome = try await CLIBatchFiles.runEach(mediaURLs, onFailure: { index, error in
+            guard mediaURLs.count > 1 else { return }
+            Self.logProgress("Failed: \(mediaURLs[index].lastPathComponent): \(Self.message(for: error))")
+        }) { index, mediaURL -> TranscribeFileOutput? in
             if mediaURLs.count > 1 {
                 Self.logProgress("[\(index + 1)/\(mediaURLs.count)] \(mediaURL.lastPathComponent)")
             }
@@ -152,7 +155,7 @@ struct Transcribe: AsyncParsableCommand {
                 switch format {
                 case .json:
                     // Accumulate so multiple inputs print one valid JSON document.
-                    stdoutJSONOutputs.append(fileOutput)
+                    return fileOutput
                 case .text:
                     if mediaURLs.count > 1 {
                         print("## \(mediaURL.lastPathComponent)")
@@ -165,11 +168,18 @@ struct Transcribe: AsyncParsableCommand {
                     print(rendered, terminator: "")
                 }
             }
+            return nil
         }
 
+        let stdoutJSONOutputs = outcome.outputs.compactMap { $0 }
         if !stdoutJSONOutputs.isEmpty {
             let data = try TranscribeOutputBuilder.encodeJSON(stdoutJSONOutputs)
             print(String(data: data, encoding: .utf8)!)
+        }
+        if let failure = outcome.failures.first {
+            // A single input reads exactly as before: its own error.
+            if mediaURLs.count == 1 { throw failure.error }
+            throw CLIBatchFiles.SomeFilesFailed(failed: outcome.failures.count, total: mediaURLs.count)
         }
     }
 
@@ -196,6 +206,13 @@ struct Transcribe: AsyncParsableCommand {
 enum TranscribeModelResolver {
     /// build.sh bundles under the 0.15.x folder name (no `-coreml` suffix).
     static let bundledModelSubpath = "parakeet-models/parakeet-tdt-0.6b-v3"
+
+    /// Whether a Parakeet load must run with FluidAudio's offline mode on, so
+    /// a failed load can't delete the folder and download a fresh copy. Only
+    /// FluidAudio's own cache may self-repair, and only when downloads are allowed.
+    static func blocksLoadRecovery(isFluidAudioCache: Bool, allowDownload: Bool) -> Bool {
+        !isFluidAudioCache || !allowDownload
+    }
 
     static func candidateBundledModelDirectories(fileManager: FileManager = .default) -> [URL] {
         CLIModelPaths.bundledResourceDirectories(homeDirectory: fileManager.homeDirectoryForCurrentUser).map { root in
@@ -230,14 +247,17 @@ enum TranscribeModelResolver {
             // failure must fail loudly: FluidAudio's load recovery would
             // otherwise delete the folder (for example a Parakeet Ultra
             // install) and quietly download stock v3 in its place. FluidAudio's
-            // own cache (which import-audio resolves to) keeps self-repair.
+            // own cache (which import-audio resolves to) keeps self-repair,
+            // except under --no-download, where that repair is a download.
             // The flag is process-wide, so restore it before diarization
             // fetches its models. FluidAudio 0.16 renamed 0.15's
             // `DownloadUtils.enforceOffline` to `ModelHub.offlineMode`; it still
             // blocks the purge-and-redownload recovery in `AsrModels.load`.
             let isFluidAudioCache = directory.path == AsrModels.defaultCacheDirectory(for: .v3).standardizedFileURL.path
             let previousOfflineMode = ModelHub.offlineMode
-            if !isFluidAudioCache { ModelHub.offlineMode = true }
+            if blocksLoadRecovery(isFluidAudioCache: isFluidAudioCache, allowDownload: allowDownload) {
+                ModelHub.offlineMode = true
+            }
             defer { ModelHub.offlineMode = previousOfflineMode }
             models = try await AsrModels.load(from: directory, version: .v3)
         } else {
@@ -254,6 +274,13 @@ enum TranscribeModelResolver {
                         + " Rerun without --no-download, open Transcripted once so it downloads models, or pass --models-dir."
                 )
             }
+            // --no-download: a damaged cache must fail, not purge itself and
+            // fetch ~600MB again through FluidAudio's load recovery.
+            let previousOfflineMode = ModelHub.offlineMode
+            if blocksLoadRecovery(isFluidAudioCache: true, allowDownload: allowDownload) {
+                ModelHub.offlineMode = true
+            }
+            defer { ModelHub.offlineMode = previousOfflineMode }
             let directory = try await AsrModels.download(version: .v3)
             models = try await AsrModels.load(from: directory, version: .v3)
         }

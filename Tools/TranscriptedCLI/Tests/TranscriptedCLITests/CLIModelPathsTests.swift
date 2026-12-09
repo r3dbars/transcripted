@@ -16,6 +16,29 @@ final class CLIModelPathsTests: XCTestCase {
         ])
     }
 
+    func testBundledHelperReportsItsAppVersion() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("CLIVersion-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let contents = root.appendingPathComponent("Relocated.app/Contents")
+        let executable = contents.appendingPathComponent("Helpers/transcripted-cli")
+        try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+        func writeInfo(_ info: [String: String]) throws {
+            let data = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            try data.write(to: contents.appendingPathComponent("Info.plist"))
+        }
+
+        XCTAssertEqual(CLIVersion.version(executableURL: executable), CLIVersion.standalone, "No Info.plist yet")
+        try writeInfo(["CFBundleShortVersionString": "1.2.3", "CFBundleVersion": "1.2.3"])
+        XCTAssertEqual(CLIVersion.version(executableURL: executable), "1.2.3")
+        try writeInfo(["CFBundleShortVersionString": "1.2.3", "CFBundleVersion": "456"])
+        XCTAssertEqual(CLIVersion.version(executableURL: executable), "1.2.3 (456)")
+        XCTAssertEqual(
+            CLIVersion.version(executableURL: URL(fileURLWithPath: "/tmp/checkout/.build/release/transcripted-cli")),
+            CLIVersion.standalone
+        )
+        XCTAssertEqual(CLIVersion.version(executableURL: nil), CLIVersion.standalone)
+    }
+
     func testStandaloneExecutableDoesNotTreatCheckoutAsAppResources() {
         let paths = CLIModelPaths.bundledResourceDirectories(
             executableURL: URL(fileURLWithPath: "/tmp/checkout/.build/release/transcripted-cli"),

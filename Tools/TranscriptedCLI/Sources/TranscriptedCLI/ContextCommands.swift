@@ -18,6 +18,10 @@ struct ContextRecent: ParsableCommand {
     @Option(name: .long, help: "End date filter (YYYY-MM-DD).")
     var dateTo: String?
 
+    func validate() throws {
+        try CLIDateFilter.validate(from: dateFrom, to: dateTo)
+    }
+
     @Option(name: .shortAndLong, help: "Number of items to return (valid range 1-50; values outside are clamped).")
     var count: Int = 10
 
@@ -64,6 +68,10 @@ struct ContextSearch: ParsableCommand {
     @Option(name: .long, help: "End date filter (YYYY-MM-DD).")
     var dateTo: String?
 
+    func validate() throws {
+        try CLIDateFilter.validate(from: dateFrom, to: dateTo)
+    }
+
     @Option(name: .shortAndLong, help: "Number of results to return (valid range 1-50; values outside are clamped).")
     var count: Int = 10
 
@@ -74,13 +82,13 @@ struct ContextSearch: ParsableCommand {
         let directories = paths.resolved
         var notes: [String] = []
         if speaker != nil, kind != .meeting {
-            let skipsDictations = kind.includes(.dictation)
-            let skipsWriting = kind.includes(.writing) && !directories.writingDirs.isEmpty
             let skipped: String
-            switch (skipsDictations, skipsWriting) {
-            case (true, true): skipped = "dictations and writing"
-            case (false, true): skipped = "writing"
-            default: skipped = "dictations"
+            switch kind {
+            case .writing: skipped = "writing"
+            case .dictation: skipped = "dictations"
+            default:
+                // With no writing folder, kind all reads no writing to skip.
+                skipped = directories.writingDirs.isEmpty ? "dictations" : "dictations and writing"
             }
             notes.append("Note: --speaker only matches meetings; \(skipped) skipped.")
         }
@@ -116,6 +124,10 @@ struct ListDictations: ParsableCommand {
     @Option(name: .long, help: "End date filter (YYYY-MM-DD).")
     var dateTo: String?
 
+    func validate() throws {
+        try CLIDateFilter.validate(from: dateFrom, to: dateTo)
+    }
+
     @Option(name: .shortAndLong, help: "Number of days to return (valid range 1-50; values outside are clamped).")
     var count: Int = 10
 
@@ -149,7 +161,7 @@ struct ListDictations: ParsableCommand {
 
         for day in days {
             let titles = day.titles.prefix(3).joined(separator: " | ")
-            print("[\(day.date)] \(day.filename)  \(day.entryCount) entries  \(day.sourceApps.joined(separator: ", "))")
+            print("[\(day.date)] \(day.filename)  \(day.entryCount) \(day.entryCount == 1 ? "entry" : "entries")  \(day.sourceApps.joined(separator: ", "))")
             if !titles.isEmpty {
                 print("  \(titles)")
             }
@@ -170,6 +182,10 @@ struct ListWriting: ParsableCommand {
 
     @Option(name: .long, help: "End date filter (YYYY-MM-DD).")
     var dateTo: String?
+
+    func validate() throws {
+        try CLIDateFilter.validate(from: dateFrom, to: dateTo)
+    }
 
     @Option(name: .shortAndLong, help: "Number of days to return (valid range 1-50; values outside are clamped).")
     var count: Int = 10
@@ -204,7 +220,7 @@ struct ListWriting: ParsableCommand {
 
         for day in days {
             let titles = day.titles.prefix(3).joined(separator: " | ")
-            print("[\(day.date)] \(day.filename)  \(day.entryCount) entries  \(day.sourceApps.joined(separator: ", "))")
+            print("[\(day.date)] \(day.filename)  \(day.entryCount) \(day.entryCount == 1 ? "entry" : "entries")  \(day.sourceApps.joined(separator: ", "))")
             if !titles.isEmpty {
                 print("  \(titles)")
             }
@@ -307,6 +323,37 @@ struct ReadDictation: ParsableCommand {
             entries: read.entries
         )
         try printReadDocument(document, asJSON: json)
+    }
+}
+
+/// `--date-from` / `--date-to` are compared with each capture's day as text,
+/// so only a real zero-padded `YYYY-MM-DD` day filters correctly.
+enum CLIDateFilter {
+    static func validate(from: String?, to: String?) throws {
+        for (flag, value) in [("--date-from", from), ("--date-to", to)] {
+            if let value, !isCalendarDay(value) {
+                throw ValidationError("\(flag) must be a day written YYYY-MM-DD, like 2026-04-07 (got \"\(value)\").")
+            }
+        }
+        if let from, let to, from > to {
+            throw ValidationError("--date-from (\(from)) is after --date-to (\(to)), so nothing can match. Swap them, or pass only one of them.")
+        }
+    }
+
+    /// A real zero-padded day: rejects 2026-4-7, 2026-13-01 and 2026-02-30.
+    static func isCalendarDay(_ value: String) -> Bool {
+        let parts = value.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 3,
+              zip(parts, [4, 2, 2]).allSatisfy({ part, length in
+                  part.count == length && part.allSatisfy { $0.isASCII && $0.isNumber }
+              }),
+              let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]),
+              (1...12).contains(month), (1...31).contains(day) else { return false }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? calendar.timeZone
+        let components = DateComponents(year: year, month: month, day: day, hour: 12)
+        guard let date = calendar.date(from: components) else { return false }
+        return calendar.component(.month, from: date) == month && calendar.component(.day, from: date) == day
     }
 }
 

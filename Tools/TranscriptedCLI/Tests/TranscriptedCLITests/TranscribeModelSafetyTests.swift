@@ -17,6 +17,13 @@ final class TranscribeModelSafetyTests: XCTestCase {
         }
     }
 
+    func testNoDownloadBlocksCacheSelfRepairToo() {
+        XCTAssertTrue(TranscribeModelResolver.blocksLoadRecovery(isFluidAudioCache: true, allowDownload: false))
+        XCTAssertTrue(TranscribeModelResolver.blocksLoadRecovery(isFluidAudioCache: false, allowDownload: false))
+        XCTAssertTrue(TranscribeModelResolver.blocksLoadRecovery(isFluidAudioCache: false, allowDownload: true))
+        XCTAssertFalse(TranscribeModelResolver.blocksLoadRecovery(isFluidAudioCache: true, allowDownload: true))
+    }
+
     private func assertCorruptModelsPreserved(explicitDirectory: Bool, compiledDirectories: Bool) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let directory = root.appendingPathComponent("parakeet-tdt-0.6b-v3")

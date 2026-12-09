@@ -28,19 +28,40 @@ public enum CapturePathSecurity {
             candidateName = requestedName
         }
 
+        // Lexical check first, on the name alone. Comparing standardized paths
+        // instead goes wrong under /private: Foundation drops that prefix only
+        // from paths that exist, so a missing file in /private/var/... read as
+        // an escape ("invalid") instead of "missing".
+        guard staysInside(candidateName) else {
+            return .invalid
+        }
         let candidateURL = baseDirectory
             .appendingPathComponent(candidateName)
             .standardizedFileURL
-        let standardizedBase = baseDirectory.standardizedFileURL
-
-        guard candidateURL.path.hasPrefix(standardizedBase.path + "/") else {
-            return .invalid
-        }
         guard FileManager.default.fileExists(atPath: candidateURL.path) else {
             return .missing
         }
 
         return validateExistingFile(candidateURL, under: baseDirectory)
+    }
+
+    /// Whether `relativeName` names something below its base directory once
+    /// `.` and `..` are applied, without touching the disk. The base itself
+    /// does not count.
+    static func staysInside(_ relativeName: String) -> Bool {
+        var depth = 0
+        for component in relativeName.split(separator: "/", omittingEmptySubsequences: true) {
+            switch component {
+            case ".":
+                continue
+            case "..":
+                depth -= 1
+                if depth < 0 { return false }
+            default:
+                depth += 1
+            }
+        }
+        return depth > 0
     }
 
     /// Validate an already-built URL: it must exist, be a regular (non-symlink)
