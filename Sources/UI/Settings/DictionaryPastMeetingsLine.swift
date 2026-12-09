@@ -353,7 +353,7 @@ final class DictionaryPastMeetingsModel: ObservableObject {
 
 /// Lets a newer count stop an older one that is already reading files on a
 /// background thread.
-private final class ScanCancellationToken: @unchecked Sendable {
+final class ScanCancellationToken: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
 
