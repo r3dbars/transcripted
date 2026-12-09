@@ -28,27 +28,39 @@ public enum RecordingValidator {
 
     /// Performs all pre-recording validation checks.
     /// - Parameter paths: Filesystem layout to probe. Defaults to `CoreStoragePaths.default`.
+    ///   When it carries a `transcriptsProvider`, that folder is the one probed:
+    ///   the host has already resolved its library (and any offline fallback).
     public static func validateRecordingConditions(paths: CoreStoragePaths = .default) -> ValidationResult {
-        // Validate custom save path if set
-        if let customPath = normalizedCustomSavePath(),
-           !customPath.isEmpty {
-            if let rawPathResult = validateRawSavePath(customPath) {
-                return rawPathResult
-            }
-
-            let savePathResult = validateSavePath(URL(fileURLWithPath: customPath))
-            if case .failure(_) = savePathResult {
+        let target: SaveTarget
+        if paths.transcriptsProvider != nil {
+            target = resolvedSaveTarget(paths: paths)
+            let savePathResult = validateSavePath(target.url)
+            if case .failure = savePathResult {
                 return savePathResult
             }
+        } else {
+            // Validate custom save path if set
+            if let customPath = normalizedCustomSavePath(),
+               !customPath.isEmpty {
+                if let rawPathResult = validateRawSavePath(customPath) {
+                    return rawPathResult
+                }
+
+                let savePathResult = validateSavePath(URL(fileURLWithPath: customPath))
+                if case .failure(_) = savePathResult {
+                    return savePathResult
+                }
+            }
+            target = resolvedSaveTarget(paths: paths)
         }
 
         // Check disk space
-        if let diskSpaceResult = checkDiskSpace(paths: paths), case .failure(_) = diskSpaceResult {
+        if let diskSpaceResult = checkDiskSpace(at: target.url), case .failure(_) = diskSpaceResult {
             return diskSpaceResult
         }
 
         // Check file permissions
-        if let permissionsResult = checkFilePermissions(paths: paths), case .failure(_) = permissionsResult {
+        if let permissionsResult = checkFilePermissions(target), case .failure(_) = permissionsResult {
             return permissionsResult
         }
 
@@ -61,9 +73,7 @@ public enum RecordingValidator {
     }
 
     /// Checks if sufficient disk space is available on the configured save volume
-    private static func checkDiskSpace(paths: CoreStoragePaths) -> ValidationResult? {
-        let checkPath = resolvedSaveDirectory(paths: paths)
-
+    private static func checkDiskSpace(at checkPath: URL) -> ValidationResult? {
         do {
             let probeURL = diskSpaceProbeURL(for: checkPath)
             let values = try probeURL.resourceValues(forKeys: [.volumeAvailableCapacityKey])
@@ -98,10 +108,15 @@ public enum RecordingValidator {
     }
 
     /// Checks if we have write permissions to the configured transcripts folder
-    private static func checkFilePermissions(paths: CoreStoragePaths) -> ValidationResult? {
-        let transcriptsDir = resolvedSaveDirectory(paths: paths)
-        // Ensure the directory exists before probing — first run on a new install starts with nothing
-        try? FileManager.default.createDirectory(at: transcriptsDir, withIntermediateDirectories: true)
+    static func checkFilePermissions(_ target: SaveTarget) -> ValidationResult? {
+        let transcriptsDir = target.url
+        // Ensure the directory exists before probing — first run on a new install
+        // starts with nothing. Only Core's own default folder gets missing parents;
+        // a custom or host-resolved library root that is gone must stay gone.
+        try? FileManager.default.createDirectory(
+            at: transcriptsDir,
+            withIntermediateDirectories: target.mayCreateParents
+        )
 
         let testFile = transcriptsDir.appendingPathComponent(".murmur_permission_test")
 
@@ -116,7 +131,25 @@ public enum RecordingValidator {
         }
     }
 
+    /// The folder the preflight probes, and whether its missing parents may be
+    /// created (true only for the layout's own `transcripts` folder).
+    struct SaveTarget: Equatable {
+        let url: URL
+        let mayCreateParents: Bool
+    }
+
+    static func resolvedSaveTarget(paths: CoreStoragePaths) -> SaveTarget {
+        if let provider = paths.transcriptsProvider {
+            return SaveTarget(url: provider(), mayCreateParents: false)
+        }
+        let url = resolvedSaveDirectory(paths: paths)
+        return SaveTarget(url: url, mayCreateParents: url == paths.transcripts)
+    }
+
     static func resolvedSaveDirectory(paths: CoreStoragePaths) -> URL {
+        if let provider = paths.transcriptsProvider {
+            return provider()
+        }
         if let customPath = normalizedCustomSavePath(),
            !customPath.isEmpty {
             if validateRawSavePath(customPath) != nil {

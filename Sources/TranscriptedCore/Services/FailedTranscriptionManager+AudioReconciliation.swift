@@ -179,6 +179,46 @@ extension FailedTranscriptionManager {
         return (healed, true)
     }
 
+    /// True when both URLs sit under an allowed root, re-reading the current
+    /// library once before saying no (a failed meeting archived after a
+    /// library switch lives under the new root).
+    func areSafeAudioURLsAfterRootRefresh(_ micURL: URL, _ systemURL: URL?) -> Bool {
+        let check = { self.isSafeAudioURL(micURL) && (systemURL.map(self.isSafeAudioURL) ?? true) }
+        if check() { return true }
+        refreshAudioArchiveRoot()
+        return check()
+    }
+
+    /// A row whose file is gone from an allowed path, while the same
+    /// `<stem>_audio/<file>` exists under the current archive root (a Move
+    /// copied it there and removed the original), points at the copy.
+    func healMovedAudioReferences(of entry: FailedTranscription) -> (entry: FailedTranscription, didHeal: Bool) {
+        func movedCopy(of url: URL) -> URL? {
+            guard !FileManager.default.fileExists(atPath: url.path),
+                  let candidate = relocatedAudioURL(for: url),
+                  Self.canonicalFileURL(candidate) != Self.canonicalFileURL(url),
+                  FileManager.default.fileExists(atPath: candidate.path),
+                  isSafeAudioURL(candidate) else { return nil }
+            return candidate
+        }
+        var healed = entry
+        var didHeal = false
+        if let moved = movedCopy(of: entry.micAudioURL) {
+            healed.micAudioURL = moved
+            didHeal = true
+        }
+        if let systemURL = entry.systemAudioURL, let moved = movedCopy(of: systemURL) {
+            healed.systemAudioURL = moved
+            didHeal = true
+        }
+        if didHeal {
+            AppLogger.pipeline.info("Healed failed transcription audio paths after a capture library move", [
+                "id": entry.id.uuidString
+            ])
+        }
+        return (healed, didHeal)
+    }
+
     private func relocatedAudioURL(for url: URL) -> URL? {
         let directory = url.deletingLastPathComponent()
         guard directory.lastPathComponent.hasSuffix("_audio") else { return nil }

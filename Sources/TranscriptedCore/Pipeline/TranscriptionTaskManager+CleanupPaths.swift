@@ -71,6 +71,23 @@ extension TranscriptionTaskManager {
         retainedAudioDirectoryProvider?() ?? retainedAudioDirectory
     }
 
+    /// The folder a run saves into: a replacement keeps its target's folder;
+    /// otherwise the host's live meetings folder when it gave one, so a
+    /// library switch during transcription lands the meeting in the new one.
+    func resolvedTranscriptOutputFolder(_ outputFolder: URL, replacing targetURL: URL?) -> URL {
+        guard targetURL == nil, let transcriptOutputFolderProvider else { return outputFolder }
+        return transcriptOutputFolderProvider()
+    }
+
+    /// Where a saved transcript's audio is retained. With a live meetings
+    /// folder it is always next to the saved Markdown (`<folder>/audio`), so
+    /// the two can't end up in different libraries. Nil when retention is off.
+    func resolvedRetainedAudioDirectory(forSavedTranscript savedURL: URL) -> URL? {
+        guard let configured = resolvedRetainedAudioDirectory() else { return nil }
+        guard transcriptOutputFolderProvider != nil else { return configured }
+        return savedURL.deletingLastPathComponent().appendingPathComponent("audio", isDirectory: true)
+    }
+
     func resolvedTranscriptFormatOptions(hasMicAudio: Bool, hasSystemAudio: Bool = true) -> TranscriptFormatOptions {
         var audioSources: [TranscriptAudioSource] = []
         if hasMicAudio {

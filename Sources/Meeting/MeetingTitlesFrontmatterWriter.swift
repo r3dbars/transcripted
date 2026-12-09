@@ -232,21 +232,11 @@ enum MeetingTitlesFrontmatterWriter {
     /// and every other control character and byte-order mark is dropped.
     /// Quotes, backslashes and tabs are escaped by `quotedYAMLScalar`.
     static func yamlSafe(_ value: String) -> String {
-        var scalars = String.UnicodeScalarView()
-        for scalar in value.unicodeScalars {
-            switch scalar.value {
-            case 0x0A, 0x0D, 0x85, 0x2028, 0x2029:
-                scalars.append(" ")
-            case 0x09:
-                scalars.append(scalar)
-            case 0xFEFF:
-                continue
-            default:
-                if scalar.properties.generalCategory == .control { continue }
-                scalars.append(scalar)
-            }
-        }
-        return String(scalars).split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
+        TranscriptFrontmatter.yamlPrintable(value)
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .split(separator: " ", omittingEmptySubsequences: true)
+            .joined(separator: " ")
     }
 }
 

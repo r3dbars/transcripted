@@ -71,9 +71,8 @@ public class Audio: ObservableObject, @unchecked Sendable {
     /// at each start in `prepareForNewRecordingStart`.
     @Published public internal(set) var systemAudioStreaming: Bool = false
 
-    // Base mic URL set at recording start. If recovery creates additional mic WAV
-    // segments, this remains the anchor used to name any merged output passed to
-    // the pipeline on stop.
+    // Base mic URL set at recording start. If recovery adds mic WAV segments,
+    // this stays the anchor that names the merged output passed on stop.
     var originalMicAudioFileURL: URL?
     /// System-audio URL set when the WAV is created, not after I/O start
     /// returns. Stop reads this (and ownership / journal) instead of relying
@@ -398,14 +397,15 @@ public class Audio: ObservableObject, @unchecked Sendable {
         }
     }
 
-    // Test seam: runs on the recovery thread right after a mic recovery
-    // retires its writer. Stands in for Stop reaching the mic file queue at
-    // that instant. Always nil in the app.
+    // Test seams, always nil in the app. The first runs on the recovery thread
+    // right after a mic recovery retires its writer, standing in for Stop
+    // reaching the mic file queue at that instant.
     var afterMicRecoveryWriterRetiredForTesting: (() -> Void)?
-
-    // Test seam: intercepts a mic recovery the write path starts (format
-    // mismatch, write-failure reopen) so tests never touch `inputNode`.
+    // Intercepts a mic recovery the write path starts (format mismatch,
+    // write-failure reopen) so tests never touch `inputNode`.
     var micFormatRecoveryHandlerForTesting: ((UInt64) -> Void)?
+    // Picks a pinned mic's replacement so tests never read real devices.
+    var pinnedMicrophoneReplacementLookupForTesting: ((AudioDeviceID) throws -> MeetingInputDeviceSelection)?
 
     // Test seam: runs on the advancing thread right after the generation
     // moves, outside the lock. Lets a test deliver a buffer at the exact

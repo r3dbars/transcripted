@@ -105,13 +105,14 @@ public struct TranscriptionResult: Sendable {
     public var micUtteranceCount: Int { micUtterances.count }
     public var systemUtteranceCount: Int { systemUtterances.count }
 
-    /// Word count estimates (split by whitespace)
+    /// Word count estimates (`TranscriptWordCount`: whitespace, or the
+    /// system word breaker for scripts written without spaces)
     public var micWordCount: Int {
-        micUtterances.reduce(0) { $0 + $1.transcript.split(separator: " ").count }
+        micUtterances.reduce(0) { $0 + TranscriptWordCount.count($1.transcript) }
     }
 
     public var systemWordCount: Int {
-        systemUtterances.reduce(0) { $0 + $1.transcript.split(separator: " ").count }
+        systemUtterances.reduce(0) { $0 + TranscriptWordCount.count($1.transcript) }
     }
 
     /// Unique speaker IDs in system audio

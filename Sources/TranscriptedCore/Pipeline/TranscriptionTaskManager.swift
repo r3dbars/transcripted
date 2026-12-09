@@ -164,6 +164,12 @@ public class TranscriptionTaskManager: ObservableObject {
     let retainedAudioDirectoryProvider: (() -> URL?)?
     /// The host's current authorized meeting folder, read again when a review saves.
     let transcriptDirectoryProvider: (@Sendable () -> URL?)?
+    /// The host's live meetings folder. When set, a new transcript is saved
+    /// into this folder as read at save time (not the folder captured when the
+    /// job started), and its retained audio goes to that folder's `audio`
+    /// child, so a library switch mid-transcription can't split the two.
+    /// Replacement runs keep their target file.
+    let transcriptOutputFolderProvider: (() -> URL)?
     let transcriptFormatOptionsProvider: (() -> TranscriptFormatOptions)?
     let cleanupDirectories: [URL]
     /// Audio the app layer has spoken for but that Core cannot see on its own.
@@ -257,6 +263,7 @@ public class TranscriptionTaskManager: ObservableObject {
         retainedAudioDirectoryProvider: (() -> URL?)? = nil,
         transcriptDirectoryProvider: (@Sendable () -> URL?)? = nil,
         transcriptFormatOptionsProvider: (() -> TranscriptFormatOptions)? = nil,
+        transcriptOutputFolderProvider: (() -> URL)? = nil,
         statsStore: (any StatsStore)? = nil,
         notifier: TranscriptNotifier? = nil
     ) {
@@ -267,6 +274,7 @@ public class TranscriptionTaskManager: ObservableObject {
         self.retainedAudioDirectoryProvider = retainedAudioDirectoryProvider
         self.transcriptDirectoryProvider = transcriptDirectoryProvider
         self.transcriptFormatOptionsProvider = transcriptFormatOptionsProvider
+        self.transcriptOutputFolderProvider = transcriptOutputFolderProvider
         self.cleanupDirectories = (cleanupDirectories ?? [speakerClipsDirectory])
             .map(Self.canonicalDirectoryURL)
         self.transcription = Transcription(

@@ -33,6 +33,12 @@ public struct CoreStoragePaths: Sendable {
     /// Directory for JSON Lines log files.
     public let logs: URL
 
+    /// The meetings folder a new capture saves to right now. A host whose
+    /// capture library can move or go offline passes this, so checks made
+    /// after launch use the live folder (including its fallback to the
+    /// default library) instead of the launch-time `transcripts`.
+    public let transcriptsProvider: (@Sendable () -> URL)?
+
     public init(
         transcripts: URL,
         speakerDB: URL,
@@ -40,7 +46,8 @@ public struct CoreStoragePaths: Sendable {
         failedQueue: URL,
         speakerClips: URL,
         audioCaptures: URL,
-        logs: URL
+        logs: URL,
+        transcriptsProvider: (@Sendable () -> URL)? = nil
     ) {
         self.transcripts = transcripts
         self.speakerDB = speakerDB
@@ -49,6 +56,12 @@ public struct CoreStoragePaths: Sendable {
         self.speakerClips = speakerClips
         self.audioCaptures = audioCaptures
         self.logs = logs
+        self.transcriptsProvider = transcriptsProvider
+    }
+
+    /// `transcriptsProvider`'s folder when the host gave one, else `transcripts`.
+    public var currentTranscripts: URL {
+        transcriptsProvider?() ?? transcripts
     }
 
     /// Default Transcripted layout:

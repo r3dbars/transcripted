@@ -100,7 +100,9 @@ extension TranscriptionTaskManager {
         systemURL: URL?,
         savedURL: URL
     ) async -> RecordingAudioArchiveOutcome {
-        let retainedAudioDirectory = await MainActor.run { self.resolvedRetainedAudioDirectory() }
+        let retainedAudioDirectory = await MainActor.run {
+            self.resolvedRetainedAudioDirectory(forSavedTranscript: savedURL)
+        }
         guard let retainedAudioDirectory else {
             return RecordingAudioArchiveOutcome(
                 // Retention is disabled, so the committed transcript is the

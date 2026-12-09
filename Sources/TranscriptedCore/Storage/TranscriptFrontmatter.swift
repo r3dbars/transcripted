@@ -242,12 +242,44 @@ public enum TranscriptFrontmatter {
     /// Escape special characters for safe YAML string interpolation.
     /// Security: YAML double-quoted scalars prohibit raw newlines/tabs — an unescaped \n
     /// ends the scalar value, letting subsequent text be parsed as additional YAML keys.
+    /// Characters a strict reader rejects are filtered first (`yamlPrintable`).
     static func escapeYAML(_ s: String) -> String {
-        s.replacingOccurrences(of: "\\", with: "\\\\")
+        yamlPrintable(s).replacingOccurrences(of: "\\", with: "\\\\")
          .replacingOccurrences(of: "\"", with: "\\\"")
          .replacingOccurrences(of: "\n", with: "\\n")
          .replacingOccurrences(of: "\r", with: "\\r")
          .replacingOccurrences(of: "\t", with: "\\t")
+    }
+
+    /// Text a strict YAML reader accepts inside double quotes once
+    /// `escapeYAML` has escaped it: U+0085, U+2028 and U+2029 (line breaks to
+    /// YAML) become spaces, and every other control character and byte-order
+    /// mark is dropped. `\n`, `\r` and `\t` stay for `escapeYAML` to escape.
+    public static func yamlPrintable(_ value: String) -> String {
+        guard value.unicodeScalars.contains(where: needsYAMLPrintableFilter) else { return value }
+        var scalars = String.UnicodeScalarView()
+        for scalar in value.unicodeScalars {
+            switch scalar.value {
+            case 0x0A, 0x0D, 0x09:
+                scalars.append(scalar)
+            case 0x85, 0x2028, 0x2029:
+                scalars.append(" ")
+            case 0xFEFF:
+                continue
+            default:
+                if scalar.properties.generalCategory == .control { continue }
+                scalars.append(scalar)
+            }
+        }
+        return String(scalars)
+    }
+
+    private static func needsYAMLPrintableFilter(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x0A, 0x0D, 0x09: return false
+        case 0x85, 0x2028, 0x2029, 0xFEFF: return true
+        default: return scalar.properties.generalCategory == .control
+        }
     }
 
     /// Decode a YAML double-quoted scalar (`\"`, `\\`, `\n`, `\r`, `\t`).
