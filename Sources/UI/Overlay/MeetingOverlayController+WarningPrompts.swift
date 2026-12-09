@@ -96,7 +96,7 @@ extension MeetingOverlayController {
             var run = MeetingInactivityCountdownRun(
                 remaining: self.promptSecondsRemaining,
                 wasVisible: self.meetingPromptIsCurrentlyVisible(),
-                pauseWhileHidden: self.meetingSession?.audioInactivityWarning?.kind == .callEnded
+                pauseWhileHidden: self.promptCountdownPausesWhileHidden()
             )
 
             while run.remaining > 0 {
@@ -108,7 +108,7 @@ extension MeetingOverlayController {
                 let warning = self.meetingSession?.audioInactivityWarning
                 _ = run.tick(
                     isVisible: self.meetingPromptIsCurrentlyVisible(),
-                    pauseWhileHidden: warning?.kind == .callEnded,
+                    pauseWhileHidden: self.promptCountdownPausesWhileHidden(),
                     fullSeconds: warning?.countdownSeconds ?? run.remaining
                 )
                 self.promptSecondsRemaining = run.remaining
@@ -116,6 +116,13 @@ extension MeetingOverlayController {
 
             self.handlePromptCountdownExpired(identity: identity, coveredSeconds: run.coveredSeconds)
         }
+    }
+
+    /// Meeting ended? and the missed-call nudge must be seen before they
+    /// act or go, so they wait while something else (a dictation, a call
+    /// prompt) has the drop-down. No sound never waits.
+    private func promptCountdownPausesWhileHidden() -> Bool {
+        promptKind == .missedCall || meetingSession?.audioInactivityWarning?.kind == .callEnded
     }
 
     /// The island reports whether the meeting warning drop is the one on

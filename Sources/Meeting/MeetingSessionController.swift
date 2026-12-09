@@ -178,7 +178,7 @@ extension MeetingSessionController {
 
         let resolvedMeetingTitle = MeetingRecordingTitlePolicy.resolve(
             explicitTitle: suggestedTitle,
-            calendarTitle: calendarSuggestedTitleProvider?()
+            calendarTitle: calendarSuggestedTitleProvider?(detectedCallCandidate)
         )
         activeRecordingTrigger = trigger
         activeRecordingIdentity = UUID()

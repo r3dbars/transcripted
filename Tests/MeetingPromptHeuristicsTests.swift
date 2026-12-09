@@ -579,6 +579,10 @@ func testMeetingPromptHeuristics() {
             "a frontmost native conferencing app maps to its own provider"
         )
         assertNil(
+            MeetingPromptProvider.cameraCallProvider(forFrontmostBundleID: "com.apple.FaceTime"),
+            "FaceTime turns the camera on just for being open, so the camera alone is not a FaceTime call"
+        )
+        assertNil(
             MeetingPromptProvider.cameraCallProvider(forFrontmostBundleID: "com.apple.PhotoBooth"),
             "the camera on while Photo Booth is frontmost is a selfie, not a call — no provider, no prompt"
         )

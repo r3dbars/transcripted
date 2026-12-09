@@ -465,14 +465,15 @@ enum NotchIslandPresentation {
     }
 
     /// The meeting warning drop is on screen unless a dictation (or its
-    /// message) has the island. Closing the drop still counts as on screen:
-    /// the person already saw Keep recording. Covered by a take or error
-    /// does not.
+    /// message) or a call prompt has the island. Closing the drop still
+    /// counts as on screen: the person already saw Keep recording. Covered
+    /// by a take or error does not.
     static func meetingPromptIsOnScreen(
         dictation: NotchIslandDictationContent?,
-        meeting: NotchIslandMeetingContent?
+        meeting: NotchIslandMeetingContent?,
+        callPrompt: NotchIslandCallPromptContent? = nil
     ) -> Bool {
-        meeting?.prompt != nil && dictation == nil
+        meeting?.prompt != nil && dictation == nil && callPrompt == nil
     }
 
     static func speakerReviewKeepsKeyboard(

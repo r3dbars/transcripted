@@ -199,6 +199,9 @@ final class MeetingPromptDetector {
     // the same call coming back (a device switch restarts the app's audio),
     // so it inherits the decline (`carryOverEndedNativeNotNows`).
     var endedNativeDeclines: [String: EndedNativeNotNowCall] = [:]
+    // A call's quiet was cut when it ended; its app's "is open" reminder
+    // keeps the uncut window (`keepOpenAppReminderQuiet`).
+    var openAppReminderQuiet: [MeetingPromptProvider: (until: Date, reason: String)] = [:]
     // One suppression event per candidate + reason per window. It was 90s,
     // which re-sent the same "still snoozed" event every poll for the whole
     // call and made suppressions most of the prompt event volume.
@@ -497,6 +500,7 @@ final class MeetingPromptDetector {
         snoozedUntil = snoozedUntil.filter { $0.value > now }
         pendingUntil = pendingUntil.filter { $0.value > now }
         runtimeSuppressedUntil = runtimeSuppressedUntil.filter { $0.value > now }
+        openAppReminderQuiet = openAppReminderQuiet.filter { $0.value.until > now }
         cooldownReasons = cooldownReasons.filter { entry in
             (snoozedUntil[entry.key] ?? pendingUntil[entry.key]) != nil
         }

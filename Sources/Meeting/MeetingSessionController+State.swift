@@ -148,7 +148,8 @@ final class MeetingSessionController: ObservableObject {
     let voiceprintMigrationGate = SpeakerVoiceprintMigrationGate()
     private let statsDatabase: StatsDatabase
     let downloader: MeetingModelDownloader
-    var calendarSuggestedTitleProvider: (() -> String?)?
+    /// Given the detected call a prompt started the recording for, if any.
+    var calendarSuggestedTitleProvider: ((MeetingPromptDetector.Candidate?) -> String?)?
     /// The app closes new capture admission while async Quit cleanup runs.
     var recordingStartAllowed: @MainActor () -> Bool = { true }
 

@@ -133,7 +133,7 @@ extension MeetingOverlayController {
     // two ways to capture next time. The panel renders `detail` as one
     // truncating line, so the copy stays short.
     func missedCallPromptDisplay(call: MeetingPromptUnrecordedCall) -> PromptDisplay {
-        let surface = call.provider == .googleMeet
+        let surface = call.isGenericBrowserCall
             ? "Browser call"
             : "\(call.provider.displayName) call"
         let length = formatInactiveDuration(call.duration)

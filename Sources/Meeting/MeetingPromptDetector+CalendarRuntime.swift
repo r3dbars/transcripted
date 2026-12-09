@@ -7,13 +7,20 @@ extension MeetingPromptDetector {
     // Members here that drop `private` do so only because another
     // MeetingPromptDetector file uses them; treat them as private to the type.
 
-    func currentSuggestedTranscriptTitle(now: Date = Date()) -> String? {
+    /// The calendar title a new recording takes. One started from a detected
+    /// call's prompt takes it only from an event for that call's provider, so
+    /// a FaceTime call never borrows a Zoom event's title; a browser call we
+    /// could not name could be any provider, so it takes none.
+    func currentSuggestedTranscriptTitle(for detectedCall: Candidate? = nil, now: Date = Date()) -> String? {
         guard calendarAccessGranted() else { return nil }
+        let adHocCall = detectedCall.flatMap { $0.reason.isAdHocCallSignal ? $0 : nil }
+        if adHocCall?.isGenericBrowserCall == true { return nil }
         return upcomingCalendarCandidates(
             now: now,
             runningBundleIDs: [],
             frontmostBundleID: nil
         )
+        .filter { adHocCall == nil || $0.candidate.provider == adHocCall?.provider }
         .sorted(by: sortCandidates)
         .lazy
         .compactMap(\.candidate.suggestedTranscriptTitle)
@@ -89,8 +96,16 @@ extension MeetingPromptDetector {
         MeetingPromptProvider.allCases.compactMap { provider in
             guard provider.supportsRuntimeOnlyPrompt else { return nil }
             guard provider.activeBundleIdentifiers.contains(where: runningBundleIDs.contains) else { return nil }
+            // The provider-wide quiet, or the reminder's own quiet left over
+            // after a call's quiet was cut at hang-up.
+            var cooldown: String?
+            var quiet = false
             if let suppressedUntil = runtimeSuppressedUntil[provider], suppressedUntil > now {
-                let cooldown = runtimeSuppressionReasons[provider]
+                (quiet, cooldown) = (true, runtimeSuppressionReasons[provider])
+            } else if let reminder = openAppReminderQuiet[provider], reminder.until > now {
+                (quiet, cooldown) = (true, reminder.reason)
+            }
+            if quiet {
                 recordSuppression(
                     candidate: runtimeCandidate(for: provider, now: now),
                     reason: cooldown == MeetingPromptSuppressionReason.declinedThisCall.rawValue ? .declinedThisCall : .runtimeSuppressed,
