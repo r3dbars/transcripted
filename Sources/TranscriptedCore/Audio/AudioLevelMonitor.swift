@@ -126,8 +126,10 @@ extension Audio {
         if currentLevel > silenceThreshold {
             // Audio detected - reset silence tracking
             lastNonSilentTime = now
-            isSilent = false
-            silenceDuration = 0
+            // Assign only on change: each @Published set fires
+            // objectWillChange even when the value is the same.
+            if isSilent { isSilent = false }
+            if silenceDuration != 0 { silenceDuration = 0 }
         } else {
             // Below threshold - we're in silence
             isSilent = true
@@ -203,13 +205,20 @@ extension Audio {
 
             guard let silenceStart = systemAudioSilenceStart else { return }
             let silenceDuration = now.timeIntervalSince(silenceStart)
-            if silenceDuration > systemAudioSilenceThreshold {
+            // Once main shows `.silent` for this stretch, stop dispatching a
+            // no-op to main every ~130 ms. Any other status clears the report
+            // (`systemAudioStatus.didSet`), so a recovery that sets `.healthy`
+            // mid-stretch is flagged again on the next tick, as before.
+            if silenceDuration > systemAudioSilenceThreshold, !systemAudioSilenceReported {
                 // Prolonged silence - show warning (but only if not already in a worse state)
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }
                     if self.systemAudioStatus == .healthy {
                         self.systemAudioStatus = .silent
                         AppLogger.audioSystem.warning("System audio silent", ["duration": "\(Int(silenceDuration))s"])
+                    }
+                    if self.systemAudioStatus == .silent, self.systemAudioSilenceStart != nil {
+                        self.systemAudioSilenceReported = true
                     }
                 }
             }

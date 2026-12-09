@@ -123,7 +123,7 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
     var converter: AVAudioConverter?
     var muteTimeline: MeetingMicMuteTimeline?
     var continuity = MicCaptureContinuity()
-    var roomLevelHandler: ((Float) -> Void)?
+    var roomLevelHandler: ((() -> Float) -> Void)?
     var callback: ((AVAudioPCMBuffer, Float) -> Void)?
     var eventHandler: ((PinnedMicrophoneCaptureEvent) -> Void)?
     private var timer: DispatchSourceTimer?
@@ -254,7 +254,7 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
 
     func start(
         muteTimeline: MeetingMicMuteTimeline?,
-        roomLevelHandler: ((Float) -> Void)?,
+        roomLevelHandler: ((() -> Float) -> Void)?,
         bufferCallback: @escaping (AVAudioPCMBuffer, Float) -> Void,
         eventHandler: @escaping (PinnedMicrophoneCaptureEvent) -> Void
     ) throws {
@@ -339,7 +339,7 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
                 if let tail, let tailFormat {
                     for _ in 0..<tail.capacity {
                         guard generation == finishGeneration, let popped = tail.pop(format: tailFormat) else { break }
-                        deliver(popped.buffer, hostSeconds: popped.hostSeconds, received: popped.received)
+                        autoreleasepool { deliver(popped.buffer, hostSeconds: popped.hostSeconds, received: popped.received) }
                     }
                 }
                 if generation == finishGeneration, let recording = format {

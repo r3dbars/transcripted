@@ -36,10 +36,23 @@ extension Audio {
             self.diskCheckCounter += 1
             if self.diskCheckCounter >= 150 {
                 self.diskCheckCounter = 0
-                if let attrs = try? FileManager.default.attributesOfFileSystem(forPath: self.paths.audioCaptures.path),
-                   let freeSpace = attrs[FileAttributeKey.systemFreeSize] as? Int64 {
-                    self.reactToFreeDiskSpace(freeSpace)
-                }
+                self.checkFreeDiskSpaceOffMain()
+            }
+        }
+    }
+
+    /// The volume stat can block on a slow, external or network library, so
+    /// it runs on a utility queue; the result comes back to main and only
+    /// acts on the recording that asked.
+    private func checkFreeDiskSpaceOffMain() {
+        let path = paths.audioCaptures.path
+        let generation = recordingSessionGeneration
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let attrs = try? FileManager.default.attributesOfFileSystem(forPath: path),
+                  let freeSpace = attrs[FileAttributeKey.systemFreeSize] as? Int64 else { return }
+            DispatchQueue.main.async {
+                guard let self, self.recordingSessionGeneration == generation, self.isRecording else { return }
+                self.reactToFreeDiskSpace(freeSpace)
             }
         }
     }
