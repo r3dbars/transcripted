@@ -17,9 +17,124 @@ struct AccessibilityBridge {
     /// a merely slow one. Timing out degrades to the caller's placement
     /// fallback (anchor rect, then mouse location), which is cosmetic.
     private static let messagingTimeout: Float = 2
+    private static let roleAndSubroleAttributes: CFArray = [
+        kAXRoleAttribute as CFString,
+        kAXSubroleAttribute as CFString,
+    ] as CFArray
+    private static let focusedTextRectAttributes: CFArray = [
+        kAXRoleAttribute as CFString,
+        kAXSubroleAttribute as CFString,
+        kAXPositionAttribute as CFString,
+        kAXSizeAttribute as CFString,
+    ] as CFArray
+
+    enum SubroleResolution: Equatable {
+        case value(String?)
+        case failed
+    }
+
+    private enum BatchReadResult {
+        case success(NSArray)
+        case fallbackToSingleAttributeReads
+        case failed
+    }
 
     /// Return the focused text element in the given app, or nil if not a text field.
     static func focusedTextElement(for app: NSRunningApplication) -> AXUIElement? {
+        guard let axElement = focusedElement(for: app) else { return nil }
+
+        switch copyMultipleAttributes(roleAndSubroleAttributes, expectedCount: 2, from: axElement) {
+        case .success(let values):
+            guard acceptsFocusedTextElement(
+                roleValue: values.object(at: 0) as AnyObject,
+                subroleValue: values.object(at: 1) as AnyObject
+            ) else {
+                return nil
+            }
+            return axElement
+        case .fallbackToSingleAttributeReads:
+            return isAcceptedFocusedTextElementSingleRead(axElement) ? axElement : nil
+        case .failed:
+            return nil
+        }
+    }
+
+    nonisolated static func acceptsFocusedTextRole(_ role: String, subrole: String?) -> Bool {
+        AccessibilityFocusedTextPolicy.accepts(role: role, subrole: subrole)
+    }
+
+    /// Find the screen rect of the focused text field in the given app.
+    /// Batches role, subrole, position, and size into a single Mach IPC round
+    /// trip after fetching the focused element (2 IPCs total instead of 5).
+    static func focusedTextFieldRect(for app: NSRunningApplication) -> CGRect? {
+        guard let axElement = focusedElement(for: app) else { return nil }
+
+        switch copyMultipleAttributes(focusedTextRectAttributes, expectedCount: 4, from: axElement) {
+        case .success(let values):
+            return decodeFocusedTextFieldRect(
+                roleValue: values.object(at: 0) as AnyObject,
+                subroleValue: values.object(at: 1) as AnyObject,
+                positionValue: values.object(at: 2) as AnyObject,
+                sizeValue: values.object(at: 3) as AnyObject
+            )
+        case .fallbackToSingleAttributeReads:
+            guard isAcceptedFocusedTextElementSingleRead(axElement) else { return nil }
+            return readRectSingleAttributes(from: axElement)
+        case .failed:
+            return nil
+        }
+    }
+
+    nonisolated static func shouldFallbackFromBatchError(_ error: AXError) -> Bool {
+        error == .attributeUnsupported || error == .illegalArgument
+    }
+
+    nonisolated static func shouldTreatSubroleErrorAsMissing(_ error: AXError) -> Bool {
+        error == .noValue || error == .attributeUnsupported
+    }
+
+    nonisolated static func resolveSubrole(from value: AnyObject) -> SubroleResolution {
+        if let string = value as? String {
+            return .value(string)
+        }
+        if CFGetTypeID(value) == CFNullGetTypeID() {
+            return .value(nil)
+        }
+        if let axVal = axValue(from: value), AXValueGetType(axVal) == .axError {
+            var error = AXError.success
+            if AXValueGetValue(axVal, .axError, &error),
+               shouldTreatSubroleErrorAsMissing(error) {
+                return .value(nil)
+            }
+            return .failed
+        }
+        return .value(nil)
+    }
+
+    nonisolated static func acceptsFocusedTextElement(
+        roleValue: AnyObject,
+        subroleValue: AnyObject
+    ) -> Bool {
+        guard let role = roleValue as? String else { return false }
+        guard case .value(let subrole) = resolveSubrole(from: subroleValue) else { return false }
+        return acceptsFocusedTextRole(role, subrole: subrole)
+    }
+
+    nonisolated static func decodeFocusedTextFieldRect(
+        roleValue: AnyObject,
+        subroleValue: AnyObject,
+        positionValue: AnyObject,
+        sizeValue: AnyObject
+    ) -> CGRect? {
+        // Validate role and subrole before touching geometry so secure text
+        // fields are never exposed.
+        guard acceptsFocusedTextElement(roleValue: roleValue, subroleValue: subroleValue) else {
+            return nil
+        }
+        return decodeRect(positionValue: positionValue, sizeValue: sizeValue)
+    }
+
+    private static func focusedElement(for app: NSRunningApplication) -> AXUIElement? {
         guard AXIsProcessTrusted() else { return nil }
 
         let pid = app.processIdentifier
@@ -35,35 +150,65 @@ struct AccessibilityBridge {
         // queries below go to the focused element, not the application, so
         // bound those round trips too.
         AXUIElementSetMessagingTimeout(axElement, messagingTimeout)
-
-        var roleRef: AnyObject?
-        AXUIElementCopyAttributeValue(axElement, kAXRoleAttribute as CFString, &roleRef)
-        let role = roleRef as? String ?? ""
-
-        var subroleRef: AnyObject?
-        AXUIElementCopyAttributeValue(axElement, kAXSubroleAttribute as CFString, &subroleRef)
-        let subrole = subroleRef as? String
-
-        guard acceptsFocusedTextRole(role, subrole: subrole) else { return nil }
-
         return axElement
     }
 
-    nonisolated static func acceptsFocusedTextRole(_ role: String, subrole: String?) -> Bool {
-        AccessibilityFocusedTextPolicy.accepts(role: role, subrole: subrole)
+    private static func copyMultipleAttributes(
+        _ attributes: CFArray,
+        expectedCount: Int,
+        from axElement: AXUIElement
+    ) -> BatchReadResult {
+        var valuesRef: CFArray?
+        let result = AXUIElementCopyMultipleAttributeValues(axElement, attributes, [], &valuesRef)
+        if result == .success {
+            guard let rawValues = valuesRef else { return .failed }
+            let values = rawValues as NSArray
+            guard values.count == expectedCount else { return .failed }
+            return .success(values)
+        }
+        if shouldFallbackFromBatchError(result) {
+            return .fallbackToSingleAttributeReads
+        }
+        return .failed
     }
 
-    /// Find the screen rect of the focused text field in the given app.
-    static func focusedTextFieldRect(for app: NSRunningApplication) -> CGRect? {
-        guard let axElement = focusedTextElement(for: app) else { return nil }
+    private static func isAcceptedFocusedTextElementSingleRead(_ axElement: AXUIElement) -> Bool {
+        var roleRef: AnyObject?
+        let roleResult = AXUIElementCopyAttributeValue(axElement, kAXRoleAttribute as CFString, &roleRef)
+        guard roleResult == .success, let role = roleRef as? String else { return false }
+        // Bail before issuing a subrole IPC when the role itself cannot pass
+        // (e.g., AXSecureTextField or non-text controls like AXButton).
+        guard acceptsFocusedTextRole(role, subrole: nil) else { return false }
 
+        var subroleRef: AnyObject?
+        let subroleResult = AXUIElementCopyAttributeValue(axElement, kAXSubroleAttribute as CFString, &subroleRef)
+        let subrole: String?
+        if subroleResult == .success {
+            subrole = subroleRef as? String
+        } else if shouldTreatSubroleErrorAsMissing(subroleResult) {
+            subrole = nil
+        } else {
+            return false
+        }
+
+        return acceptsFocusedTextRole(role, subrole: subrole)
+    }
+
+    private static func readRectSingleAttributes(from axElement: AXUIElement) -> CGRect? {
         var posRef: AnyObject?
-        var sizeRef: AnyObject?
-        AXUIElementCopyAttributeValue(axElement, kAXPositionAttribute as CFString, &posRef)
-        AXUIElementCopyAttributeValue(axElement, kAXSizeAttribute as CFString, &sizeRef)
+        let posResult = AXUIElementCopyAttributeValue(axElement, kAXPositionAttribute as CFString, &posRef)
+        guard posResult == .success else { return nil }
 
-        guard let posValue = axValue(from: posRef),
-              let sizeValue = axValue(from: sizeRef) else { return nil }
+        var sizeRef: AnyObject?
+        let sizeResult = AXUIElementCopyAttributeValue(axElement, kAXSizeAttribute as CFString, &sizeRef)
+        guard sizeResult == .success else { return nil }
+
+        return decodeRect(positionValue: posRef, sizeValue: sizeRef)
+    }
+
+    nonisolated private static func decodeRect(positionValue: AnyObject?, sizeValue: AnyObject?) -> CGRect? {
+        guard let posValue = axValue(from: positionValue),
+              let sizeValue = axValue(from: sizeValue) else { return nil }
 
         var point = CGPoint.zero
         var size = CGSize.zero
@@ -80,7 +225,7 @@ struct AccessibilityBridge {
         return unsafeBitCast(value, to: AXUIElement.self)
     }
 
-    private static func axValue(from value: AnyObject?) -> AXValue? {
+    nonisolated private static func axValue(from value: AnyObject?) -> AXValue? {
         guard let value,
               CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
         return unsafeBitCast(value, to: AXValue.self)

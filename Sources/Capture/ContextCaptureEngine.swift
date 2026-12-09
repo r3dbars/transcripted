@@ -2,6 +2,7 @@
 // Orchestrates the active capture flows: meeting hotkey + dictation tap handling.
 
 import AppKit
+import Carbon
 import Combine
 import CoreGraphics
 
@@ -55,13 +56,30 @@ class ContextCaptureEngine: ObservableObject {
     var pushToTalkPressStoppedTake = false
     private let physicalShortcutDetector = PhysicalShortcutDetector()
     private var physicalTriggerError: String?
+    struct SecureKeyboardEntryBindingSnapshot: Equatable {
+        let dictationUsesModifierKey: Bool
+        let dictationShortcutsEnabled: Bool
+        let dictationKeyDisplay: String
+        let meetingKeyDisplay: String?
+
+        var meetingShortcutBlocked: Bool { meetingKeyDisplay != nil }
+    }
+
+    enum SecureKeyboardEntryPollCadence: Equatable {
+        case active
+        case idleBackoff
+    }
+
     /// Watch state for the Secure Keyboard Entry notice. Internal so
     /// `ContextCaptureEngine+SecureKeyboardEntry.swift` can own the poll.
     var secureKeyboardEntryMonitor: SecureKeyboardEntryMonitor?
     var secureKeyboardEntryPollTask: Task<Void, Never>?
+    var secureKeyboardEntryPollCadence: SecureKeyboardEntryPollCadence?
+    var secureKeyboardEntryBindingSnapshot: SecureKeyboardEntryBindingSnapshot?
     var secureKeyboardEntryActivationObserver: NSObjectProtocol?
     var secureKeyboardEntryFlagsMonitor: Any?
     var secureKeyboardEntryFlagsCheckPending = false
+    var secureKeyboardEntryLastFlagsCheckUptimeNs: UInt64 = 0
 
     /// Human-readable display strings for current shortcuts (drives MenuBarPanel pills + overlay hints)
     @Published var dictationShortcutDisplay: String = ContextCaptureEngine.currentDictationShortcutDisplay()
@@ -114,7 +132,7 @@ class ContextCaptureEngine: ObservableObject {
         isHotkeyRoutingActive = true
 
         PhysicalDictationTriggerPreferences.migrateToOneDictationKeyIfNeeded()
-        refreshShortcutDisplays()
+        refreshShortcutDisplays(updateError: false)
         configurePhysicalShortcutDetector()
 
         // Listen for preference changes (from the Settings shortcut rows)
@@ -134,18 +152,20 @@ class ContextCaptureEngine: ObservableObject {
     /// Unregisters the current meeting hotkey and re-registers with latest preferences.
     /// Preserves the event handler — only the key+modifier binding changes.
     private func reRegisterHotkeys() {
-        refreshShortcutDisplays()
+        refreshShortcutDisplays(updateError: false)
         physicalShortcutDetector.remove()
         configurePhysicalShortcutDetector()
         evaluateSecureKeyboardEntry()
     }
 
-    private func refreshShortcutDisplays() {
+    private func refreshShortcutDisplays(updateError: Bool = true) {
         dictationShortcutDisplay = Self.currentDictationShortcutDisplay()
         meetingShortcutDisplay = PhysicalDictationTriggerPreferences.displayString(
             for: PhysicalDictationTriggerPreferences.meetingBinding()
         )
-        updateHotkeyError()
+        if updateError {
+            updateHotkeyError()
+        }
     }
 
     private static func currentDictationShortcutDisplay() -> String {
@@ -172,6 +192,10 @@ class ContextCaptureEngine: ObservableObject {
         }
 
         updateHotkeyError()
+        refreshSecureKeyboardEntryBindingSnapshot()
+        if secureKeyboardEntryMonitor != nil {
+            evaluateSecureKeyboardEntry()
+        }
     }
 
     private func configurePhysicalShortcutDetector() {
@@ -182,6 +206,7 @@ class ContextCaptureEngine: ObservableObject {
         // UserDefaults reads and migration-fallback work.
         let bindings = Self.currentShortcutBindings()
         physicalShortcutDetector.updateShortcutBindings(bindings)
+        refreshSecureKeyboardEntryBindingSnapshot(bindings: bindings)
         physicalShortcutDetector.onShortcut = { [weak self] action, phase in
             Task { @MainActor [weak self] in
                 self?.handlePhysicalShortcut(action, phase: phase)
@@ -234,14 +259,26 @@ class ContextCaptureEngine: ObservableObject {
         // menu bar header. The tap failure comes first; the Fn conflict
         // only matters once shortcuts work at all.
         let dictationShortcutsEnabled = HotkeyPreferences.dictationShortcutsEnabled()
+        let functionKeyConflictWarning: String?
+        if physicalTriggerError == nil && dictationShortcutsEnabled {
+            let pushToTalkBinding = PhysicalDictationTriggerPreferences.pushToTalkBinding()
+            // Guard before calling functionKeyConflictWarning(for:), whose
+            // default `systemAction` parameter eagerly runs a synchronous
+            // CFPreferencesAppSynchronize("com.apple.HIToolbox") XPC on @MainActor.
+            if pushToTalkBinding.keyCode == UInt32(kVK_Function), pushToTalkBinding.modifiers == 0 {
+                functionKeyConflictWarning = PhysicalDictationTriggerPreferences.functionKeyConflictWarning(
+                    for: pushToTalkBinding
+                )
+            } else {
+                functionKeyConflictWarning = nil
+            }
+        } else {
+            functionKeyConflictWarning = nil
+        }
         let nextError = PhysicalShortcutTriggerStatus.bannerMessage(
             registrationError: physicalTriggerError,
             dictationShortcutsEnabled: dictationShortcutsEnabled,
-            functionKeyConflictWarning: dictationShortcutsEnabled
-                ? PhysicalDictationTriggerPreferences.functionKeyConflictWarning(
-                    for: PhysicalDictationTriggerPreferences.pushToTalkBinding()
-                )
-                : nil
+            functionKeyConflictWarning: functionKeyConflictWarning
         )
         if hotkeyError != nextError {
             hotkeyError = nextError
@@ -344,6 +381,7 @@ class ContextCaptureEngine: ObservableObject {
         accessibilityRetryTask?.cancel()
         accessibilityRetryTask = nil
         stopSecureKeyboardEntryWatch()
+        secureKeyboardEntryBindingSnapshot = nil
         if let observer = hotkeyChangeObserver {
             NotificationCenter.default.removeObserver(observer)
             hotkeyChangeObserver = nil
