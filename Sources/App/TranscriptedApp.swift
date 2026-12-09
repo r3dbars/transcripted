@@ -223,9 +223,7 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
         if #available(macOS 14.0, *) {
             let meetingSession = appState.meetingSession
             meetingSession.recordingStartAllowed = { [weak self] in self?.terminationCleanupStarted == false }
-            meetingSession.calendarSuggestedTitleProvider = { [weak self] detectedCall in
-                self?.meetingPromptDetector.currentSuggestedTranscriptTitle(for: detectedCall)
-            }
+            meetingSession.calendarSuggestedTitleProvider = { [weak self] in self?.meetingPromptDetector.currentSuggestedTranscriptTitle(for: $0) }
             meetingPromptDetector.shouldSkipPromptEvaluation = { [weak self] in
                 guard let self else { return false }
                 return self.terminationCleanupStarted || !MeetingPromptSessionPromptState(

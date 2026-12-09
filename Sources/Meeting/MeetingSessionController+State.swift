@@ -490,9 +490,7 @@ final class MeetingSessionController: ObservableObject {
             speakerClips: MeetingStoragePaths.speakerClipsFolder,
             audioCaptures: MeetingStoragePaths.recordingsScratch,
             logs: MeetingStoragePaths.logsFolder,
-            // The live meetings folder (follows a library switch and falls
-            // back to the default library while a custom one is offline), so
-            // the meeting-start preflight probes where the meeting will save.
+            // Live meetings folder, so the start preflight probes where it will save.
             transcriptsProvider: { MeetingStoragePaths.transcriptsFolder }
         )
 
@@ -573,8 +571,7 @@ final class MeetingSessionController: ObservableObject {
             // transcript with no UI to turn it off. Always write the plain
             // contract the MCP/CLI parsers are built against.
             transcriptFormatOptionsProvider: { TranscriptFormatOptions() },
-            // Read at save time, so a library switch while a meeting is
-            // transcribing saves its Markdown and audio together in the new one.
+            // Read at save time: a library switch mid-transcription saves into the new one.
             transcriptOutputFolderProvider: { MeetingStoragePaths.transcriptsFolder },
             statsStore: statsDatabase
         )
