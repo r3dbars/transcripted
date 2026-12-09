@@ -37,6 +37,7 @@ final class MeetingDontKeepAudioSweeper {
     private var periodicTask: Task<Void, Never>?
     private var contextProvider: (@MainActor () -> MeetingDontKeepAudioContext?)?
     private var sweep: Sweep?
+    private weak var notificationCenter: NotificationCenter?
     private var observers: [NSObjectProtocol] = []
     private var isSweeping = false
     private var busyRetryPending = false
@@ -61,6 +62,14 @@ final class MeetingDontKeepAudioSweeper {
         self.onRemoved = onRemoved
     }
 
+    isolated deinit {
+        periodicTask?.cancel()
+        if let notificationCenter {
+            observers.forEach(notificationCenter.removeObserver)
+        }
+        observers.removeAll()
+    }
+
     /// Wires the sweeper to the meeting session. `contextProvider` returns nil
     /// while it isn't safe to decide (see `MeetingDontKeepAudioContext`);
     /// `sweep` prunes the capture library with that context.
@@ -71,7 +80,12 @@ final class MeetingDontKeepAudioSweeper {
     ) {
         self.contextProvider = contextProvider
         self.sweep = sweep
-        observers.forEach(notificationCenter.removeObserver)
+        if let previousCenter = self.notificationCenter {
+            observers.forEach(previousCenter.removeObserver)
+        } else {
+            observers.forEach(notificationCenter.removeObserver)
+        }
+        self.notificationCenter = notificationCenter
         observers = [
             notificationCenter.addObserver(
                 forName: .speakerReviewAnswersDidChange, object: nil, queue: .main

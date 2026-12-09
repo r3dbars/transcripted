@@ -8,7 +8,9 @@ import Foundation
 /// utterance it was in.
 final class LiveMeetingCaptionSampleQueue: @unchecked Sendable {
     private let lock = NSLock()
-    private var ring: [Float]
+    /// Lazily allocated on first `append` and released on `removeAll` so idle
+    /// tracks (and disabled/harness runs) don't pin 1.92 MB each.
+    private var ring: [Float] = []
     private var head = 0
     private var stored = 0
     private var overflowed = false
@@ -18,14 +20,17 @@ final class LiveMeetingCaptionSampleQueue: @unchecked Sendable {
     /// slow first model load.
     init(capacity: Int = 16_000 * 30) {
         self.capacity = max(1, capacity)
-        ring = [Float](repeating: 0, count: self.capacity)
     }
 
     var count: Int { lock.withLock { stored } }
+    var allocatedCapacity: Int { lock.withLock { ring.count } }
 
     func append(_ newSamples: [Float]) {
         guard !newSamples.isEmpty else { return }
         lock.withLock {
+            if ring.isEmpty {
+                ring = [Float](repeating: 0, count: capacity)
+            }
             // Only the newest `capacity` samples can survive anyway.
             let incoming = newSamples.count > capacity ? Array(newSamples.suffix(capacity)) : newSamples
             if newSamples.count > capacity { overflowed = true }
@@ -57,6 +62,8 @@ final class LiveMeetingCaptionSampleQueue: @unchecked Sendable {
     func take(limit: Int) -> (samples: [Float], overflowed: Bool) {
         lock.withLock {
             let count = min(max(0, limit), stored)
+            defer { overflowed = false }
+            guard count > 0, !ring.isEmpty else { return ([], overflowed) }
             var taken = [Float]()
             taken.reserveCapacity(count)
             var read = head
@@ -69,7 +76,6 @@ final class LiveMeetingCaptionSampleQueue: @unchecked Sendable {
             }
             head = read
             stored -= count
-            defer { overflowed = false }
             return (taken, overflowed)
         }
     }
@@ -79,6 +85,7 @@ final class LiveMeetingCaptionSampleQueue: @unchecked Sendable {
             head = 0
             stored = 0
             overflowed = false
+            ring.removeAll(keepingCapacity: false)
         }
     }
 }

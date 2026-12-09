@@ -25,38 +25,66 @@ private extension MeetingPromptCalendarEventSnapshot {
     }
 }
 
-// Runs the synchronous EKEventStore queries on a background queue so large
-// calendars never block the main actor. @unchecked Sendable is safe because
-// the store is only created and used on `queue`.
+// Runs synchronous EKEventStore queries on one shared serial utility queue so
+// large calendars never block the main actor and the process keeps a single
+// EKEventStore (one XPC connection, one cache, one EKEventStoreChanged feed).
+// @unchecked Sendable is safe because the store is only created and used on
+// `queue`.
 final class MeetingPromptCalendarReader: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "MeetingPromptDetector.calendar-reader", qos: .utility)
-    /// `queue` only. Made on `queue`, not by whoever builds the reader:
-    /// `EKEventStore()` makes synchronous preference/XPC calls, and building
-    /// it on main at launch froze the app for 5 s+ (Sentry APPLE-MACOS-3J).
-    private var eventStore: EKEventStore?
+    private final class SharedEventStore: @unchecked Sendable {
+        static let shared = SharedEventStore()
+        private let queue = DispatchQueue(label: "MeetingPromptDetector.calendar-reader", qos: .utility)
+        /// `queue` only. Made on `queue`, not by whoever builds the reader:
+        /// `EKEventStore()` makes synchronous preference/XPC calls, and building
+        /// it on main at launch froze the app for 5 s+ (Sentry APPLE-MACOS-3J).
+        private var eventStore: EKEventStore?
+
+        func warmUp() {
+            queue.async {
+                autoreleasepool {
+                    _ = self.storeOnQueue()
+                }
+            }
+        }
+
+        func withEventStore<T: Sendable>(
+            _ work: @escaping @Sendable (EKEventStore) -> T
+        ) async -> T {
+            await withCheckedContinuation { continuation in
+                queue.async {
+                    let result = autoreleasepool {
+                        work(self.storeOnQueue())
+                    }
+                    continuation.resume(returning: result)
+                }
+            }
+        }
+
+        private func storeOnQueue() -> EKEventStore {
+            if let eventStore { return eventStore }
+            let store = EKEventStore()
+            eventStore = store
+            return store
+        }
+    }
+
+    static func withSharedEventStore<T: Sendable>(
+        _ work: @escaping @Sendable (EKEventStore) -> T
+    ) async -> T {
+        await SharedEventStore.shared.withEventStore(work)
+    }
 
     init() {
         // Still made right away, so EKEventStoreChanged posts from launch on,
         // as it did when the store was built inline.
-        queue.async { _ = self.store() }
-    }
-
-    private func store() -> EKEventStore {
-        if let eventStore { return eventStore }
-        let store = EKEventStore()
-        eventStore = store
-        return store
+        SharedEventStore.shared.warmUp()
     }
 
     func fetchMeetingEventSnapshots(start: Date, end: Date) async -> [MeetingPromptCalendarEventSnapshot] {
-        await withCheckedContinuation { continuation in
-            queue.async {
-                let eventStore = self.store()
-                let predicate = eventStore.predicateForEvents(withStart: start, end: end, calendars: nil)
-                let snapshots = eventStore.events(matching: predicate)
-                    .compactMap { MeetingPromptCalendarEventSnapshot(event: $0) }
-                continuation.resume(returning: snapshots)
-            }
+        await Self.withSharedEventStore { eventStore in
+            let predicate = eventStore.predicateForEvents(withStart: start, end: end, calendars: nil)
+            return eventStore.events(matching: predicate)
+                .compactMap { MeetingPromptCalendarEventSnapshot(event: $0) }
         }
     }
 }

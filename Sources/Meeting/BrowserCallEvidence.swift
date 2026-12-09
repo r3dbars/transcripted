@@ -308,19 +308,23 @@ enum BrowserCallEvidence {
     /// meeting code, since an invite's subject ("Zoom meeting with Ana")
     /// reads like a call.
     static func classify(_ windows: [BrowserWindowTitle]) -> BrowserCallTitleVerdict {
+        var focusedNormalizedTitle: String?
         for window in windows {
-            if let provider = inCallProvider(forTitle: window.title) {
+            let title = normalized(window.title)
+            if let provider = inCallProvider(normalizedTitle: title) {
                 return .call(provider: provider)
             }
+            if focusedNormalizedTitle == nil, window.isFocused, !isMailOrCalendarTitle(title) {
+                focusedNormalizedTitle = title
+            }
         }
-        let readable = windows.filter { !isMailOrCalendarTitle(normalized($0.title)) }
-        guard let focused = readable.first(where: \.isFocused) else { return .unknown }
+        guard let focusedTitle = focusedNormalizedTitle else { return .unknown }
         // A call app beats a non-call word in the same title ("Copilot |
         // Microsoft Teams" is Teams).
-        if let site = callSite(forTitle: focused.title) {
+        if let site = callSite(normalizedTitle: focusedTitle) {
             return .callSite(provider: site)
         }
-        if isNonCallSite(title: focused.title) {
+        if isNonCallSite(normalizedTitle: focusedTitle) {
             return .notCall
         }
         return .unknown
@@ -331,7 +335,7 @@ enum BrowserCallEvidence {
     /// (`Meet - Weekly sync`) are not.
     static func isMeetPreJoinTitle(_ rawTitle: String) -> Bool {
         let title = normalized(rawTitle)
-        if meetPreJoinMarkers.contains(where: { containsWord(title, $0) }) {
+        if matches(meetPreJoinRegex, in: title) {
             return true
         }
         return isMeetCodeOnlyTitle(title)
@@ -339,7 +343,10 @@ enum BrowserCallEvidence {
 
     /// The provider when `rawTitle` only exists while a call is on, else `nil`.
     static func inCallProvider(forTitle rawTitle: String) -> MeetingPromptProvider? {
-        let title = normalized(rawTitle)
+        inCallProvider(normalizedTitle: normalized(rawTitle))
+    }
+
+    private static func inCallProvider(normalizedTitle title: String) -> MeetingPromptProvider? {
         guard !title.isEmpty else { return nil }
         // A title that leads with a Meet code is a Meet tab wherever it is.
         if leadsWithMeetCode(title) {
@@ -368,7 +375,12 @@ enum BrowserCallEvidence {
     /// the focused window.
     static func callSite(forTitle rawTitle: String) -> MeetingPromptProvider?? {
         let title = normalized(rawTitle)
-        guard !title.isEmpty, !isMailOrCalendarTitle(title) else { return nil }
+        guard !isMailOrCalendarTitle(title) else { return nil }
+        return callSite(normalizedTitle: title)
+    }
+
+    private static func callSite(normalizedTitle title: String) -> MeetingPromptProvider?? {
+        guard !title.isEmpty else { return nil }
         if title.contains("google meet") {
             return .some(.googleMeet)
         }
@@ -385,24 +397,47 @@ enum BrowserCallEvidence {
         if title.contains("facetime") {
             return .some(.facetime)
         }
-        if otherCallSurfaceMarkers.contains(where: { containsWord(title, $0) }) {
+        if matches(otherCallSurfaceRegex, in: title) {
             return .some(nil)
         }
         return nil
     }
 
     static func isNonCallSite(title rawTitle: String) -> Bool {
-        let title = normalized(rawTitle)
-        guard !title.isEmpty else { return false }
-        return nonCallSiteMarkers.contains { containsWord(title, $0) }
+        isNonCallSite(normalizedTitle: normalized(rawTitle))
     }
 
-    /// `marker` as a whole word or phrase, so "loom" does not match
-    /// "Bloomberg" and "gather" does not match "gathering".
-    private static func containsWord(_ title: String, _ marker: String) -> Bool {
-        let pattern = "(^|[^a-z0-9])" + NSRegularExpression.escapedPattern(for: marker) + "($|[^a-z0-9])"
-        return title.range(of: pattern, options: .regularExpression) != nil
+    private static func isNonCallSite(normalizedTitle title: String) -> Bool {
+        guard !title.isEmpty else { return false }
+        return matches(nonCallSiteRegex, in: title)
     }
+
+    /// Precompiled whole-word alternation regex so "loom" does not match
+    /// "Bloomberg" and "gather" does not match "gathering", with zero
+    /// per-call regex compilation.
+    private static func wholeWordAlternationRegex(for markers: [String]) -> NSRegularExpression {
+        let alternation = markers.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
+        return try! NSRegularExpression(pattern: "(^|[^a-z0-9])(?:" + alternation + ")($|[^a-z0-9])")
+    }
+
+    private static func matches(_ regex: NSRegularExpression, in text: String) -> Bool {
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        return regex.firstMatch(in: text, range: range) != nil
+    }
+
+    private static let unreadBadgeRegex = try! NSRegularExpression(pattern: #"^\(\d+\)\s*"#)
+    private static let leadsWithMeetCodeRegex = try! NSRegularExpression(
+        pattern: #"^(meet - )?[a-z]{3}-[a-z]{4}-[a-z]{3}($|[^a-z-])"#
+    )
+    private static let browserSuffixRegex = try! NSRegularExpression(
+        pattern: #" - (google chrome|safari|microsoft edge|arc|brave|firefox|dia).*$"#
+    )
+    private static let meetCodeOnlyRegex = try! NSRegularExpression(
+        pattern: #"^(meet - )?[a-z]{3}-[a-z]{4}-[a-z]{3}$"#
+    )
+    private static let meetPreJoinRegex = wholeWordAlternationRegex(for: meetPreJoinMarkers)
+    private static let otherCallSurfaceRegex = wholeWordAlternationRegex(for: otherCallSurfaceMarkers)
+    private static let nonCallSiteRegex = wholeWordAlternationRegex(for: nonCallSiteMarkers)
 
     private static func isExactlyOrFollowedBySeparator(_ title: String, _ prefix: String) -> Bool {
         guard title.hasPrefix(prefix) else { return false }
@@ -419,25 +454,22 @@ enum BrowserCallEvidence {
     /// and calendar pages (see `inCallProvider`). The Meet home page ("Google
     /// Meet") is often left open all day, so it is only a call site.
     private static func leadsWithMeetCode(_ title: String) -> Bool {
-        title.range(
-            of: #"^(meet - )?[a-z]{3}-[a-z]{4}-[a-z]{3}($|[^a-z-])"#,
-            options: .regularExpression
-        ) != nil
+        matches(leadsWithMeetCodeRegex, in: title)
     }
 
     /// A title that is only the Meet code (plus an optional browser suffix).
     /// That is the pre-join lobby for an unnamed meeting; once you are in
     /// the call the tab usually picks up the meeting name.
     private static func isMeetCodeOnlyTitle(_ title: String) -> Bool {
-        let page = title.replacingOccurrences(
-            of: #" - (google chrome|safari|microsoft edge|arc|brave|firefox|dia).*$"#,
-            with: "",
-            options: .regularExpression
-        )
-        return page.range(
-            of: #"^(meet - )?[a-z]{3}-[a-z]{4}-[a-z]{3}$"#,
-            options: .regularExpression
-        ) != nil
+        let range = NSRange(title.startIndex..<title.endIndex, in: title)
+        let page: String
+        if let suffixMatch = browserSuffixRegex.firstMatch(in: title, range: range),
+           let swiftRange = Range(suffixMatch.range, in: title) {
+            page = String(title[..<swiftRange.lowerBound])
+        } else {
+            page = title
+        }
+        return matches(meetCodeOnlyRegex, in: page)
     }
 
     private static let meetPreJoinMarkers: [String] = [
@@ -542,10 +574,12 @@ enum BrowserCallEvidence {
             .lowercased()
         // Drop a leading unread badge such as "(3) " so prefix rules still see
         // the page's own title.
-        return lowered.replacingOccurrences(
-            of: #"^\(\d+\)\s*"#,
-            with: "",
-            options: .regularExpression
-        )
+        guard lowered.hasPrefix("(") else { return lowered }
+        let range = NSRange(lowered.startIndex..<lowered.endIndex, in: lowered)
+        if let match = unreadBadgeRegex.firstMatch(in: lowered, range: range),
+           let swiftRange = Range(match.range, in: lowered) {
+            return String(lowered[swiftRange.upperBound...])
+        }
+        return lowered
     }
 }
