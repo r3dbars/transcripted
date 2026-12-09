@@ -25,6 +25,9 @@ final class DictionaryPastMeetingTextCache: @unchecked Sendable {
     private let byteBudget: Int
     private var entries: [String: Entry] = [:]
     private var cachedBytes = 0
+    /// Bumped by `clear()`, so a read that was already running when the
+    /// cache was cleared doesn't put its text back afterwards.
+    private var clearGeneration: UInt64 = 0
 
     init(byteBudget: Int = DictionaryPastMeetingTextCache.defaultByteBudget) {
         self.byteBudget = max(0, byteBudget)
@@ -44,7 +47,16 @@ final class DictionaryPastMeetingTextCache: @unchecked Sendable {
         return entries.count
     }
 
-    func segments(for url: URL, read: () -> [String]?) -> [String]? {
+    /// Changes each time `clear()` runs. A count takes it when it starts and
+    /// passes it to `segments`, so nothing it reads after a clear is kept.
+    var generation: UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return clearGeneration
+    }
+
+    /// `generation` is the value the count took when it started; nil means now.
+    func segments(for url: URL, generation: UInt64? = nil, read: () -> [String]?) -> [String]? {
         let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
         let modified = values?.contentModificationDate
         let size = values?.fileSize
@@ -54,12 +66,17 @@ final class DictionaryPastMeetingTextCache: @unchecked Sendable {
             lock.unlock()
             return cached.segments
         }
+        let generation = generation ?? clearGeneration
         lock.unlock()
 
         guard let segments = read() else { return nil }
         if let modified {
             let bytes = segments.reduce(0) { $0 + $1.utf8.count }
             lock.lock()
+            guard generation == clearGeneration else {
+                lock.unlock()
+                return segments
+            }
             let replaced = entries.removeValue(forKey: url.path)
             cachedBytes -= replaced?.bytes ?? 0
             if cachedBytes + bytes <= byteBudget {
@@ -81,11 +98,13 @@ final class DictionaryPastMeetingTextCache: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// Drops everything; the next count reads from disk again.
+    /// Drops everything; the next count reads from disk again. A read still
+    /// running when this is called returns its text but doesn't keep it.
     func clear() {
         lock.lock()
         entries = [:]
         cachedBytes = 0
+        clearGeneration &+= 1
         lock.unlock()
     }
 }
