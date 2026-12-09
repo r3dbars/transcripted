@@ -227,6 +227,82 @@ func testDictationSearchModel() async {
         assertTrue(model.holdsLibrary, "an open window caches the read again")
     }
 
+    await runSuite("Closing the window mid-typing reads nothing until the page shows again") {
+        let counter = DictationLibraryReadCounter(entries: [
+            searchFixtureEntry("retro", "retro budget follow-ups", minutesAgo: 1),
+            searchFixtureEntry("standup", "ship the budget review", minutesAgo: 10),
+        ])
+        let model = DictationSearchModel(readLibrary: { counter.read(limit: $0) })
+
+        model.update(query: "budget")
+        await settleDictationSearch(model)
+        assertEqual(counter.readCount, 1, "the first query reads the library")
+
+        // The next keystroke is still inside the typing pause when the window closes.
+        model.update(query: "retro")
+        model.releaseLibraryForClosedWindow()
+        assertFalse(model.isSearching, "closing stops the put-off keystroke's search, so it can't read while closed")
+        assertEqual(counter.readCount, 1, "closing reads nothing")
+        assertEqual(searchTitles(model), ["retro", "standup"], "the results on screen stay")
+
+        model.resumeIfStale()
+        await settleDictationSearch(model)
+        assertEqual(counter.readCount, 2, "showing the page runs the put-off search once")
+        assertEqual(searchTitles(model), ["retro"], "and shows its results")
+    }
+
+    await runSuite("Closing the window mid-read keeps none of that read and reads fresh on reopen") {
+        let reader = GatedDictationLibraryReader(subsequentEntries: [
+            searchFixtureEntry("fresh", "budget notes", minutesAgo: 1),
+        ])
+        let model = DictationSearchModel(readLibrary: { _ in await reader.read() })
+
+        model.update(query: "budget")
+        await reader.waitForFirstRead()
+        model.releaseLibraryForClosedWindow()
+        assertFalse(model.isSearching, "closing stops the search mid-read")
+        await reader.finishFirstRead(with: [
+            searchFixtureEntry("closed", "budget notes", minutesAgo: 10),
+        ])
+        await settleDictationSearch(model)
+        for _ in 0..<200 where model.holdsLibrary {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        assertFalse(model.holdsLibrary, "a read that lands while closed isn't kept, not even its task")
+        assertTrue(searchTitles(model).isEmpty, "a read that lands while closed isn't shown")
+
+        model.resumeIfStale()
+        await settleDictationSearch(model)
+        let readCount = await reader.readCount
+        assertEqual(readCount, 2, "reopening reads the library once more")
+        assertEqual(searchTitles(model), ["fresh"], "and shows what that read found")
+    }
+
+    await runSuite("Reopening before a stopped read ends waits for it instead of reading twice at once") {
+        let reader = GatedDictationLibraryReader(subsequentEntries: [
+            searchFixtureEntry("fresh", "budget notes", minutesAgo: 1),
+        ])
+        let model = DictationSearchModel(readLibrary: { _ in await reader.read() })
+
+        model.update(query: "budget")
+        await reader.waitForFirstRead()
+        model.releaseLibraryForClosedWindow()
+        model.resumeIfStale()
+        for _ in 0..<20 { await Task.yield() }
+        let overlappingReads = await reader.readCount
+        assertEqual(overlappingReads, 1, "the reopened search waits for the stopped read")
+
+        await reader.finishFirstRead(with: [
+            searchFixtureEntry("closed", "budget notes", minutesAgo: 10),
+        ])
+        await settleDictationSearch(model)
+        let firstReadWasCancelled = await reader.firstReadWasCancelled
+        let readCount = await reader.readCount
+        assertTrue(firstReadWasCancelled, "closing stops the read under way")
+        assertEqual(readCount, 2, "then reads once, fresh")
+        assertEqual(searchTitles(model), ["fresh"], "and shows only the fresh read")
+    }
+
     await runSuite("A cleared Find box lets go of the library read after the idle wait") {
         let counter = DictationLibraryReadCounter(entries: [
             searchFixtureEntry("standup", "ship the budget review", minutesAgo: 10),

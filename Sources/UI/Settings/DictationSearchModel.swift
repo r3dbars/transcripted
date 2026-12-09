@@ -46,8 +46,8 @@ final class DictationSearchModel: ObservableObject {
         self.readLibrary = readLibrary
     }
 
-    /// True while a library read is cached (for tests).
-    var holdsLibrary: Bool { library != nil }
+    /// True while a library read is cached or still tracked (for tests).
+    var holdsLibrary: Bool { library != nil || libraryRead != nil }
 
     var isActive: Bool { DictationSearch.isActive(query: query) }
 
@@ -89,13 +89,31 @@ final class DictationSearchModel: ObservableObject {
     }
 
     /// The window closed: let go of the cached library read. The results on
-    /// screen, their matches and Load more stay, so reopening is unchanged; a
-    /// search still running finishes but doesn't keep its read. No I/O.
+    /// screen, their matches and Load more stay, so reopening is unchanged. A
+    /// search still waiting out the typing pause or running stops here and
+    /// runs again when the page shows, so a closed window starts no read.
     func releaseLibraryForClosedWindow() {
         keepsLibrary = false
         idleRelease?.cancel()
         idleRelease = nil
         library = nil
+        if let read = libraryRead {
+            // Stop a library read still under way. It stays tracked so a
+            // quick reopen waits for it instead of overlapping a second
+            // read, and is let go once it ends so its result isn't held.
+            read.cancel()
+            Task { [weak self] in
+                _ = await read.value
+                guard let self, self.libraryRead == read else { return }
+                self.libraryRead = nil
+            }
+        }
+        if isSearching {
+            task?.cancel()
+            task = nil
+            isSearching = false
+            needsRerun = isActive
+        }
     }
 
     /// The page is showing again: run the search a closed-window change put off.
