@@ -586,10 +586,10 @@ extension TranscriptedSettingsView {
                                 presentHomeDeleteFailure(
                                     title: "Could not restore dictation",
                                     error: error,
-                                    retry: { refreshRecentCaptures(force: true) }
+                                    retry: { refreshRecentCaptures(isLibraryChange: true) }
                                 )
                             }
-                            refreshRecentCaptures(force: true)
+                            refreshRecentCaptures(isLibraryChange: true)
                         }
                     },
                     finalize: {
@@ -598,7 +598,7 @@ extension TranscriptedSettingsView {
                             await Task.detached(priority: .utility) {
                                 _ = DictationAudioArchive.deleteKeptAudio(for: entry)
                             }.value
-                            refreshRecentCaptures(force: true)
+                            refreshRecentCaptures(isLibraryChange: true)
                         }
                     }
                 )
@@ -615,10 +615,19 @@ extension TranscriptedSettingsView {
     private func reviewHomeAttentionIssue(_ issue: HomeAttentionIssue) {
         switch issue.destination {
         case .failedMeetings:
-            // Failed meetings live inline in the day list now; the link just
-            // makes sure the user is on Home where those rows are.
+            // Failed meetings live inline in the day list. Make sure the user
+            // is on Home, clear a search or Starred filter that hides those
+            // rows, and open the newest one the way clicking its row does.
             trackSettingsAction("open_needs_attention_failed_meetings", page: .home)
             navigation.select(.home, source: .settingsAction)
+            if !homeMeetingSearchQuery.isEmpty {
+                homeMeetingSearchQuery = ""
+            }
+            homeStarredOnly = false
+            if let newest = meetingSession.failedMeetings.max(by: { $0.timestamp < $1.timestamp }),
+               homeExpandedMeetingID != MeetingsPageOpenState.failedMeetingKey(newest.id) {
+                toggleHomeFailedMeetingExpansion(newest)
+            }
         case .speakers:
             openHomeSpeakerReview(actionName: "open_needs_attention_speakers")
         case .privacy:

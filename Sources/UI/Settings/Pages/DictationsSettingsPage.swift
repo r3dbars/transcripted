@@ -83,7 +83,9 @@ struct DictationsSettingsPage: View {
                 libraryChanged()
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .dictationTranscriptDidSave)) { _ in
+        // Saves, deletes and undos post from background work; search state
+        // is main-actor, so hop to main like the shell's subscription does.
+        .onReceive(NotificationCenter.default.publisher(for: .dictationTranscriptDidSave).receive(on: DispatchQueue.main)) { _ in
             libraryChanged()
         }
         .accessibilityElement(children: .contain)

@@ -342,14 +342,17 @@ final class DictationFileStatsCache: @unchecked Sendable {
         lock.unlock()
     }
 
-    func stats(for signature: Signature, load: () -> DictationFileStats) -> DictationFileStats {
+    /// Cached stats for `signature`, loading and caching them on a miss.
+    /// A nil load (the read stopped early, e.g. on cancel) is returned as nil
+    /// and never cached, so partial counts can't stick for the session.
+    func stats(for signature: Signature, load: () -> DictationFileStats?) -> DictationFileStats? {
         lock.lock()
         let cached = entriesByPath[signature.path]
         lock.unlock()
         if cached?.signature == signature, let stats = cached?.stats {
             return stats
         }
-        let stats = load()
+        guard let stats = load() else { return nil }
         lock.lock()
         entriesByPath[signature.path] = Entry(signature: signature, stats: stats)
         missCount += 1

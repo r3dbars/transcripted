@@ -96,7 +96,12 @@ enum HomeMeetingListFilter {
     /// transcript body.
     static func searchFields(for meeting: RecentMeetingItem) -> [String] {
         let titles = meeting.displayTitle == meeting.title ? [meeting.title] : [meeting.displayTitle, meeting.title]
-        return titles + [dateSearchText(for: meeting.date)] + meeting.speakerNames
+        // An import is listed under the day it was imported, so that day's
+        // words find it too, alongside its recording date's.
+        let dateWords = meeting.listDate == meeting.date
+            ? [dateSearchText(for: meeting.date)]
+            : [dateSearchText(for: meeting.date), dateSearchText(for: meeting.listDate)]
+        return titles + dateWords + meeting.speakerNames
             + [meeting.summaryLine, meeting.summary].compactMap { $0 }
     }
 

@@ -749,11 +749,11 @@ struct TranscriptedSettingsView: View {
                             await Task.detached(priority: .userInitiated) {
                                 HomeMeetingDeletion.restore(payload)
                             }.value
-                            refreshRecentCaptures(force: true)
+                            refreshRecentCaptures(isLibraryChange: true)
                         }
                     },
                     finalize: {
-                        refreshRecentCaptures(force: true)
+                        refreshRecentCaptures(isLibraryChange: true)
                         // A deleted meeting must not live on as a dictionary-fix backup.
                         let deletedTranscripts = payload.plan.transcriptURLs
                         Task.detached(priority: .utility) {
@@ -763,12 +763,12 @@ struct TranscriptedSettingsView: View {
                 )
                 trackSettingsAction("delete_meeting_confirm", page: .home)
             } catch let error as HomeMeetingDeletionError {
-                refreshRecentCaptures(force: true)
+                refreshRecentCaptures(isLibraryChange: true)
                 presentHomeActionFailure(
                     title: "Could not delete meeting",
                     message: error.localizedDescription,
                     retryTitle: "Refresh meetings",
-                    retry: { refreshRecentCaptures(force: true) }
+                    retry: { refreshRecentCaptures(isLibraryChange: true) }
                 )
             } catch {
                 presentHomeDeleteFailure(

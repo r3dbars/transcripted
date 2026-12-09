@@ -156,13 +156,23 @@ final class HomeViewModel: ObservableObject {
     func loadMoreDictations() {
         guard !isLoading, !isLoadingMore, canLoadMoreDictations else { return }
         dictationLimit += initialDictationLimit
-        loadCurrentLimits(isInitialLoad: false)
+        loadMoreAtCurrentLimits()
     }
 
     func loadMoreMeetings() {
         guard !isLoading, !isLoadingMore, canLoadMoreMeetings else { return }
         meetingLimit += initialMeetingLimit
+        loadMoreAtCurrentLimits()
+    }
+
+    /// A load already running (a background refresh) holds this page as its
+    /// trailing read. Mark it loading now anyway, so a second click before
+    /// that read starts can't add another page.
+    private func loadMoreAtCurrentLimits() {
         loadCurrentLimits(isInitialLoad: false)
+        if refreshState.isEnabled {
+            isLoadingMore = true
+        }
     }
 
     // MARK: - Meetings search
@@ -394,14 +404,14 @@ final class HomeViewModel: ObservableObject {
     /// Stats (`.today`) reports the return signal through the same
     /// once-per-window latch as Meetings, so opening Stats directly still
     /// counts without double-counting when navigating between pages.
+    /// Opt-in Writing entries stay out: writing capture never feeds analytics.
     func trackActivationReturnProxyIfNeeded(todayRecent: [TodayRecentItem]) {
-        let candidates = todayRecent.map { item in
-            (
-                kind: item.kind == .meeting
-                    ? ActivationTelemetry.ArtifactKind.meeting
-                    : ActivationTelemetry.ArtifactKind.dictation,
-                date: item.date
-            )
+        let candidates = todayRecent.compactMap { item -> (kind: ActivationTelemetry.ArtifactKind, date: Date)? in
+            switch item.kind {
+            case .meeting: return (kind: .meeting, date: item.date)
+            case .dictation: return (kind: .dictation, date: item.date)
+            case .writing: return nil
+            }
         }
         trackActivationReturnProxyIfNeeded(candidates: candidates, surface: .today)
     }

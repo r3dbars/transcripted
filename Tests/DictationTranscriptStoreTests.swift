@@ -416,6 +416,49 @@ func testDictationTranscriptStore() {
         )
     }
 
+    runSuite("DictationTranscriptStore.restoreDeletedEntry — undo after the day file went away brings back only the undone entry") {
+        let fm = FileManager.default
+        let tempRoot = temporaryDictationStoreTestRoot(fileManager: fm)
+        let outputDir = tempRoot.appendingPathComponent("dictations", isDirectory: true)
+        try? fm.createDirectory(at: outputDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        for (index, text) in ["echo first note", "foxtrot second note"].enumerated() {
+            _ = try? DictationTranscriptWriter.save(
+                text: text,
+                sourceApp: nil,
+                delivery: .pasted,
+                createdAt: isoDate("2026-04-14T10:0\(index):00Z"),
+                directory: outputDir
+            )
+        }
+
+        guard let first = DictationTranscriptStore.recentSavedDictations(limit: 10, directory: outputDir)
+            .first(where: { $0.text == "echo first note" }),
+            let firstUndo = try? DictationTranscriptStore.deleteEntryReversibly(first) else {
+            assertTrue(false, "Expected to delete the first entry reversibly")
+            return
+        }
+
+        // The second, now-only entry is deleted too: its delete moves the
+        // whole day file away while both Undo windows are still open. Remove
+        // the file directly so the test never touches the real Trash.
+        try? fm.removeItem(at: first.url)
+
+        do {
+            try DictationTranscriptStore.restoreDeletedEntry(firstUndo)
+        } catch {
+            assertTrue(false, "restoreDeletedEntry should not throw: \(error)")
+        }
+        assertEqual(
+            DictationTranscriptStore.recentSavedDictations(limit: 20, directory: outputDir).map(\.text),
+            ["echo first note"],
+            "undoing the first delete must not bring back the second, still-pending delete"
+        )
+        let restored = (try? String(contentsOf: first.url, encoding: .utf8)) ?? ""
+        assertTrue(restored.hasPrefix("---\n"), "the restored day file keeps its front matter header")
+    }
+
     runSuite("DictationTranscriptStore.restoreDeletedEntry — undo after a newer save keeps hand-edited trailing whitespace") {
         let fm = FileManager.default
         let tempRoot = temporaryDictationStoreTestRoot(fileManager: fm)

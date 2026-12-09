@@ -195,14 +195,14 @@ extension TranscriptedSettingsView {
                     }
                     homeExpandedMeetingID = renamedID
                 }
-                refreshRecentCaptures(force: true)
+                refreshRecentCaptures(isLibraryChange: true)
             } catch HomeMeetingRenameError.emptyTitle {
                 // Empty title is treated as a cancelled edit — leave everything untouched.
             } catch HomeMeetingRenameError.artifactRecoveryRequired(let notice) {
-                refreshRecentCaptures(force: true)
+                refreshRecentCaptures(isLibraryChange: true)
                 presentMeetingArtifactRecovery([notice])
             } catch {
-                refreshRecentCaptures(force: true)
+                refreshRecentCaptures(isLibraryChange: true)
                 presentHomeDeleteFailure(
                     title: "Could not rename meeting",
                     error: error,
