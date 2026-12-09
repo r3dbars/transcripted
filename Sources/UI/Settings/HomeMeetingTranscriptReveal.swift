@@ -516,7 +516,7 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
                             HomeMeetingLevelIndicator(color: LibraryTokens.ink)
                         } else {
                             Image(systemName: "play.fill")
-                                .font(.system(size: 7, weight: .bold))
+                                .font(DesignTokens.IconSize.chevron.font(weight: .bold))
                                 .opacity(isHovering || isActive ? 1 : 0)
                         }
                     }
