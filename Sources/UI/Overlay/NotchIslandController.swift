@@ -391,7 +391,7 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
             hideFallbackTask = nil
             let appearingFromHidden = !panel.isVisible
             let start = appearingFromHidden ? NotchIslandGeometry.collapsedFrame(screen: screen) : presentedShapeFrame(panel, islandView)
-            let startRadius = appearingFromHidden ? NotchIslandGeometry.collapsedRadius(screen: screen) : islandView.shapeCornerRadius
+            let startRadius = appearingFromHidden ? NotchIslandGeometry.collapsedRadius(screen: screen) : islandView.presentedCornerRadius
             targetFrame = frame
             islandView.setContentVisible(false, animated: false)
             springShape(panel, islandView, from: start, fromRadius: startRadius, to: frame, radius: radius, spring: animated ? growSpring(screen) : nil)
@@ -413,7 +413,7 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
             panel,
             islandView,
             from: presentedShapeFrame(panel, islandView),
-            fromRadius: islandView.shapeCornerRadius,
+            fromRadius: islandView.presentedCornerRadius,
             to: frame,
             radius: radius,
             spring: animated ? NotchIslandMotion.resize : nil
@@ -569,7 +569,7 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
             panel,
             islandView,
             from: presentedShapeFrame(panel, islandView),
-            fromRadius: islandView.shapeCornerRadius,
+            fromRadius: islandView.presentedCornerRadius,
             to: NotchIslandGeometry.collapsedFrame(screen: screen),
             radius: NotchIslandGeometry.collapsedRadius(screen: screen),
             spring: NotchIslandMotion.shrink,

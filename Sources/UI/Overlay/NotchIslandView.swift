@@ -347,6 +347,13 @@ final class NotchIslandView: NSView {
     /// Corner radius of the shape the mask is heading to.
     var shapeCornerRadius: CGFloat { shapeRadius }
 
+    /// The corner radius on screen right now, mid-animation included. A
+    /// morph that reverses mid-flight starts from this, not the old target,
+    /// so the corners follow the bounds instead of snapping.
+    var presentedCornerRadius: CGFloat {
+        (maskLayer.presentation() ?? maskLayer).cornerRadius
+    }
+
     func apply(_ layout: NotchIslandLayout, live: NotchIslandLiveValues, refreshCallPrompt: Bool = false) {
         leftWing.setItems(layout.left, live: live)
         rightWing.setItems(layout.right, live: live)
