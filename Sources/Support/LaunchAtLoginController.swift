@@ -3,11 +3,12 @@ import ServiceManagement
 
 @MainActor
 enum LaunchAtLoginController {
-    /// One read of the login item's status, on the calling thread. Each
-    /// `SMAppService.status` read is a synchronous XPC round trip, so read
-    /// every field from one state; `readState()` does the read off main.
-    static var currentState: LaunchAtLoginState {
-        LaunchAtLoginState(status: SMAppService.mainApp.status)
+    /// A first guess from saved preferences, with no XPC: what to show until
+    /// `readState()` answers. `SMAppService.status` is a synchronous XPC round
+    /// trip that has frozen the main thread (Sentry APPLE-MACOS-3W), so the
+    /// real status is only ever read off main.
+    static var savedChoiceState: LaunchAtLoginState {
+        LaunchAtLoginState(status: LaunchAtLoginPreferences.expectedEnabled() ? .enabled : .notRegistered)
     }
 
     /// One serial queue for status reads. The read is a blocking XPC call, so

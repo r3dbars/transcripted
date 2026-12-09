@@ -111,7 +111,8 @@ extension TranscriptedSettingsView {
             navigation.select(.connectAgent, source: .settingsAction)
         case .transcribeFile:
             trackSettingsAction("today_setup_transcribe_file", page: page)
-            todaySetupTriedFileImport = true
+            // The step checks off when a file is actually imported
+            // (`noteFilesImported`), not when the picker is cancelled.
             actions.importAudioFile()
         }
     }

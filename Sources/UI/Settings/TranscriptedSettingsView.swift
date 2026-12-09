@@ -25,7 +25,10 @@ struct TranscriptedSettingsView: View {
     @State var dictationKeyBehavior = HotkeyPreferences.dictationKeyBehavior()
     @StateObject var shortcutRecorder = ShortcutRecorderModel()
     @State var showTranscriptedInDock = DockVisibilityPreferences.isVisible()
-    @State var launchAtLogin = LaunchAtLoginController.currentState
+    /// Seeded from the saved choice; `refreshState()` reads the real status
+    /// off main. `SMAppService.status` is a blocking XPC call, and this
+    /// initializer runs on main every time the view is rebuilt.
+    @State var launchAtLogin = LaunchAtLoginController.savedChoiceState
     @State var launchAtLoginReadGeneration = 0
     @State var launchAtLoginFailureMessage: String?
     @State var showCorrectionsSheet = false
@@ -293,7 +296,9 @@ struct TranscriptedSettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshAfterAppActivation()
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSWorkspace.didWakeNotification)) { _ in
+        // NSWorkspace posts wake on its own center, not the default one.
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
+            .receive(on: DispatchQueue.main)) { _ in
             refreshAfterAppActivation()
         }
         .onDisappear {

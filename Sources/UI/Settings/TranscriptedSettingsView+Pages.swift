@@ -110,6 +110,8 @@ extension TranscriptedSettingsView {
                 .accessibilityIdentifier("transcripted.settings.footer.check-updates")
             } else {
                 Button {
+                    // Same capture-safety gate as About and the menu bar.
+                    guard settingsFooterVersionCheckBlockedHelp == nil else { return }
                     trackSettingsAction("footer_version_check_updates", page: navigation.selectedPage)
                     footerVersionCheckActive = true
                     // The shared click path parks or explains a click that
@@ -125,7 +127,8 @@ extension TranscriptedSettingsView {
                         .contentShape(RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous))
                 }
                 .buttonStyle(SidebarQuietButtonStyle())
-                .help(UpdateStatusWords.checkForUpdates)
+                .disabled(settingsFooterVersionCheckBlockedHelp != nil)
+                .help(settingsFooterVersionCheckBlockedHelp ?? UpdateStatusWords.checkForUpdates)
                 .accessibilityLabel(UpdateStatusWords.checkForUpdates)
                 .accessibilityIdentifier("transcripted.settings.footer.version")
             }
@@ -690,6 +693,9 @@ extension TranscriptedSettingsView {
             },
             onSwitchLibraryWithoutCopying: { choice in
                 switchLibraryWithoutCopying(choice)
+            },
+            onCancelCaptureLibraryChoice: { choice in
+                cancelCaptureLibraryChoice(choice)
             },
             onRemoveReclaimableModelCaches: {
                 removeReclaimableModelCaches()

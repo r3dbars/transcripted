@@ -532,6 +532,51 @@ func testTranscriptedStoragePaths() {
         )
     }
 
+    runSuite("Transcripted capture library helpers — a cancelled switch removes only the empty folders it created") {
+        let notesVault = fixtureRoot
+            .appendingPathComponent("TranscriptedStoragePathsTests-cancel-\(UUID().uuidString)", isDirectory: true)
+        let fm = FileManager.default
+        try? fm.createDirectory(at: notesVault, withIntermediateDirectories: true)
+        let ownNote = notesVault.appendingPathComponent("my-note.md")
+        try? Data("my note".utf8).write(to: ownNote)
+        let existingMeetings = FileManager.meetingsDirectory(in: notesVault)
+        try? fm.createDirectory(at: existingMeetings, withIntermediateDirectories: true)
+
+        let created = TranscriptedStoragePreferences.captureLibraryFoldersMissing(at: notesVault)
+        assertEqual(
+            created.map(\.lastPathComponent),
+            ["dictations", "writing"],
+            "only folders that don't exist yet count as created"
+        )
+        assertTrue(TranscriptedStoragePreferences.prepareCaptureLibraryURL(notesVault), "the vault is a usable library")
+
+        let keptDictation = FileManager.dictationsDirectory(in: notesVault).appendingPathComponent("kept.md")
+        try? Data("landed".utf8).write(to: keptDictation)
+        TranscriptedStoragePreferences.removeEmptyCreatedCaptureLibraryFolders(created, root: notesVault)
+
+        assertFalse(
+            fm.fileExists(atPath: FileManager.writingDirectory(in: notesVault).path),
+            "an empty folder the switch created goes away on Cancel"
+        )
+        assertTrue(fm.fileExists(atPath: keptDictation.path), "a created folder that is no longer empty stays")
+        assertTrue(fm.fileExists(atPath: existingMeetings.path), "a folder that was already there stays")
+        assertTrue(fm.fileExists(atPath: ownNote.path), "the person's own files stay")
+
+        let freshRoot = fixtureRoot
+            .appendingPathComponent("TranscriptedStoragePathsTests-cancel-fresh-\(UUID().uuidString)", isDirectory: true)
+        let freshCreated = TranscriptedStoragePreferences.captureLibraryFoldersMissing(at: freshRoot)
+        assertEqual(freshCreated.count, 4, "a new root and its three capture folders are all created")
+        assertTrue(TranscriptedStoragePreferences.prepareCaptureLibraryURL(freshRoot), "a new folder is a usable library")
+        TranscriptedStoragePreferences.removeEmptyCreatedCaptureLibraryFolders(freshCreated, root: freshRoot)
+        assertFalse(fm.fileExists(atPath: freshRoot.path), "a root the switch created and left empty goes away too")
+
+        let outside = fixtureRoot
+            .appendingPathComponent("TranscriptedStoragePathsTests-cancel-outside-\(UUID().uuidString)", isDirectory: true)
+        try? fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        TranscriptedStoragePreferences.removeEmptyCreatedCaptureLibraryFolders([outside], root: notesVault)
+        assertTrue(fm.fileExists(atPath: outside.path), "nothing outside the chosen folder is ever removed")
+    }
+
     runSuite("Transcripted MCP directory manifest — a pre-Writing manifest decodes and is rewritten with the writing key") {
         let tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("TranscriptedStoragePathsTests-prewriting-\(UUID().uuidString)", isDirectory: true)

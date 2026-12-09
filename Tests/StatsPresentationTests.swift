@@ -504,4 +504,39 @@ func testStatsPresentation() {
         )
         assertEqual(StatsCopy.activeDays(1), "1 active day", "singular")
     }
+
+    runSuite("StatsStreamSelection - a meetings-only library stays on Meetings after a first dictation") {
+        let meetingsOnly = build(meetings: [TodayMeetingFact(date: sep(23), durationSeconds: 1800)])
+        let afterFirstDictation = build(
+            meetings: [TodayMeetingFact(date: sep(23), durationSeconds: 1800)],
+            dictation: [dictation(sep(24), words: 40)]
+        )
+        var selection = StatsStreamSelection()
+        assertEqual(selection.stream(for: meetingsOnly), .meetings, "a meetings-only library opens on Meetings")
+
+        selection.observe(StatsOverview.empty, hasLoaded: true)
+        selection.observe(meetingsOnly, hasLoaded: false)
+        assertEqual(
+            selection.stream(for: afterFirstDictation), .dictation,
+            "nothing settles before a loaded snapshot with a capture"
+        )
+
+        selection.observe(meetingsOnly, hasLoaded: true)
+        selection.observe(afterFirstDictation, hasLoaded: true)
+        assertEqual(
+            selection.stream(for: afterFirstDictation), .meetings,
+            "a dictation saved while the page is open doesn't swap the page"
+        )
+
+        selection.chosen = .dictation
+        assertEqual(selection.stream(for: afterFirstDictation), .dictation, "the person's pick wins")
+
+        selection.chosen = nil
+        selection.pageDisappeared()
+        selection.observe(afterFirstDictation, hasLoaded: true)
+        assertEqual(
+            selection.stream(for: meetingsOnly), .dictation,
+            "the next visit settles its default from what's saved then"
+        )
+    }
 }

@@ -22,6 +22,35 @@ enum StatsStream: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Which stream the Stats page shows. A stream the person picks sticks.
+/// Otherwise the first loaded library with anything saved sets the default
+/// (a meetings-only library opens on Meetings instead of an empty Dictation
+/// view), and that default holds while the page is open, so a first
+/// dictation doesn't swap the page under the reader.
+struct StatsStreamSelection: Equatable {
+    var chosen: StatsStream?
+    private(set) var settledDefault: StatsStream?
+
+    static func automaticDefault(for overview: StatsOverview) -> StatsStream {
+        overview.dictation.headline == 0 && overview.meetings.headline > 0 ? .meetings : .dictation
+    }
+
+    func stream(for overview: StatsOverview) -> StatsStream {
+        chosen ?? settledDefault ?? Self.automaticDefault(for: overview)
+    }
+
+    /// Settles the default from the first loaded snapshot that has a capture.
+    mutating func observe(_ overview: StatsOverview, hasLoaded: Bool) {
+        guard settledDefault == nil, hasLoaded, overview.hasAnyCapture else { return }
+        settledDefault = Self.automaticDefault(for: overview)
+    }
+
+    /// The page went away; the next visit settles its default again.
+    mutating func pageDisappeared() {
+        settledDefault = nil
+    }
+}
+
 /// One day square in the heatmap.
 struct StatsHeatmapCell: Equatable, Identifiable, Sendable {
     let day: Date

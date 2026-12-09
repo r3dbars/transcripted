@@ -403,18 +403,21 @@ struct CaptureLibraryMigrationPlanner {
 
 /// The status line Settings shows after a Move finishes.
 enum CaptureLibraryMoveSummary {
+    /// `destinationDescription` names where the captures went: "new folder",
+    /// or "default folder" after a reset to the default library.
     static func text(
         copy: CaptureLibraryMigrationResult,
         removal: CaptureLibraryOriginalsRemovalResult,
-        oldLibraryPath: String
+        oldLibraryPath: String,
+        destinationDescription: String = "new folder"
     ) -> String {
         var sentences: [String] = []
         if removal.removedCount > 0 {
-            sentences.append("Moved \(items(removal.removedCount)) to the new folder. The old copies are in the Trash.")
+            sentences.append("Moved \(items(removal.removedCount)) to the \(destinationDescription). The old copies are in the Trash.")
         } else if copy.copiedCount == 0 && copy.skippedExistingCount == 0 {
-            sentences.append("Switched to the new folder. There was nothing to move.")
+            sentences.append("Switched to the \(destinationDescription). There was nothing to move.")
         } else {
-            sentences.append("Switched to the new folder.")
+            sentences.append("Switched to the \(destinationDescription).")
         }
         if removal.keptChangedCount > 0 {
             sentences.append("\(items(removal.keptChangedCount)) changed during the move, so the newest \(removal.keptChangedCount == 1 ? "version is" : "versions are") still in \(oldLibraryPath).")
@@ -423,7 +426,7 @@ enum CaptureLibraryMoveSummary {
             sentences.append("\(items(removal.failedCount)) couldn't go to the Trash and \(removal.failedCount == 1 ? "is" : "are") still in \(oldLibraryPath).")
         }
         if copy.skippedExistingCount > 0 {
-            sentences.append("\(items(copy.skippedExistingCount)) stayed in \(oldLibraryPath) because the new folder already had \(copy.skippedExistingCount == 1 ? "a file" : "files") with the same name.")
+            sentences.append("\(items(copy.skippedExistingCount)) stayed in \(oldLibraryPath) because the \(destinationDescription) already had \(copy.skippedExistingCount == 1 ? "a file" : "files") with the same name.")
         }
         return sentences.joined(separator: " ")
     }

@@ -508,4 +508,24 @@ func testCaptureLibraryMigrationPlanner() {
             "Moved 1 item to the new folder. The old copies are in the Trash. 1 item changed during the move, so the newest version is still in /Old. 1 item couldn't go to the Trash and is still in /Old. 1 item stayed in /Old because the new folder already had a file with the same name."
         )
     }
+
+    runSuite("move summary - a move back to the default library names the default folder") {
+        let moved = CaptureLibraryMoveSummary.text(
+            copy: CaptureLibraryMigrationResult(copiedCount: 2, skippedExistingCount: 1),
+            removal: CaptureLibraryOriginalsRemovalResult(removedCount: 2, keptChangedCount: 0, failedCount: 0),
+            oldLibraryPath: "/Old",
+            destinationDescription: "default folder"
+        )
+        assertEqual(
+            moved,
+            "Moved 2 items to the default folder. The old copies are in the Trash. 1 item stayed in /Old because the default folder already had a file with the same name."
+        )
+        let empty = CaptureLibraryMoveSummary.text(
+            copy: CaptureLibraryMigrationResult(copiedCount: 0, skippedExistingCount: 0),
+            removal: CaptureLibraryOriginalsRemovalResult(removedCount: 0, keptChangedCount: 0, failedCount: 0),
+            oldLibraryPath: "/Old",
+            destinationDescription: "default folder"
+        )
+        assertEqual(empty, "Switched to the default folder. There was nothing to move.")
+    }
 }
