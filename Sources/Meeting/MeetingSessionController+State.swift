@@ -185,7 +185,6 @@ final class MeetingSessionController: ObservableObject {
     var activeDetectedPromptTranscriptionRecordingStartedAt: Date?
     var activeRecordingTrigger: StartTrigger = .unknown
     var activeRecordingIdentity: UUID?
-    /// Set while stop/cancel tears down, so a borrowed-mic claim stays current.
     var stoppingRecordingIdentity: UUID?
     var micBoostPromptRecordingIdentity: UUID?
     var micBoostPromptOutcome: MeetingMicBoostPromptOutcome = .notShown
