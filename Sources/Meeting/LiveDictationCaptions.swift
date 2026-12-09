@@ -140,14 +140,25 @@ final class LiveDictationCaptions: ObservableObject {
         return router.isRecordingModelLoaded && !router.isRecording && !router.isTranscribing
     }
 
+    /// True while the router holds something `isRecordingModelLoaded`
+    /// depends on that it doesn't publish: the recording lease, or a
+    /// foreground warmup lease on the selected model's runtime. With
+    /// neither, `recordingModel` is the selected model and every change to
+    /// it is published.
+    private var holdsUnpublishedReadiness: Bool {
+        guard let router else { return false }
+        return router.recordingModelLease != nil
+            || router.warmupOwnership.hasForegroundUse(on: router.selectedModel.runtime)
+    }
+
     /// Waits for `isIdle` by waking on the router's state changes instead of
     /// polling. `@Published` emits before the value lands, so each wake
-    /// re-checks on a later main-actor turn. A slow backstop re-check
-    /// (`LiveDictationIdleBackstop`) covers the parts of
-    /// `isRecordingModelLoaded` that aren't published (the recording lease,
-    /// the foreground warmup, a non-selected Cohere variant) and a router
-    /// that went away. It runs for as long as the wait does: a lease can be
-    /// released minutes in, with nothing published.
+    /// re-checks on a later main-actor turn. While a lease is held (which
+    /// isn't published, and can be let go minutes in), a slow backstop
+    /// (`LiveDictationIdleBackstop`) re-checks too; it stops when nothing is
+    /// held, so an unloaded model sitting idle costs no wakeups, and it's
+    /// re-armed on the next published wake. Ends on cancellation
+    /// (`detach()` at shutdown): a released router publishes nothing.
     private func waitUntilIdle() async {
         guard router != nil, !isIdle, !Task.isCancelled else { return }
         let (wakes, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -160,26 +171,44 @@ final class LiveDictationCaptions: ObservableObject {
                 router.$selectedModel.map { _ in () }.eraseToAnyPublisher(),
                 router.parakeetEngine.$modelDownloadState.map { _ in () }.eraseToAnyPublisher(),
             ])
-            .sink(receiveCompletion: { _ in wake.yield() }, receiveValue: { wake.yield() })
+            .sink { wake.yield() }
         }
-        let backstop = Task.detached(priority: .utility) {
-            await LiveDictationIdleBackstop.run(
-                sleep: { delay in
-                    try? await Task.sleep(for: delay, tolerance: .seconds(1), clock: .suspending)
-                },
-                isCancelled: { Task.isCancelled },
-                wake: { wake.yield() }
-            )
+        var backstop: Task<Void, Never>?
+        let backstopRunning = Flag(false)
+        func armBackstopIfHolding() {
+            guard !backstopRunning.value, holdsUnpublishedReadiness else { return }
+            backstopRunning.set(true)
+            backstop = Task(priority: .utility) { [weak self] in
+                await LiveDictationIdleBackstop.run(
+                    sleep: { delay in
+                        try? await Task.sleep(for: delay, tolerance: .seconds(1), clock: .suspending)
+                    },
+                    isCancelled: { Task.isCancelled },
+                    isHolding: { self?.holdsUnpublishedReadiness ?? false },
+                    wake: { wake.yield() }
+                )
+                backstopRunning.set(false)
+            }
         }
         defer {
             watch?.cancel()
-            backstop.cancel()
+            backstop?.cancel()
             wake.finish()
         }
-        // Ends on cancellation or when the router goes away too.
-        for await _ in wakes where router == nil || isIdle || Task.isCancelled {
-            return
+        armBackstopIfHolding()
+        // An `AsyncStream` iterator also ends when this task is cancelled.
+        for await _ in wakes {
+            if router == nil || isIdle || Task.isCancelled { return }
+            armBackstopIfHolding()
         }
+    }
+
+    /// App shutdown: ends a parked idle wait or model load and stops
+    /// following the router.
+    func detach() {
+        lifecycle?.cancel()
+        recordingWatch = nil
+        transcribingWatch = nil
     }
 
     private func load() async {

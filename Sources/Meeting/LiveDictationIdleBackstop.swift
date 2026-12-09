@@ -2,33 +2,37 @@ import Foundation
 
 /// When the dictation preview's idle wait re-checks on its own.
 ///
-/// The wait mostly wakes on the router's published state, but part of
-/// "the dictation model is loaded and free" isn't published: the recording
-/// lease and the foreground warmup lease, and a Cohere variant that isn't
-/// the selected one. A post-stop model wait can hold a lease for two
-/// minutes, so a backstop that gives up early can leave the preview stuck in
-/// `preparing` for good. This one checks quickly at first, then keeps
-/// checking at a slow, steady pace for as long as the wait lasts.
+/// The wait mostly wakes on the router's published state, but two parts of
+/// "the dictation model is loaded and free" aren't published: the recording
+/// lease and the foreground warmup lease (which can also point at a Cohere
+/// variant other than the selected one). A post-stop model wait can hold a
+/// lease for two minutes and let go without publishing anything.
+///
+/// So the backstop runs only while a lease is held: quickly at first, then
+/// at a slow steady pace, and it stops the moment nothing is held. With no
+/// lease, every change that matters is published, so an unloaded model
+/// (offline, a failed load, a lazy warmup) costs no wakeups at all. The
+/// waiter re-arms it on its next published wake if a lease shows up.
 enum LiveDictationIdleBackstop {
     static let initialDelays: [Duration] = [.seconds(2), .seconds(5)]
-    /// A re-check every this often costs nothing measurable, and bounds how
-    /// late the preview notices an unpublished change.
+    /// Bounds how late the preview notices a released lease.
     static let steadyInterval: Duration = .seconds(10)
 
     static func delay(beforeCheck index: Int) -> Duration {
         index < initialDelays.count ? initialDelays[index] : steadyInterval
     }
 
-    /// Calls `wake` on the schedule until cancelled. It never runs out on its
-    /// own; the waiter cancels it once it's done. `sleep` and `isCancelled`
-    /// are injected so tests drive it on a virtual clock.
+    /// Calls `wake` on the schedule while `isHolding` says a lease is held,
+    /// and returns once it isn't (or on cancellation). `sleep`, `isCancelled`
+    /// and `isHolding` are injected so tests drive it on a virtual clock.
     static func run(
         sleep: (Duration) async -> Void,
         isCancelled: () -> Bool,
+        isHolding: () -> Bool,
         wake: () -> Void
     ) async {
         var index = 0
-        while !isCancelled() {
+        while !isCancelled(), isHolding() {
             await sleep(delay(beforeCheck: index))
             guard !isCancelled() else { return }
             wake()

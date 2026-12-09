@@ -1,58 +1,83 @@
 // LiveDictationIdleBackstopTests.swift
-// Promise: while the dictation preview waits for the dictation model to be
-// free, it re-checks on its own at least every 10 s for as long as the wait
-// lasts, so a lease released minutes in, with nothing published, is still
-// seen. It stops as soon as the waiter is done. Runs on virtual time.
+// Promises: while the dictation preview waits for the dictation model and a
+// lease is held (which isn't published), it re-checks on its own at least
+// every 10 s, so a lease let go minutes in is still seen. Once nothing is
+// held it stops re-checking, so an unloaded model sitting idle costs no
+// wakeups. It also stops as soon as the waiter is done. Runs on virtual
+// time.
 
 import Foundation
 
 func testLiveDictationIdleBackstop() async {
     typealias Backstop = LiveDictationIdleBackstop
 
-    /// Drives the backstop on a virtual clock. The waiter is done at the
-    /// first re-check at or after `freeAt`; returns when it saw that.
-    func drive(freeAt: Duration, giveUpAt: Duration = .seconds(3600)) async -> (seenAt: Duration?, checks: [Duration]) {
-        var clock: Duration = .zero
+    struct Run {
         var checks: [Duration] = []
         var seenAt: Duration?
+        var endedAt: Duration = .zero
+    }
+
+    /// Drives the backstop on a virtual clock. A lease is held until
+    /// `releaseAt`; the waiter is done at the first check at or after
+    /// `freeAt`.
+    func drive(
+        releaseAt: Duration,
+        freeAt: Duration? = nil,
+        giveUpAt: Duration = .seconds(3600)
+    ) async -> Run {
+        var clock: Duration = .zero
+        var run = Run()
         await Backstop.run(
             sleep: { clock += $0 },
-            isCancelled: { seenAt != nil || clock >= giveUpAt },
+            isCancelled: { run.seenAt != nil || clock >= giveUpAt },
+            isHolding: { clock < releaseAt },
             wake: {
-                checks.append(clock)
-                if clock >= freeAt { seenAt = clock }
+                run.checks.append(clock)
+                if let freeAt, clock >= freeAt { run.seenAt = clock }
             }
         )
-        return (seenAt, checks)
+        run.endedAt = clock
+        return run
     }
 
     await runSuite("The preview sees a model lease released after the post-stop model wait") {
         // The post-stop model wait can hold a lease for 120 s; nothing is
         // published when it lets go.
-        let result = await drive(freeAt: .seconds(120))
-        assertNotNil(result.seenAt, "the wait still ends after a 120 s lease")
-        if let seenAt = result.seenAt {
+        let run = await drive(releaseAt: .seconds(120), freeAt: .seconds(120))
+        assertNotNil(run.seenAt, "the wait still ends after a 120 s lease")
+        if let seenAt = run.seenAt {
             assertTrue(seenAt >= .seconds(120), "it doesn't end before the model is free")
             assertTrue(seenAt <= .seconds(120) + Backstop.steadyInterval,
                        "it notices within one steady interval")
         }
     }
 
-    await runSuite("The preview keeps re-checking for as long as it waits") {
-        let result = await drive(freeAt: .seconds(100_000), giveUpAt: .seconds(1800))
-        assertNil(result.seenAt)
+    await runSuite("The preview keeps re-checking for as long as a lease is held") {
+        let run = await drive(releaseAt: .seconds(1800))
         var previous: Duration = .zero
-        for check in result.checks {
+        for check in run.checks {
             assertTrue(check - previous <= .seconds(10), "no gap longer than 10 s between re-checks")
             previous = check
         }
         assertTrue(previous >= .seconds(1790), "still re-checking half an hour in")
-        assertTrue(result.checks.count < 200, "slow enough to cost nothing (one check per 10 s)")
+    }
+
+    await runSuite("An idle preview with nothing held never wakes on its own") {
+        // Offline, a failed load, or a lazy warmup: the model stays unloaded
+        // and no lease is held. Every change that matters is published.
+        let idle = await drive(releaseAt: .zero)
+        assertEqual(idle.checks.count, 0, "no re-checks when nothing is held")
+        assertEqual(idle.endedAt, .zero, "and it doesn't even sleep")
+
+        let released = await drive(releaseAt: .seconds(30))
+        assertTrue(released.endedAt <= .seconds(30) + Backstop.steadyInterval,
+                   "re-checks stop within one interval of the lease being let go")
+        assertTrue(released.checks.count <= 5, "and don't go on after that")
     }
 
     await runSuite("The preview's first re-checks come quickly, and stop once it's done") {
-        let result = await drive(freeAt: .seconds(2))
-        assertEqual(result.seenAt, .seconds(2), "the first re-check is 2 s in")
-        assertEqual(result.checks.count, 1, "no more re-checks after the waiter is done")
+        let run = await drive(releaseAt: .seconds(3600), freeAt: .seconds(2))
+        assertEqual(run.seenAt, .seconds(2), "the first re-check is 2 s in")
+        assertEqual(run.checks.count, 1, "no more re-checks after the waiter is done")
     }
 }
