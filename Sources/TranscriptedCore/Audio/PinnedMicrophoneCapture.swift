@@ -207,6 +207,9 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
     /// True after `.deviceLost` (or a failed `switchDevice(to:)`) until the
     /// owner switches to another device or stops. False after `.failed`.
     public var isWaitingForDevice: Bool { serialized { active && waitingForDevice && !hasFailed } }
+    /// True after `.failed` while the owner keeps the session: the hardware
+    /// is down, and only `switchDevice(to:)` or a stop moves it on.
+    var hasFailedAwaitingOwner: Bool { serialized { active && hasFailed } }
     /// As of the last timer tick, device switch or stop.
     public var diagnostics: PinnedMicrophoneCaptureDiagnostics { snapshotLock.withLock { snapshotDiagnostics } }
 

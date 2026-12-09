@@ -97,6 +97,16 @@ extension Audio {
             || normalized.contains("mic_not_authorized")
     }
 
+    /// The generic start-failure copy. Most wrapped descriptions already end
+    /// in a period, so drop one before adding ours (no "try again.. Try").
+    static func startFailureMessage(for error: Error) -> String {
+        var description = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        if description.hasSuffix(".") {
+            description.removeLast()
+        }
+        return "Recording failed to start: \(description). Try quitting and reopening Transcripted."
+    }
+
     private func beginStartIntent() -> UUID {
         // Gate duplicate start requests while the permission prompt is open or
         // the async recorder setup is still being scheduled.
@@ -250,7 +260,7 @@ extension Audio {
                             self.error = "Recording couldn't start safely because its recovery record could not be saved. Check free disk space and Transcripted's local storage access, then try again."
                         }
                     } else {
-                        self.error = "Recording failed to start: \(error.localizedDescription). Try quitting and reopening Transcripted."
+                        self.error = Self.startFailureMessage(for: error)
                     }
                     self.isRecording = false
                     self.isStarting = false

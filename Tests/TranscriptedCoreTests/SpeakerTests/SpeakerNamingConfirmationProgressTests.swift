@@ -1,4 +1,5 @@
 import XCTest
+import SQLite3
 @testable import TranscriptedCore
 
 /// Promise: every review row about a saved, named person (asked or recognized)
@@ -129,6 +130,35 @@ final class SpeakerNamingConfirmationProgressTests: XCTestCase {
             meetingId: SpeakerConfirmationMeetingID.forImportedContent(key: "different-audio")))
     }
 
+    /// The review is queued after the transcript is saved, so a speaker-store
+    /// read error there must not fail (and later duplicate) a saved meeting.
+    func testReviewEligibilityAfterSaveSurvivesASpeakerStoreReadError() throws {
+        let maya = try person("Maya Patel", confirmedMeetings: 1)
+        let meeting = UUID()
+        dropConfirmationTables()
+
+        XCTAssertThrowsError(try database.confirmedProfileIds(forTranscriptId: meeting))
+        let eligibility = TranscriptionTaskManager.confirmationEligibilityAfterSave(
+            profiles: database.allSpeakers(), store: database, transcriptId: meeting, meetingId: nil)
+        XCTAssertNil(eligibility[maya], "a failed read earns nobody a confirmation")
+    }
+
+    func testReviewEligibilityAfterSaveMatchesThePerProfileRead() throws {
+        let maya = try person("Maya Patel", confirmedMeetings: 1)
+        let meeting = UUID()
+        try database.recordUserConfirmations([SpeakerUserConfirmation(profileId: maya, transcriptId: meeting, kind: .confirmed)])
+        let other = database.addOrUpdateSpeaker(embedding: [0, 1], existingId: nil).id
+        let profiles = database.allSpeakers()
+
+        let batched = TranscriptionTaskManager.confirmationEligibilityAfterSave(
+            profiles: profiles, store: database, transcriptId: meeting, meetingId: nil)
+        let perProfile = try TranscriptionTaskManager.confirmationEligibility(
+            profiles: profiles, store: database, transcriptId: meeting, meetingId: nil)
+        XCTAssertEqual(batched, perProfile)
+        XCTAssertEqual(batched[maya], false)
+        XCTAssertEqual(batched[other], true)
+    }
+
     func testSelectedSavedPersonChecksThatPersonsRecordingLedger() throws {
         let maya = try person("Maya Patel", confirmedMeetings: 3)
         let meeting = UUID()
@@ -137,6 +167,18 @@ final class SpeakerNamingConfirmationProgressTests: XCTestCase {
         XCTAssertFalse(try database.confirmationWouldIncreaseCount(profileId: maya, transcriptId: meeting))
         XCTAssertTrue(try database.confirmationWouldIncreaseCount(profileId: other, transcriptId: meeting),
                       "another person's confirmation does not suppress the selected person's first yes")
+    }
+
+    /// Breaks the confirmation tables from a second connection, the way a
+    /// damaged or half-migrated speakers.sqlite would.
+    private func dropConfirmationTables() {
+        var handle: OpaquePointer?
+        let path = tempDirectory.appendingPathComponent("speakers.sqlite").path
+        guard sqlite3_open(path, &handle) == SQLITE_OK else { return XCTFail("could not open a second connection") }
+        defer { sqlite3_close(handle) }
+        for table in ["speaker_profile_confirmations", "speaker_confirmation_meeting_aliases"] {
+            XCTAssertEqual(sqlite3_exec(handle, "DROP TABLE IF EXISTS \(table);", nil, nil, nil), SQLITE_OK)
+        }
     }
 
     private func person(_ name: String, confirmedMeetings: Int) throws -> UUID {

@@ -137,3 +137,80 @@ final class RecordingValidatorResolvedSaveDirectoryTests: XCTestCase {
         )
     }
 }
+
+/// Promise: when the host hands Core its live meetings folder, the meeting-start
+/// preflight probes that folder, not the raw library preference or the
+/// launch-time path, and never recreates a library root that is gone.
+@available(macOS 14.0, *)
+final class RecordingValidatorHostFolderTests: XCTestCase {
+    private let preferenceKey = "transcriptSaveLocation"
+    private var originalArguments: [String: Any] = [:]
+    private var root: URL!
+
+    override func setUpWithError() throws {
+        originalArguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("RecordingValidatorHostFolderTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        UserDefaults.standard.setVolatileDomain(originalArguments, forName: UserDefaults.argumentDomain)
+        if let root { try? FileManager.default.removeItem(at: root) }
+    }
+
+    private func setPreference(_ value: String) {
+        var arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        arguments[preferenceKey] = value
+        UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+    }
+
+    private func paths(liveFolder: URL) -> CoreStoragePaths {
+        CoreStoragePaths(
+            transcripts: root.appendingPathComponent("launch-time/meetings", isDirectory: true),
+            speakerDB: root.appendingPathComponent("s.sqlite"),
+            statsDB: root.appendingPathComponent("st.sqlite"),
+            failedQueue: root.appendingPathComponent("fq.json"),
+            speakerClips: root.appendingPathComponent("clips"),
+            audioCaptures: root.appendingPathComponent("caps"),
+            logs: root.appendingPathComponent("logs"),
+            transcriptsProvider: { liveFolder }
+        )
+    }
+
+    func testOfflineCustomLibraryProbesTheHostsFallbackFolder() {
+        // The custom library is on a drive that isn't mounted; the host has
+        // already fallen back to its default library.
+        let offlineLibrary = root.appendingPathComponent("UnpluggedDrive/Library", isDirectory: true)
+        setPreference(offlineLibrary.path)
+        let fallback = root.appendingPathComponent("default-library/meetings", isDirectory: true)
+        try? FileManager.default.createDirectory(at: fallback, withIntermediateDirectories: true)
+
+        let target = RecordingValidator.resolvedSaveTarget(paths: paths(liveFolder: fallback))
+
+        XCTAssertEqual(target.url, fallback)
+        XCTAssertEqual(RecordingValidator.checkFilePermissions(target)?.isValid, true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: offlineLibrary.path))
+    }
+
+    func testMissingLibraryRootIsNotRecreated() {
+        let removedRoot = root.appendingPathComponent("RemovedLibrary", isDirectory: true)
+        let target = RecordingValidator.resolvedSaveTarget(
+            paths: paths(liveFolder: removedRoot.appendingPathComponent("meetings", isDirectory: true))
+        )
+
+        XCTAssertEqual(RecordingValidator.checkFilePermissions(target)?.isValid, false)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: removedRoot.path))
+    }
+
+    func testMissingMeetingsChildUnderAnExistingRootIsCreated() {
+        let library = root.appendingPathComponent("Library", isDirectory: true)
+        try? FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+        let meetings = library.appendingPathComponent("meetings", isDirectory: true)
+
+        let target = RecordingValidator.resolvedSaveTarget(paths: paths(liveFolder: meetings))
+
+        XCTAssertEqual(RecordingValidator.checkFilePermissions(target)?.isValid, true)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: meetings.path))
+    }
+}

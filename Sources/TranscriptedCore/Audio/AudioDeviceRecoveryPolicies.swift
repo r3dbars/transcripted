@@ -398,6 +398,19 @@ enum MicWatchdogGiveUpPolicy {
         guard recoveryAttemptsUsed >= maxRecoveryAttempts else {
             return .retry(cooldown: normalCooldown)
         }
+        return micLostForGood(
+            recordingCapturesSystemAudio: recordingCapturesSystemAudio,
+            systemAudioFailed: systemAudioFailed
+        )
+    }
+
+    /// The same choice once the mic can't be brought back right now, for
+    /// the pinned recorder too (it fails or runs out of replacement mics on
+    /// its own schedule, not the watchdog's attempt count).
+    static func micLostForGood(
+        recordingCapturesSystemAudio: Bool,
+        systemAudioFailed: Bool
+    ) -> Decision {
         guard recordingCapturesSystemAudio, !systemAudioFailed else {
             return .stopRecording
         }

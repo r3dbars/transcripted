@@ -20,8 +20,13 @@ public class FailedTranscriptionManager: ObservableObject {
 
     private let storageURL: URL
     private let pendingDeletionURL: URL
-    let allowedAudioRoots: [URL]
-    let audioArchiveRoot: URL
+    /// Scratch plus every archive root seen this session. Roots are only
+    /// added, never dropped, so a row from an earlier library stays safe to
+    /// retry or delete after a switch.
+    private(set) var allowedAudioRoots: [URL]
+    /// `<meetings>/audio` of the current library; see `refreshAudioArchiveRoot()`.
+    private(set) var audioArchiveRoot: URL
+    private let transcriptsProvider: (@Sendable () -> URL)?
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
     private var pendingDeletions: [PendingDeletion] = []
@@ -51,6 +56,7 @@ public class FailedTranscriptionManager: ObservableObject {
             ])
         }
         self.storageURL = paths.failedQueue
+        self.transcriptsProvider = paths.transcriptsProvider
         self.pendingDeletionURL = paths.failedQueue.deletingLastPathComponent()
             .appendingPathComponent(Self.pendingDeletionFilename)
         self.audioArchiveRoot = Self.canonicalDirectoryURL(
@@ -71,6 +77,20 @@ public class FailedTranscriptionManager: ObservableObject {
         let failedQueueDidDecode = loadFailedTranscriptions()
         loadPendingDeletions()
         resumePendingDeletions(failedQueueDidDecode: failedQueueDidDecode)
+    }
+
+    /// Re-resolves the archive root through the host's live meetings folder,
+    /// so a library switched this session is where retry looks for moved
+    /// audio. Earlier roots stay allowed.
+    func refreshAudioArchiveRoot() {
+        guard let transcriptsProvider else { return }
+        let current = Self.canonicalDirectoryURL(
+            transcriptsProvider().appendingPathComponent("audio", isDirectory: true)
+        )
+        audioArchiveRoot = current
+        if !allowedAudioRoots.contains(current) {
+            allowedAudioRoots.append(current)
+        }
     }
 
     /// Loads failed transcriptions from disk
@@ -330,7 +350,7 @@ public class FailedTranscriptionManager: ObservableObject {
         // The on-disk load path already re-checks sandboxing, but without this guard an
         // in-memory caller could enqueue an arbitrary file path and trigger deletion before
         // the next reload.
-        guard isSafeAudioURL(micAudioURL), systemAudioURL.map(isSafeAudioURL) ?? true else {
+        guard areSafeAudioURLsAfterRootRefresh(micAudioURL, systemAudioURL) else {
             AppLogger.pipeline.error("Rejected failed transcription with out-of-sandbox audio path", [
                 "micURL": micAudioURL.path,
                 "systemURL": systemAudioURL?.path ?? "none"
@@ -381,7 +401,7 @@ public class FailedTranscriptionManager: ObservableObject {
             ])
             return false
         }
-        guard isSafeAudioURL(micAudioURL), systemAudioURL.map(isSafeAudioURL) ?? true else {
+        guard areSafeAudioURLsAfterRootRefresh(micAudioURL, systemAudioURL) else {
             AppLogger.pipeline.error("Rejected failed transcription audio update with out-of-sandbox path", [
                 "id": id.uuidString,
                 "micURL": micAudioURL.path,
@@ -424,11 +444,17 @@ public class FailedTranscriptionManager: ObservableObject {
         }
 
         let existing = failedTranscriptions[index]
-        let reconciliation = reconcileAudioReferences(of: existing)
+        // A library Move copies `<stem>_audio` folders into the new library
+        // and trashes the originals, so look there before treating the audio
+        // as lost.
+        refreshAudioArchiveRoot()
+        let relocated = healRelocatedAudioReferences(of: existing)
+        let moved = healMovedAudioReferences(of: relocated.entry)
+        let reconciliation = reconcileAudioReferences(of: moved.entry)
         if reconciliation.hasUnavailableAudio {
             throw AudioReferenceHealingError.audioRootUnavailable
         }
-        guard reconciliation.didHeal,
+        guard relocated.didHeal || moved.didHeal || reconciliation.didHeal,
               let healed = reconciliation.entry else {
             return existing
         }

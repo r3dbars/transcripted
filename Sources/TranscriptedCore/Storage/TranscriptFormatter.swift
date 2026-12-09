@@ -223,7 +223,7 @@ extension TranscriptSaver {
                 let micSpeakerGroups = Dictionary(grouping: result.micUtterances, by: { $0.speakerId })
                 for speaker in micSpeakerGroups.keys.sorted() {
                     let utterances = micSpeakerGroups[speaker] ?? []
-                    let wordCount = utterances.reduce(0) { $0 + $1.transcript.split(separator: " ").count }
+                    let wordCount = utterances.reduce(0) { $0 + TranscriptWordCount.count($1.transcript) }
                     let speakingTime = utterances.reduce(0.0) { $0 + ($1.end - $1.start) }
                     let speakingTimeStr = DateFormattingHelper.formatDuration(speakingTime)
 
@@ -251,7 +251,7 @@ extension TranscriptSaver {
             let speakerGroups = Dictionary(grouping: result.systemUtterances, by: { $0.speakerId })
             for speaker in speakerGroups.keys.sorted() {
                 let utterances = speakerGroups[speaker] ?? []
-                let wordCount = utterances.reduce(0) { $0 + $1.transcript.split(separator: " ").count }
+                let wordCount = utterances.reduce(0) { $0 + TranscriptWordCount.count($1.transcript) }
                 let speakingTime = utterances.reduce(0.0) { $0 + ($1.end - $1.start) }
                 let speakingTimeStr = DateFormattingHelper.formatDuration(speakingTime)
 

@@ -165,7 +165,7 @@ extension TranscriptSaver {
                 ?? currentSpeakerName(in: content, diarizerSpeakerId: String(speakerId), channel: channel)
                 ?? "Speaker \(speakerId)"
             let speakingTime = utterances.reduce(0.0) { $0 + ($1.end - $1.start) }
-            let wordCount = utterances.reduce(0) { $0 + $1.transcript.split(separator: " ").count }
+            let wordCount = utterances.reduce(0) { $0 + TranscriptWordCount.count($1.transcript) }
             return "- **\(speakerName):** \(utterances.count) utterances, ~\(wordCount) words, \(DateFormattingHelper.formatDuration(speakingTime))"
         }
 

@@ -73,4 +73,27 @@ final class MicWatchdogGiveUpPolicyTests: XCTestCase {
             "with no system audio there is nothing left to record"
         )
     }
+
+    // MARK: - Pinned recorder
+
+    /// The pinned recorder (on by default) fails or runs out of replacement
+    /// mics on its own schedule. It must make the same choice: a lost mic
+    /// doesn't end a meeting whose system audio still records.
+    func testPinnedMicLossKeepsTheMeetingWhileSystemAudioRecords() {
+        XCTAssertEqual(
+            MicWatchdogGiveUpPolicy.micLostForGood(recordingCapturesSystemAudio: true, systemAudioFailed: false),
+            .keepRecordingWithoutMic(retryCooldown: MicWatchdogGiveUpPolicy.slowRetryCooldownSeconds)
+        )
+    }
+
+    func testPinnedMicLossStopsWhenNothingElseRecords() {
+        XCTAssertEqual(
+            MicWatchdogGiveUpPolicy.micLostForGood(recordingCapturesSystemAudio: false, systemAudioFailed: false),
+            .stopRecording
+        )
+        XCTAssertEqual(
+            MicWatchdogGiveUpPolicy.micLostForGood(recordingCapturesSystemAudio: true, systemAudioFailed: true),
+            .stopRecording
+        )
+    }
 }

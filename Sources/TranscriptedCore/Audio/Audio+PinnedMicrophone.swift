@@ -226,7 +226,7 @@ extension Audio {
             }
         case let .failed(message):
             AppLogger.audioMic.error("Pinned microphone failed", ["error": message])
-            stopForPinnedMicrophoneFailure(sessionGeneration: sessionGeneration)
+            handlePinnedMicrophoneLoss(sessionGeneration: sessionGeneration)
         }
     }
 
@@ -239,8 +239,9 @@ extension Audio {
     /// headset) or delivers only exact zeros (a closed MacBook's mic). Pick
     /// again without it, using the meeting's selection rules, and keep
     /// recording into the same file; the hole is padded like any other. A
-    /// lost device gets a few tries while the HAL settles and only then ends
-    /// the meeting; a silent one stays put if nothing else can hear the user.
+    /// lost device gets a few tries while the HAL settles and only then counts
+    /// as lost (`handlePinnedMicrophoneLoss`); a silent one stays put if
+    /// nothing else can hear the user.
     /// If another recovery holds the slot, the watchdog re-dispatches this
     /// while the capture still waits for a device.
     private func replacePinnedMeetingMicrophone(
@@ -284,6 +285,7 @@ extension Audio {
                 }
                 setMeetingInputSelection(selection)
                 incrementDeviceSwitchCount()
+                recoveryAttemptCount = 0
                 AppLogger.audioMic.info("Pinned microphone moved to another input", [
                     "cause": cause.rawValue,
                     "reason": selection.reason.rawValue,
@@ -303,7 +305,7 @@ extension Audio {
         AppLogger.audioMic.error("Pinned microphone could not move to another input", [
             "error": lastError?.localizedDescription ?? "unknown"
         ])
-        stopForPinnedMicrophoneFailure(sessionGeneration: sessionGeneration)
+        handlePinnedMicrophoneLoss(sessionGeneration: sessionGeneration)
     }
 
     /// `recoverFromDeviceChange` for the pinned path. The capture already
@@ -318,8 +320,9 @@ extension Audio {
         guard sessionGeneration == recordingSessionGeneration else { return }
         switch reason {
         case .deviceChange:
-            if capture.isWaitingForDevice {
-                // A replacement that lost the recovery slot, or never ran.
+            if capture.isWaitingForDevice || capture.hasFailedAwaitingOwner {
+                // A replacement that lost the recovery slot, never ran, or
+                // found no mic last time while the meeting kept recording.
                 DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                     self?.replacePinnedMeetingMicrophone(
                         capture,
@@ -367,16 +370,36 @@ extension Audio {
         AppLogger.audioMic.info("Retired previous pinned microphone", ["operation": operation])
     }
 
-    private func stopForPinnedMicrophoneFailure(sessionGeneration: UInt64) {
+    /// The pinned mic failed or no replacement mic was found. Like the
+    /// engine path's `MicWatchdogGiveUpPolicy`, this ends the meeting only
+    /// when the mic was the last thing recording. With system audio still
+    /// capturing, the meeting goes on: the capture stays replaceable, the
+    /// watchdog asks `recoverPinnedMeetingMicrophone` for a replacement on its
+    /// slow cooldown, and the hole is padded and recorded as a gap once a mic
+    /// delivers again.
+    private func handlePinnedMicrophoneLoss(sessionGeneration: UInt64) {
         DispatchQueue.main.async { [weak self] in
             guard let self,
                   self.recordingSessionGeneration == sessionGeneration,
                   self.isRecording else { return }
-            let expectedStopGeneration = self.predictedNextRecordingSessionGeneration()
-            self.internalStopCause = .pinnedMicFailed
-            self.stop()
-            guard self.recordingSessionGeneration == expectedStopGeneration else { return }
-            self.error = "Microphone recovery failed. Reconnect your audio device or try quitting and reopening Transcripted."
+            let decision = MicWatchdogGiveUpPolicy.micLostForGood(
+                recordingCapturesSystemAudio: self.currentRecordingCapturesSystemAudio,
+                systemAudioFailed: self.systemAudioFailed
+            )
+            guard case let .keepRecordingWithoutMic(retryCooldown) = decision else {
+                let expectedStopGeneration = self.predictedNextRecordingSessionGeneration()
+                self.internalStopCause = .pinnedMicFailed
+                self.stop()
+                guard self.recordingSessionGeneration == expectedStopGeneration else { return }
+                self.error = "Microphone recovery failed. Reconnect your audio device or try quitting and reopening Transcripted."
+                return
+            }
+            // Puts the watchdog on its slow cooldown from now.
+            self.recoveryAttemptCount = self.maxRecoveryAttempts
+            self.lastRecoveryTime = Date()
+            AppLogger.audioMic.warning("Pinned microphone unavailable; recording continues with system audio and retries slowly", [
+                "retryCooldownSeconds": "\(Int(retryCooldown))"
+            ])
         }
     }
 }

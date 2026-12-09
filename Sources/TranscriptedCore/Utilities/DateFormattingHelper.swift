@@ -30,12 +30,13 @@ public enum DateFormattingHelper {
         return formatter
     }()
 
-    /// Day stamp format: "2024-01-15"
+    /// Day stamp format: "2024-01-15". Follows the Mac's current time zone
+    /// (autoupdating), so a take after travel lands in the local day's file.
     private static let dayStampFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = .current
+        formatter.timeZone = .autoupdatingCurrent
         formatter.dateFormat = "yyyy-MM-dd"
         return formatter
     }()
@@ -46,7 +47,7 @@ public enum DateFormattingHelper {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = .current
+        formatter.timeZone = .autoupdatingCurrent
         formatter.dateFormat = "HH:mm:ss"
         return formatter
     }()

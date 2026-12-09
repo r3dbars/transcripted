@@ -14,6 +14,29 @@ extension TranscriptionTaskManager {
         return result
     }
 
+    /// Eligibility for a review queued after the transcript is saved. It only
+    /// feeds the review's progress dial, so a speaker-store read error is
+    /// logged and nobody earns a confirmation from this review, instead of
+    /// failing a meeting that is already on disk.
+    nonisolated static func confirmationEligibilityAfterSave(profiles: [SpeakerProfile], store: any SpeakerStore, transcriptId: UUID, meetingId: UUID?) -> [UUID: Bool] {
+        do {
+            if let database = store as? SpeakerDatabase {
+                // One indexed lookup instead of a query per profile.
+                let confirmedIds = try database.confirmedProfileIds(forTranscriptId: transcriptId, meetingId: meetingId)
+                return Dictionary(
+                    profiles.map { ($0.id, !confirmedIds.contains($0.id)) },
+                    uniquingKeysWith: { first, _ in first }
+                )
+            }
+            return try confirmationEligibility(profiles: profiles, store: store, transcriptId: transcriptId, meetingId: meetingId)
+        } catch {
+            AppLogger.pipeline.warning("Speaker confirmation read failed after save; review rows earn no confirmation", [
+                "error_type": String(describing: type(of: error))
+            ])
+            return [:]
+        }
+    }
+
     /// Adds `confirmationProgress` to every review row about a saved, named
     /// person, so the review can show their New / Learning / Auto dial: asked
     /// rows ("Is this …?") and, with `recognized`, rows Transcripted named on its

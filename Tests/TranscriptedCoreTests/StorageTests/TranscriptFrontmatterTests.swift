@@ -179,6 +179,30 @@ final class TranscriptFrontmatterTests: XCTestCase {
         XCTAssertEqual(TranscriptFrontmatter.values(in: markdown)?["title"], title)
     }
 
+    func testSavedTitleDropsCharactersStrictYAMLReadersReject() {
+        // A pasted calendar title with a vertical tab, NUL, a byte-order mark
+        // and Unicode line separators.
+        let title = "Q4\u{0B}planning\u{00}\u{FEFF}\u{2028}review\u{85}sync\u{2029}notes"
+        let markdown = TranscriptSaver.formatTranscriptMarkdown(
+            result: TranscriptionResult(
+                micUtterances: [],
+                systemUtterances: [],
+                duration: 2,
+                processingTime: 0.5
+            ),
+            transcriptId: UUID(uuidString: "00000000-0000-0000-0000-000000000701")!,
+            date: Date(timeIntervalSince1970: 0),
+            meetingTitle: title
+        )
+
+        XCTAssertTrue(markdown.contains(#"title: "Q4planning review sync notes""#))
+        XCTAssertEqual(TranscriptFrontmatter.values(in: markdown)?["title"], "Q4planning review sync notes")
+    }
+
+    func testQuotedScalarKeepsEscapedLineBreaksAndTabs() {
+        XCTAssertEqual(TranscriptFrontmatter.quotedYAMLScalar("a\nb\tc\rd"), #""a\nb\tc\rd""#)
+    }
+
     func testUnquoteLeavesUnquotedValuesAlone() {
         XCTAssertEqual(TranscriptFrontmatter.unquoteYAMLScalar(#" Re: "Launch" "#), #"Re: "Launch""#)
         XCTAssertEqual(TranscriptFrontmatter.unquoteYAMLScalar(#""unterminated"#), #""unterminated"#)

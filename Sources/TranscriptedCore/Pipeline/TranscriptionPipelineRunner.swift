@@ -343,13 +343,16 @@ extension TranscriptionTaskManager {
             ?? Self.existingImportedAt(of: targetTranscriptURL)
 
         let transcriptDate = recordingDate ?? Date()
+        let saveFolder = await MainActor.run {
+            self.resolvedTranscriptOutputFolder(outputFolder, replacing: targetTranscriptURL)
+        }
         guard let savedURL = TranscriptSaver.saveTranscript(
             result,
             transcriptId: transcriptId,
             speakerMappings: speakerMappings,
             speakerSources: speakerSources,
             speakerDbIds: speakerDbIds,
-            directory: outputFolder,
+            directory: saveFolder,
             meetingTitle: meetingTitle,
             healthInfo: savedAudio.healthInfo,
             notifier: nil,
@@ -360,7 +363,7 @@ extension TranscriptionTaskManager {
             transcriptionEngine: speechEngine,
             formatOptions: formatOptions
         ) else {
-            throw PipelineError.saveFailed(detail: "Could not write transcript to \(outputFolder.lastPathComponent)")
+            throw PipelineError.saveFailed(detail: "Could not write transcript to \(saveFolder.lastPathComponent)")
         }
         let rollback = PipelineRollbackRegistry()
         Self.registerSavedTranscriptRollback(
@@ -370,334 +373,346 @@ extension TranscriptionTaskManager {
         )
         try await rollback.checkCancellation()
 
-        AppLogger.pipeline.info("Phase 2 complete: Transcript saved", ["file": savedURL.lastPathComponent])
+        do {
+            AppLogger.pipeline.info("Phase 2 complete: Transcript saved", ["file": savedURL.lastPathComponent])
 
-        // Record the silent auto-recognitions in the lifeline store so
-        // speaker-stats, health demotion, and the app's bucketed analytics can
-        // see them. Deferred until the saved-transcript side effects commit so
-        // a cancelled run cannot leave outcome rows for a rolled-back
-        // transcript. Review verdicts are recorded separately by the naming
-        // coordinator when the review sheet is submitted.
-        func recordPendingAutoAcceptOutcomes() {
-            speakerDB.recordMatchOutcomes(pendingAutoAccepts.map { pending in
-                SpeakerMatchOutcome(
-                    profileId: pending.knowledge.profile.id,
-                    kind: .autoAccepted,
-                    similarity: pending.knowledge.similarity,
-                    secondSimilarity: pending.knowledge.secondSimilarity,
-                    callCountAtMatch: pending.knowledge.profile.callCount,
-                    channel: pending.channel.rawValue,
-                    transcriptId: transcriptId
-                )
-            })
-        }
-
-        let archiveOutcome = archiveRecordingAudio
-            ? await archiveRecordingAudioIfConfigured(
-                micURL: micURL,
-                systemURL: savedAudio.includesSystemAudio ? systemURL : nil,
-                savedURL: savedURL
-            )
-            : RecordingAudioArchiveOutcome(
-                canRemoveMicScratch: false,
-                canRemoveSystemScratch: false,
-                retainedAudioDirectory: nil,
-                retainedAudioURLs: []
-            )
-        Self.registerRetainedAudioRollback(
-            directory: archiveOutcome.retainedAudioDirectory,
-            urls: archiveOutcome.retainedAudioURLs,
-            into: rollback
-        )
-        try await rollback.checkCancellation()
-        let shouldRemoveMicScratchAudio = archiveOutcome.canRemoveMicScratch && removeSourceAudioAfterArchive
-        let shouldRemoveSystemScratchAudio = archiveOutcome.canRemoveSystemScratch && removeSourceAudioAfterArchive
-        let shouldRemoveAllScratchAudio = shouldRemoveMicScratchAudio && shouldRemoveSystemScratchAudio
-
-        // Phase 3: Speaker naming — for system speakers that need action, plus any mic
-        // speakers surfaced by local-speaker split. Entries from both channels flow
-        // through the same SpeakerNamingSheet (grouped by channel in the UI).
-        var namingEntries: [SpeakerNamingEntry] = []
-
-        if !needsActionIds.isEmpty {
-            do {
-                let actionUtterances = result.systemUtterances.filter {
-                    needsActionIds.contains(String($0.speakerId))
-                }
-                let clips = try SpeakerClipExtractor.extractClips(
-                    sourceAudioURL: systemURL,
-                    utterances: actionUtterances,
-                    channel: .system,
-                    speakerDB: speakerDB,
-                    clipsDirectory: transcription.speakerClipsDirectory
-                )
-                for clip in clips {
-                    let context = result.systemSpeakerContexts[clip.diarizerSpeakerId]
-                    namingEntries.append(SpeakerNamingEntry(
-                        id: clip.persistentSpeakerId,
-                        diarizerSpeakerId: clip.diarizerSpeakerId,
-                        channel: .system,
-                        clipURL: clip.clipURL,
-                        sampleText: clip.sampleText,
-                        currentName: clip.currentName,
-                        matchSimilarity: clip.matchSimilarity,
-                        matchSecondSimilarity: context?.matchSecondSimilarity,
-                        callCount: context?.matchedProfileSnapshot?.callCount ?? 0,
-                        needsNaming: clip.currentName == nil,
-                        needsConfirmation: clip.currentName != nil,
-                        sessionEmbedding: context?.sessionEmbedding,
-                        matchedProfileSnapshot: context?.matchedProfileSnapshot
-                    ))
-                }
-                namingEntries = Self.withCallAppHints(namingEntries, callAppNames)
-                namingEntries = Self.withTopNamedCandidates(namingEntries, channel: .system, contexts: result.systemSpeakerContexts, survivor: { speakerDB.mergeSurvivorId(of: $0) })
-                Self.registerSpeakerClipsRollback(clips.map(\.clipURL), channel: "system", into: rollback)
-            } catch {
-                AppLogger.pipeline.warning("System clip extraction failed, skipping system naming", ["error": error.localizedDescription])
+            // Record the silent auto-recognitions in the lifeline store so
+            // speaker-stats, health demotion, and the app's bucketed analytics can
+            // see them. Deferred until the saved-transcript side effects commit so
+            // a cancelled run cannot leave outcome rows for a rolled-back
+            // transcript. Review verdicts are recorded separately by the naming
+            // coordinator when the review sheet is submitted.
+            func recordPendingAutoAcceptOutcomes() {
+                speakerDB.recordMatchOutcomes(pendingAutoAccepts.map { pending in
+                    SpeakerMatchOutcome(
+                        profileId: pending.knowledge.profile.id,
+                        kind: .autoAccepted,
+                        similarity: pending.knowledge.similarity,
+                        secondSimilarity: pending.knowledge.secondSimilarity,
+                        callCountAtMatch: pending.knowledge.profile.callCount,
+                        channel: pending.channel.rawValue,
+                        transcriptId: transcriptId
+                    )
+                })
             }
-            try await rollback.checkCancellation()
-        }
 
-        // Mic-channel naming — surface every mic speaker with a persistent profile so the
-        // user can name them or collapse the group via "Keep as You". We intentionally
-        // don't filter to "needs action" on the mic side: if local split ran and produced
-        // multiple speakers, the user should always see the section so they can decide.
-        if splitLocalSpeakers && !result.micPersistentSpeakerIds.isEmpty, let micURL {
-            do {
-                let micUtterancesWithProfiles = result.micUtterances.filter {
-                    $0.persistentSpeakerId != nil
-                }
-                let micClips = try SpeakerClipExtractor.extractClips(
-                    sourceAudioURL: micURL,
-                    utterances: micUtterancesWithProfiles,
-                    channel: .mic,
-                    speakerDB: speakerDB,
-                    clipsDirectory: transcription.speakerClipsDirectory
+            let archiveOutcome = archiveRecordingAudio
+                ? await archiveRecordingAudioIfConfigured(
+                    micURL: micURL,
+                    systemURL: savedAudio.includesSystemAudio ? systemURL : nil,
+                    savedURL: savedURL
                 )
-                for clip in micClips {
-                    let context = result.micSpeakerContexts[clip.diarizerSpeakerId]
-                    namingEntries.append(SpeakerNamingEntry(
-                        id: clip.persistentSpeakerId,
-                        diarizerSpeakerId: clip.diarizerSpeakerId,
-                        channel: .mic,
-                        clipURL: clip.clipURL,
-                        sampleText: clip.sampleText,
-                        currentName: clip.currentName,
-                        matchSimilarity: clip.matchSimilarity,
-                        matchSecondSimilarity: context?.matchSecondSimilarity,
-                        callCount: context?.matchedProfileSnapshot?.callCount ?? 0,
-                        needsNaming: clip.currentName == nil,
-                        needsConfirmation: clip.currentName != nil,
-                        sessionEmbedding: context?.sessionEmbedding,
-                        matchedProfileSnapshot: context?.matchedProfileSnapshot
-                    ))
-                }
-                namingEntries = Self.withTopNamedCandidates(namingEntries, channel: .mic, contexts: result.micSpeakerContexts, survivor: { speakerDB.mergeSurvivorId(of: $0) })
-                Self.registerSpeakerClipsRollback(micClips.map(\.clipURL), channel: "mic", into: rollback)
-            } catch {
-                AppLogger.pipeline.warning("Mic clip extraction failed, skipping mic naming", ["error": error.localizedDescription])
-            }
+                : RecordingAudioArchiveOutcome(
+                    canRemoveMicScratch: false,
+                    canRemoveSystemScratch: false,
+                    retainedAudioDirectory: nil,
+                    retainedAudioURLs: []
+                )
+            Self.registerRetainedAudioRollback(
+                directory: archiveOutcome.retainedAudioDirectory,
+                urls: archiveOutcome.retainedAudioURLs,
+                into: rollback
+            )
             try await rollback.checkCancellation()
-        }
+            let shouldRemoveMicScratchAudio = archiveOutcome.canRemoveMicScratch && removeSourceAudioAfterArchive
+            let shouldRemoveSystemScratchAudio = archiveOutcome.canRemoveSystemScratch && removeSourceAudioAfterArchive
+            let shouldRemoveAllScratchAudio = shouldRemoveMicScratchAudio && shouldRemoveSystemScratchAudio
 
-        // Remote voices named silently in this meeting. They aren't asked
-        // about, but the review lists them with a clip each so a wrong
-        // auto-name can be corrected ("Not Taylor?") and land as a correction
-        // on the lifeline. A meeting where everyone was recognized still gets
-        // this list. Only the Notch island shows it; the review window never
-        // does, so without the island no clips are cut and a meeting with
-        // nobody to ask finishes saving at once.
-        let reviewListsRecognizedVoices = await MainActor.run {
-            self.reviewListsRecognizedVoicesProvider?() ?? false
-        }
-        var recognizedEntries: [SpeakerNamingEntry] = []
-        if reviewListsRecognizedVoices && !autoAcceptedIds.isEmpty {
-            do {
-                let recognizedUtterances = result.systemUtterances.filter {
-                    autoAcceptedIds.contains(String($0.speakerId))
-                }
-                let clips = try SpeakerClipExtractor.extractClips(
-                    sourceAudioURL: systemURL,
-                    utterances: recognizedUtterances,
-                    channel: .system,
-                    speakerDB: speakerDB,
-                    clipsDirectory: transcription.speakerClipsDirectory
-                )
-                for clip in clips {
-                    guard let name = clip.currentName?.trimmingCharacters(in: .whitespacesAndNewlines),
-                          !name.isEmpty else {
-                        SpeakerClipExtractor.removeClipAndSidecar(
-                            at: clip.clipURL,
-                            label: "unnamed recognized speaker clip"
-                        )
-                        continue
+            // Phase 3: Speaker naming — for system speakers that need action, plus any mic
+            // speakers surfaced by local-speaker split. Entries from both channels flow
+            // through the same SpeakerNamingSheet (grouped by channel in the UI).
+            var namingEntries: [SpeakerNamingEntry] = []
+
+            if !needsActionIds.isEmpty {
+                do {
+                    let actionUtterances = result.systemUtterances.filter {
+                        needsActionIds.contains(String($0.speakerId))
                     }
-                    let context = result.systemSpeakerContexts[clip.diarizerSpeakerId]
-                    recognizedEntries.append(SpeakerNamingEntry(
-                        id: clip.persistentSpeakerId,
-                        diarizerSpeakerId: clip.diarizerSpeakerId,
+                    let clips = try SpeakerClipExtractor.extractClips(
+                        sourceAudioURL: systemURL,
+                        utterances: actionUtterances,
                         channel: .system,
-                        clipURL: clip.clipURL,
-                        sampleText: clip.sampleText,
-                        currentName: name,
-                        matchSimilarity: clip.matchSimilarity,
-                        matchSecondSimilarity: context?.matchSecondSimilarity,
-                        callCount: context?.matchedProfileSnapshot?.callCount ?? 0,
-                        needsNaming: false,
-                        needsConfirmation: false,
-                        sessionEmbedding: context?.sessionEmbedding,
-                        matchedProfileSnapshot: context?.matchedProfileSnapshot
-                    ))
+                        speakerDB: speakerDB,
+                        clipsDirectory: transcription.speakerClipsDirectory
+                    )
+                    for clip in clips {
+                        let context = result.systemSpeakerContexts[clip.diarizerSpeakerId]
+                        namingEntries.append(SpeakerNamingEntry(
+                            id: clip.persistentSpeakerId,
+                            diarizerSpeakerId: clip.diarizerSpeakerId,
+                            channel: .system,
+                            clipURL: clip.clipURL,
+                            sampleText: clip.sampleText,
+                            currentName: clip.currentName,
+                            matchSimilarity: clip.matchSimilarity,
+                            matchSecondSimilarity: context?.matchSecondSimilarity,
+                            callCount: context?.matchedProfileSnapshot?.callCount ?? 0,
+                            needsNaming: clip.currentName == nil,
+                            needsConfirmation: clip.currentName != nil,
+                            sessionEmbedding: context?.sessionEmbedding,
+                            matchedProfileSnapshot: context?.matchedProfileSnapshot
+                        ))
+                    }
+                    namingEntries = Self.withCallAppHints(namingEntries, callAppNames)
+                    namingEntries = Self.withTopNamedCandidates(namingEntries, channel: .system, contexts: result.systemSpeakerContexts, survivor: { speakerDB.mergeSurvivorId(of: $0) })
+                    Self.registerSpeakerClipsRollback(clips.map(\.clipURL), channel: "system", into: rollback)
+                } catch {
+                    AppLogger.pipeline.warning("System clip extraction failed, skipping system naming", ["error": error.localizedDescription])
                 }
-                recognizedEntries = Self.withTopNamedCandidates(recognizedEntries, channel: .system, contexts: result.systemSpeakerContexts, survivor: { speakerDB.mergeSurvivorId(of: $0) })
-                Self.registerSpeakerClipsRollback(clips.map(\.clipURL), channel: "recognized", into: rollback)
-            } catch {
-                AppLogger.pipeline.warning("Recognized clip extraction failed, recognized voices can't be corrected from the review", ["error": error.localizedDescription])
+                try await rollback.checkCancellation()
             }
-            try await rollback.checkCancellation()
-        }
 
-        if SpeakerNamingPolicy.shouldQueueSpeakerReview(
-            askedVoices: namingEntries.count,
-            recognizedVoices: recognizedEntries.count,
-            reviewListsRecognizedVoices: reviewListsRecognizedVoices
-        ) {
-            let allProfiles = speakerDB.allSpeakers()
-            let profilesById = Dictionary(allProfiles.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            let confirmationIdentity = await MainActor.run { self.confirmationMeetingId(for: taskId) }
-            let earnsConfirmationByProfile: [UUID: Bool]
-            if let database = speakerDB as? SpeakerDatabase {
-                let confirmedIds = try database.confirmedProfileIds(
-                    forTranscriptId: transcriptId,
-                    meetingId: confirmationIdentity
-                )
-                earnsConfirmationByProfile = Dictionary(
-                    allProfiles.map { ($0.id, !confirmedIds.contains($0.id)) },
-                    uniquingKeysWith: { first, _ in first }
-                )
-                let neededProfileIds = allProfiles.compactMap { profile -> UUID? in
-                    guard recentOutcomesByProfile[profile.id] == nil,
-                          let name = profile.displayName, !name.isEmpty else { return nil }
-                    return profile.id
+            // Mic-channel naming — surface every mic speaker with a persistent profile so the
+            // user can name them or collapse the group via "Keep as You". We intentionally
+            // don't filter to "needs action" on the mic side: if local split ran and produced
+            // multiple speakers, the user should always see the section so they can decide.
+            if splitLocalSpeakers && !result.micPersistentSpeakerIds.isEmpty, let micURL {
+                do {
+                    let micUtterancesWithProfiles = result.micUtterances.filter {
+                        $0.persistentSpeakerId != nil
+                    }
+                    let micClips = try SpeakerClipExtractor.extractClips(
+                        sourceAudioURL: micURL,
+                        utterances: micUtterancesWithProfiles,
+                        channel: .mic,
+                        speakerDB: speakerDB,
+                        clipsDirectory: transcription.speakerClipsDirectory
+                    )
+                    for clip in micClips {
+                        let context = result.micSpeakerContexts[clip.diarizerSpeakerId]
+                        namingEntries.append(SpeakerNamingEntry(
+                            id: clip.persistentSpeakerId,
+                            diarizerSpeakerId: clip.diarizerSpeakerId,
+                            channel: .mic,
+                            clipURL: clip.clipURL,
+                            sampleText: clip.sampleText,
+                            currentName: clip.currentName,
+                            matchSimilarity: clip.matchSimilarity,
+                            matchSecondSimilarity: context?.matchSecondSimilarity,
+                            callCount: context?.matchedProfileSnapshot?.callCount ?? 0,
+                            needsNaming: clip.currentName == nil,
+                            needsConfirmation: clip.currentName != nil,
+                            sessionEmbedding: context?.sessionEmbedding,
+                            matchedProfileSnapshot: context?.matchedProfileSnapshot
+                        ))
+                    }
+                    namingEntries = Self.withTopNamedCandidates(namingEntries, channel: .mic, contexts: result.micSpeakerContexts, survivor: { speakerDB.mergeSurvivorId(of: $0) })
+                    Self.registerSpeakerClipsRollback(micClips.map(\.clipURL), channel: "mic", into: rollback)
+                } catch {
+                    AppLogger.pipeline.warning("Mic clip extraction failed, skipping mic naming", ["error": error.localizedDescription])
                 }
-                let batchedOutcomes = database.recentMatchOutcomeKindsByProfile(
-                    limit: SpeakerProfileHealth.recentOutcomeWindow,
-                    profileIds: neededProfileIds
-                )
-                for id in neededProfileIds {
-                    recentOutcomesByProfile[id] = batchedOutcomes[id] ?? []
+                try await rollback.checkCancellation()
+            }
+
+            // Remote voices named silently in this meeting. They aren't asked
+            // about, but the review lists them with a clip each so a wrong
+            // auto-name can be corrected ("Not Taylor?") and land as a correction
+            // on the lifeline. A meeting where everyone was recognized still gets
+            // this list. Only the Notch island shows it; the review window never
+            // does, so without the island no clips are cut and a meeting with
+            // nobody to ask finishes saving at once.
+            let reviewListsRecognizedVoices = await MainActor.run {
+                self.reviewListsRecognizedVoicesProvider?() ?? false
+            }
+            var recognizedEntries: [SpeakerNamingEntry] = []
+            if reviewListsRecognizedVoices && !autoAcceptedIds.isEmpty {
+                do {
+                    let recognizedUtterances = result.systemUtterances.filter {
+                        autoAcceptedIds.contains(String($0.speakerId))
+                    }
+                    let clips = try SpeakerClipExtractor.extractClips(
+                        sourceAudioURL: systemURL,
+                        utterances: recognizedUtterances,
+                        channel: .system,
+                        speakerDB: speakerDB,
+                        clipsDirectory: transcription.speakerClipsDirectory
+                    )
+                    for clip in clips {
+                        guard let name = clip.currentName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                              !name.isEmpty else {
+                            SpeakerClipExtractor.removeClipAndSidecar(
+                                at: clip.clipURL,
+                                label: "unnamed recognized speaker clip"
+                            )
+                            continue
+                        }
+                        let context = result.systemSpeakerContexts[clip.diarizerSpeakerId]
+                        recognizedEntries.append(SpeakerNamingEntry(
+                            id: clip.persistentSpeakerId,
+                            diarizerSpeakerId: clip.diarizerSpeakerId,
+                            channel: .system,
+                            clipURL: clip.clipURL,
+                            sampleText: clip.sampleText,
+                            currentName: name,
+                            matchSimilarity: clip.matchSimilarity,
+                            matchSecondSimilarity: context?.matchSecondSimilarity,
+                            callCount: context?.matchedProfileSnapshot?.callCount ?? 0,
+                            needsNaming: false,
+                            needsConfirmation: false,
+                            sessionEmbedding: context?.sessionEmbedding,
+                            matchedProfileSnapshot: context?.matchedProfileSnapshot
+                        ))
+                    }
+                    recognizedEntries = Self.withTopNamedCandidates(recognizedEntries, channel: .system, contexts: result.systemSpeakerContexts, survivor: { speakerDB.mergeSurvivorId(of: $0) })
+                    Self.registerSpeakerClipsRollback(clips.map(\.clipURL), channel: "recognized", into: rollback)
+                } catch {
+                    AppLogger.pipeline.warning("Recognized clip extraction failed, recognized voices can't be corrected from the review", ["error": error.localizedDescription])
                 }
-            } else {
-                earnsConfirmationByProfile = try Self.confirmationEligibility(
+                try await rollback.checkCancellation()
+            }
+
+            if SpeakerNamingPolicy.shouldQueueSpeakerReview(
+                askedVoices: namingEntries.count,
+                recognizedVoices: recognizedEntries.count,
+                reviewListsRecognizedVoices: reviewListsRecognizedVoices
+            ) {
+                let allProfiles = speakerDB.allSpeakers()
+                let profilesById = Dictionary(allProfiles.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                let confirmationIdentity = await MainActor.run { self.confirmationMeetingId(for: taskId) }
+                let earnsConfirmationByProfile = Self.confirmationEligibilityAfterSave(
                     profiles: allProfiles,
                     store: speakerDB,
                     transcriptId: transcriptId,
                     meetingId: confirmationIdentity
                 )
-            }
-            let knownPeople: [SpeakerIdentityOption] = allProfiles
-                .compactMap { profile in
-                    guard let name = profile.displayName, !name.isEmpty else { return nil }
-                    return SpeakerIdentityOption(
-                        id: profile.id,
-                        displayName: name,
-                        callCount: profile.callCount, confirmedMeetings: profile.confirmedMeetingCount, isTrusted: SpeakerNamingPolicy.isAutoRecognizable(profile: profile, recentOutcomes: cachedRecentOutcomes(profile), requiredConfirmations: 0), earnsConfirmation: earnsConfirmationByProfile[profile.id] ?? false,
-                        requiredMeetings: SpeakerNamingPolicy.inviteeBars(
-                            for: profile, invitedNameKeys: invitedNameKeys,
-                            lineupIsFromInvite: lineupIsFromInvite, thresholds: speakerThresholds
-                        )?.requiredConfirmedMeetings ?? SpeakerNamingPolicy.requiredConfirmedMeetings
+                if let database = speakerDB as? SpeakerDatabase {
+                    let neededProfileIds = allProfiles.compactMap { profile -> UUID? in
+                        guard recentOutcomesByProfile[profile.id] == nil,
+                              let name = profile.displayName, !name.isEmpty else { return nil }
+                        return profile.id
+                    }
+                    let batchedOutcomes = database.recentMatchOutcomeKindsByProfile(
+                        limit: SpeakerProfileHealth.recentOutcomeWindow,
+                        profileIds: neededProfileIds
                     )
+                    for id in neededProfileIds {
+                        recentOutcomesByProfile[id] = batchedOutcomes[id] ?? []
+                    }
                 }
-
-            let capturedEntries = Self.withConfirmationProgress(namingEntries, profile: { profilesById[$0] ?? speakerDB.getSpeaker(id: $0) }, trusted: { SpeakerNamingPolicy.isAutoRecognizable(profile: $0, recentOutcomes: cachedRecentOutcomes($0), requiredConfirmations: 0) }, earnsConfirmation: { earnsConfirmationByProfile[$0] ?? false }, invited: invitedNameKeys, fromInvite: lineupIsFromInvite, thresholds: speakerThresholds)
-            let capturedRecognizedEntries = Self.withConfirmationProgress(recognizedEntries, recognized: true, profile: { profilesById[$0] ?? speakerDB.getSpeaker(id: $0) }, trusted: { SpeakerNamingPolicy.isAutoRecognizable(profile: $0, recentOutcomes: cachedRecentOutcomes($0), requiredConfirmations: 0) }, earnsConfirmation: { earnsConfirmationByProfile[$0] ?? false }, invited: invitedNameKeys, fromInvite: lineupIsFromInvite, thresholds: speakerThresholds)
-            // Voices auto-named in this meeting, once each, in the order heard.
-            var seenRecognizedNames: Set<String> = []
-            let recognizedSpeakerNames = pendingAutoAccepts.compactMap { pending -> String? in
-                guard let name = pending.knowledge.profile.displayName?
-                    .trimmingCharacters(in: .whitespacesAndNewlines),
-                    !name.isEmpty,
-                    seenRecognizedNames.insert(name).inserted else { return nil }
-                return name
-            }
-            let speakerNamingRequestId = UUID()
-            let recognizedVoices = Self.recognizedVoices(pendingAutoAccepts.map {
-                (speakerId: $0.knowledge.speakerId, channel: $0.channel, profileId: $0.knowledge.profile.id)
-            }, survivor: { speakerDB.mergeSurvivorId(of: $0) })
-            try await rollback.checkCancellation()
-            await MainActor.run {
-                let importedRecoverySession = self.importedRecoverySession(
-                    taskId: taskId
-                )
-                var speakerNamingRequest = SpeakerNamingRequest(
-                    id: speakerNamingRequestId,
-                    speakers: capturedEntries,
-                    knownPeople: knownPeople,
-                    recognizedSpeakerNames: recognizedSpeakerNames,
-                    recognizedSpeakers: capturedRecognizedEntries,
-                    transcriptURL: savedURL,
-                    transcriptId: transcriptId,
-                    systemAudioURL: systemURL,
-                    micAudioURL: micURL,
-                    shouldRemoveTemporaryAudioOnCleanup: shouldRemoveAllScratchAudio && sourceFailedTranscriptionId == nil,
-                    shouldRemoveMicAudioOnCleanup: shouldRemoveMicScratchAudio && sourceFailedTranscriptionId == nil,
-                    shouldRemoveSystemAudioOnCleanup: shouldRemoveSystemScratchAudio && sourceFailedTranscriptionId == nil,
-                    sourceFailedTranscriptionId: sourceFailedTranscriptionId,
-                    importedRecoverySession: importedRecoverySession,
-                    onComplete: { [weak self] updates in
-                        // A recognized voice joins the save only when it was
-                        // corrected; otherwise its auto-name stands.
-                        let reviewed = SpeakerNamingPolicy.reviewEntriesToFinalize(
-                            asked: capturedEntries,
-                            recognized: capturedRecognizedEntries,
-                            updates: updates
-                        )
-                        for entry in reviewed.discardClips {
-                            _ = self?.removeManagedCleanupFile(entry.clipURL, label: "recognized speaker clip")
-                            _ = self?.removeManagedCleanupFile(
-                                SpeakerClipSidecar.url(nextTo: entry.clipURL),
-                                label: "recognized speaker clip sidecar"
-                            )
-                        }
-                        self?.handleNamingComplete(
-                            updates: updates,
-                            transcriptURL: savedURL,
-                            transcriptId: transcriptId,
-                            transcriptionResult: result,
-                            micURL: micURL,
-                            systemURL: systemURL,
-                            splitLocalSpeakers: splitLocalSpeakers,
-                            shouldRemoveTemporaryAudio: shouldRemoveAllScratchAudio,
-                            shouldRemoveMicAudio: shouldRemoveMicScratchAudio,
-                            shouldRemoveSystemAudio: shouldRemoveSystemScratchAudio,
-                            sourceFailedTranscriptionId: sourceFailedTranscriptionId,
-                            clips: reviewed.finalize,
-                            importedRecoverySession: importedRecoverySession,
-                            requestId: speakerNamingRequestId,
-                            inputSnapshot: inputSnapshot
+                let knownPeople: [SpeakerIdentityOption] = allProfiles
+                    .compactMap { profile in
+                        guard let name = profile.displayName, !name.isEmpty else { return nil }
+                        return SpeakerIdentityOption(
+                            id: profile.id,
+                            displayName: name,
+                            callCount: profile.callCount, confirmedMeetings: profile.confirmedMeetingCount, isTrusted: SpeakerNamingPolicy.isAutoRecognizable(profile: profile, recentOutcomes: cachedRecentOutcomes(profile), requiredConfirmations: 0), earnsConfirmation: earnsConfirmationByProfile[profile.id] ?? false,
+                            requiredMeetings: SpeakerNamingPolicy.inviteeBars(
+                                for: profile, invitedNameKeys: invitedNameKeys,
+                                lineupIsFromInvite: lineupIsFromInvite, thresholds: speakerThresholds
+                            )?.requiredConfirmedMeetings ?? SpeakerNamingPolicy.requiredConfirmedMeetings
                         )
                     }
-                )
-                speakerNamingRequest.recognizedVoices = recognizedVoices
-                self.enqueueSpeakerNamingRequest(speakerNamingRequest)
-            }
-            // Snapshot a strong local before the actor hop instead of capturing `[weak self]`
-            // into this closure: `self` isn't Sendable, so a weak capture that then crosses into
-            // a nested `@Sendable` MainActor closure warns today and is a hard error under
-            // Swift 6. The registry only ever lives for the duration of this call, so there is no
-            // retain-cycle risk in capturing strongly here — unlike `onComplete` above, which is
-            // handed off to a request object that can outlive this function.
-            let manager = self
-            rollback.register {
-                await manager.cancelSpeakerNamingRequest(
+
+                let capturedEntries = Self.withConfirmationProgress(namingEntries, profile: { profilesById[$0] ?? speakerDB.getSpeaker(id: $0) }, trusted: { SpeakerNamingPolicy.isAutoRecognizable(profile: $0, recentOutcomes: cachedRecentOutcomes($0), requiredConfirmations: 0) }, earnsConfirmation: { earnsConfirmationByProfile[$0] ?? false }, invited: invitedNameKeys, fromInvite: lineupIsFromInvite, thresholds: speakerThresholds)
+                let capturedRecognizedEntries = Self.withConfirmationProgress(recognizedEntries, recognized: true, profile: { profilesById[$0] ?? speakerDB.getSpeaker(id: $0) }, trusted: { SpeakerNamingPolicy.isAutoRecognizable(profile: $0, recentOutcomes: cachedRecentOutcomes($0), requiredConfirmations: 0) }, earnsConfirmation: { earnsConfirmationByProfile[$0] ?? false }, invited: invitedNameKeys, fromInvite: lineupIsFromInvite, thresholds: speakerThresholds)
+                // Voices auto-named in this meeting, once each, in the order heard.
+                var seenRecognizedNames: Set<String> = []
+                let recognizedSpeakerNames = pendingAutoAccepts.compactMap { pending -> String? in
+                    guard let name = pending.knowledge.profile.displayName?
+                        .trimmingCharacters(in: .whitespacesAndNewlines),
+                        !name.isEmpty,
+                        seenRecognizedNames.insert(name).inserted else { return nil }
+                    return name
+                }
+                let speakerNamingRequestId = UUID()
+                let recognizedVoices = Self.recognizedVoices(pendingAutoAccepts.map {
+                    (speakerId: $0.knowledge.speakerId, channel: $0.channel, profileId: $0.knowledge.profile.id)
+                }, survivor: { speakerDB.mergeSurvivorId(of: $0) })
+                try await rollback.checkCancellation()
+                await MainActor.run {
+                    let importedRecoverySession = self.importedRecoverySession(
+                        taskId: taskId
+                    )
+                    var speakerNamingRequest = SpeakerNamingRequest(
+                        id: speakerNamingRequestId,
+                        speakers: capturedEntries,
+                        knownPeople: knownPeople,
+                        recognizedSpeakerNames: recognizedSpeakerNames,
+                        recognizedSpeakers: capturedRecognizedEntries,
+                        transcriptURL: savedURL,
+                        transcriptId: transcriptId,
+                        systemAudioURL: systemURL,
+                        micAudioURL: micURL,
+                        shouldRemoveTemporaryAudioOnCleanup: shouldRemoveAllScratchAudio && sourceFailedTranscriptionId == nil,
+                        shouldRemoveMicAudioOnCleanup: shouldRemoveMicScratchAudio && sourceFailedTranscriptionId == nil,
+                        shouldRemoveSystemAudioOnCleanup: shouldRemoveSystemScratchAudio && sourceFailedTranscriptionId == nil,
+                        sourceFailedTranscriptionId: sourceFailedTranscriptionId,
+                        importedRecoverySession: importedRecoverySession,
+                        onComplete: { [weak self] updates in
+                            // A recognized voice joins the save only when it was
+                            // corrected; otherwise its auto-name stands.
+                            let reviewed = SpeakerNamingPolicy.reviewEntriesToFinalize(
+                                asked: capturedEntries,
+                                recognized: capturedRecognizedEntries,
+                                updates: updates
+                            )
+                            for entry in reviewed.discardClips {
+                                _ = self?.removeManagedCleanupFile(entry.clipURL, label: "recognized speaker clip")
+                                _ = self?.removeManagedCleanupFile(
+                                    SpeakerClipSidecar.url(nextTo: entry.clipURL),
+                                    label: "recognized speaker clip sidecar"
+                                )
+                            }
+                            self?.handleNamingComplete(
+                                updates: updates,
+                                transcriptURL: savedURL,
+                                transcriptId: transcriptId,
+                                transcriptionResult: result,
+                                micURL: micURL,
+                                systemURL: systemURL,
+                                splitLocalSpeakers: splitLocalSpeakers,
+                                shouldRemoveTemporaryAudio: shouldRemoveAllScratchAudio,
+                                shouldRemoveMicAudio: shouldRemoveMicScratchAudio,
+                                shouldRemoveSystemAudio: shouldRemoveSystemScratchAudio,
+                                sourceFailedTranscriptionId: sourceFailedTranscriptionId,
+                                clips: reviewed.finalize,
+                                importedRecoverySession: importedRecoverySession,
+                                requestId: speakerNamingRequestId,
+                                inputSnapshot: inputSnapshot
+                            )
+                        }
+                    )
+                    speakerNamingRequest.recognizedVoices = recognizedVoices
+                    self.enqueueSpeakerNamingRequest(speakerNamingRequest)
+                }
+                // Snapshot a strong local before the actor hop instead of capturing `[weak self]`
+                // into this closure: `self` isn't Sendable, so a weak capture that then crosses into
+                // a nested `@Sendable` MainActor closure warns today and is a hard error under
+                // Swift 6. The registry only ever lives for the duration of this call, so there is no
+                // retain-cycle risk in capturing strongly here — unlike `onComplete` above, which is
+                // handed off to a request object that can outlive this function.
+                let manager = self
+                rollback.register {
+                    await manager.cancelSpeakerNamingRequest(
+                        transcriptId: transcriptId,
+                        requestId: speakerNamingRequestId
+                    )
+                    AppLogger.pipeline.info("Rollback: cancelled queued speaker naming request", [
+                        "transcriptId": transcriptId.uuidString
+                    ])
+                }
+                try await rollback.checkCancellation()
+                try await commitSavedTranscriptSideEffectsUnlessCancelled(
+                    taskId: taskId,
+                    savedURL: savedURL,
+                    result: result,
                     transcriptId: transcriptId,
-                    requestId: speakerNamingRequestId
+                    meetingTitle: meetingTitle,
+                    transcriptDate: transcriptDate,
+                    notifier: notifier,
+                    rollback: rollback
                 )
-                AppLogger.pipeline.info("Rollback: cancelled queued speaker naming request", [
-                    "transcriptId": transcriptId.uuidString
+                recordPendingAutoAcceptOutcomes()
+
+                AppLogger.pipeline.info("Speaker naming requested", [
+                    "total": "\(namingEntries.count)",
+                    "recognized": "\(recognizedEntries.count)",
+                    "mic": "\(namingEntries.filter { $0.channel == .mic }.count)",
+                    "system": "\(namingEntries.filter { $0.channel == .system }.count)"
                 ])
+                return savedURL
             }
-            try await rollback.checkCancellation()
+
             try await commitSavedTranscriptSideEffectsUnlessCancelled(
                 taskId: taskId,
                 savedURL: savedURL,
@@ -710,49 +725,35 @@ extension TranscriptionTaskManager {
             )
             recordPendingAutoAcceptOutcomes()
 
-            AppLogger.pipeline.info("Speaker naming requested", [
-                "total": "\(namingEntries.count)",
-                "recognized": "\(recognizedEntries.count)",
-                "mic": "\(namingEntries.filter { $0.channel == .mic }.count)",
-                "system": "\(namingEntries.filter { $0.channel == .system }.count)"
-            ])
-            return savedURL
-        }
-
-        try await commitSavedTranscriptSideEffectsUnlessCancelled(
-            taskId: taskId,
-            savedURL: savedURL,
-            result: result,
-            transcriptId: transcriptId,
-            meetingTitle: meetingTitle,
-            transcriptDate: transcriptDate,
-            notifier: notifier,
-            rollback: rollback
-        )
-        recordPendingAutoAcceptOutcomes()
-
-        // No naming needed — clean up scratch audio after the saved outcome has
-        // committed, so a late cancellation cannot delete transcript + retained
-        // audio after scratch files are gone.
-        if (shouldRemoveMicScratchAudio || shouldRemoveSystemScratchAudio),
-           sourceFailedTranscriptionId == nil {
-            let cleanupPrepared = await MainActor.run {
-                self.prepareImportedTranscriptionScratchCleanup(taskId: taskId)
-            }
-            if cleanupPrepared {
-                let removedMic = !shouldRemoveMicScratchAudio
-                    || removeManagedCleanupFile(micURL, label: "completed mic scratch")
-                let removedSystem = !shouldRemoveSystemScratchAudio
-                    || removeManagedCleanupFile(systemURL, label: "completed system scratch")
-                if removedMic && removedSystem {
-                    await MainActor.run {
-                        self.confirmImportedTranscriptionScratchCleanup(taskId: taskId)
+            // No naming needed — clean up scratch audio after the saved outcome has
+            // committed, so a late cancellation cannot delete transcript + retained
+            // audio after scratch files are gone.
+            if (shouldRemoveMicScratchAudio || shouldRemoveSystemScratchAudio),
+               sourceFailedTranscriptionId == nil {
+                let cleanupPrepared = await MainActor.run {
+                    self.prepareImportedTranscriptionScratchCleanup(taskId: taskId)
+                }
+                if cleanupPrepared {
+                    let removedMic = !shouldRemoveMicScratchAudio
+                        || removeManagedCleanupFile(micURL, label: "completed mic scratch")
+                    let removedSystem = !shouldRemoveSystemScratchAudio
+                        || removeManagedCleanupFile(systemURL, label: "completed system scratch")
+                    if removedMic && removedSystem {
+                        await MainActor.run {
+                            self.confirmImportedTranscriptionScratchCleanup(taskId: taskId)
+                        }
                     }
                 }
             }
-        }
 
-        return savedURL
+            return savedURL
+        } catch {
+            // Cancellation already rolled back. Any other late error must not
+            // leave the saved transcript and its audio behind a failed row,
+            // or Retry saves the meeting twice.
+            await rollback.rollbackAll()
+            throw error
+        }
     }
 
 }

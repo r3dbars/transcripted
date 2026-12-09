@@ -81,6 +81,9 @@ final class InternalCaptureStopPathTests: XCTestCase {
             audio.startWatchdog()
             audio.lastBufferTime = CACurrentMediaTime() - 60
         case .pinnedMicFailed:
+            // Like the engine path, a lost pinned mic ends only a recording
+            // with nothing else capturing.
+            audio.systemAudioFailed = true
             try triggerPinnedMicrophoneFailure(on: audio, generation: generation)
         case .diskLow:
             audio.reactToFreeDiskSpace(10_000_000)
@@ -189,6 +192,24 @@ final class InternalCaptureStopPathTests: XCTestCase {
 
     func testPinnedMicFailureReportsItsOwnCause() throws {
         try assertStop(reportsCause: .pinnedMicFailed)
+    }
+
+    /// A pinned mic that fails while system audio still records keeps the
+    /// meeting going, as the engine path does, and puts the watchdog on its
+    /// slow retry for a replacement mic.
+    func testPinnedMicFailureKeepsRecordingWhileSystemAudioRecords() throws {
+        let audio = try makeRecordingAudio()
+        XCTAssertTrue(audio.currentRecordingCapturesSystemAudio)
+        audio.onRecordingComplete = { _, _ in XCTFail("the meeting must keep recording") }
+
+        try triggerPinnedMicrophoneFailure(on: audio, generation: audio.recordingSessionGeneration)
+        settleMainQueue()
+
+        XCTAssertTrue(audio.isRecording)
+        XCTAssertNil(audio.internalStopCause)
+        XCTAssertEqual(audio.recoveryAttemptCount, audio.maxRecoveryAttempts)
+        audio.onRecordingComplete = nil
+        audio.withAudioGraphLock { audio.pinnedMicrophoneCapture }?.stop()
     }
 
     func testCriticallyLowDiskReportsItsOwnCause() throws {

@@ -58,7 +58,7 @@ enum MeetingTitlesTranscript {
     }
 
     static func wordCount(_ turns: [MeetingTitlesTurn]) -> Int {
-        turns.reduce(0) { $0 + $1.text.split(whereSeparator: \.isWhitespace).count }
+        turns.reduce(0) { $0 + TranscriptWordCount.count($1.text) }
     }
 
     /// The part after the channel prefix, with Obsidian link brackets

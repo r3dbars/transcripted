@@ -453,6 +453,33 @@ final class PinnedMicrophoneCaptureTests: XCTestCase {
         XCTAssertEqual(hal.prepares, prepares, "A failed capture stays down")
     }
 
+    /// A meeting that keeps recording after its pinned mic failed must still
+    /// be able to move that capture to another mic.
+    func testAFailedCaptureCanStillMoveToAnotherMic() throws {
+        let hal = HAL(), capture = hal.makeCapture(deviceID: pinnedMic)
+        let sink = Sink()
+        try sink.start(capture)
+        defer { capture.stop() }
+        hal.failPrepares = 100
+        capture.invalidateFormatForTesting()
+        capture.drainForTesting()
+        hal.now += PinnedMicrophoneCapture.formatSettleSeconds + 0.05
+        capture.drainForTesting()
+        for delay in PinnedMicrophoneCapture.rebuildRetryDelays {
+            hal.now += delay + 0.1
+            capture.drainForTesting()
+        }
+        guard case .failed? = sink.events.last else { return XCTFail("Expected failure after the last retry") }
+        XCTAssertTrue(capture.hasFailedAwaitingOwner)
+
+        hal.failPrepares = 0
+        try capture.switchDevice(to: replacementMic)
+
+        XCTAssertFalse(capture.hasFailedAwaitingOwner)
+        XCTAssertFalse(capture.isWaitingForDevice)
+        XCTAssertEqual(hal.startedDevices.last, replacementMic)
+    }
+
     func testRebuildRetryOnADeviceThatWentAwayReportsItLost() throws {
         let hal = HAL(), capture = hal.makeCapture(deviceID: pinnedMic)
         let sink = Sink()

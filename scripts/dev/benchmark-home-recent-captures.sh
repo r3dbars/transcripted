@@ -31,6 +31,7 @@ swiftc \
   "$ROOT_DIR/Sources/TranscriptedCore/Protocols/ImportedTranscriptionRecoverySession.swift" \
   "$ROOT_DIR/Sources/TranscriptedCore/Models/TranscriptionLanguage.swift" \
   "$ROOT_DIR/Sources/TranscriptedCore/Models/TranscriptionTypes.swift" \
+  "$ROOT_DIR/Sources/TranscriptedCore/Utilities/TranscriptWordCount.swift" \
   "$ROOT_DIR/Sources/TranscriptedCore/Services/DiarizationBackend.swift" \
   "$ROOT_DIR/Sources/TranscriptedCore/Storage/TranscriptFrontmatter.swift" \
   "$ROOT_DIR/Sources/TranscriptedCore/Storage/TranscriptFrontmatterDialogue.swift" \
