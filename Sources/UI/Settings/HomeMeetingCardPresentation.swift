@@ -10,6 +10,9 @@ import Foundation
 /// reveal until asked for. Row 2, the summary paragraph and the player's
 /// rules are `HomeMeetingRailPresentation`.
 enum HomeMeetingCardPresentation {
+    /// Accessibility / tooltip label for a transcript line's time button.
+    static func playFromLabel(_ clock: String) -> String { "Play from \(clock)" }
+
     /// An opened transcript shows this many lines before "Show all N lines".
     static let openedLineLimit = 60
     /// The closed row's summary wraps to at most this many lines.

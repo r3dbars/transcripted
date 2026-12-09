@@ -198,6 +198,7 @@ struct HomeMeetingTranscriptReveal: View {
                                     audio: item.audio,
                                     startSeconds: lineStart,
                                     isActive: index == active,
+                                    isPlaying: index == active && isPlayingHere,
                                     isSavedPerson: line.identity.persistentSpeakerID.map(savedSpeakerIDs.contains) ?? false,
                                     knownPeople: knownPeople,
                                     knownPeopleVersion: knownPeopleVersion,
@@ -387,6 +388,9 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
     let audio: MeetingAudioAttachment?
     let startSeconds: TimeInterval?
     let isActive: Bool
+    /// True only on the active row while audio plays, so a play/pause flip
+    /// re-renders that one row, never the rest of the list.
+    let isPlaying: Bool
     let isSavedPerson: Bool
     let knownPeople: [SpeakerNameChoice]
     let knownPeopleVersion: UInt64?
@@ -396,11 +400,12 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
     @State private var isHovering = false
 
     static let nameColumnWidth: CGFloat = 68
-    static let timeSlotWidth: CGFloat = 52
+    static let timeSlotWidth: CGFloat = 56
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         guard lhs.index == rhs.index
             && lhs.isActive == rhs.isActive
+            && lhs.isPlaying == rhs.isPlaying
             && lhs.isSavedPerson == rhs.isSavedPerson
             && lhs.startSeconds == rhs.startSeconds
             && lhs.meetingID == rhs.meetingID
@@ -422,7 +427,6 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
 
     var body: some View {
         let playableStart = audio != nil ? startSeconds : nil
-        let clock = playableStart.map(MeetingAudioPlayback.clockText)
         let accentColor = HomeMeetingRailInk.accent(for: line)
 
         HStack(alignment: .top, spacing: 8) {
@@ -431,6 +435,10 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
                 .frame(width: 2, height: 15)
                 .padding(.top, 2)
                 .opacity(isActive ? 1 : 0)
+
+            if let startSeconds {
+                timeControl(playableStart: playableStart, clock: MeetingAudioPlayback.clockText(startSeconds))
+            }
 
             if !line.speaker.isEmpty {
                 QuietMeetingSpeakerLabel(
@@ -450,40 +458,59 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
-
-            if let clock, let start = playableStart {
-                Button {
-                    play(from: start)
-                } label: {
-                    Text(isHovering ? "\u{25B6}\u{FE0E} \(clock)" : clock)
-                        .font(TextRole.small.font())
-                        .monospacedDigit()
-                        .foregroundStyle(isActive ? LibraryTokens.ink : (isHovering ? LibraryTokens.ink2 : LibraryTokens.ink3))
-                        .frame(width: Self.timeSlotWidth, alignment: .trailing)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.top, 2)
-                .help("Play from \(clock)")
-                .accessibilityHidden(true)
-                .accessibilityIdentifier("transcripted.home.expansion.timestamp.\(index)")
-            }
         }
         .padding(.vertical, 4)
         .padding(.horizontal, 6)
         .background(
             RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
-                .fill(
-                    isActive
-                        ? DesignTokens.fillStrong
-                        : (isHovering && playableStart != nil ? DesignTokens.fill : Color.clear)
-                )
+                .fill(isActive ? DesignTokens.fillStrong : Color.clear)
         )
         .contentShape(Rectangle())
         .onHover { isHovering = $0 }
-        .modifier(LinePlayAccessibilityAction(clock: clock) {
-            if let start = playableStart { play(from: start) }
-        })
+    }
+
+    /// The timestamp is the play control. Without retained audio it is plain
+    /// text; with audio it is a pill (play glyph on hover, solid with a level
+    /// indicator on the playing line). Clicking the text does nothing.
+    @ViewBuilder
+    private func timeControl(playableStart: TimeInterval?, clock: String) -> some View {
+        if let start = playableStart {
+            Button {
+                play(from: start)
+            } label: {
+                HStack(spacing: 4) {
+                    if isActive && isPlaying {
+                        HomeMeetingLevelIndicator(color: LibraryTokens.ink)
+                    } else if isHovering || isActive {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 7, weight: .bold))
+                    }
+                    Text(clock).monospacedDigit()
+                }
+                .font(TextRole.small.font())
+                .foregroundStyle(isActive ? LibraryTokens.ink : (isHovering ? LibraryTokens.ink2 : LibraryTokens.ink3))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .frame(minWidth: Self.timeSlotWidth, alignment: .leading)
+                .background(
+                    Capsule()
+                        .fill(isActive ? DesignTokens.fillStrong : (isHovering ? DesignTokens.fill : Color.clear))
+                )
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help(HomeMeetingCardPresentation.playFromLabel(clock))
+            .accessibilityLabel(Text(HomeMeetingCardPresentation.playFromLabel(clock)))
+            .accessibilityIdentifier("transcripted.home.expansion.timestamp.\(index)")
+        } else {
+            Text(clock)
+                .font(TextRole.small.font())
+                .monospacedDigit()
+                .foregroundStyle(LibraryTokens.ink3)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .frame(minWidth: Self.timeSlotWidth, alignment: .leading)
+        }
     }
 
     private func play(from start: TimeInterval) {
@@ -504,15 +531,25 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
     }
 }
 
-private struct LinePlayAccessibilityAction: ViewModifier {
-    let clock: String?
-    let action: () -> Void
+/// Three small bars that bounce while the line plays. Lives only in the
+/// playing row, so its timeline never touches the other rows.
+private struct HomeMeetingLevelIndicator: View {
+    let color: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    func body(content: Content) -> some View {
-        if let clock {
-            content.accessibilityAction(named: Text("Play from \(clock)"), action)
-        } else {
-            content
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: reduceMotion)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            HStack(alignment: .bottom, spacing: 1.5) {
+                ForEach(0..<3, id: \.self) { bar in
+                    let phase = reduceMotion ? 0.6 : (sin(t * 6 + Double(bar) * 1.7) + 1) / 2
+                    RoundedRectangle(cornerRadius: 0.75)
+                        .fill(color)
+                        .frame(width: 2, height: 3 + 6 * phase)
+                }
+            }
+            .frame(width: 9, height: 9, alignment: .bottom)
         }
+        .accessibilityHidden(true)
     }
 }
