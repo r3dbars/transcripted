@@ -1,6 +1,7 @@
 // DictationEntryTextRewriteTests.swift
 // Transcribe again replaces one saved dictation's text and nothing else.
 
+import AVFoundation
 import Foundation
 
 func testDictationEntryTextRewrite() async {
@@ -251,6 +252,70 @@ func testDictationEntryTextRewrite() async {
         } catch {
             assertEqual(error as? DictationRetranscription.Failure, .missingEntryID, "no Entry ID means no target")
         }
+    }
+
+    runSuite("Transcribe again reads a cut-off recording up to where its audio ends") {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("retranscribe-cutoff-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        // A CAF whose header still promises every frame after the end of the
+        // file was lost. 16 kHz reads straight through; 48 kHz goes through
+        // the converter. Both must stop cleanly where the audio stops.
+        let written = 200_000
+        let kept = 130_000
+        for sampleRate in [16_000.0, 48_000.0] {
+            let whole = folder.appendingPathComponent("whole-\(Int(sampleRate)).caf")
+            let cut = folder.appendingPathComponent("cut-\(Int(sampleRate)).caf")
+            guard writeRetranscriptionTestTone(to: whole, sampleRate: sampleRate, frames: written),
+                  let bytes = try? Data(contentsOf: whole) else {
+                return assertTrue(false, "test tone written at \(sampleRate) Hz")
+            }
+            let headerBytes = bytes.count - written * 2
+            try? bytes.prefix(headerBytes + kept * 2).write(to: cut)
+
+            let full = (try? DictationRetranscription.loadSamples16k(from: whole)) ?? []
+            do {
+                let samples = try DictationRetranscription.loadSamples16k(from: cut)
+                let expected = Int(Double(kept) * 16_000 / sampleRate)
+                if sampleRate == 16_000 {
+                    assertEqual(samples.count, kept, "a 16 kHz cut-off file yields every frame it still holds")
+                    assertEqual(samples, Array(full.prefix(kept)), "and the same samples as the whole file")
+                } else {
+                    assertTrue(abs(samples.count - expected) <= 2_048,
+                               "a resampled cut-off file yields about its remaining length (\(samples.count) vs \(expected))")
+                    let compared = min(samples.count, expected) - 2_048
+                    assertTrue(compared > 0 && samples.prefix(compared).elementsEqual(full.prefix(compared)) { abs($0 - $1) < 1e-4 },
+                               "and matches the whole file up to the cut")
+                }
+            } catch {
+                assertTrue(false, "a cut-off \(Int(sampleRate)) Hz file still decodes: \(error)")
+            }
+        }
+    }
+}
+
+/// Writes a 16-bit mono sine tone as CAF, the PCM data running to the end of
+/// the file. Returns false if AVFoundation refused.
+private func writeRetranscriptionTestTone(to url: URL, sampleRate: Double, frames: Int) -> Bool {
+    let settings: [String: Any] = [
+        AVFormatIDKey: kAudioFormatLinearPCM,
+        AVSampleRateKey: sampleRate,
+        AVNumberOfChannelsKey: 1,
+        AVLinearPCMBitDepthKey: 16,
+        AVLinearPCMIsFloatKey: false,
+    ]
+    do {
+        let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(frames)),
+              let channel = buffer.floatChannelData?[0] else { return false }
+        buffer.frameLength = AVAudioFrameCount(frames)
+        for index in 0..<frames { channel[index] = Float(sin(Double(index) * 0.05) * 0.5) }
+        try file.write(from: buffer)
+        return true
+    } catch {
+        return false
     }
 }
 
