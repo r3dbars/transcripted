@@ -12,6 +12,7 @@ func registerToolHandlers(
     server: Server,
     index: TranscriptIndex,
     directories: @escaping @Sendable () -> TranscriptedDataDirectories,
+    activity: AgentActivityRecording = NoAgentActivityRecorder(),
     sources: @escaping @Sendable () -> MCPSearchSourcesConfig = { .allEnabled }
 ) async {
     await server.withMethodHandler(ListTools.self) { _ in
@@ -24,7 +25,8 @@ func registerToolHandlers(
             directories: directories(),
             time: .live(),
             sources: sources(),
-            dictionaryLocation: liveDictionaryLocation
+            dictionaryLocation: liveDictionaryLocation,
+            activity: activity
         )
     }
 }
@@ -33,21 +35,25 @@ func registerToolHandlers(
 /// `search_meetings` counts as the `search` call it now is. Only the live
 /// server passes the real `dictionaryLocation`; the default refuses, so a test
 /// that dispatches `add_dictionary_words` can never reach the app's dictionary.
+/// The same goes for `activity`: only the live server passes a recorder, so no
+/// test writes the user's agent activity log.
 func dispatchToolCall(
     params incoming: CallTool.Parameters,
     index: TranscriptIndex,
     directories: TranscriptedDataDirectories,
     time: MCPTimeContext,
     sources: MCPSearchSourcesConfig = .allEnabled,
-    dictionaryLocation: DictionaryLocationProvider = noDictionaryLocation
+    dictionaryLocation: DictionaryLocationProvider = noDictionaryLocation,
+    activity: AgentActivityRecording = NoAgentActivityRecorder()
 ) -> CallTool.Result {
     if let guidance = RemovedTools.guidance(for: incoming.name) {
         return invalidAgentCaptureQueryInputResult(guidance)
     }
     let params = incoming.name == "search_meetings" ? RemovedTools.searchMeetingsAsSearch(incoming) : incoming
 
+    let result: CallTool.Result
     do {
-        return try withAgentCaptureQueryTelemetry(params: params) {
+        result = try withAgentCaptureQueryTelemetry(params: params) {
             switch params.name {
             case "list_meetings":
                 guard sources.meetings else {
@@ -127,8 +133,11 @@ func dispatchToolCall(
             }
         }
     } catch {
-        return textResult("Error: \(error.localizedDescription)", isError: true)
+        result = textResult("Error: \(error.localizedDescription)", isError: true)
     }
+    // Hands the reply to a background queue; the reply itself is not delayed.
+    activity.record(params: params, result: result)
+    return result
 }
 
 extension JSONEncoder {

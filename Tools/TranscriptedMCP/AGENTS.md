@@ -59,6 +59,15 @@ Every tool shares these argument rules (`ToolArguments.swift`, `DateExpressions.
 - Telemetry skips it (no `AgentCaptureQueryDescriptor`), and nothing logs the words.
 - Harness safety: `dispatchToolCall` defaults to `noDictionaryLocation`; only `registerToolHandlers` passes `liveDictionaryLocation`. `CustomDictionaryLocation.resolve` pairs the app's domain only with the real Application Support folder and refuses it whenever any harness key is set (`TRANSCRIPTED_*_DIR`, `TRANSCRIPTED_SUPPORT_ROOT`, `TRANSCRIPTED_CONTAINER_DIR`, and the app's `AutomatedLaunchEnvironment` keys), even if `TRANSCRIPTED_APP_DEFAULTS_DOMAIN` names it; a test domain always gets a test folder (support root, container root, or temp), so a test request never reaches the user's running app. `DictionaryToolTests` use a throwaway domain and folder; `DictionaryToolProcessTests` runs the built server and checks a request was staged and no rule written.
 
+## Agent activity log
+
+`AgentActivityRecorder.swift` records each tool call to `<supportRoot>/agent-activity.jsonl` so the app's Agents page can show what agents asked for and read. Local only: no network, no analytics, and it never shares a path with `AgentCaptureQueryTelemetry` (which sends only coarse buckets). `docs/privacy-first-observability.md` has the rules.
+
+- The line format, 200-line / 256 KB bound, lock and clear live in `AgentActivityLog` (`Tools/TranscriptedCaptureKit`, a byte-identical copy in `Sources/Support/`; edit both). The recorder decides what a call contributes: `tool`, the client name from `initialize` (`server.start(... initializeHook:)` calls `setClient`), a short `summary` (search words, a day, a filename, a speaker; for `add_dictionary_words` only "N words"), and the captures in the reply (JSON replies are walked for objects with a `filename`; a plain-Markdown `read_*` reply is the capture named in the arguments). Meetings are named by title, dictation and writing days by file name.
+- Off the reply path: `dispatchToolCall` hands the params and reply to a serial utility queue and returns; parsing and the locked rewrite happen there. `Main` calls `flush()` after the client goes so the last call is kept. A failed write is logged once to stderr without detail and dropped.
+- Harness safety: like the dictionary location, `dispatchToolCall`'s `activity` defaults to `NoAgentActivityRecorder`; only `registerToolHandlers` called from `Main` passes `AgentActivityRecorder.live(supportRoot:)`, which writes under `TRANSCRIPTED_SUPPORT_ROOT` when set and records nothing when `TRANSCRIPTED_MCP_DISABLE_ANALYTICS=1`.
+- Logged tools: every capture tool, `status` and `add_dictionary_words`; unknown and removed names are not.
+
 ## Transport compatibility
 
 - `CompanionTransport.swift` wraps `BlockingStdioTransport` and only rewrites the `initialize` experimental-capabilities field (SDK 0.12 expects strings, while newer MCP hosts send objects). Never rewrite tool requests or replies.
@@ -111,6 +120,7 @@ All under `Sources/TranscriptedMCP/`:
 
 | File | Owns |
 |------|------|
+| `AgentActivityRecorder.swift` | The local agent activity log: what each call contributes, off the reply path |
 | `Main.swift` | Entry point, `--help` / `--version` / `--self-test`, startup order, watchers |
 | `BlockingStdioTransport.swift`, `CompanionTransport.swift` | Stdio transport and SDK 0.12 `initialize` compatibility wrapper |
 | `DataDirectories.swift`, `PathSecurity.swift` | Index-dir resolution over the kit resolver; traversal/symlink guard for direct reads |

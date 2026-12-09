@@ -98,17 +98,23 @@ struct TranscriptedMCP {
             )
         )
 
+        // The local record of what AI tools ask for, shown on the app's Agents
+        // page. It writes only to Application Support and is never sent anywhere.
+        let activity = AgentActivityRecorder.live(supportRoot: supportRoot())
         await registerToolHandlers(
             server: server,
             index: index,
-            directories: { watchers.followLibrary() }
+            directories: { watchers.followLibrary() },
+            activity: activity
         ) {
             sourcesLoader.current()
         }
 
         // Start stdio transport
         let transport = CompanionTransport()
-        try await server.start(transport: transport)
+        try await server.start(transport: transport) { clientInfo, _ in
+            activity.setClient(name: clientInfo.name.isEmpty ? clientInfo.title : clientInfo.name)
+        }
         log(MCPStartupDiagnostics.message(
             phase: .transportReady,
             elapsedSeconds: ProcessInfo.processInfo.systemUptime - startupStartedAt
@@ -116,6 +122,7 @@ struct TranscriptedMCP {
 
         await server.waitUntilCompleted()
 
+        activity.flush()
         watchers.stop()
         log("MCP server stopped")
     }

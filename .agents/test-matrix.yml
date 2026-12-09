@@ -533,6 +533,8 @@ rules:
       - "Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/CustomDictionaryTransaction.swift"
       - "Sources/Support/CustomDictionaryRequests.swift"
       - "Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/CustomDictionaryRequests.swift"
+      - "Sources/Support/AgentActivityLog.swift"
+      - "Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/AgentActivityLog.swift"
       - "Sources/Support/AgentSearchModel.swift"
       - "Tools/TranscriptedMCP/Sources/TranscriptedMCP/EmbeddingConfiguration.swift"
       - "scripts/dev/check-synced-copies.py"
