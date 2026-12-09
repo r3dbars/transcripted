@@ -296,11 +296,11 @@ enum MeetingTitlesJobRunner {
         if MeetingTitlesFrontmatterWriter.isCurrent(values: document.values, speakers: speakers) { return .skip(.alreadyCurrent) }
         guard MeetingTitlesTranscript.wordCount(turns) >= MeetingTitlesTranscript.minimumWords else {
             let input = ModelInput(turns: turns, captureID: TranscriptFrontmatter.captureID(in: document.values))
-            MeetingTitlesFrontmatterWriter.recordNoSummary(
+            let recorded = MeetingTitlesFrontmatterWriter.recordNoSummary(
                 .tooShort, speakers: speakers, at: url, generatedAt: generatedAt(), shouldWrite: { !flag.isCancelled },
                 isStillCurrent: { readsTheSame($0, as: input) }
             )
-            return .skip(.tooShort)
+            return .skip(recorded == .transcriptChanged ? .transcriptChanged : .tooShort)
         }
         let decision = MeetingTitlesTitleOwnership.decide(values: document.values, rule: job.titleRule) {
             MeetingTranscriptStyler.ruleTitle(forMeetingMarkdown: raw, fallbackURL: url)

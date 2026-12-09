@@ -375,6 +375,8 @@ final class MeetingTitlesQueue {
             let job = pending.remove(at: next)
             if !job.waitsForPower { consecutiveCatchUpJobs = 0 }
             activity = .labeling
+            // A save of this file while the job runs starts its retries over.
+            let savedAtStart = saveOrder[job.key]
             let result = await runWatched(job)
             onJobFinished?(job, result)
             defer {
@@ -382,6 +384,12 @@ final class MeetingTitlesQueue {
                     saveOrder[job.key] = nil
                     changedRetries[job.key] = nil
                 }
+            }
+            // Retries count only changes in a row: a job that got to an end
+            // (labeled, nothing to do, failed) clears them for any copy queued.
+            switch result {
+            case .transcriptChanged, .deferred, .cancelled, .awaitingSpeakerReview, .engineUnavailable: break
+            default: changedRetries[job.key] = nil
             }
             switch result {
             case .engineUnavailable:
@@ -421,21 +429,19 @@ final class MeetingTitlesQueue {
             case .transcriptChanged:
                 // The file changed while the model read it. Not every edit
                 // tells the queue (a speaker rename in Settings doesn't), so
-                // the meeting goes back to the front now, with this job's
-                // title evidence, and the next pick reads the new file. A copy
-                // queued meanwhile stays and takes that evidence.
-                let tries = changedRetries[job.key, default: 0]
-                guard tries < environment.transcriptChangedRetries, environment.isEnabled() else { break }
-                changedRetries[job.key] = tries + 1
-                if let index = pending.firstIndex(where: { $0.key == job.key }) {
-                    if pending[index].titleRule == .fromFile {
-                        var kept = job
-                        kept.waitsForPower = job.waitsForPower && pending[index].waitsForPower
-                        pending[index] = kept
-                    }
-                } else if !held.contains(where: { $0.key == job.key }) {
-                    pending.insert(job, at: 0)
+                // the meeting goes back in the queue now, with this job's
+                // title evidence, and the next pick reads the new file. A
+                // retry is charged only when no newer save of the file came in
+                // while the job ran.
+                guard environment.isEnabled(), !held.contains(where: { $0.key == job.key }) else { break }
+                if saveOrder[job.key] == savedAtStart {
+                    let tries = changedRetries[job.key, default: 0]
+                    guard tries < environment.transcriptChangedRetries else { break }
+                    changedRetries[job.key] = tries + 1
                 }
+                // Merged with any copy and placed like a deferred job: saved
+                // meetings newest first, then the rescan.
+                requeueDeferred(job)
             case .awaitingSpeakerReview:
                 if !held.contains(where: { $0.key == job.key }) { held.append(job) }
             default:
