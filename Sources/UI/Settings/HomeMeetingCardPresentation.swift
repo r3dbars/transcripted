@@ -25,12 +25,16 @@ enum HomeMeetingCardPresentation {
     /// longest clock text so hover, playback and the play-glyph slot never
     /// change a row's width. Nil when no line has a time (no column at all).
     /// The pill lays out 6 pt padding each side, a 9 pt glyph slot and 4 pt
-    /// spacing; 11 pt monospaced digits measure about 6.1 pt each.
-    static let minimumTimeColumnWidth: CGFloat = 58
+    /// spacing. An 11 pt monospaced digit is about 7 pt (7.35 pt with Bold
+    /// Text on) and a colon about 3.4 pt, so digits and colons are sized
+    /// apart with headroom, plus 2 pt slack.
+    static let minimumTimeColumnWidth: CGFloat = 61
     static func timeColumnWidth(longestClock: String?) -> CGFloat? {
         guard let longestClock, !longestClock.isEmpty else { return nil }
-        let chrome: CGFloat = 12 + 9 + 4
-        let text = CGFloat(longestClock.count) * 6.4
+        let chrome: CGFloat = 12 + 9 + 4 + 2
+        let colons = CGFloat(longestClock.filter { $0 == ":" }.count)
+        let others = CGFloat(longestClock.count) - colons
+        let text = others * 7.5 + colons * 3.8
         return max(minimumTimeColumnWidth, (chrome + text).rounded(.up))
     }
 

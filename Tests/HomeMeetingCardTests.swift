@@ -5,6 +5,7 @@
 // people stack, voices to name and the player's speed, clock and mini
 // transcript (HomeMeetingRailPresentation). Fictional names only.
 
+import AppKit
 import Foundation
 
 @MainActor
@@ -496,9 +497,25 @@ func testHomeMeetingCard() async {
         assertTrue(underHour >= P.minimumTimeColumnWidth, "never narrower than the standard pill")
         assertTrue(overHour > underHour, "an hour-long meeting widens every pill, not just hovered ones")
         assertTrue(tenHours > overHour, "a ten-hour clock widens it again")
-        // 6 pt padding each side + 9 pt glyph slot + 4 pt spacing + ~6.1 pt per 11 pt digit.
-        assertTrue(overHour >= 12 + 9 + 4 + 7 * 6.1, "\"1:02:03\" plus its glyph slot fits")
-        assertTrue(tenHours >= 12 + 9 + 4 + 8 * 6.1, "\"10:02:03\" plus its glyph slot fits")
+        // Measured with the real 11 pt monospaced-digit font at semibold (what
+        // Bold Text draws), plus 6 pt padding each side, the 9 pt glyph slot
+        // and 4 pt spacing.
+        let boldDigits = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
+        for clock in ["0:42", "59:59", "1:02:03", "10:02:03", "100:00:00"] {
+            let needed = 12 + 9 + 4 + (clock as NSString).size(withAttributes: [.font: boldDigits]).width
+            let width = P.timeColumnWidth(longestClock: clock) ?? 0
+            assertTrue(width >= needed + 1, "\"\(clock)\" fits its pill with Bold Text on (\(width) vs \(needed))")
+        }
+    }
+
+    runSuite("Scrubbing into the silence before the first line still previews a line") {
+        let lines = HomeMeetingPreviewContent.make(
+            from: "## Transcript\n\n**00:05**  [System/Maya Chen]\nHello.\n\n**00:45**  [System/Maya Chen]\nHi there.\n"
+        ).transcriptLines
+        let timed = HomeMeetingTimedLines(lines)
+        assertEqual(timed.scrubPreviewIndex(at: 2), 0, "leading silence previews the first line, not nothing")
+        assertEqual(timed.scrubPreviewIndex(at: 50), 1, "past a line's start previews that line")
+        assertNil(HomeMeetingTimedLines.empty.scrubPreviewIndex(at: 2), "no timed lines, nothing to preview")
     }
 
     runSuite("Unnamed voices are spotted so subtitles don't list them as people") {

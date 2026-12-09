@@ -158,7 +158,7 @@ struct HomeMeetingInstrumentShell: View {
                 dragFraction: $dragFraction,
                 onDragChanged: { fraction in
                     dragFraction = fraction
-                    let nextLine = fraction.flatMap { total > 0 ? timed.activeIndex(at: $0 * total) : nil }
+                    let nextLine = fraction.flatMap { total > 0 ? timed.scrubPreviewIndex(at: $0 * total) : nil }
                     if scrubActiveLineIndex != nextLine {
                         scrubActiveLineIndex = nextLine
                     }
