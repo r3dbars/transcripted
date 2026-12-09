@@ -33,7 +33,7 @@ and strengthens secondary and tertiary ink, dividers, and button borders.
 
 | Role | Face | Use |
 |---|---|---|
-| `.display` | SF 28 semibold | Page titles (`LibraryTokens.title`, `SettingsPageIntro`) |
+| `.display` | SF 28 semibold | Page titles (`PageScaffold`; `SettingsPageIntro` on Agent and Settings) |
 | `.heading` | SF 15 semibold | Card and sheet headings |
 | `.body` | SF 13 (`.medium` for row titles) | Reading text, rows |
 | `.meta` | SF 12 | Durations, counts, subtitles |
