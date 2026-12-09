@@ -132,8 +132,6 @@ final class MeetingSessionController: ObservableObject {
     // MARK: - Core services (owned)
 
     private let storagePaths: CoreStoragePaths
-    // Was `private`; FailedMeetingStore / TranscriptionQueueCoordinator live in
-    // sibling files and need module-internal access (audit 2026-07-08 W2-B).
     let sttRouter: STTRouter
     let capture: MeetingCaptureBridge
     let services: AppServices
@@ -172,10 +170,8 @@ final class MeetingSessionController: ObservableObject {
         Error
     >?
     var importPreparationToken: UUID?
-    /// An import that failed to prepare while other files were transcribing
-    /// (or whose error was on screen when the next file of the same batch
-    /// started); shown when the queue settles. `lastImportFailureMessage`
-    /// recognizes that error and is cleared when a new batch starts.
+    /// An import that failed to prepare while other files were transcribing;
+    /// shown when the queue settles. `lastImportFailureMessage` is cleared per batch.
     var pendingImportFailureMessage: String?
     var lastImportFailureMessage: String?
     var lastTerminalTranscriptionOutcome: TerminalTranscriptionOutcome? {
@@ -189,7 +185,7 @@ final class MeetingSessionController: ObservableObject {
     var activeDetectedPromptTranscriptionRecordingStartedAt: Date?
     var activeRecordingTrigger: StartTrigger = .unknown
     var activeRecordingIdentity: UUID?
-    /// Set while stop/cancel tears down, so a borrowed-mic claim stays current until dictation is handed back.
+    /// Set while stop/cancel tears down, so a borrowed-mic claim stays current.
     var stoppingRecordingIdentity: UUID?
     var micBoostPromptRecordingIdentity: UUID?
     var micBoostPromptOutcome: MeetingMicBoostPromptOutcome = .notShown

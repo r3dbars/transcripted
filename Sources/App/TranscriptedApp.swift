@@ -64,8 +64,7 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
     var pendingAudioImports = AudioImportQueue()
     var audioImportPumpTask: Task<Void, Never>?
     var audioImportCaptureEndSubscription: AnyCancellable?
-    /// Bumped by Cancel so a hand-off that was already in flight doesn't put
-    /// its file back in the queue afterwards.
+    /// Bumped by Cancel so an in-flight hand-off doesn't re-queue its file.
     var audioImportGeneration = 0
     private lazy var settingsActions = TranscriptedSettingsActions(
         startDictation: { [weak self] in self?.startDictationFromSettings() },
