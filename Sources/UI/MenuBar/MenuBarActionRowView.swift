@@ -52,6 +52,9 @@ final class MenuBarActionRowView: NSControl {
     private var trackingAreaRef: NSTrackingArea?
     private var rowTone: Tone = .standard
     private var rowSize: Size = .utility
+    /// What the current glyph was built from. Refreshes repeat the same row
+    /// often, so an unchanged symbol, title and size keeps its image.
+    private var symbolImageKey: (symbolName: String, title: String, size: Size)?
     private var currentHeight: CGFloat = 26
     private var rowTitle = ""
     private var fullTrailingText = ""
@@ -119,7 +122,11 @@ final class MenuBarActionRowView: NSControl {
         updateTrailingText(trailingText ?? "")
         currentHeight = resolvedHeight()
 
-        if let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: title) {
+        let alreadyShowsSymbol = symbolImageKey.map {
+            $0.symbolName == symbolName && $0.title == title && $0.size == size
+        } ?? false
+        if !alreadyShowsSymbol,
+           let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: title) {
             // The glyph's weight matches its title: regular beside a utility
             // row's regular title, medium beside a button's medium one.
             symbolView.image = image.withSymbolConfiguration(
@@ -128,6 +135,7 @@ final class MenuBarActionRowView: NSControl {
                     weight: size == .utility ? .regular : .medium
                 )
             )
+            symbolImageKey = (symbolName, title, size)
         }
 
         invalidateIntrinsicContentSize()
