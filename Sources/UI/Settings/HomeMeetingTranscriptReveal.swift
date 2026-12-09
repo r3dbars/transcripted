@@ -200,6 +200,7 @@ struct HomeMeetingTranscriptReveal: View {
                                 let lineStart = index < starts.count ? starts[index] : line.startSeconds
                                 HomeMeetingTranscriptLineRow(
                                     meetingID: item.id,
+                                    transcriptURL: item.transcriptURL,
                                     line: line,
                                     index: index,
                                     audio: item.audio,
@@ -392,6 +393,7 @@ struct HomeMeetingTranscriptReveal: View {
 
 private struct HomeMeetingTranscriptLineRow: View, Equatable {
     let meetingID: String
+    let transcriptURL: URL
     let line: HomeMeetingTranscriptLine
     let index: Int
     let audio: MeetingAudioAttachment?
@@ -410,6 +412,7 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
     let onAssign: (HomeMeetingSpeakerAssignment, @escaping (Bool) -> Void) -> Void
 
     @State private var isHovering = false
+    @State private var heardWord: HomeMeetingHeardWord?
 
     static let nameColumnWidth: CGFloat = 68
     static let glyphSlotSize: CGFloat = 9
@@ -422,6 +425,7 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
             && lhs.isSavedPerson == rhs.isSavedPerson
             && lhs.startSeconds == rhs.startSeconds
             && lhs.meetingID == rhs.meetingID
+            && lhs.transcriptURL == rhs.transcriptURL
             && lhs.audio?.id == rhs.audio?.id
             && lhs.line == rhs.line else {
             return false
@@ -487,6 +491,19 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
             RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
                 .fill(isActive ? DesignTokens.fillStrong : Color.clear)
         )
+        .contextMenu {
+            // Acts on the text selected in this line; with nothing selected it does nothing.
+            Button("Fix spelling\u{2026}") {
+                if let heard = MisheardWordFix.heardWord(
+                    fromSelection: HomeMeetingSelectedText.current(), inLine: line.text
+                ) {
+                    heardWord = HomeMeetingHeardWord(heard: heard)
+                }
+            }
+        }
+        .popover(item: $heardWord, arrowEdge: .bottom) { word in
+            HomeMeetingFixSpellingPopover(word: word, transcriptURL: transcriptURL) { heardWord = nil }
+        }
     }
 
     /// The timestamp is the play control. Without retained audio it is plain
