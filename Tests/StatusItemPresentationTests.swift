@@ -67,7 +67,8 @@ func testStatusItemPresentation() {
         let quietCases: [(transcribing: Bool, attention: StatusItemPresentation.Attention?, glyph: MenuBarGlyph, label: String)] = [
             (true, nil, .working, "Transcripted — making a transcript"),
             (false, .shortcutsNeedAccessibility, .attention, "Transcripted — your key needs Accessibility"),
-            (false, .updateNeedsClick, .attention, "Transcripted — update ready"),
+            (false, .updateAvailable, .attention, "Transcripted — update available"),
+            (false, .updateReadyToInstall, .attention, "Transcripted — update ready"),
             (true, .shortcutsNeedAccessibility, .working, "Transcripted — making a transcript"),
         ]
         for state in quietCases {
@@ -91,11 +92,40 @@ func testStatusItemPresentation() {
             to: updateDot,
             meetingRecording: false,
             dictating: false,
-            attention: .updateNeedsClick,
+            attention: .updateReadyToInstall,
             updateTooltip: "1.2.3 ready, restart to update"
         )
         assertEqual(updateDot.toolTip, "Transcripted — 1.2.3 ready, restart to update", "the update dot's tooltip names the update once")
         assertNil(updateDot.contentTintColor, "the update dot is not orange any more")
+
+        // An update that isn't downloaded yet must not tell VoiceOver it's ready.
+        let availableDot = NSButton(frame: .zero)
+        StatusItemPresentation.apply(
+            to: availableDot,
+            meetingRecording: false,
+            dictating: false,
+            attention: .updateAvailable,
+            updateTooltip: "update to 1.2.3 available"
+        )
+        assertEqual(
+            availableDot.accessibilityLabel(),
+            "Transcripted — update available",
+            "VoiceOver should hear available, matching the tooltip, until the update is downloaded"
+        )
+        assertEqual(availableDot.toolTip, "Transcripted — update to 1.2.3 available", "the available dot's tooltip names the update once")
+
+        // The working ring covers the audio hand-off after Stop, not only the transcript.
+        let workStates: [(MeetingSessionState, Bool)] = [
+            (.idle, false), (.loadingModels, false), (.ready, false), (.startingRecording, false),
+            (.recording, false), (.stoppingRecording, true), (.transcribing, true), (.error("boom"), false),
+        ]
+        for (state, showsWork) in workStates {
+            assertEqual(
+                StatusItemPresentation.meetingShowsWork(state),
+                showsWork,
+                "\(state.diagnosticName) should \(showsWork ? "" : "not ")show the working ring"
+            )
+        }
 
         // MenuBarGlyph is compiled here: check the images it actually makes
         // instead of grepping its source for isTemplate and systemRed.

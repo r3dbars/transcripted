@@ -1,11 +1,13 @@
 func testMenuBarShortcutWarningPresentation() {
     let axMessage = "Accessibility permission needed for dictation shortcuts"
     let fnWarning = "Fn also opens the emoji picker"
+    let failedToStart = "Shortcut trigger failed to start"
 
     func resolve(_ hotkeyError: String?) -> MenuBarShortcutWarningPresentation? {
         MenuBarShortcutWarningPresentation.resolve(
             hotkeyError: hotkeyError,
             accessibilityErrorMessage: axMessage,
+            failedToStartMessage: failedToStart,
             functionKeyConflictWarning: fnWarning
         )
     }
@@ -21,6 +23,16 @@ func testMenuBarShortcutWarningPresentation() {
         assertTrue(
             accessibility?.text.contains("Click to turn it on") == true,
             "the Accessibility warning should say clicking fixes it"
+        )
+    }
+
+    runSuite("MenuBarShortcutWarningPresentation — keys that couldn't start say what to do and open the fix") {
+        let failed = resolve(failedToStart)
+        assertEqual(failed?.action, .openAccessibilitySettings, "a tap that couldn't start should open Accessibility settings")
+        assertTrue(failed?.text != failedToStart, "the engine's internal wording should not reach the menu")
+        assertTrue(
+            failed?.text.contains("Accessibility off and on") == true,
+            "the warning should say how to fix a stale Accessibility grant"
         )
     }
 

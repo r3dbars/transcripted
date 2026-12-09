@@ -57,4 +57,22 @@ enum MenuBarMeetingMenuAction: Equatable {
     var analyticsActionID: String {
         self == .start ? "start_meeting" : "stop_meeting"
     }
+
+    /// What to run for a click resolved as `clicked`, once the session is in
+    /// `state` (the action runs a main-actor turn later). A click keeps its
+    /// meaning: a Start never stops a capture that began meanwhile, and a
+    /// Stop never starts a new recording after the capture already ended.
+    /// Nil means there's nothing left to do.
+    static func confirmed(
+        _ clicked: MenuBarMeetingMenuAction,
+        in state: MeetingSessionState
+    ) -> MenuBarMeetingMenuAction? {
+        let current = resolve(state)
+        switch clicked {
+        case .start:
+            return current == .start ? .start : nil
+        case .stop, .stopJoiningPendingStart:
+            return current == .start ? nil : current
+        }
+    }
 }

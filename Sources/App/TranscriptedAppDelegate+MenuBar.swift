@@ -48,13 +48,13 @@ extension TranscriptedAppDelegate {
         )
     }
 
-    /// Whether a meeting transcript is being made, and whether something
+    /// Whether a meeting is being saved or transcribed, and whether something
     /// needs a click, read live for `refreshStatusItemPresentation`. A key
     /// that can't work (Accessibility off) outranks an update.
     func statusItemWorkAndAttention() -> (transcribing: Bool, attention: StatusItemPresentation.Attention?) {
         var transcribing = false
-        if #available(macOS 14.0, *), case .transcribing = appState.meetingSession.state {
-            transcribing = true
+        if #available(macOS 14.0, *) {
+            transcribing = StatusItemPresentation.meetingShowsWork(appState.meetingSession.state)
         }
         let attention: StatusItemPresentation.Attention?
         if appState.contextCapture.hotkeyError == ContextCaptureEngine.accessibilityPermissionErrorMessage {
@@ -63,7 +63,9 @@ extension TranscriptedAppDelegate {
             status: appState.sparkleUpdater.updateStatus,
             settings: appState.sparkleUpdater.automaticUpdateSettings
         ) {
-            attention = .updateNeedsClick
+            attention = appState.sparkleUpdater.updateStatus.actionSafetyState == .readyToInstall
+                ? .updateReadyToInstall
+                : .updateAvailable
         } else {
             attention = nil
         }
@@ -98,12 +100,10 @@ extension TranscriptedAppDelegate {
                 }
                 .store(in: &statusItemSubscriptions)
 
-            // The working ring while a meeting transcript is being made.
+            // The working ring while the audio is handed off after Stop and
+            // the meeting transcript is being made.
             appState.meetingSession.$state
-                .map { state -> Bool in
-                    if case .transcribing = state { return true }
-                    return false
-                }
+                .map { StatusItemPresentation.meetingShowsWork($0) }
                 .removeDuplicates()
                 .dropFirst()
                 .receive(on: DispatchQueue.main)

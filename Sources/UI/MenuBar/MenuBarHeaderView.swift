@@ -165,11 +165,19 @@ final class MenuBarHeaderView: NSView {
         detailLabel.isHidden = isReady
         if !isReady {
             if showsWarmupProgress {
-                progressBar.frame = NSRect(x: 0, y: MenuBarHeaderLayoutPolicy.progressTop, width: bounds.width, height: 8)
+                progressBar.frame = NSRect(
+                    x: 0,
+                    y: MenuBarHeaderLayoutPolicy.warmupProgressTop(showsWarmupStatus: showsStatus),
+                    width: bounds.width,
+                    height: 8
+                )
             }
             detailLabel.frame = NSRect(
                 x: 0,
-                y: MenuBarHeaderLayoutPolicy.warmupDetailTop(showsProgress: showsWarmupProgress),
+                y: MenuBarHeaderLayoutPolicy.warmupDetailTop(
+                    showsProgress: showsWarmupProgress,
+                    showsWarmupStatus: showsStatus
+                ),
                 width: bounds.width,
                 height: MenuBarHeaderLayoutPolicy.detailHeight
             )
@@ -181,7 +189,8 @@ final class MenuBarHeaderView: NSView {
             let warningY = MenuBarHeaderLayoutPolicy.warningTop(
                 isReady: isReady,
                 showsStatus: showsStatus,
-                showsProgress: showsWarmupProgress
+                showsProgress: showsWarmupProgress,
+                showsWarmupStatus: showsStatus
             )
             let warningHeight = warningTextHeight(forWidth: bounds.width)
             warningIconView.frame = NSRect(x: 0, y: warningY + 1, width: 12, height: 12)
@@ -281,7 +290,8 @@ final class MenuBarHeaderView: NSView {
             hasWarning: hasWarning,
             isRecording: isReady && showsStatusRow,
             warningTextHeight: warningTextHeight(forWidth: width),
-            showsProgress: showsWarmupProgress
+            showsProgress: showsWarmupProgress,
+            showsWarmupStatus: showsStatusRow
         )
     }
 

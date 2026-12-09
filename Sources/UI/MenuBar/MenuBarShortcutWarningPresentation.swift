@@ -18,15 +18,26 @@ struct MenuBarShortcutWarningPresentation: Equatable {
     ///
     /// The macOS Fn key conflict stays out of the menu: shortcuts still work,
     /// and Settings > Shortcuts already explains it with a button to fix it.
+    ///
+    /// `failedToStartMessage` is the engine's "tap couldn't start though
+    /// Accessibility reads as on" error, usually a stale grant after an
+    /// update; the fix is the same Accessibility pane.
     static func resolve(
         hotkeyError: String?,
         accessibilityErrorMessage: String,
+        failedToStartMessage: String? = nil,
         functionKeyConflictWarning: String?
     ) -> MenuBarShortcutWarningPresentation? {
         guard let hotkeyError, !hotkeyError.isEmpty else { return nil }
         if hotkeyError == accessibilityErrorMessage {
             return MenuBarShortcutWarningPresentation(
                 text: "Your keys need Accessibility to work. Click to turn it on.",
+                action: .openAccessibilitySettings
+            )
+        }
+        if let failedToStartMessage, hotkeyError == failedToStartMessage {
+            return MenuBarShortcutWarningPresentation(
+                text: "Your keys couldn't start. Click to turn Accessibility off and on for Transcripted.",
                 action: .openAccessibilitySettings
             )
         }
