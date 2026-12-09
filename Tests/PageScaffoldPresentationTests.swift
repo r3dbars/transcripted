@@ -280,61 +280,127 @@ func testPageScaffoldPresentation() async {
 
     await runSuite("LibraryFolderWatcher - files that arrive from outside are heard") {
         await withLibraryFixtureAsync { root in
-            let folder = root.appendingPathComponent("meetings", isDirectory: true)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let heard = await firstChange(in: folder) { attempt in
-                try? "x".write(
-                    to: folder.appendingPathComponent("extracted-\(attempt).md"), atomically: false, encoding: .utf8
-                )
+            let meetings = root.appendingPathComponent("meetings", isDirectory: true)
+            let dictations = root.appendingPathComponent("dictations", isDirectory: true)
+            for folder in [meetings, dictations] {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             }
-            assertTrue(heard, "a file written into the folder is reported")
+            let heard = HeardCount()
+            let listener = listen(to: [meetings, dictations], within: root, count: heard)
+            defer { listener.cancel() }
+            let inMeetings = await pollUntilHeard(heard) { attempt in
+                writeFile(in: meetings, attempt: attempt)
+            }
+            assertTrue(inMeetings, "a file written into meetings is reported")
+            let inDictations = await pollUntilHeard(heard) { attempt in
+                writeFile(in: dictations, attempt: attempt)
+            }
+            assertTrue(inDictations, "a file written into dictations is reported")
         }
     }
 
-    await runSuite("LibraryFolderWatcher - a folder that appears and disappears is heard") {
+    await runSuite("LibraryFolderWatcher - the watch follows a folder that disappears and returns") {
         await withLibraryFixtureAsync { root in
-            let folder = root.appendingPathComponent("not-yet", isDirectory: true)
-            // Alternating create and remove: whichever side the watch armed on
-            // (the missing folder's parent, or the folder), it hears one.
-            let heard = await firstChange(in: folder) { _ in
-                if FileManager.default.fileExists(atPath: folder.path) {
-                    try? FileManager.default.removeItem(at: folder)
+            let meetings = root.appendingPathComponent("meetings", isDirectory: true)
+            try FileManager.default.createDirectory(at: meetings, withIntermediateDirectories: true)
+            let heard = HeardCount()
+            let listener = listen(to: [meetings], within: root, count: heard)
+            defer { listener.cancel() }
+            // Alternate remove and create until one is heard (the watch arms
+            // asynchronously, so an early change can be missed).
+            let sawFolderChange = await pollUntilHeard(heard) { _ in
+                if FileManager.default.fileExists(atPath: meetings.path) {
+                    try? FileManager.default.removeItem(at: meetings)
                 } else {
-                    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    try? FileManager.default.createDirectory(at: meetings, withIntermediateDirectories: true)
                 }
             }
-            assertTrue(heard, "creating or removing the folder is reported")
+            assertTrue(sawFolderChange, "removing or creating the folder is reported")
+            try FileManager.default.createDirectory(at: meetings, withIntermediateDirectories: true)
+            await waitUntilQuiet(heard)
+            // A file inside the new folder is only visible to a watch that
+            // moved back onto the folder, which is what rearming does.
+            let sawFileInside = await pollUntilHeard(heard) { attempt in
+                writeFile(in: meetings, attempt: attempt)
+            }
+            assertTrue(sawFileInside, "a file in the recreated folder is reported")
+        }
+    }
+
+    await runSuite("LibraryFolderWatcher - a missing folder is heard through the nearest existing ancestor") {
+        await withLibraryFixtureAsync { root in
+            let nested = root.appendingPathComponent("a/b/meetings", isDirectory: true)
+            let heard = HeardCount()
+            let listener = listen(to: [nested], within: root, count: heard)
+            defer { listener.cancel() }
+            // The watch sits on the root; creating the first missing level is heard.
+            let heardCreate = await pollUntilHeard(heard) { _ in
+                let top = root.appendingPathComponent("a", isDirectory: true)
+                if FileManager.default.fileExists(atPath: top.path) {
+                    try? FileManager.default.removeItem(at: top)
+                } else {
+                    try? FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+                }
+            }
+            assertTrue(heardCreate, "a deep folder appearing is reported")
+            try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+            await waitUntilQuiet(heard)
+            let heardInside = await pollUntilHeard(heard) { attempt in
+                writeFile(in: nested, attempt: attempt)
+            }
+            assertTrue(heardInside, "the watch moved down onto the folder that appeared")
         }
     }
 }
 
-/// Waits for the watcher's first value by outcome: it keeps making the change
-/// until the value arrives (the watch arms asynchronously, so an early change
-/// can be missed), capped at a fixed number of attempts.
-@MainActor
-private func firstChange(in folder: URL, makeChange: (Int) -> Void) async -> Bool {
-    let flag = HeardFlag()
-    let stream = LibraryFolderWatcher.changes(in: folder, settleInterval: 0.02)
-    let listener = Task.detached {
-        for await _ in stream { flag.set(); break }
+private let pollAttempts = 40
+private let pollSpacingNanoseconds: UInt64 = 250_000_000
+
+private func listen(to folders: [URL], within root: URL, count: HeardCount) -> Task<Void, Never> {
+    let stream = LibraryFolderWatcher.changes(in: folders, within: root, settleInterval: 0.02)
+    return Task.detached {
+        for await _ in stream { count.bump() }
     }
-    var attempt = 0
-    // Changes are spaced wider than the settle interval, so each one can
-    // finish settling; back-to-back changes would keep postponing the value.
-    while !flag.isSet && attempt < 100 {
-        makeChange(attempt)
-        attempt += 1
-        try? await Task.sleep(nanoseconds: 100_000_000)
-    }
-    listener.cancel()
-    return flag.isSet
 }
 
-private final class HeardFlag: @unchecked Sendable {
+private func writeFile(in folder: URL, attempt: Int) {
+    try? "x".write(to: folder.appendingPathComponent("extracted-\(attempt).md"), atomically: false, encoding: .utf8)
+}
+
+/// Waits for one more value than the count had at the start, by outcome: it
+/// keeps making the change until the value arrives, capped at a fixed number
+/// of attempts. Changes are spaced far wider than the settle interval, so each
+/// one can finish settling instead of postponing the value.
+@MainActor
+private func pollUntilHeard(_ heard: HeardCount, makeChange: (Int) -> Void) async -> Bool {
+    let baseline = heard.value
+    for attempt in 0..<pollAttempts {
+        makeChange(attempt)
+        try? await Task.sleep(nanoseconds: pollSpacingNanoseconds)
+        if heard.value > baseline { return true }
+    }
+    return false
+}
+
+/// Lets earlier events finish settling (and the watch rearm) so they can't be
+/// mistaken for the change under test. Bounded; a quiet stretch ends it early.
+@MainActor
+private func waitUntilQuiet(_ heard: HeardCount) async {
+    var last = heard.value
+    var quietTicks = 0
+    for _ in 0..<pollAttempts where quietTicks < 3 {
+        try? await Task.sleep(nanoseconds: pollSpacingNanoseconds)
+        let now = heard.value
+        quietTicks = now == last ? quietTicks + 1 : 0
+        last = now
+    }
+}
+
+private final class HeardCount: @unchecked Sendable {
     private let lock = NSLock()
-    private var value = false
-    var isSet: Bool { lock.withLock { value } }
-    func set() { lock.withLock { value = true } }
+    private var count = 0
+    var value: Int { lock.withLock { count } }
+    func bump() { lock.withLock { count += 1 } }
 }
 
 /// A temp root this test owns; removed afterwards only if it is still the
