@@ -197,13 +197,40 @@ func testCustomDictionaryPreferences() {
         )
     }
 
-    runSuite("CustomDictionary editor refuses words that hold a rule delimiter") {
+    runSuite("CustomDictionary editor refuses only rows that would read back as a different rule") {
         for word in ["E=mc2", "a->b", "x => y"] {
-            assertTrue(CustomDictionaryFormat.containsRuleDelimiter(word), "\(word) would save as a different rule")
+            assertTrue(CustomDictionaryFormat.containsRuleDelimiter(word), "\(word) holds a delimiter")
+            assertTrue(
+                CustomDictionaryFormat.editorRowSplitsAtDelimiter(spoken: word, replacement: ""),
+                "bare \(word) would save as a different rule"
+            )
+            assertEqual(CustomDictionaryFormat.editorLine(spoken: word, replacement: ""), nil, "bare \(word) isn't saved")
+            assertEqual(CustomDictionaryFormat.editorLine(spoken: word, replacement: word), nil, "\(word) fixed to itself isn't saved")
         }
+        assertEqual(
+            CustomDictionaryFormat.editorLine(spoken: "a->b", replacement: "ab"),
+            nil,
+            "a Mistake holding '->' would split there, so it isn't saved"
+        )
         for word in ["PostHog", "e-mail", "C++", "a > b"] {
             assertFalse(CustomDictionaryFormat.containsRuleDelimiter(word), "\(word) saves as written")
+            assertEqual(CustomDictionaryFormat.editorLine(spoken: word, replacement: ""), word, "\(word) saves as written")
         }
+
+        // Rules whose Fix (or a Mistake with a Fix) holds "=" or "=>" read back
+        // as the same rule, so editing anything else in Settings keeps them.
+        let saved = """
+        equals -> =
+        arrow -> ->
+        fat arrow -> =>
+        E=mc2 -> E=mc²
+        a => b -> a⇒b
+        """
+        let reparsed = CustomDictionaryPreferences.entries(from: saved)
+        assertEqual(reparsed.count, 5, "every saved rule parses")
+        let lines = reparsed.compactMap { CustomDictionaryFormat.editorLine(spoken: $0.spoken, replacement: $0.replacement) }
+        assertEqual(lines.joined(separator: "\n"), saved, "each rule saves back as the same line")
+        assertEqual(CustomDictionaryPreferences.entries(from: lines.joined(separator: "\n")), reparsed, "and reads back as the same rule")
         assertEqual(
             CustomDictionarySaveNote.text(saveFailed: false, droppedLocal: false, delimiterRow: true),
             "A word can't contain \"->\", \"=>\" or \"=\", so that row isn't saved.",

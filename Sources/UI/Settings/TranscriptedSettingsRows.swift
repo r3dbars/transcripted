@@ -89,24 +89,15 @@ struct CorrectionDraftRow: Identifiable, Equatable {
         return (kept.isEmpty ? [CorrectionDraftRow()] : kept, conflicted)
     }
 
-    /// A row whose words hold a rule delimiter would save as a different
-    /// rule, so it stays on screen unsaved (the editor says why).
-    var containsRuleDelimiter: Bool {
-        CustomDictionaryFormat.containsRuleDelimiter(spoken) || CustomDictionaryFormat.containsRuleDelimiter(replacement)
+    /// A row that would read back as a different rule once saved, so it
+    /// stays on screen unsaved (the editor says why).
+    var splitsAtRuleDelimiter: Bool {
+        CustomDictionaryFormat.editorRowSplitsAtDelimiter(spoken: spoken, replacement: replacement)
     }
 
     static func rawText(from rows: [CorrectionDraftRow]) -> String {
-        rows.compactMap { row in
-            let spoken = row.spoken.trimmingCharacters(in: .whitespacesAndNewlines)
-            let replacement = row.replacement.trimmingCharacters(in: .whitespacesAndNewlines)
-
-            guard !spoken.isEmpty, !row.containsRuleDelimiter else { return nil }
-            if replacement.isEmpty || replacement == spoken {
-                return spoken
-            }
-            return "\(spoken) -> \(replacement)"
-        }
-        .joined(separator: "\n")
+        rows.compactMap { CustomDictionaryFormat.editorLine(spoken: $0.spoken, replacement: $0.replacement) }
+            .joined(separator: "\n")
     }
 }
 

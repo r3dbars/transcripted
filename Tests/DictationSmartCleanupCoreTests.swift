@@ -285,6 +285,16 @@ func testDictationSmartCleanupCore() {
         assertEqual(droppedNot.stats.blockedDeletions, 1, "a dropped 'not' is a meaning change, not a filler")
         assertEqual(droppedNot.text, "We should not ship this build until the release notes are done.", "'not' restored")
 
+        for (input, candidate) in [
+            ("i did not mean to delete the staging branch", "I did mean to delete the staging branch."),
+            ("we should not actually ship this build", "We should actually ship this build."),
+            ("i can not wait to ship the build", "I can wait to ship the build."),
+        ] {
+            let flipped = DictationSmartCleanupMergeGuard.apply(input: input, candidate: candidate)
+            assertEqual(flipped.stats.blockedDeletions, 1, "a lone 'not' before a cue word is kept: \(input)")
+            assertTrue(flipped.text.lowercased().contains(" not "), "'not' restored: \(input)")
+        }
+
         let droppedLoneNo = DictationSmartCleanupMergeGuard.apply(
             input: "there is no reason to rerun the staging build tonight",
             candidate: "There is reason to rerun the staging build tonight."

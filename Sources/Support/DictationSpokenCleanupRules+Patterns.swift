@@ -132,16 +132,17 @@ extension DictationSpokenCleanupRules {
         "a", "an", "the", "this", "that", "each", "every", "my", "your", "our", "their", "its",
         "his", "her", "which", "any", "another", "new",
     ]
-    /// Otherwise it's the verb after a subject, modal or "to", or before a preposition or amount.
+    /// So does "drop down" before a control noun ("drop down menu").
+    static let dropDownNounAfter: Set<String> = [
+        "menu", "menus", "list", "lists", "box", "boxes", "button", "buttons", "field", "fields",
+        "selector", "selectors", "option", "options", "picker", "control",
+    ]
+    /// Otherwise it's the verb only after a subject, modal or "to"; with no
+    /// such word ("Use drop down to pick the region") it still joins.
     static let dropDownVerbBefore: Set<String> = [
         "to", "will", "would", "should", "can", "could", "might", "must", "may", "please", "let's",
         "i", "we", "you", "they", "he", "she", "it", "don't", "didn't", "won't", "can't", "just", "then",
         "also", "could've", "should've", "gonna", "wanna",
-    ]
-    static let dropDownVerbAfter: Set<String> = [
-        "to", "into", "onto", "from", "below", "under", "by", "a", "an", "the", "one", "two", "three",
-        "some", "several", "another", "further", "lower", "low", "through", "out", "off", "in", "on",
-        "over", "at", "when", "if", "so", "then", "again", "now", "later", "after", "before",
     ]
 
     /// Product names and acronyms that are never ordinary lowercase English words.

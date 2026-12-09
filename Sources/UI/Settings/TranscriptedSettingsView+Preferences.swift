@@ -205,7 +205,7 @@ extension TranscriptedSettingsView {
             saveFailed: saveFailed,
             droppedLocal: droppedLocal,
             conflicted: conflicted,
-            delimiterRow: rows.contains(where: \.containsRuleDelimiter)
+            delimiterRow: rows.contains(where: \.splitsAtRuleDelimiter)
         )
     }
 

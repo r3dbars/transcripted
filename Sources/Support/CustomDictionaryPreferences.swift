@@ -105,11 +105,35 @@ enum CustomDictionarySaveNote {
 }
 
 extension CustomDictionaryFormat {
-    /// True when a Mistake or Fix field holds "->", "=>" or "=". Saved as a
-    /// line it would split there and become a different rule ("E=mc2" would
-    /// rewrite every "E"), so an editor row like that isn't saved.
+    /// True when a field holds "->", "=>" or "=".
     static func containsRuleDelimiter(_ field: String) -> Bool {
         delimiters.contains { field.contains($0) }
+    }
+
+    /// True when an editor row would read back as a different rule once
+    /// saved. A row saves as "Mistake -> Fix" and reads back split at the
+    /// first "->", so only a Mistake holding "->", or a bare word (no Fix)
+    /// holding "->", "=>" or "=", splits in the wrong place ("E=mc2" alone
+    /// would rewrite every "E"). A Fix like "=" or "E=mc²" reads back fine.
+    static func editorRowSplitsAtDelimiter(spoken: String, replacement: String) -> Bool {
+        let spoken = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let replacement = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isBareWord = replacement.isEmpty || replacement == spoken
+        return spoken.contains("->") || (isBareWord && containsRuleDelimiter(spoken))
+    }
+
+    /// The line an editor row saves as, or nil for a blank row or one that
+    /// would read back as a different rule (it stays on screen unsaved).
+    static func editorLine(spoken: String, replacement: String) -> String? {
+        let spoken = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let replacement = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !spoken.isEmpty, !editorRowSplitsAtDelimiter(spoken: spoken, replacement: replacement) else {
+            return nil
+        }
+        if replacement.isEmpty || replacement == spoken {
+            return spoken
+        }
+        return "\(spoken) -> \(replacement)"
     }
 }
 

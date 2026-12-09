@@ -336,7 +336,11 @@ enum DictationSmartCleanupMergeGuard {
 
         let upcoming = tokens[afterIndex...].lazy.filter(\.isWord).prefix(restartLookaheadWords)
         let upcomingWords = Array(upcoming)
-        if let first = upcomingWords.first {
+        // A lone "not" or number right before "actually", "mean" or "wait" is
+        // usually part of the sentence ("did not mean to"), not an abandoned
+        // phrase, so it only goes when the words after it say it again.
+        let isLoneMeaningWord = !meaningWords.isEmpty && deletedWords.count == 1
+        if !isLoneMeaningWord, let first = upcomingWords.first {
             if selfCorrectionCues.contains(first.alphanumericCore) { return true }
             if selfCorrectionLeadIns.contains(first.alphanumericCore),
                upcomingWords.count >= 2,

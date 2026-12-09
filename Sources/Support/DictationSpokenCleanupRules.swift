@@ -131,8 +131,8 @@ enum DictationSpokenCleanupRules {
 
     private static func isVerbDropDown(_ match: Match) -> Bool {
         let previous = match.previousWord()
-        if dropDownNounBefore.contains(previous) { return false }
-        return dropDownVerbBefore.contains(previous) || dropDownVerbAfter.contains(match.nextWord())
+        if dropDownNounBefore.contains(previous) || dropDownNounAfter.contains(match.nextWord()) { return false }
+        return dropDownVerbBefore.contains(previous)
     }
 
     // MARK: - Steps
