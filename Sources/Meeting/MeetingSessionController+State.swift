@@ -172,7 +172,10 @@ final class MeetingSessionController: ObservableObject {
         Error
     >?
     var importPreparationToken: UUID?
-    var lastTerminalTranscriptionOutcome: TerminalTranscriptionOutcome?
+    var lastTerminalTranscriptionOutcome: TerminalTranscriptionOutcome? {
+        didSet { cancelFailureRestore.terminalOutcomeChanged() }
+    }
+    var cancelFailureRestore = MeetingCancelFailureRestore()
     var activeTranscriptionCaptureDiagnostics: [String: String]?
     var activeDetectedPromptRecordingTelemetryProperties: [String: String]?
     var activeDetectedPromptRecordingStartedAt: Date?
@@ -378,6 +381,7 @@ final class MeetingSessionController: ObservableObject {
         self.systemAudioPermissionRecoveryNeeded = systemAudioPermissionRecoveryNeeded
         self.microphonePermissionRecoveryNeeded = microphonePermissionRecoveryNeeded
         recordingStateHooks(from: state, to: newState)
+        if case .error = newState { cancelFailureRestore.errorShown() }
         state = newState
         switch newState {
         case .startingRecording, .recording:

@@ -4,6 +4,18 @@ struct MeetingFailureCopy: Equatable {
     let title: String
     let detail: String
 
+    /// The session's error once capture stopped by itself and its audio was
+    /// (or wasn't) kept for retry. A stop because audio couldn't be written
+    /// says so, so the island and Home don't hide a full disk behind
+    /// "stopped early".
+    static func unexpectedStopMessage(preserved: Bool, failureKind: MeetingFailureKind) -> String {
+        guard preserved else { return "Recording stopped early and no meeting audio was saved." }
+        if failureKind == .audioSaveFailed {
+            return "Recording stopped early because Transcripted couldn't save audio to disk. Free up space, then open the Meetings page to retry the saved audio."
+        }
+        return "Recording stopped early. Open the Meetings page to retry the saved audio."
+    }
+
     static func make(
         forMessage errorMessage: String,
         shortErrorMessage: String,
@@ -68,6 +80,12 @@ struct MeetingFailureCopy: Equatable {
                     detail: "Recording stopped early. Check your mic and try again."
                 )
             }
+            // Imports and saved-audio retranscriptions keep their own copy
+            // (PipelineFailureDisplayCopy's recordingTooShort messages): the
+            // user didn't record anything, so "record longer" doesn't apply.
+            if message.contains("that saved audio") || message.contains("that audio file") {
+                return MeetingFailureCopy(title: "Recording ended too soon", detail: shortErrorMessage)
+            }
             return MeetingFailureCopy(
                 title: "Recording ended too soon",
                 detail: "Record at least 2 seconds before you stop."
@@ -130,6 +148,11 @@ struct MeetingFailureCopy: Equatable {
             return MeetingFailureCopy(
                 title: "Recording may be cut off",
                 detail: "Try again to transcribe what was saved, or delete it."
+            )
+        case .audioSaveFailed:
+            return MeetingFailureCopy(
+                title: "Recording stopped early",
+                detail: "Transcripted couldn't save more audio. Free up disk space or check the save location, then try again."
             )
         case .savedBeforeQuit:
             return MeetingFailureCopy(

@@ -66,6 +66,54 @@ func testMeetingFailureCopy() {
         assertEqual(plain.detail, "Record at least 2 seconds before you stop.", "a plain too-short recording just says how long to record")
     }
 
+    runSuite("A recording that stopped because audio couldn't be saved says to free disk space") {
+        // Core's own stop messages: the disk check and a failed audio write.
+        let coreMessages = [
+            "Recording stopped \u{2014} disk space critically low (12MB free)",
+            "Recording stopped \u{2014} Transcripted couldn't save audio to disk. Check that there's free space and the save location is still available, then start a new recording.",
+        ]
+        for message in coreMessages {
+            let kind = MeetingFailureKind.classify(message: message)
+            assertEqual(kind, .audioSaveFailed, "a full disk must not read as an unexplained failure")
+            let copy = MeetingFailureCopy.make(forMessage: message, shortErrorMessage: message, isRetryable: true)
+            assertTrue(copy.detail.contains("disk space"), "the Meetings row says what to fix")
+            assertTrue(
+                HomeFailedMeetingInlinePresentation.retryReason(for: kind)?.contains("disk space") == true,
+                "Home's row says what to fix before Try again"
+            )
+        }
+
+        let island = MeetingFailureCopy.unexpectedStopMessage(preserved: true, failureKind: .audioSaveFailed)
+        assertEqual(MeetingFailureKind.classify(message: island), .audioSaveFailed, "the island's own message keeps the reason")
+        assertTrue(
+            MeetingFailureCopy.make(forMessage: island, shortErrorMessage: island, isRetryable: true).detail.contains("disk space")
+        )
+        assertEqual(
+            MeetingFailureCopy.unexpectedStopMessage(preserved: true, failureKind: .audioDeviceUnavailable),
+            "Recording stopped early. Open the Meetings page to retry the saved audio.",
+            "other unexpected stops keep their copy"
+        )
+        assertEqual(
+            MeetingFailureCopy.unexpectedStopMessage(preserved: false, failureKind: .audioSaveFailed),
+            "Recording stopped early and no meeting audio was saved.",
+            "with nothing saved there's nothing to retry"
+        )
+        assertEqual(
+            MeetingFailureKind.classify(message: "Transcripted couldn't copy that audio file into its working area. Check disk space and try again."),
+            .importCopyFailed,
+            "an import copy failure keeps its own bucket"
+        )
+    }
+
+    runSuite("MeetingFailureCopy recordingTooShort keeps import and saved-audio copy") {
+        for flow in [PipelineFailureDisplayCopy.Flow.importedAudio, .savedAudioRetranscription] {
+            let message = PipelineFailureDisplayCopy.message(for: .recordingTooShort, flow: flow)
+            let copy = MeetingFailureCopy.make(forMessage: message, shortErrorMessage: message, isRetryable: false)
+            assertEqual(copy.title, "Recording ended too soon")
+            assertEqual(copy.detail, message, "a file the user didn't record must not be told to record longer")
+        }
+    }
+
     runSuite("MeetingFailureCopy gives classified engine failures plain copy") {
         // Each of these used to fall through to "Transcript needs another
         // pass" with the raw engine error as the detail.

@@ -199,6 +199,7 @@ extension MeetingSessionController {
         activeRecordingSuggestedTitle = resolvedMeetingTitle
         installSharedDictationMicRelay()
 
+        cancelFailureRestore.recordingStarting(from: state)
         transition(to: .startingRecording, reason: "capture_start_requested")
         // A first-run or inconclusive System Audio check can still be sitting
         // on the macOS dialog. Use the permission-prompt budget then; keep
@@ -572,12 +573,7 @@ extension MeetingSessionController {
             )
             transition(to: .error("Recording didn't close cleanly. Open the Meetings page to retry."), reason: "stop_timeout")
             Self.runtimeDiagnosticsRecorder?.clearSession(kind: "meeting", outcome: "stop_timeout")
-            trackDetectedPromptOutcome(
-                .transcriptFailed,
-                elapsedSeconds: activeDetectedPromptRecordingStartedAt.map { Date().timeIntervalSince($0) },
-                promptProperties: activeDetectedPromptRecordingTelemetryProperties
-            )
-            clearDetectedPromptRecordingTelemetry()
+            trackDetectedPromptRecordingEndedWithoutTranscript()
         }, onNoAudio: {
             let preserved = failedMeetingStore.preserveFailedMeetingForRetry(
                 micAudioURL: files.micURL,
@@ -611,6 +607,7 @@ extension MeetingSessionController {
                 outcome: "no_audio_captured"
             )
             transition(to: .error("No meeting audio was captured."), reason: "stop_missing_audio")
+            trackDetectedPromptRecordingEndedWithoutTranscript()
         }, report: {
             reportCaptureHealthIfNeeded(
                 snapshot: recordingSnapshot.pipelineSnapshot,
@@ -723,6 +720,7 @@ extension MeetingSessionController {
             resumeDictation: { await sttRouter.resumeRegularRecordingAfterSharedMeetingMicEndedIfNeeded() }
         )
         guard handled else { return }
+        trackDetectedPromptRecordingEndedWithoutTranscript()
 
         let recordingSnapshot = makeRecordingStopSnapshot()
         let snapshotTakenAt = Date()

@@ -107,6 +107,8 @@ struct HomeFailedMeetingInlinePresentation: Equatable {
             return "The mic disconnected mid-meeting. Try again to transcribe what was saved."
         case .stopTimeout:
             return "The recording didn't close cleanly. Try again to transcribe what was saved."
+        case .audioSaveFailed:
+            return "The recording stopped because audio couldn't be saved. Check free disk space, then try again."
         case .savedBeforeQuit:
             return "Saved when Transcripted quit. Try again to finish the transcript."
         case .speakerNameFinalizationFailed, .speakerFinalizationFailed:

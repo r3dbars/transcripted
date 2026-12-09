@@ -38,6 +38,13 @@ struct LiveMeetingCaptionLog: Equatable, Sendable {
         tentative[track] = trimmed.isEmpty ? nil : trimmed
     }
 
+    /// Drops every track's in-progress words. Used when the tracks restart
+    /// mid-meeting: the old decoders are gone, so their drafts would never
+    /// be replaced and would sit after newer lines.
+    mutating func clearTentative() {
+        tentative = [:]
+    }
+
     mutating func commit(_ text: String, track: LiveMeetingTrack) {
         tentative[track] = nil
         let trimmed = Self.clean(text)

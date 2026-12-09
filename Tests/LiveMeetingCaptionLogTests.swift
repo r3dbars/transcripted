@@ -87,4 +87,21 @@ func testLiveMeetingCaptionLog() {
         assertTrue(log.trimGeneration < 20, "40 turns past the cap redraw a handful of times, not on every commit")
         assertEqual(log.lines.last?.text, "turn 39 has some words", "the newest turn is kept")
     }
+
+    runSuite("Restarting live transcript mid-meeting keeps what was said but drops stale drafts") {
+        var log = LiveMeetingCaptionLog()
+        log.commit("let's look at the numbers", track: .microphone)
+        log.setTentative("the pilot went", track: .system)
+        log.clearTentative()
+        log.commit("ok, starting again", track: .microphone)
+        assertEqual(log.lines, [
+            LiveMeetingCaptionLine(track: .microphone, text: "let's look at the numbers ok, starting again"),
+        ], "finished turns survive the restart")
+        assertTrue(log.tentative.isEmpty, "the old decoder's draft is gone")
+        assertEqual(
+            log.plainText(),
+            "You: let's look at the numbers ok, starting again",
+            "Copy all does not end with a draft from before the restart"
+        )
+    }
 }

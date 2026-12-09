@@ -199,6 +199,18 @@ final class MeetingOverlayController: NSObject {
         pushToView()
     }
 
+    /// A Record from the call prompt that never started capture can leave
+    /// "Starting…" up when the session itself never moved, such as a start
+    /// blocked while an earlier meeting is still transcribing. Go back to what
+    /// the session is doing, so that meeting's pill (and its "Saved" finish)
+    /// comes back. Another start still in flight owns the island instead.
+    func endDetectedMeetingStartInProgress() {
+        guard state == .preparing,
+              let session = meetingSession,
+              !session.startRecordingCallInFlight else { return }
+        applySessionState(session.state)
+    }
+
     /// Post-call awareness nudge: a detected call just ended without a
     /// recording. Same non-activating prompt panel; no candidate, no detector
     /// backoff — resolution is reported through `onMissedCallNudgeResolved`.
@@ -645,6 +657,7 @@ final class MeetingOverlayController: NSObject {
 
     func dismissError() {
         guard case .error = state else { return }
+        meetingSession?.cancelFailureRestore.errorAcknowledged()
         state = .idle
         hidePanel()
         pushToView()
@@ -652,6 +665,7 @@ final class MeetingOverlayController: NSObject {
 
     func openMeetingsFromPill(transcriptURL: URL?) {
         autoHideTask?.cancel()
+        if case .error = state { meetingSession?.cancelFailureRestore.errorAcknowledged() }
         state = .idle
         hidePanel()
         pushToView()

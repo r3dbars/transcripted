@@ -267,6 +267,7 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
                     // Accepted when start began; undo only if capture never started.
                     guard !started else { return }
                     self?.meetingPromptDetector.markRecordStartFailed(candidate: candidate)
+                    self?.meetingOverlayController.endDetectedMeetingStartInProgress()
                 }
             )
             meetingPromptRecordAction = promptRecordAction

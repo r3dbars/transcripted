@@ -201,6 +201,21 @@ enum MeetingSessionStateMachine {
     static func mayReportUnrelatedFailureAsError(while state: MeetingSessionState) -> Bool {
         !isCaptureSessionActive(state)
     }
+
+    /// Where a successful model load moves the session; nil means stay put.
+    /// Only an idle or loading session becomes ready. A background warmup
+    /// must not clear a visible error (and the permission-recovery button
+    /// that belongs to it), and live capture or transcription stays put.
+    static func stateAfterModelPreparationSucceeded(
+        _ state: MeetingSessionState
+    ) -> MeetingSessionState? {
+        switch state {
+        case .idle, .loadingModels, .ready:
+            return .ready
+        case .startingRecording, .recording, .stoppingRecording, .transcribing, .error:
+            return nil
+        }
+    }
 }
 
 /// Answer to a Record request, from `MeetingSessionStateMachine.startAdmission`.
@@ -228,13 +243,24 @@ extension MeetingSessionStateMachine {
     /// speech detected) still ends as a failure the user can see. It shows as
     /// an error right away unless a different meeting is capturing live; then
     /// it waits, and the queue settles onto it once that capture ends.
+    ///
+    /// The diagnostic message only classifies the failure. The user sees the
+    /// display message whenever it describes the same kind of failure, since
+    /// it carries the specific copy (capture stopped early, an imported file).
+    /// A generic display message ("Transcription failed") falls back to the
+    /// diagnostic so a no-speech meeting still reads as no speech.
     static func skippedTranscript(
+        displayMessage: String,
         diagnosticMessage: String,
+        failureKind: MeetingFailureKind,
         while state: MeetingSessionState
     ) -> (terminalOutcome: MeetingTerminalTranscriptionOutcome, visibleState: MeetingSessionState?) {
-        (
-            .failed(diagnosticMessage),
-            mayReportUnrelatedFailureAsError(while: state) ? .error(diagnosticMessage) : nil
+        let visibleMessage = MeetingFailureKind.classify(message: displayMessage) == failureKind
+            ? displayMessage
+            : diagnosticMessage
+        return (
+            .failed(visibleMessage),
+            mayReportUnrelatedFailureAsError(while: state) ? .error(visibleMessage) : nil
         )
     }
 
@@ -258,5 +284,48 @@ extension MeetingSessionStateMachine {
             }
             return nil
         }
+    }
+}
+
+/// Decides whether a recording that ended without new work (Cancel, Discard)
+/// brings back the last transcription failure. Only a failure the user still
+/// hasn't seen comes back: one that arrived while this recording ran (the
+/// error waits during capture), or one still showing, undismissed, when the
+/// recording started. A failure the user already dismissed stays dismissed.
+struct MeetingCancelFailureRestore {
+    private var outcomeRevision = 0
+    private var outcomeRevisionAtRecordingStart: Int?
+    private var failureUnacknowledgedAtRecordingStart = false
+    private var visibleFailureAcknowledged = false
+
+    /// The last terminal transcription outcome was written.
+    mutating func terminalOutcomeChanged() { outcomeRevision &+= 1 }
+
+    /// The session moved to a visible error, which the user has not dismissed yet.
+    mutating func errorShown() { visibleFailureAcknowledged = false }
+
+    /// The user dismissed the error pill, or opened Meetings from it.
+    mutating func errorAcknowledged() { visibleFailureAcknowledged = true }
+
+    mutating func recordingStarting(from state: MeetingSessionState) {
+        outcomeRevisionAtRecordingStart = outcomeRevision
+        if case .error = state {
+            failureUnacknowledgedAtRecordingStart = !visibleFailureAcknowledged
+        } else {
+            failureUnacknowledgedAtRecordingStart = false
+        }
+    }
+
+    func stateAfterRecordingEndedWithoutNewWork(
+        lastOutcome: MeetingTerminalTranscriptionOutcome?
+    ) -> (state: MeetingSessionState, reason: StaticString) {
+        guard case .failed(let message) = lastOutcome else {
+            return (.ready, "cancel_completed")
+        }
+        let failureArrivedDuringRecording = outcomeRevisionAtRecordingStart != outcomeRevision
+        guard failureArrivedDuringRecording || failureUnacknowledgedAtRecordingStart else {
+            return (.ready, "cancel_completed")
+        }
+        return (.error(message), "cancel_completed_prior_failure")
     }
 }

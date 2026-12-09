@@ -192,7 +192,9 @@ extension MeetingSessionController {
                 // background while a different meeting is actively
                 // recording live right now — must not stomp that capture.
                 let skipped = MeetingSessionStateMachine.skippedTranscript(
+                    displayMessage: message,
                     diagnosticMessage: diagnosticMessage,
+                    failureKind: failureKind,
                     while: state
                 )
                 lastTerminalTranscriptionOutcome = skipped.terminalOutcome
@@ -466,6 +468,18 @@ extension MeetingSessionController {
     private func clearDetectedPromptTelemetry() {
         activeDetectedPromptTranscriptionTelemetryProperties = nil
         activeDetectedPromptTranscriptionRecordingStartedAt = nil
+    }
+
+    /// A prompt-started recording that ended with no transcript job (stop
+    /// timeout, no audio, capture stopping by itself) still closes its
+    /// detected-prompt funnel, so the funnel doesn't overstate success.
+    func trackDetectedPromptRecordingEndedWithoutTranscript() {
+        trackDetectedPromptOutcome(
+            .transcriptFailed,
+            elapsedSeconds: activeDetectedPromptRecordingStartedAt.map { Date().timeIntervalSince($0) },
+            promptProperties: activeDetectedPromptRecordingTelemetryProperties
+        )
+        clearDetectedPromptRecordingTelemetry()
     }
 
     func clearDetectedPromptRecordingTelemetry() {
