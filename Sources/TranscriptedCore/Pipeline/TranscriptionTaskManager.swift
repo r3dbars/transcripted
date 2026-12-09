@@ -90,13 +90,26 @@ public class TranscriptionTaskManager: ObservableObject {
         /// marker. See `cancelAll()`'s handling of this case.
         case preservedForShutdown(wasCommitted: Bool)
 
+        /// "Skip meetings with no real talk" decided to drop this meeting and
+        /// its scratch audio is being deleted. Final: `audio` is hidden so
+        /// neither `cancelAll()` nor shutdown hands the files to a retry row,
+        /// but `ownedAudio` keeps them out of orphan recovery. A cancel only
+        /// sets `cancelled`, so the task ends without publishing the skip.
+        case discardingLowSpeech(audio: ActiveTaskAudio?, cancelled: Bool)
+
         var audio: ActiveTaskAudio? {
             switch self {
             case .active(let audio), .committed(let audio):
                 return audio
-            case .cancelling, .cancellingCommitted, .preservedForShutdown:
+            case .cancelling, .cancellingCommitted, .preservedForShutdown, .discardingLowSpeech:
                 return nil
             }
+        }
+
+        /// Scratch audio this task still owns on disk, including audio being discarded.
+        var ownedAudio: ActiveTaskAudio? {
+            if case .discardingLowSpeech(let audio, _) = self { return audio }
+            return audio
         }
 
         var isCommitted: Bool {
@@ -105,7 +118,7 @@ public class TranscriptionTaskManager: ObservableObject {
                 return true
             case .preservedForShutdown(let wasCommitted):
                 return wasCommitted
-            case .active, .cancelling:
+            case .active, .cancelling, .discardingLowSpeech:
                 return false
             }
         }
@@ -114,6 +127,8 @@ public class TranscriptionTaskManager: ObservableObject {
             switch self {
             case .cancelling, .cancellingCommitted:
                 return true
+            case .discardingLowSpeech(_, let cancelled):
+                return cancelled
             case .active, .committed, .preservedForShutdown:
                 return false
             }
@@ -224,6 +239,9 @@ public class TranscriptionTaskManager: ObservableObject {
     var orphanedRecordingRecoveryRequestGeneration: UInt64 = 0
     /// Deterministic task-start delay point for recovery scheduler tests.
     var orphanedRecordingRecoveryTaskCreatedObserver: (() -> Void)?
+    /// Runs on the main actor once a low-speech skip is final, right before
+    /// its scratch audio is deleted. Tests use it to cancel or quit there.
+    var lowSpeechDiscardWillDeleteObserver: (() -> Void)?
     /// Deterministic pause point for recovery interleaving tests.
     var orphanedRecordingRecoveryPassObserver: (() -> Void)?
     /// Time source for recovery deadlines, rescan waits, and liveness checks.
@@ -406,6 +424,12 @@ public class TranscriptionTaskManager: ObservableObject {
         tasks[taskId] = .active(audio: audio)
     }
 
+    /// Makes a low-speech skip final before its audio is deleted, so a cancel
+    /// or quit from here on can't turn that audio into a retry row.
+    func beginLowSpeechDiscard(taskId: UUID) {
+        tasks[taskId] = .discardingLowSpeech(audio: tasks[taskId]?.audio, cancelled: false)
+    }
+
     /// Drops `taskId` from the lifecycle map (failed-row retry cleanup).
     func forgetTaskLifecycle(taskId: UUID) {
         tasks.removeValue(forKey: taskId)
@@ -415,7 +439,7 @@ public class TranscriptionTaskManager: ObservableObject {
     /// for orphaned-recording recovery.
     func lifecycleOwnedAudioPaths() -> [String] {
         tasks.values
-            .compactMap(\.audio)
+            .compactMap(\.ownedAudio)
             .flatMap { [$0.micURL, $0.systemURL] }
             .compactMap { $0?.standardizedFileURL.path }
     }
@@ -526,6 +550,12 @@ public class TranscriptionTaskManager: ObservableObject {
     /// cancelled job's scratch audio is deleted.
     public func cancelAll(recordedAudioRetryMessage: String? = nil) {
         for (taskId, task) in activeTasks {
+            if case .discardingLowSpeech(let audio, _) = tasks[taskId] {
+                // Already being deleted as a skip: no retry row, just no skip pill.
+                task.cancel()
+                tasks[taskId] = .discardingLowSpeech(audio: audio, cancelled: true)
+                continue
+            }
             // Read commit state before overwriting it below: `cancelAll()` unconditionally
             // marks every occupied task cancelled, even one that already committed its
             // transcript — that combination is real (see `.cancellingCommitted`), not a bug.
@@ -601,6 +631,12 @@ public class TranscriptionTaskManager: ObservableObject {
         }
 
         activeTasks.removeAll()
+        // A skip already deleting its audio ends quietly; nothing to preserve.
+        for (taskId, state) in tasks {
+            if case .discardingLowSpeech(let audio, _) = state {
+                tasks[taskId] = .discardingLowSpeech(audio: audio, cancelled: true)
+            }
+        }
         // Only the audio-bearing entries get a `.preservedForShutdown` marker (matching
         // the old code, which only ever inserted `activeTaskAudio` keys into
         // `preservedTaskIdsForShutdown`). Audio-less retranscription/retry entries are left

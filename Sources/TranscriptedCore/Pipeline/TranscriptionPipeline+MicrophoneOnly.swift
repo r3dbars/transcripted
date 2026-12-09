@@ -71,6 +71,7 @@ extension Transcription {
                     analysis: micSignalAnalysis
                 )
                 var droppedSegments = 0
+                var unrecognizedSpeechSegments = 0
                 let existingProfiles = speakerDB.allSpeakers()
                 let negativeExemplarsByProfile = speakerDB.negativeExemplarsByProfile()
                 var pendingMicPlan: MicChannelPlan?
@@ -83,6 +84,7 @@ extension Transcription {
                         existingProfiles: existingProfiles,
                         negativeExemplarsByProfile: negativeExemplarsByProfile,
                         droppedSegments: &droppedSegments,
+                        unrecognizedSpeechSegments: &unrecognizedSpeechSegments,
                         language: languageContext,
                         onProgress: onProgress
                     )
@@ -121,7 +123,8 @@ extension Transcription {
                     micUtterances: splitMicUtterances,
                     micPlan: pendingMicPlan,
                     outcomes: (.usable, .notProvided),
-                    droppedSegments: droppedSegments
+                    droppedSegments: droppedSegments,
+                    unrecognizedSpeechSegments: unrecognizedSpeechSegments
                 )
                 if let micPlan = pendingMicPlan {
                     let micResult = Self.commitMicChannelPlan(

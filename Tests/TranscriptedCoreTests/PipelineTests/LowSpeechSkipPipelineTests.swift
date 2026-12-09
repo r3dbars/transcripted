@@ -274,6 +274,146 @@ extension TranscriptionTaskManagerMetadataTests {
         XCTAssertTrue(retried)
         assertSaved(fixture)
     }
+
+    // MARK: A skip is final once its audio is being deleted
+
+    func testLowSpeechSkipCancelWhileDeletingLeavesNoRetryRowAndNoSkipPill() async throws {
+        let fixture = try lowSpeechFixture()
+        let manager = fixture.manager
+        manager.lowSpeechDiscardWillDeleteObserver = { [weak manager] in
+            manager?.cancelAll(recordedAudioRetryMessage: "Transcription cancelled")
+        }
+        start(fixture)
+        let producer = manager.activeTasks.values.first
+        await producer?.value
+        try await waitUntil { manager.activeTasks.isEmpty && manager.activeCount == 0 }
+        await manager.beginWaitingForScheduledFailedAudioArchives().wait()
+
+        XCTAssertTrue(manager.failedTranscriptionManager.failedTranscriptions.isEmpty, "no retry row for audio being deleted")
+        XCTAssertNotEqual(manager.displayStatus, .skippedLowSpeech, "a cancel wins over the skip pill")
+        XCTAssertTrue(savedMarkdown(in: fixture.transcripts).isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.retained.path), "nothing is archived")
+        for url in [fixture.mic, fixture.system].compactMap({ $0 }) {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: url.path), "scratch audio is still cleaned up")
+        }
+    }
+
+    func testLowSpeechSkipQuitWhileDeletingPreservesNothing() async throws {
+        let fixture = try lowSpeechFixture()
+        let manager = fixture.manager
+        var preserved: Int?
+        manager.lowSpeechDiscardWillDeleteObserver = { [weak manager] in
+            preserved = manager?.preserveActiveTranscriptionsForShutdown(errorMessage: "Meeting saved before quit. Audio is safe")
+        }
+        start(fixture)
+        let producer = manager.activeTasks.values.first
+        await producer?.value
+        try await waitUntil { manager.activeCount == 0 }
+        await manager.beginWaitingForScheduledFailedAudioArchives().wait()
+
+        XCTAssertEqual(preserved, 0, "quit has no audio to save for a meeting already being skipped")
+        XCTAssertTrue(manager.failedTranscriptionManager.failedTranscriptions.isEmpty, "no 'audio is safe' row over deleted files")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.retained.path))
+    }
+
+    // MARK: Speech STT returned no words for keeps the meeting
+
+    /// Five 2-second turns, far enough apart that none merge.
+    private func lowSpeechSpacedTurns() -> [SpeakerSegment] {
+        (0..<5).map { turn in
+            let start = Double(turn) * 6
+            return SpeakerSegment(
+                speakerId: 1, startTime: start, endTime: start + 2,
+                embedding: [Float](repeating: 0.42, count: 256), qualityScore: 0.95
+            )
+        }
+    }
+
+    func testLowSpeechSkipKeepsACallWhoseSpeechSTTMostlyMissed() async throws {
+        // The diarizer hears five call turns; STT reads one word and nothing
+        // for the other four. That one word must not make the meeting look short.
+        let fixture = try lowSpeechFixture(
+            duration: 28,
+            speechToText: LowSpeechPartialMissSpeechToTextEngine(system: ["Okay."], mic: ["Hello from the room."], micFallback: "Hello from the room."),
+            diarizedSegments: lowSpeechSpacedTurns()
+        )
+        start(fixture)
+        try await waitUntil { fixture.manager.activeCount == 0 }
+
+        assertSaved(fixture)
+    }
+
+    func testLowSpeechSkipKeepsASplitMicMeetingWhoseSpeechSTTMostlyMissed() async throws {
+        let fixture = try lowSpeechFixture(
+            system: nil,
+            duration: 28,
+            speechToText: LowSpeechPartialMissSpeechToTextEngine(system: [], mic: ["Yeah."]),
+            diarizedSegments: lowSpeechSpacedTurns()
+        )
+        fixture.manager.startTranscription(
+            micURL: fixture.mic,
+            systemURL: nil,
+            outputFolder: fixture.transcripts,
+            healthInfo: RecordingHealthInfo.perfect.markingSystemAudioSkippedByChoice(),
+            splitLocalSpeakers: true,
+            sessionLength: 60,
+            minimumSpeechSeconds: 30
+        )
+        try await waitUntil { fixture.manager.activeCount == 0 }
+
+        assertSaved(fixture)
+    }
+
+    func testLowSpeechSkipKeepsAMicWhoseSpokenPiecesSTTMostlyMissed() async throws {
+        // Default mic mode cuts on silence: four 2-second stretches of
+        // voice-like sound, one read as a word, three as nothing.
+        let fixture = try lowSpeechFixture(
+            duration: 20,
+            speechToText: LowSpeechPartialMissSpeechToTextEngine(system: [], mic: ["Yeah."]),
+            diarizedSegments: []
+        )
+        let mic = try XCTUnwrap(fixture.mic)
+        let voice = lowSpeechBursts(seconds: 2)
+        let pause = [Float](repeating: 0, count: 3 * 16_000)
+        try writeLowSpeechSamples(pause + voice + pause + voice + pause + voice + pause + voice + pause, to: mic)
+        start(fixture)
+        try await waitUntil { fixture.manager.activeCount == 0 }
+
+        assertSaved(fixture)
+    }
+}
+
+/// Reads the given words, in order, for each source, then nothing (or the
+/// fallback): STT that heard speech but missed most of it.
+@available(macOS 14.0, *)
+@MainActor
+final class LowSpeechPartialMissSpeechToTextEngine: SpeechToTextEngine {
+    nonisolated let objectWillChange = ObservableObjectPublisher()
+    var isReady = true
+    private var system: [String]
+    private var mic: [String]
+    private let micFallback: String
+
+    init(system: [String], mic: [String], micFallback: String = "") {
+        self.system = system
+        self.mic = mic
+        self.micFallback = micFallback
+    }
+
+    func initialize() async {
+        isReady = true
+    }
+
+    func transcribeSegment(samples: [Float], source: AudioSource) async throws -> String {
+        if source == .microphone {
+            return mic.isEmpty ? micFallback : mic.removeFirst()
+        }
+        return system.isEmpty ? "" : system.removeFirst()
+    }
+
+    func cleanup() {
+        isReady = false
+    }
 }
 
 /// Speaks on the call track but throws for the mic, the way a mic diarizer or

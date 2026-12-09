@@ -55,6 +55,10 @@ public enum LowSpeechSkipGate {
         /// Speech regions STT dropped (too short, or no words). Any of them
         /// might be a missed word, so any at all keeps the meeting.
         public var droppedSegments: Int
+        /// Speech of a second or more that STT returned no words for, on a
+        /// track that may have words elsewhere: a partial STT miss. Any at
+        /// all keeps the meeting.
+        public var unrecognizedSpeechSegments: Int
         public var microphoneHasWords: Bool
         public var systemHasWords: Bool
 
@@ -63,6 +67,7 @@ public enum LowSpeechSkipGate {
             microphoneOutcome: TranscriptionResult.MicrophoneAudioOutcome,
             systemOutcome: TranscriptionResult.SystemAudioOutcome,
             droppedSegments: Int,
+            unrecognizedSpeechSegments: Int = 0,
             microphoneHasWords: Bool,
             systemHasWords: Bool
         ) {
@@ -70,6 +75,7 @@ public enum LowSpeechSkipGate {
             self.microphoneOutcome = microphoneOutcome
             self.systemOutcome = systemOutcome
             self.droppedSegments = droppedSegments
+            self.unrecognizedSpeechSegments = unrecognizedSpeechSegments
             self.microphoneHasWords = microphoneHasWords
             self.systemHasWords = systemHasWords
         }
@@ -87,7 +93,7 @@ public enum LowSpeechSkipGate {
     /// - no call track when the person didn't choose mic-only;
     /// - a track Phase 1 marked unusable (failed to decode, no signal, or a
     ///   mic whose diarizer or STT threw and was dropped);
-    /// - any dropped speech region.
+    /// - any dropped speech region, or speech STT returned no words for.
     /// The caller still checks tracks with no words for speech-like sound.
     public static func captureAllowsSkip(
         _ evidence: Evidence,
@@ -102,7 +108,7 @@ public enum LowSpeechSkipGate {
         guard hasSystemTrack || healthInfo?.systemAudioSkippedByChoice == true else { return false }
         guard evidence.microphoneOutcome == .usable,
               evidence.systemOutcome != .unusable else { return false }
-        return evidence.droppedSegments == 0
+        return evidence.droppedSegments == 0 && evidence.unrecognizedSpeechSegments == 0
     }
 }
 
@@ -172,7 +178,8 @@ extension Transcription {
         micUtterances: [TranscriptionUtterance],
         micPlan: MicChannelPlan?,
         outcomes: (TranscriptionResult.MicrophoneAudioOutcome, TranscriptionResult.SystemAudioOutcome),
-        droppedSegments: Int
+        droppedSegments: Int,
+        unrecognizedSpeechSegments: Int = 0
     ) throws {
         guard let check else { return }
         let micPlanSegments = micPlan?.transcribedSegments.map(\.segment) ?? []
@@ -184,9 +191,19 @@ extension Transcription {
             microphoneOutcome: outcomes.0,
             systemOutcome: outcomes.1,
             droppedSegments: droppedSegments,
+            unrecognizedSpeechSegments: unrecognizedSpeechSegments,
             microphoneHasWords: !micUtterances.isEmpty || !micPlanSegments.isEmpty,
             systemHasWords: !systemSegments.isEmpty || !systemUtterances.isEmpty
         ))
+    }
+}
+
+extension Transcription {
+    /// Whether a mic piece cut on silence (not by the diarizer) that STT
+    /// returned no words for still rises and falls like a voice: a missed
+    /// word, not steady room noise. Only then does it keep the meeting.
+    nonisolated static func isUnrecognizedSpeech(_ samples: [Float]) -> Bool {
+        AudioSignalRecovery.hasSpeechLikeModulation(samples: samples, sampleRate: 16_000)
     }
 }
 
