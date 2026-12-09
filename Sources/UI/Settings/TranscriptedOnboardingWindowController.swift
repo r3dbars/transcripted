@@ -6,17 +6,20 @@ final class TranscriptedOnboardingWindowController: NSWindowController, NSWindow
     private let makeView: () -> PermissionsOnboardingView
     private let onPresent: (String) -> Void
     private let onDidClose: () -> Void
+    private let isOnboardingCompleted: () -> Bool
     private var hostingController: NSHostingController<PermissionsOnboardingView>?
     private var presentationGeneration: UInt64 = 0
 
     init(
         makeView: @escaping () -> PermissionsOnboardingView,
         onPresent: @escaping (String) -> Void = { _ in },
-        onDidClose: @escaping () -> Void = {}
+        onDidClose: @escaping () -> Void = {},
+        isOnboardingCompleted: @escaping () -> Bool = { PermissionsOnboardingPreferences.hasCompleted() }
     ) {
         self.makeView = makeView
         self.onPresent = onPresent
         self.onDidClose = onDidClose
+        self.isOnboardingCompleted = isOnboardingCompleted
         // Defer NSWindow + NSHostingController creation until `present`:
         // avoids creating an NSWindow on unused reads or during quit
         // (Sidecar XPC hang APPLE-MACOS-3K) and allows full teardown on close.
@@ -58,11 +61,13 @@ final class TranscriptedOnboardingWindowController: NSWindowController, NSWindow
 
     func windowWillClose(_ notification: Notification) {
         let expectedGeneration = presentationGeneration
-        // Tear down on the next main-queue turn once AppKit finishes closing
-        // the window so SwiftUI's `onDisappear` runs cleanly first. Leaving
-        // the hosting view attached to an ordered-out window keeps its backing
-        // store alive, re-renders on every STTRouter change, and runs TCC
-        // `checkAllPermissions()` on every app activation.
+        // Once setup is finished, tear down on the next main-queue turn after
+        // AppKit finishes closing the window so SwiftUI's `onDisappear` runs
+        // cleanly first. Leaving the hosting view attached to an ordered-out
+        // window keeps its backing store alive, re-renders on every STTRouter
+        // change, and runs TCC `checkAllPermissions()` on every app
+        // activation. Mid-setup the hosting view is kept so a reopen resumes
+        // the same step and session state.
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
                 self?.teardownIfHidden(expectedGeneration: expectedGeneration)
@@ -84,6 +89,9 @@ final class TranscriptedOnboardingWindowController: NSWindowController, NSWindow
     private func teardownIfHidden(expectedGeneration: UInt64) {
         guard presentationGeneration == expectedGeneration else { return }
         guard let window = self.window, !window.isVisible else { return }
+        guard OnboardingPermissionLifecyclePolicy.shouldTearDownWindowOnClose(
+            onboardingCompleted: isOnboardingCompleted()
+        ) else { return }
         window.delegate = nil
         window.contentViewController = nil
         hostingController = nil

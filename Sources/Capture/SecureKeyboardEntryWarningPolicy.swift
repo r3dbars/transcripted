@@ -92,6 +92,15 @@ enum SecureKeyboardEntryWarningPolicy {
         )
     }
 
+    /// The shortcut-status refresh runs from the menu bar's 1 Hz meeting tick
+    /// and closed-popover updates. Re-check secure input there only when the
+    /// binding snapshot actually changed; binding writes already re-check
+    /// through `.hotkeysDidChange`, and an unconditional check would reset the
+    /// idle poll backoff on every tick.
+    static func shouldReevaluateAfterShortcutStatusRefresh(isWatching: Bool, bindingsChanged: Bool) -> Bool {
+        isWatching && bindingsChanged
+    }
+
     /// A deferred flagsChanged or activation is a no-op once the watch stopped.
     static func shouldAcceptWatchCallback(isWatching: Bool) -> Bool {
         isWatching

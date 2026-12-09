@@ -45,6 +45,15 @@ enum OnboardingPermissionLifecyclePolicy {
         }
     }
 
+    /// Whether closing the onboarding window frees its window and view.
+    /// Mid-setup, the view's in-session state (current step, a skipped
+    /// microphone, the hands-free practice take, the once-per-session
+    /// abandonment report) lives in the hosting view, so a close followed by
+    /// a reopen must keep it. Only a finished setup is torn down.
+    static func shouldTearDownWindowOnClose(onboardingCompleted: Bool) -> Bool {
+        onboardingCompleted
+    }
+
     /// What a finished system-audio check puts on screen.
     struct SystemAudioCheckResult: Equatable {
         let state: TranscriptedPermissionAccess.SystemAudioPermissionState
