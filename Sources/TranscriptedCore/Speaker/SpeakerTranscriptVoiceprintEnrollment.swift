@@ -61,14 +61,19 @@ public enum SpeakerTranscriptVoiceprintEnrollment {
                 continue
             }
             for range in ranges {
-                guard let samples = SpeakerVoiceprintAudioReader.samples(from: file, range: range),
-                      let vector = embed(samples, with: embedder) else {
-                    continue
+                // One pool per range, so file-read and Core ML temporaries
+                // don't pile up across a long transcript.
+                let piece: SpeakerVoiceprintMigrationPolicy.Piece? = autoreleasepool {
+                    guard let samples = SpeakerVoiceprintAudioReader.samples(from: file, range: range),
+                          let vector = embed(samples, with: embedder) else {
+                        return nil
+                    }
+                    return .init(
+                        embedding: vector,
+                        seconds: Double(samples.count) / Double(SpeakerVoiceprintAudioReader.sampleRate)
+                    )
                 }
-                pieces.append(.init(
-                    embedding: vector,
-                    seconds: Double(samples.count) / Double(SpeakerVoiceprintAudioReader.sampleRate)
-                ))
+                if let piece { pieces.append(piece) }
             }
         }
         return SpeakerVoiceprintMigrationPolicy.pooledMean(pieces)
