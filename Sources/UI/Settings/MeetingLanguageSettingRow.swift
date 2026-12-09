@@ -14,7 +14,7 @@ struct MeetingLanguageSettingRow: View {
                 title: "Meeting language",
                 info: GeneralInfo(
                     title: "Meeting language",
-                    message: "The language new meetings and imported files are transcribed in, not dictation. With Whisper, Auto-detect checks speech from across the recording and keeps a language when the checks confidently agree; mixed or uncertain speech stays automatic. Parakeet always detects on its own. Cohere Nano and Cohere Transcribe 2B can be set to one of their 14 languages and otherwise detect on their own. Pick a language when you know which will be spoken. With Whisper, a meeting whose audio is kept can be fixed with Transcribe again in… in its ⋯ menu."
+                    message: "The language new meetings and imported files are transcribed in, not dictation. With Whisper, Auto-detect checks speech from across the recording and keeps a language when the checks confidently agree; mixed or uncertain speech stays automatic. Parakeet always detects on its own. Cohere Nano and Cohere Transcribe 2B can be set to one of their 14 languages and otherwise detect on their own. Pick a language when you know which will be spoken. With Whisper or Cohere, a meeting whose audio is kept can be fixed with Transcribe again in… in its ⋯ menu."
                 ),
                 automationIdentifier: "transcripted.settings.general.meeting-language",
                 showsDivider: false
@@ -71,7 +71,8 @@ struct MeetingLanguageSettingRow: View {
                 "Choose Whisper or Cohere to set a language. Parakeet detects languages automatically."
             ]
             if savedIsWaiting {
-                lines.append("\(TranscriptionLanguagePreferences.displayName(for: saved)) is saved for Whisper.")
+                let models = TranscriptionModelChoice.cohereNano.supportsLanguage(saved) ? "Whisper or Cohere" : "Whisper"
+                lines.append("\(TranscriptionLanguagePreferences.displayName(for: saved)) is saved for \(models).")
             }
             return lines
         }

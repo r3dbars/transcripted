@@ -77,7 +77,7 @@ enum DictionaryCommandOutput {
             case .alreadyPresent:
                 return "already there: \(rule)"
             case .conflict:
-                return "left alone: \(result.heard ?? result.term) already has a different fix (see Settings › General)"
+                return "left alone: \(result.heard ?? result.term) already has a different fix (see Settings › Dictionary)"
             }
         }
         lines.append("Dictionary: \(report.entryCount) of \(report.maxEntries) rules.")

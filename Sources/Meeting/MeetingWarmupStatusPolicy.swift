@@ -109,7 +109,7 @@ enum MeetingWarmupStatusPolicy {
                 // Instruction first: the header clips at two lines, and the
                 // raw loader message is the least useful part. A failed model
                 // puts its Voice model card at the top of Settings, out of Advanced.
-                detail: "Try dictation again, or press Retry download in Settings → Voice model. \(message)",
+                detail: "Try dictation again, or press Retry download in Settings › Voice model. \(message)",
                 progress: 0,
                 dictationStatus: "Failed",
                 meetingsStatus: "Waiting"

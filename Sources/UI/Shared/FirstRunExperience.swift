@@ -168,7 +168,7 @@ enum FirstRunExperience {
         case .notLoaded:
             return FirstRunModelCardState(
                 title: "\(model.title) starts on first use",
-                detail: "The voice model isn't on this Mac yet. \(modelPersistenceDetail(for: model)) It downloads the first time you dictate, record, or import, or use Download Now to get it ready.",
+                detail: "The voice model isn't on this Mac yet. \(modelPersistenceDetail(for: model)) It downloads the first time you dictate, record, or import, or use Download now to get it ready.",
                 status: "On demand",
                 progress: nil,
                 tone: .working

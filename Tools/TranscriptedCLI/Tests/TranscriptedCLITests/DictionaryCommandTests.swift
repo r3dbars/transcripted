@@ -33,7 +33,7 @@ final class DictionaryCommandTests: XCTestCase {
         XCTAssertEqual(DictionaryCommandOutput.text(report), """
         added: Kubernetes
         already there: post hog -> PostHog
-        left alone: graph ana already has a different fix (see Settings › General)
+        left alone: graph ana already has a different fix (see Settings › Dictionary)
         Dictionary: 7 of 200 rules.
         """)
     }

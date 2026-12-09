@@ -632,7 +632,7 @@ func testTranscriptedPermissionAccess() async {
         )
         assertEqual(
             TranscriptedPermissionKind.accessibilityActionTitle(isTrusted: false),
-            "Open Accessibility Settings",
+            "Open Accessibility settings",
             "accessibility action should name the settings destination instead of a vague fix label"
         )
         assertEqual(
@@ -642,7 +642,7 @@ func testTranscriptedPermissionAccess() async {
         )
         assertEqual(
             TranscriptedPermissionKind.systemAudioRecordingActionTitle(for: .denied),
-            "Open Audio Recording Settings",
+            "Open Audio Recording settings",
             "system audio action should explain the destination when the permission is still missing"
         )
         assertEqual(

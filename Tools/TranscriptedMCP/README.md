@@ -38,7 +38,7 @@ words while reading transcripts. Each word is a `term` (the right spelling) and
 an optional `heard` (what transcription wrote). It saves nothing itself: it
 stages the words, and Transcripted shows a small prompt ("Add 3 words from your
 AI assistant?") with Add and Ignore. Only Add writes them to the dictionary in
-Settings › General. If the app is closed, it asks the next time it opens;
+Settings › Dictionary. If the app is closed, it asks the next time it opens;
 requests expire after 7 days. Each word comes back `pending_approval`,
 `already_present`, or `conflict` (that heard phrase already has a different fix,
 which is left alone and not shown). Up to 20 words a call, 60 characters each;

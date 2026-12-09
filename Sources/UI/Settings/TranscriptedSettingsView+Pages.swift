@@ -523,7 +523,7 @@ extension TranscriptedSettingsView {
             },
             onTranscribeAgainFailure: { message, retry in
                 presentHomeActionFailure(
-                    title: "Could not transcribe dictation again",
+                    title: "Couldn't transcribe dictation again",
                     message: message,
                     retry: retry
                 )
@@ -584,7 +584,7 @@ extension TranscriptedSettingsView {
                                 }.value
                             } catch {
                                 presentHomeDeleteFailure(
-                                    title: "Could not restore dictation",
+                                    title: "Couldn't restore dictation",
                                     error: error,
                                     retry: { refreshRecentCaptures(force: true) }
                                 )
@@ -604,7 +604,7 @@ extension TranscriptedSettingsView {
                 )
             } catch {
                 presentHomeDeleteFailure(
-                    title: "Could not delete dictation",
+                    title: "Couldn't delete dictation",
                     error: error,
                     retry: { deleteDictationWithUndo(entry) }
                 )

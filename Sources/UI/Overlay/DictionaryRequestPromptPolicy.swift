@@ -73,7 +73,7 @@ enum DictionaryRequestPromptPolicy {
                 : "\(conflicts) words weren't added: your dictionary already has a different fix for them."
             return .doneWithResult(
                 title: added == 1 ? "Added 1 word" : "Added \(added) words",
-                detail: "\(skipped) Change it in Settings › General if you want."
+                detail: "\(skipped) Change it in Settings › Dictionary if you want."
             )
         case .saved, .gone:
             return .done

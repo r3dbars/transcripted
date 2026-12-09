@@ -485,7 +485,7 @@ extension TranscriptionTaskManagerMetadataTests {
         guard case .failed(let message) = manager.displayStatus else {
             return XCTFail("Expected a missing replacement target to publish a failed status")
         }
-        XCTAssertEqual(message, "That meeting moved or is already being re-transcribed. Refresh and try again.")
+        XCTAssertEqual(message, "That meeting moved or is already being transcribed again. Refresh and try again.")
     }
 
     func testStartImportedTranscriptionDoesNotDeleteOutOfSandboxFileAfterSuccess() async throws {

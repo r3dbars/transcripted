@@ -26,7 +26,7 @@ extension TranscriptedSettingsView {
         func pick(_ selection: TranscriptionLanguageSelection) {
             if case .explicit(let code) = selection, !sttRouter.selectedModel.supportsLanguage(code) {
                 presentHomeActionFailure(
-                    title: "Could not re-transcribe meeting",
+                    title: "Couldn't transcribe meeting again",
                     message: TranscriptionLanguagePreferences.modelGuidance(forLanguage: code),
                     retry: { pick(selection) }
                 )
@@ -235,7 +235,7 @@ extension TranscriptedSettingsView {
             } catch {
                 homeViewModel.refreshAfterCaptureArtifactsChanged()
                 presentHomeDeleteFailure(
-                    title: starred ? "Could not star meeting" : "Could not unstar meeting",
+                    title: starred ? "Couldn't star meeting" : "Couldn't unstar meeting",
                     error: error,
                     retry: { toggleMeetingStar(item) }
                 )
@@ -302,7 +302,7 @@ extension TranscriptedSettingsView {
     func revealFailedMeetingAudio(_ item: MeetingSessionController.FailedMeetingItem) {
         revealOwnFile(
             candidateURLs: HomeMeetingRowActionTargets.audioRevealURLs(audioURLs: item.audioURLs),
-            failureTitle: "Could not show audio",
+            failureTitle: "Couldn't show audio",
             failureMessage: "Transcripted couldn't find this meeting's audio on disk. It may have been moved or already deleted."
         )
     }
@@ -330,7 +330,7 @@ extension TranscriptedSettingsView {
 
         if !didClear {
             presentHomeActionFailure(
-                title: "Could not delete failed meeting",
+                title: "Couldn't delete failed meeting",
                 message: "Transcripted couldn't remove this meeting. Check that your capture folder is available, then try again.",
                 retry: {
                     clearFailedMeeting(item)
@@ -534,7 +534,7 @@ extension TranscriptedSettingsView {
         let didStart = meetingSession.retryFailedMeeting(id: item.id)
         if !didStart {
             presentHomeActionFailure(
-                title: "Could not retry meeting",
+                title: "Couldn't retry meeting",
                 message: failedMeetingRetryUnavailableReason
                     ?? "Transcripted could not start that retry. The saved audio may already be cleared.",
                 retry: {
@@ -575,7 +575,7 @@ extension TranscriptedSettingsView {
             issues.append(
                 HomeAttentionIssue(
                     id: "speakers",
-                    title: reviewCount == 1 ? "1 speaker needs a name" : "\(reviewCount) speakers need names",
+                    title: reviewCount == 1 ? "1 voice to name" : "\(reviewCount) voices to name",
                     destination: .speakers
                 )
             )

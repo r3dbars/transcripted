@@ -98,7 +98,7 @@ struct MeetingFailureCopy: Equatable {
         case .languageNeedsWhisperModel:
             return MeetingFailureCopy(
                 title: "Choose a compatible model",
-                detail: "This meeting's saved language isn't supported by the selected model. Pick a model that supports it under Model in Settings > General, then retry."
+                detail: "This meeting's saved language isn't supported by the selected model. Pick a model that supports it under Voice model in Settings, then retry."
             )
         case .importFileMissing:
             return MeetingFailureCopy(

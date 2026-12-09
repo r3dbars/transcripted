@@ -1,6 +1,6 @@
 # Meeting transcription language
 
-Settings › General › Meetings has a **Meeting language** picker (Auto-detect,
+Settings › Meetings has a **Meeting language** picker (Auto-detect,
 then every language) for meetings and imported recordings. Dictation is
 unchanged.
 

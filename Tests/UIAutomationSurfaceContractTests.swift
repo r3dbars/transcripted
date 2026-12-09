@@ -339,8 +339,8 @@ func testUIAutomationSurfaceContract() async {
         // Copy/export and re-transcribe must surface a failure, not a silent beep,
         // when the source file cannot be resolved.
         assertTrue(
-            settingsShellSource().contains("Could not copy meeting")
-                && settingsShellSource().contains("Could not re-transcribe meeting"),
+            settingsShellSource().contains("Couldn't copy meeting")
+                && settingsShellSource().contains("Couldn't transcribe meeting again"),
             "copy-for-agent and re-transcribe should surface a failure alert when the own file is missing, instead of NSSound.beep()"
         )
 

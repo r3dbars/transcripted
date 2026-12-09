@@ -97,7 +97,7 @@ enum PipelineFailureDisplayCopy {
             // per-flow fallback they always showed.
             return Copy(
                 importedAudio: "Transcripted couldn't transcribe that audio file. Try converting it to WAV or M4A and import again.",
-                savedAudioRetranscription: "Transcripted couldn't re-transcribe that saved audio. Try again, or start a new recording if the retained audio is damaged."
+                savedAudioRetranscription: "Transcripted couldn't transcribe that saved audio again. Try again, or start a new recording if the retained audio is damaged."
             )
         }
     }

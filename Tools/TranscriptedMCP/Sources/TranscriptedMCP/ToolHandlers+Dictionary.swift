@@ -76,7 +76,7 @@ func handleAddDictionaryWords(
         ? "Nothing is saved yet. Transcripted shows the user a prompt listing these words with Add and Ignore; only Add saves them. If the app isn't open, it asks the next time it opens, and the request expires after \(CustomDictionaryStore.requestLifetimeDays) days. Tell the user to look for it. Once added, words apply from the next dictation or meeting."
         : "Nothing new to ask about."
     if conflicts > 0 {
-        note += " A conflict means the dictionary already fixes that heard phrase differently; it was left as is. The user can change it in Transcripted › Settings › General."
+        note += " A conflict means the dictionary already fixes that heard phrase differently; it was left as is. The user can change it in Transcripted › Settings › Dictionary."
     }
     let reply = AddDictionaryWordsReply(
         pendingApproval: pending,

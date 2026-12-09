@@ -57,12 +57,12 @@ func testHomeRootAlertPolicy() {
             "technical details should be behind an explicit affordance"
         )
         assertEqual(
-            HomeActionFailureCopy.message(forFailureTitle: "Could not delete meeting"),
+            HomeActionFailureCopy.message(forFailureTitle: "Couldn't delete meeting"),
             "Transcripted couldn't remove this item. Check that your capture folder is available, then try again.",
             "delete failures should not show raw filesystem errors"
         )
         assertEqual(
-            HomeActionFailureCopy.message(forFailureTitle: "Could not rename meeting"),
+            HomeActionFailureCopy.message(forFailureTitle: "Couldn't rename meeting"),
             "Transcripted couldn't rename this meeting. Check that the file is still in your capture folder, then try again.",
             "rename failures should explain the action without exposing raw NSError text"
         )

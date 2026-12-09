@@ -92,17 +92,17 @@ private let pipelineFailureDisplayCopyFixtures: [(kind: PipelineErrorKind, impor
     (
         .missingSystemAudio,
         "Transcripted couldn't transcribe that audio file. Try converting it to WAV or M4A and import again.",
-        "Transcripted couldn't re-transcribe that saved audio. Try again, or start a new recording if the retained audio is damaged."
+        "Transcripted couldn't transcribe that saved audio again. Try again, or start a new recording if the retained audio is damaged."
     ),
     (
         .microphoneAudioUnusable,
         "Transcripted couldn't transcribe that audio file. Try converting it to WAV or M4A and import again.",
-        "Transcripted couldn't re-transcribe that saved audio. Try again, or start a new recording if the retained audio is damaged."
+        "Transcripted couldn't transcribe that saved audio again. Try again, or start a new recording if the retained audio is damaged."
     ),
     (
         .pipelineFailed,
         "Transcripted couldn't transcribe that audio file. Try converting it to WAV or M4A and import again.",
-        "Transcripted couldn't re-transcribe that saved audio. Try again, or start a new recording if the retained audio is damaged."
+        "Transcripted couldn't transcribe that saved audio again. Try again, or start a new recording if the retained audio is damaged."
     ),
 ]
 

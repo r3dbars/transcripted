@@ -276,7 +276,7 @@ struct WritingCaptureEnabledRow: View {
                     .font(LibraryTokens.meta)
                     .foregroundStyle(LibraryTokens.attention)
                 Spacer(minLength: 6)
-                SettingsInlineActionButton(title: "Open Keyboard Settings") {
+                SettingsInlineActionButton(title: "Open Keyboard settings") {
                     model.openKeyboardSettings()
                 }
             case .needsRelogin:
@@ -284,7 +284,7 @@ struct WritingCaptureEnabledRow: View {
                     .font(LibraryTokens.meta)
                     .foregroundStyle(LibraryTokens.attention)
                 Spacer(minLength: 6)
-                SettingsInlineActionButton(title: "Open Keyboard Settings") {
+                SettingsInlineActionButton(title: "Open Keyboard settings") {
                     model.openKeyboardSettings()
                 }
             }

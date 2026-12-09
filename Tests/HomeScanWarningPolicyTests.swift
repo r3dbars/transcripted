@@ -51,8 +51,8 @@ func testHomeScanWarningPolicy() {
 
         assertFalse(card.title.isEmpty, "the card must name the issue with a non-empty title")
         assertFalse(card.detail.isEmpty, "the card must explain the damaged path")
-        assertEqual(card.retryTitle, "Retry", "the card must keep a clear Retry target")
-        assertEqual(card.revealTitle, "Reveal in Finder", "the card must keep a Reveal-in-Finder target")
+        assertEqual(card.retryTitle, "Try again", "the card must keep a clear Try again target")
+        assertEqual(card.revealTitle, "Show in Finder", "the card must keep a Show-in-Finder target")
     }
 
     runSuite("The capture scan returns its warning alongside rows without a second diagnosis") {

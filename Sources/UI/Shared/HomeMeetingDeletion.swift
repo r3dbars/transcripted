@@ -13,7 +13,7 @@ enum HomeMeetingDeletionError: LocalizedError {
         case .transcriptUnavailable:
             return "This meeting was moved or removed before it could be deleted. Refresh the meetings list and try again."
         case .retranscriptionInProgress:
-            return "This meeting is being re-transcribed. Try deleting it after transcription finishes."
+            return "This meeting is being transcribed again. Try deleting it after transcription finishes."
         }
     }
 }

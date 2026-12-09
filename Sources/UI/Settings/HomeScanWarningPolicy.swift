@@ -15,8 +15,8 @@ struct HomeScanWarningCardModel: Equatable {
 /// Foundation-pure mapping from a meetings-folder scan diagnosis to the warning
 /// card, so the priority and copy can be unit-tested without SwiftUI.
 enum HomeScanWarningPolicy {
-    static let retryTitle = "Retry"
-    static let revealTitle = "Reveal in Finder"
+    static let retryTitle = "Try again"
+    static let revealTitle = "Show in Finder"
 
     /// Returns a warning card only for a genuinely damaged/broken path. An empty
     /// list (`ok`) or a folder that simply doesn't exist yet (`missingFolder`)

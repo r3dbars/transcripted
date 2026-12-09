@@ -633,7 +633,7 @@ extension TranscriptionTaskManager {
                     // resolve as a cancel, not as a misleading "meeting moved" failure.
                     guard !self.finishCancelledTaskIfNeeded(taskId: taskId) else { return }
                     self.publishFailure(
-                        displayMessage: "That meeting moved or is already being re-transcribed. Refresh and try again.",
+                        displayMessage: "That meeting moved or is already being transcribed again. Refresh and try again.",
                         diagnosticMessage: "Replacement transcript unavailable"
                     )
                     self.handleTaskCompletion(taskId: taskId)
