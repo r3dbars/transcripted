@@ -266,14 +266,27 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
         }
 
         if usageStore != nil {
-            let timer = DispatchSource.makeTimerSource(queue: deliveryQueue)
-            timer.schedule(deadline: .now() + 60, repeating: 60, leeway: .seconds(10)) // leeway lets macOS coalesce the wakeup
-            timer.setEventHandler { [weak self] in
-                self?.runMinuteTick()
-                self?.flushPendingCapturesLocked()
+            dayChangeObserver = NotificationCenter.default.addObserver(
+                forName: .NSCalendarDayChanged,
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                self?.deliveryQueue.async { [weak self] in
+                    self?.runMinuteTick()
+                    self?.flushPendingCapturesLocked()
+                }
             }
-            digestTimer = timer
-            timer.resume()
+            // One-shot startup tick matches the initial 60s cadence for
+            // `app_active_day` and daily tasks without keeping a repeating
+            // timer armed when `pendingCaptures` is empty.
+            let initialTick = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.startupTickWorkItem = nil
+                self.runMinuteTick()
+                self.flushPendingCapturesLocked()
+            }
+            startupTickWorkItem = initialTick
+            deliveryQueue.asyncAfter(deadline: .now() + 60, execute: initialTick)
         }
         if self.analyticsEnabled() {
             enqueueUsageDigests(includeCurrentDay: false)
@@ -284,12 +297,16 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
     }
 
     deinit {
+        startupTickWorkItem?.cancel()
         digestTimer?.cancel()
         if let preferenceObserver {
             NotificationCenter.default.removeObserver(preferenceObserver)
         }
         if let terminationObserver {
             NotificationCenter.default.removeObserver(terminationObserver)
+        }
+        if let dayChangeObserver {
+            NotificationCenter.default.removeObserver(dayChangeObserver)
         }
     }
 
@@ -314,6 +331,8 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
     private var submittedCaptureCount = 0
     private var preferenceObserver: NSObjectProtocol?
     private var terminationObserver: NSObjectProtocol?
+    private var dayChangeObserver: NSObjectProtocol?
+    private var startupTickWorkItem: DispatchWorkItem?
     private var digestTimer: DispatchSourceTimer?
     /// Nothing is sent before this point on the monotonic `uptime` clock
     /// (`LaunchNetworkQuietPeriod` for the shared reporter), so a wall-clock
@@ -352,9 +371,10 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
         usageStore?.record(event: event, properties: sanitizedProperties, durationSeconds: usageDurationSeconds, now: currentDate())
         guard apiKey != nil, let captureHost, normalizedCaptureURL(from: captureHost) != nil else { return }
 
+        let currentDistinctID = distinctID
         var eventProperties = Self.captureProperties(
             sanitizedProperties: sanitizedProperties,
-            distinctID: distinctID,
+            distinctID: currentDistinctID,
             sessionID: sessionID
         )
 
@@ -364,7 +384,7 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
         let capture = PendingAnalyticsCapture(
             id: UUID().uuidString,
             event: policy.name,
-            distinctID: distinctID,
+            distinctID: currentDistinctID,
             timestamp: Self.isoDateFormatter.string(from: now),
             enqueuedAt: now.timeIntervalSince1970,
             attemptCount: 0,
@@ -494,7 +514,28 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
         needsPersist = false
         pendingCaptures = []
         hasLoadedPendingCaptures = true
+        syncDigestTimerLocked()
         bufferStore.remove()
+    }
+
+    /// Keeps the 60s repeating retry/digest timer armed only while
+    /// `pendingCaptures` is non-empty (zero idle timer wakeups when empty).
+    private func syncDigestTimerLocked() {
+        let shouldArm = usageStore != nil && analyticsEnabled() && !pendingCaptures.isEmpty
+        if shouldArm {
+            guard digestTimer == nil else { return }
+            let timer = DispatchSource.makeTimerSource(queue: deliveryQueue)
+            timer.schedule(deadline: .now() + 60, repeating: 60, leeway: .seconds(10)) // leeway lets macOS coalesce the wakeup
+            timer.setEventHandler { [weak self] in
+                self?.runMinuteTick()
+                self?.flushPendingCapturesLocked()
+            }
+            digestTimer = timer
+            timer.resume()
+        } else if let timer = digestTimer {
+            timer.cancel()
+            digestTimer = nil
+        }
     }
 
     private func schedulePersistLocked() {
@@ -545,11 +586,14 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
 
         let now = currentDate()
         if let sendsHeldUntilUptime, uptime() < sendsHeldUntilUptime {
+            loadPendingCapturesIfNeededLocked(now: now)
+            syncDigestTimerLocked()
             scheduleHeldFlushLocked(after: sendsHeldUntilUptime - uptime())
             return
         }
         loadPendingCapturesIfNeededLocked(now: now)
         pendingCaptures = bufferStore.cappedRecords(pendingCaptures, now: now)
+        syncDigestTimerLocked()
 
         for capture in pendingCaptures {
             guard capture.nextRetryAt.map({ $0 <= now.timeIntervalSince1970 }) ?? true else { continue }
@@ -638,6 +682,7 @@ final class AnalyticsReporter: @unchecked Sendable { // mutable state is confine
             pendingCaptures[index] = retryCapture
         }
 
+        syncDigestTimerLocked()
         schedulePersistLocked()
     }
 

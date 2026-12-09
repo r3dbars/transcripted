@@ -12,8 +12,12 @@ struct ObservabilityEventCapturePlan {
     /// The raw entry. The reliability recorder positive-allowlists and redacts
     /// every value itself, so it must see this one, not `localEntry`.
     let entry: ObservabilityEvent
-    /// The locally sanitized copy that goes to disk.
-    let localEntry: ObservabilityEvent
+    /// The locally sanitized copy that goes to disk. Computed lazily so
+    /// `@MainActor` callers can hand `entry` to a utility task and run the
+    /// regex sanitizer off the main thread.
+    var localEntry: ObservabilityEvent {
+        LocalObservabilityPayloadSanitizer.sanitize(entry)
+    }
     /// The PostHog event, built only from the caller's own context.
     let forwarded: AnalyticsEventForwardingPolicy.ForwardedEvent?
     /// Set for allowlisted hard failures. Every one is counted in PostHog as
@@ -91,7 +95,6 @@ struct ObservabilityEventCapturePlan {
         return ObservabilityEventCapturePlan(
             mergedContext: mergedContext,
             entry: entry,
-            localEntry: LocalObservabilityPayloadSanitizer.sanitize(entry),
             forwarded: forwarded,
             sentryPolicy: sentryPolicy,
             forwardsToSentry: sentryPolicy != nil && forwardToSentry
