@@ -47,24 +47,33 @@ final class WritingController {
         terminationIsSystemInitiated = hasSystemQuitReason
     }
 
-    private nonisolated static let cachedAppDefaults: UserDefaults = UserDefaults(suiteName: appSuiteName) ?? .standard
-    private nonisolated static let cachedKeyboardDefaults: UserDefaults? = UserDefaults(suiteName: TildeSettings.keyboardSuiteName)
+    /// `UserDefaults` is documented thread-safe but the SDK doesn't mark it `Sendable`;
+    /// the box lets these statics be read from any thread.
+    private struct CachedDefaults: @unchecked Sendable {
+        let app: UserDefaults
+        let keyboard: UserDefaults?
+    }
+
+    private nonisolated static let cachedDefaults = CachedDefaults(
+        app: UserDefaults(suiteName: appSuiteName) ?? .standard,
+        keyboard: UserDefaults(suiteName: TildeSettings.keyboardSuiteName)
+    )
 
     nonisolated static func appDefaults() -> UserDefaults {
-        cachedAppDefaults
+        cachedDefaults.app
     }
 
     nonisolated static func settings() -> TildeSettings {
         TildeSettings(
-            keyboard: cachedKeyboardDefaults,
-            app: cachedAppDefaults
+            keyboard: cachedDefaults.keyboard,
+            app: cachedDefaults.app
         )
     }
 
     nonisolated static func preferences() -> WritingPreferences {
         WritingPreferences(
-            keyboard: cachedKeyboardDefaults,
-            app: cachedAppDefaults
+            keyboard: cachedDefaults.keyboard,
+            app: cachedDefaults.app
         )
     }
 

@@ -177,8 +177,29 @@ enum WritingDayFileFormatter {
         let localeIdentifier: String
     }
 
-    private static let formatterCacheLock = NSLock()
-    private static var formatterCache: [FormatterCacheKey: DateFormatter] = [:]
+    /// Locked cache so the static is `Sendable`: `DateFormatter` isn't, so every
+    /// use stays inside `string(for:date:make:)` under the lock.
+    private final class FormatterCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var formatters: [FormatterCacheKey: DateFormatter] = [:]
+
+        func string(for key: FormatterCacheKey, date: Date, make: () -> DateFormatter) -> String {
+            lock.withLock {
+                let formatter: DateFormatter
+                if let cached = formatters[key] {
+                    formatter = cached
+                } else {
+                    if formatters.count >= 64 { formatters.removeAll(keepingCapacity: true) }
+                    let created = make()
+                    formatters[key] = created
+                    formatter = created
+                }
+                return formatter.string(from: date)
+            }
+        }
+    }
+
+    private static let formatterCache = FormatterCache()
     private static let posixLocale = Locale(identifier: "en_US_POSIX")
     private static let gregorianCalendar = Calendar(identifier: .gregorian)
 
@@ -191,21 +212,13 @@ enum WritingDayFileFormatter {
             timeZoneSeconds: timeZone.secondsFromGMT(for: date),
             localeIdentifier: "en_US_POSIX"
         )
-        return formatterCacheLock.withLock {
-            let formatter: DateFormatter
-            if let cached = formatterCache[key] {
-                formatter = cached
-            } else {
-                if formatterCache.count >= 64 { formatterCache.removeAll(keepingCapacity: true) }
-                let created = DateFormatter()
-                created.locale = posixLocale
-                created.calendar = gregorianCalendar
-                created.timeZone = timeZone
-                created.dateFormat = format
-                formatterCache[key] = created
-                formatter = created
-            }
-            return formatter.string(from: date)
+        return formatterCache.string(for: key, date: date) {
+            let created = DateFormatter()
+            created.locale = posixLocale
+            created.calendar = gregorianCalendar
+            created.timeZone = timeZone
+            created.dateFormat = format
+            return created
         }
     }
 
@@ -218,20 +231,12 @@ enum WritingDayFileFormatter {
             timeZoneSeconds: timeZone.secondsFromGMT(for: date),
             localeIdentifier: locale.identifier
         )
-        return formatterCacheLock.withLock {
-            let formatter: DateFormatter
-            if let cached = formatterCache[key] {
-                formatter = cached
-            } else {
-                if formatterCache.count >= 64 { formatterCache.removeAll(keepingCapacity: true) }
-                let created = DateFormatter()
-                created.locale = locale
-                created.timeZone = timeZone
-                created.dateFormat = format
-                formatterCache[key] = created
-                formatter = created
-            }
-            return formatter.string(from: date)
+        return formatterCache.string(for: key, date: date) {
+            let created = DateFormatter()
+            created.locale = locale
+            created.timeZone = timeZone
+            created.dateFormat = format
+            return created
         }
     }
 
@@ -249,21 +254,13 @@ enum WritingDayFileFormatter {
             timeZoneSeconds: timeZone.secondsFromGMT(for: date),
             localeIdentifier: locale.identifier
         )
-        return formatterCacheLock.withLock {
-            let formatter: DateFormatter
-            if let cached = formatterCache[key] {
-                formatter = cached
-            } else {
-                if formatterCache.count >= 64 { formatterCache.removeAll(keepingCapacity: true) }
-                let created = DateFormatter()
-                created.locale = locale
-                created.timeZone = timeZone
-                created.dateStyle = dateStyle
-                created.timeStyle = .none
-                formatterCache[key] = created
-                formatter = created
-            }
-            return formatter.string(from: date)
+        return formatterCache.string(for: key, date: date) {
+            let created = DateFormatter()
+            created.locale = locale
+            created.timeZone = timeZone
+            created.dateStyle = dateStyle
+            created.timeStyle = .none
+            return created
         }
     }
 }

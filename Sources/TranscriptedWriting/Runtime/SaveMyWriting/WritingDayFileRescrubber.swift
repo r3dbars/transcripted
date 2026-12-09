@@ -194,18 +194,27 @@ enum WritingDayFileRescrubber {
             return [newHeading] + newMetadata + [""] + [WritingDayFileFormatter.body(clean)]
         }
 
-        private static let fallbackISOFormatterLock = NSLock()
-        private static let fallbackISOFormatter: ISO8601DateFormatter = {
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            return formatter
-        }()
+        /// Locked wrapper so the static is `Sendable`: `ISO8601DateFormatter` isn't.
+        private final class FallbackISOFormatter: @unchecked Sendable {
+            private let lock = NSLock()
+            private let formatter: ISO8601DateFormatter = {
+                let formatter = ISO8601DateFormatter()
+                formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+                return formatter
+            }()
+
+            func date(from value: String) -> Date? {
+                lock.withLock { formatter.date(from: value) }
+            }
+        }
+
+        private static let fallbackISOFormatter = FallbackISOFormatter()
 
         private static func milliseconds(fromISO8601 value: String) -> Int64? {
             if let fast = fastParseUTCISO8601Milliseconds(value) {
                 return fast
             }
-            guard let date = fallbackISOFormatterLock.withLock({ fallbackISOFormatter.date(from: value) }) else {
+            guard let date = fallbackISOFormatter.date(from: value) else {
                 return nil
             }
             return Int64((date.timeIntervalSince1970 * 1_000).rounded())
