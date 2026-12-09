@@ -95,12 +95,6 @@ extension TranscriptedSettingsView {
     /// Model files missing, failed or downloading: the voice model moves to
     /// the top of the page instead of waiting inside Advanced.
     var generalModelNeedsAttention: Bool {
-        let state = sttRouter.modelDownloadState
-        let modelCard = FirstRunExperience.modelCard(
-            for: state,
-            model: effectiveTranscriptionModel,
-            isLocallyInstalled: isLocalModelInstalled(effectiveTranscriptionModel)
-        )
-        return FirstRunExperience.modelNeedsAttention(state, card: modelCard)
+        voiceModelStatuses.contains { FirstRunExperience.modelNeedsAttention($0.state, card: $0.card) }
     }
 }

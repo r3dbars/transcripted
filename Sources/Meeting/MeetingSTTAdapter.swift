@@ -25,15 +25,15 @@ final class MeetingSTTAdapter: ObservableObject, SpeechToTextEngine {
     // MARK: - SpeechToTextEngine
 
     var isReady: Bool {
-        router.isModelLoaded(for: preparedModel ?? router.selectedModel)
+        router.isModelLoaded(for: preparedModel ?? router.selectedMeetingModel)
     }
 
     var selectedModel: TranscriptionModelChoice {
-        router.selectedModel
+        router.selectedMeetingModel
     }
 
     var transcriptionEngineDescriptor: SpeechTranscriptionEngineDescriptor {
-        let model = preparedModel ?? router.selectedModel
+        let model = preparedModel ?? router.selectedMeetingModel
         return SpeechTranscriptionEngineDescriptor(
             identifier: model.transcriptionEngineIdentifier,
             displayName: model.transcriptionEngineDisplayName
@@ -146,7 +146,7 @@ final class MeetingSTTAdapter: ObservableObject, SpeechToTextEngine {
             return
         }
 
-        let model = preparedModel ?? router.selectedModel
+        let model = preparedModel ?? router.selectedMeetingModel
         let resolvedModel = router.retainModelForForegroundUse(model)
         activeJobModel = resolvedModel
         preparedModel = resolvedModel
@@ -168,7 +168,7 @@ final class MeetingSTTAdapter: ObservableObject, SpeechToTextEngine {
     }
 
     func transcribeSegment(samples: [Float], source: AudioSource) async throws -> String {
-        let model = activeJobModel ?? preparedModel ?? router.selectedModel
+        let model = activeJobModel ?? preparedModel ?? router.selectedMeetingModel
         return try await Self.timed(samples: samples, model: model) {
             try await router.transcribeSegment(samples: samples, source: source, model: model)
         }
@@ -178,7 +178,7 @@ final class MeetingSTTAdapter: ObservableObject, SpeechToTextEngine {
     /// (STTRouter.resolveLanguage); Parakeet ignores them, so the pipeline
     /// skips the scan.
     var usesRepresentativeLanguageSamples: Bool {
-        let model = activeJobModel ?? preparedModel ?? router.selectedModel
+        let model = activeJobModel ?? preparedModel ?? router.selectedMeetingModel
         return model.isWhisper || model.isCohere
     }
 
@@ -186,7 +186,7 @@ final class MeetingSTTAdapter: ObservableObject, SpeechToTextEngine {
         representativeSamples: [[Float]],
         selection: TranscriptionLanguageSelection
     ) async throws -> TranscriptionLanguageContext {
-        let model = activeJobModel ?? preparedModel ?? router.selectedModel
+        let model = activeJobModel ?? preparedModel ?? router.selectedMeetingModel
         return try await router.resolveLanguage(
             representativeSamples: representativeSamples,
             selection: selection,
@@ -199,7 +199,7 @@ final class MeetingSTTAdapter: ObservableObject, SpeechToTextEngine {
         source: AudioSource,
         language: TranscriptionLanguageContext
     ) async throws -> String {
-        let model = activeJobModel ?? preparedModel ?? router.selectedModel
+        let model = activeJobModel ?? preparedModel ?? router.selectedMeetingModel
         return try await Self.timed(samples: samples, model: model) {
             try await router.transcribeSegment(
                 samples: samples, source: source, model: model, language: language
@@ -209,7 +209,7 @@ final class MeetingSTTAdapter: ObservableObject, SpeechToTextEngine {
 
     var packedSegmentWindowSamples: Int? {
         guard Self.packingEnabled else { return nil }
-        return router.packedSegmentWindowSamples(for: activeJobModel ?? preparedModel ?? router.selectedModel)
+        return router.packedSegmentWindowSamples(for: activeJobModel ?? preparedModel ?? router.selectedMeetingModel)
     }
 
     func transcribePackedSegments(
@@ -218,7 +218,7 @@ final class MeetingSTTAdapter: ObservableObject, SpeechToTextEngine {
         language: TranscriptionLanguageContext
     ) async throws -> [String]? {
         guard Self.packingEnabled, segments.count > 1 else { return nil }
-        let model = activeJobModel ?? preparedModel ?? router.selectedModel
+        let model = activeJobModel ?? preparedModel ?? router.selectedMeetingModel
         if model.isWhisper {
             return try await transcribeWhisperBatch(segments, source: source, model: model, language: language)
         }

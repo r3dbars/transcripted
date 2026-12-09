@@ -67,6 +67,65 @@ enum MeetingWarmupStatusPolicy {
         dictationState: ParakeetModelState,
         meetingState: MeetingWarmupMeetingState,
         isMeetingWarmupInFlight: Bool,
+        shouldSurfaceMeetingWarmupFailure: Bool,
+        separateMeetingSpeechState: ParakeetModelState? = nil
+    ) -> MeetingWarmupStatus {
+        guard let separateMeetingSpeechState else {
+            return sharedStatus(
+                dictationState: dictationState,
+                meetingState: meetingState,
+                isMeetingWarmupInFlight: isMeetingWarmupInFlight,
+                shouldSurfaceMeetingWarmupFailure: shouldSurfaceMeetingWarmupFailure
+            )
+        }
+
+        let speechAndDiarization: MeetingWarmupMeetingState
+        var isMeetingLoading = isMeetingWarmupInFlight
+        switch (separateMeetingSpeechState, meetingState) {
+        case (.ready, _), (_, .failed):
+            speechAndDiarization = meetingState
+        case (.failed(let message), _):
+            speechAndDiarization = .failed(message)
+        case (.downloading, _), (.loading, _):
+            speechAndDiarization = .loading
+            isMeetingLoading = true
+        case (.notLoaded, _), (.cached, _):
+            speechAndDiarization = .notLoaded
+        }
+        let meetings = meetingStatus(
+            speechAndDiarization,
+            isMeetingWarmupInFlight: isMeetingLoading,
+            shouldSurfaceMeetingWarmupFailure: shouldSurfaceMeetingWarmupFailure
+        )
+        if dictationState == .ready { return meetings }
+
+        let dictation = sharedStatus(
+            dictationState: dictationState,
+            meetingState: .notLoaded,
+            isMeetingWarmupInFlight: false,
+            shouldSurfaceMeetingWarmupFailure: false
+        )
+        let primary: MeetingWarmupStatus
+        switch dictationState {
+        case .cached, .notLoaded:
+            primary = meetings.meetingsStatus == "Failed" ? meetings : dictation
+        default:
+            primary = dictation
+        }
+        return MeetingWarmupStatus(
+            title: primary.title,
+            subtitle: primary == .modelsOnDemand ? "Dictation loads when started" : primary.subtitle,
+            detail: primary.detail,
+            progress: primary.progress,
+            dictationStatus: dictation.dictationStatus,
+            meetingsStatus: meetings.meetingsStatus
+        )
+    }
+
+    private static func sharedStatus(
+        dictationState: ParakeetModelState,
+        meetingState: MeetingWarmupMeetingState,
+        isMeetingWarmupInFlight: Bool,
         shouldSurfaceMeetingWarmupFailure: Bool
     ) -> MeetingWarmupStatus {
         if case .ready = dictationState, case .ready = meetingState {

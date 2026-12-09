@@ -81,21 +81,19 @@ extension TranscriptedSettingsView {
     }
 
     var generalModelSettingsEditor: some View {
-        let modelCard = FirstRunExperience.modelCard(
-            for: sttRouter.modelDownloadState,
-            model: effectiveTranscriptionModel,
-            isLocallyInstalled: isLocalModelInstalled(effectiveTranscriptionModel)
-        )
-        let showsModelStatus = modelCard.tone != .ready || modelCard.progress != nil
+        let usesSeparateDictationModel = sttRouter.selectedModel != sttRouter.selectedMeetingModel
+        let statuses = voiceModelStatuses.filter { $0.card.tone != .ready || $0.card.progress != nil }
         return VStack(alignment: .leading, spacing: 0) {
             SettingsControlRow(
                 title: "Voice model",
                 info: GeneralInfo(
                     title: "Voice model",
-                    message: "Every voice model runs on this Mac and is used for dictation, meetings and imported files. Parakeet V3 suits most people; Whisper covers more languages; Cohere Nano handles 14 languages; Cohere Transcribe 2B is Cohere's most accurate model, best on non-English and mixed-language speech in those 14 languages, slower, and needs more memory (\(TranscriptionModelVisibilityPolicy.cohereTranscribe2BMinimumMemoryGB) GB+). Cohere models download when you pick them."
+                    message: usesSeparateDictationModel
+                        ? "Your earlier Cohere Nano choice still applies to dictation. Changing the Voice model applies your new choice to dictation, meetings and imported files."
+                        : "Every voice model runs on this Mac and is used for dictation, meetings and imported files. Parakeet V3 suits most people; Whisper covers more languages; Cohere Nano handles 14 languages; Cohere Transcribe 2B is Cohere's most accurate model, best on non-English and mixed-language speech in those 14 languages, slower, and needs more memory (\(TranscriptionModelVisibilityPolicy.cohereTranscribe2BMinimumMemoryGB) GB+). Cohere models download when you pick them."
                 ),
                 automationIdentifier: "transcripted.settings.general.model",
-                showsDivider: showsModelStatus
+                showsDivider: !statuses.isEmpty || usesSeparateDictationModel
             ) {
                 Picker("Voice model", selection: Binding(
                     get: { preferredTranscriptionModel },
@@ -110,24 +108,34 @@ extension TranscriptedSettingsView {
                 .fixedSize()
             }
 
+            if usesSeparateDictationModel {
+                SettingsControlRow(title: "Dictation uses Cohere Nano", showsDivider: !statuses.isEmpty) {
+                    SettingsInlineActionButton(title: "Use Voice Model") {
+                        updatePreferredTranscriptionModel(sttRouter.selectedMeetingModel, page: .general)
+                    }
+                }
+            }
+
             // Only surface model-file state when something needs attention or
             // is in flight; a healthy ready state stays quiet.
-            if showsModelStatus {
+            ForEach(statuses) { status in
                 SettingsStatusCard(
-                    title: "Voice model files",
-                    status: modelCard.status,
-                    detail: modelCard.detail,
-                    tone: tone(for: modelCard.tone),
-                    progress: modelCard.progress,
-                    actionTitle: modelDownloadActionTitle,
-                    action: modelDownloadAction(page: .general)
+                    title: status.title,
+                    status: status.card.status,
+                    detail: status.card.detail,
+                    tone: tone(for: status.card.tone),
+                    progress: status.card.progress,
+                    actionTitle: modelDownloadActionTitle(for: status),
+                    action: modelDownloadAction(for: status, page: .general)
                 )
                 .padding(14)
             }
 
             // Counts partial downloads too, so a cancelled one can be cleared.
             ForEach(CohereModelVariant.allCases) { variant in
-                if sttRouter.selectedModel != variant.modelChoice, sttRouter.cohereBytesOnDisk(for: variant) > 0 {
+                if sttRouter.selectedModel != variant.modelChoice,
+                   sttRouter.selectedMeetingModel != variant.modelChoice,
+                   sttRouter.cohereBytesOnDisk(for: variant) > 0 {
                     CohereNanoDownloadRow(router: sttRouter, variant: variant, onRemoved: { refreshModelCacheSnapshot() })
                 }
             }

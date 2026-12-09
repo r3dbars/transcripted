@@ -701,7 +701,7 @@ struct TranscriptedSettingsView: View {
             case .retranscribeInLanguage:
                 return retranscribeInLanguageMenuItem(
                     title: title, symbolName: symbolName,
-                    languageModel: sttRouter.selectedModel
+                    languageModel: sttRouter.selectedMeetingModel
                 ) {
                     handleRetranscribeMeeting(item, languageSelection: $0)
                 }

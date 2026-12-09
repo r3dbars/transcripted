@@ -447,7 +447,7 @@ class TranscriptedAppState: ObservableObject {
     /// not stop to prepare the new model.
     private func rewarmWhenModelSelectionChanges() {
         guard modelSelectionWarmupCancellable == nil else { return }
-        modelSelectionWarmupCancellable = sttRouter.$selectedModel
+        modelSelectionWarmupCancellable = sttRouter.$selectedMeetingModel
             .dropFirst()
             .removeDuplicates()
             .sink { [weak self] _ in

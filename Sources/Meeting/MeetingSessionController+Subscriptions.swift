@@ -225,6 +225,12 @@ extension MeetingSessionController {
             }
             .store(in: &cancellables)
 
+        sttRouter.$separateMeetingModelState
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshWarmupStatus() }
+            .store(in: &cancellables)
+
         diarization.$modelState
             .sink { [weak self] _ in
                 self?.refreshWarmupStatus()

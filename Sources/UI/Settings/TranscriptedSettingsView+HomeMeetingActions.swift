@@ -24,7 +24,7 @@ extension TranscriptedSettingsView {
         // new model can't use; say why it can't run instead of the generic
         // "files in use" alert.
         func pick(_ selection: TranscriptionLanguageSelection) {
-            if case .explicit(let code) = selection, !sttRouter.selectedModel.supportsLanguage(code) {
+            if case .explicit(let code) = selection, !sttRouter.selectedMeetingModel.supportsLanguage(code) {
                 presentHomeActionFailure(
                     title: "Couldn't transcribe meeting again",
                     message: TranscriptionLanguagePreferences.modelGuidance(forLanguage: code),
@@ -582,12 +582,7 @@ extension TranscriptedSettingsView {
             )
         }
 
-        let modelCard = FirstRunExperience.modelCard(
-            for: sttRouter.modelDownloadState,
-            model: effectiveTranscriptionModel,
-            isLocallyInstalled: isLocalModelInstalled(effectiveTranscriptionModel)
-        )
-        if modelCard.tone == .failed {
+        if voiceModelStatuses.contains(where: { $0.card.tone == .failed }) {
             issues.append(
                 HomeAttentionIssue(
                     id: "voice-model-failed",

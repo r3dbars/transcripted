@@ -127,7 +127,8 @@ force-installed by Sparkle so existing users recover from a regression.
   can't use, Settings says to pick Whisper, and a recording that kept that
   language asks for Whisper instead of guessing. A Nano that fails is reported as
   Nano, never quietly redone by another model. If the old switch was on and
-  the download is still there, Nano is selected for you once.
+  the download is still there, dictation keeps using Nano and meetings and
+  imports keep their current model. Picking a Voice model applies it to all three.
 - Updates now come from a feed attached to each GitHub release instead of
   `docs/appcast.xml` on main, and the release workflow builds and signs in
   separate jobs. Installed apps move to the new feed with the first release

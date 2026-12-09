@@ -100,7 +100,7 @@ extension MeetingSessionController {
             callAudioAsk.startAttemptEnded(recording: isRecordingNow)
         }
         let sourceApp = sourceAppOverride ?? recordingSourceAppProvider?(detectedCallCandidate)
-        recordingSTTModel = sttRouter.selectedModel
+        recordingSTTModel = sttRouter.selectedMeetingModel
         recordingLanguageSelection = TranscriptionLanguageSelection(
             rawValue: TranscriptionLanguagePreferences.effectiveLanguageCode(for: recordingSTTModel)
         ) ?? .automatic

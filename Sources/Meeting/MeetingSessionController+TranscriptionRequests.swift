@@ -15,7 +15,7 @@ extension MeetingSessionController {
     /// preparation error in that batch isn't hidden by a later file's Saved.
     @discardableResult
     func importAudioFile(from sourceURL: URL, continuingImportBatch: Bool = false) async -> Bool {
-        let importModel = sttRouter.selectedModel
+        let importModel = sttRouter.selectedMeetingModel
         let importLanguage = TranscriptionLanguageSelection(
             rawValue: TranscriptionLanguagePreferences.effectiveLanguageCode(for: importModel)
         ) ?? .automatic
@@ -371,13 +371,13 @@ extension MeetingSessionController {
         // "Transcribe again in <language>" needs a model that can be told the
         // language; Parakeet can't, Nano only knows 14, and the pipeline would
         // only fail later.
-        if case .explicit(let code) = languageSelection, !sttRouter.selectedModel.supportsLanguage(code) {
+        if case .explicit(let code) = languageSelection, !sttRouter.selectedMeetingModel.supportsLanguage(code) {
             reportUnrelatedFailure(TranscriptionLanguagePreferences.modelGuidance(forLanguage: code),
                                    reason: "retranscribe_language_needs_whisper")
             return false
         }
         let ownedAdmission = admission ?? SavedAudioReprocessAdmission(
-            actionID: UUID(), modelIdentifier: sttRouter.selectedModel.rawValue
+            actionID: UUID(), modelIdentifier: sttRouter.selectedMeetingModel.rawValue
         )
         if admission == nil {
             meetingActionIdentity = ownedAdmission.actionID
@@ -526,7 +526,7 @@ extension MeetingSessionController {
 
     private func mayResumeSavedAudio(_ admission: SavedAudioReprocessAdmission) -> Bool {
         admission.mayResume(
-            currentActionID: meetingActionIdentity, currentModelIdentifier: sttRouter.selectedModel.rawValue,
+            currentActionID: meetingActionIdentity, currentModelIdentifier: sttRouter.selectedMeetingModel.rawValue,
             captureActive: isCaptureSessionActive, dictationBusy: sttRouter.isRecording || sttRouter.isTranscribing,
             backgroundWork: hasBackgroundTranscriptionWork, cancelled: Task.isCancelled
         )

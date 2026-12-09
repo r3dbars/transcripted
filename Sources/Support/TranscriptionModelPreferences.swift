@@ -352,6 +352,7 @@ enum TranscriptionModelPreferences {
     static let defaultModel: TranscriptionModelChoice = .parakeetTDTv3
 
     private static let preferredModelKey = "transcription-model-preference"
+    private static let migratedNanoDictationKey = "transcription-migrated-nano-dictation"
     static let migratedFromParakeetV2Key = "transcription-migrated-from-parakeet-v2"
 
     static func didMigrateFromParakeetV2(userDefaults: UserDefaults = .standard) -> Bool {
@@ -453,9 +454,7 @@ enum TranscriptionModelPreferences {
         ) else {
             return defaultModel
         }
-        let isManagedOrArgumentOverride = userDefaults.objectIsForced(forKey: preferredModelKey)
-            || userDefaults.volatileDomain(forName: UserDefaults.argumentDomain)[preferredModelKey] != nil
-        if !isManagedOrArgumentOverride {
+        if !isModelOverridden(userDefaults) {
             userDefaults.set(migrated.rawValue, forKey: preferredModelKey)
             if rawValue == "parakeet-tdt-v2" {
                 userDefaults.set(true, forKey: migratedFromParakeetV2Key)
@@ -464,20 +463,28 @@ enum TranscriptionModelPreferences {
         return migrated
     }
 
-    /// 1.1.83 offered Cohere Nano as a separate dictation switch
-    /// (`dictation-cohere-nano-enabled`). Since 1.1.84 Nano is a Voice model,
-    /// so someone who had the switch on gets Nano selected, once. It only
-    /// moves them when the verified download is still there (otherwise they
-    /// keep their model rather than face a surprise 528 MB download), never
-    /// over a profile-forced or launch-argument model, and never when their
-    /// current model honors a saved meeting language Nano can't (that switch
-    /// would quietly turn their meetings to Auto-detect). The old switch is
-    /// removed either way so it can't bring Nano back after they move off it.
+    /// 1.1.83 offered Cohere Nano as a dictation-only switch. Keep that
+    /// scope when the verified download is present. The next explicit
+    /// Voice model selection applies to both dictation and meetings.
     static let legacyCohereNanoSwitchKey = "dictation-cohere-nano-enabled"
+
+    private static func isModelOverridden(_ userDefaults: UserDefaults) -> Bool {
+        userDefaults.objectIsForced(forKey: preferredModelKey)
+            || userDefaults.volatileDomain(forName: UserDefaults.argumentDomain)[preferredModelKey] != nil
+    }
+
+    static func preferredModels(
+        userDefaults: UserDefaults = .standard
+    ) -> (dictation: TranscriptionModelChoice, meeting: TranscriptionModelChoice) {
+        let meeting = preferredModel(userDefaults: userDefaults)
+        let usesNanoForDictation = userDefaults.bool(forKey: migratedNanoDictationKey)
+            && !isModelOverridden(userDefaults)
+        return (usesNanoForDictation ? .cohereNano : meeting, meeting)
+    }
 
     enum LegacyCohereNanoMigration: Equatable {
         case notNeeded
-        case selectedCohereNano
+        case selectedCohereNanoForDictation
         case keptModel(TranscriptionModelChoice)
     }
 
@@ -489,16 +496,11 @@ enum TranscriptionModelPreferences {
         guard let wasOn = userDefaults.object(forKey: legacyCohereNanoSwitchKey) as? Bool else {
             return .notNeeded
         }
-        let isManagedOrArgumentOverride = userDefaults.objectIsForced(forKey: preferredModelKey)
-            || userDefaults.volatileDomain(forName: UserDefaults.argumentDomain)[preferredModelKey] != nil
         let current = preferredModel(userDefaults: userDefaults)
-        let savedLanguage = TranscriptionLanguagePreferences.preferredLanguageCode(userDefaults: userDefaults)
-        let wouldDropMeetingLanguage = current.supportsLanguage(savedLanguage)
-            && !TranscriptionModelChoice.cohereNano.supportsLanguage(savedLanguage)
         let result: LegacyCohereNanoMigration
-        if wasOn, !isManagedOrArgumentOverride, !wouldDropMeetingLanguage, cohereNanoIsDownloaded() {
-            userDefaults.set(TranscriptionModelChoice.cohereNano.rawValue, forKey: preferredModelKey)
-            result = .selectedCohereNano
+        if wasOn, current != .cohereNano, !isModelOverridden(userDefaults), cohereNanoIsDownloaded() {
+            userDefaults.set(true, forKey: migratedNanoDictationKey)
+            result = .selectedCohereNanoForDictation
         } else {
             result = .keptModel(current)
         }
@@ -510,6 +512,7 @@ enum TranscriptionModelPreferences {
 
     static func setPreferredModel(_ model: TranscriptionModelChoice, userDefaults: UserDefaults = .standard) {
         userDefaults.set(model.rawValue, forKey: preferredModelKey)
+        userDefaults.removeObject(forKey: migratedNanoDictationKey)
         NotificationCenter.default.post(name: .transcriptionModelPreferenceDidChange, object: nil)
     }
 }

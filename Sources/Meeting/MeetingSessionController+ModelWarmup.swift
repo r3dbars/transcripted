@@ -132,7 +132,7 @@ extension MeetingSessionController {
 
     func resetPreparedSpeechModelIfNeeded() {
         let preparedEngine = sttAdapter.transcriptionEngineDescriptor.identifier
-        let selectedEngine = sttRouter.selectedModel.transcriptionEngineIdentifier
+        let selectedEngine = sttRouter.selectedMeetingModel.transcriptionEngineIdentifier
         guard preparedEngine != selectedEngine else { return }
         // A running or queued job keeps its model; a later prepare applies the switch.
         guard !hasBackgroundTranscriptionWork else {
@@ -185,7 +185,7 @@ extension MeetingSessionController {
     }
 
     var isSpeechModelPreparedForSelection: Bool {
-        sttAdapter.transcriptionEngineDescriptor.identifier == sttRouter.selectedModel.transcriptionEngineIdentifier
+        sttAdapter.transcriptionEngineDescriptor.identifier == sttRouter.selectedMeetingModel.transcriptionEngineIdentifier
             && sttAdapter.isReady
     }
 

@@ -53,40 +53,75 @@ extension TranscriptedSettingsView {
         return ModelCacheInventory.activeParakeetModelDirectory(variant: variant) != nil
     }
 
-    var modelStatusAction: VoiceModelStatusAction? {
-        let model = sttRouter.selectedModel
-        let state = sttRouter.modelDownloadState
+    struct VoiceModelStatus: Identifiable {
+        let model: TranscriptionModelChoice
+        let state: ParakeetModelState
+        let title: String
+        let card: FirstRunModelCardState
+
+        var id: TranscriptionModelChoice { model }
+    }
+
+    var voiceModelStatuses: [VoiceModelStatus] {
+        func status(for model: TranscriptionModelChoice, state: ParakeetModelState, title: String) -> VoiceModelStatus {
+            let card = FirstRunExperience.modelCard(
+                for: state, model: model, isLocallyInstalled: isLocalModelInstalled(model)
+            )
+            return VoiceModelStatus(model: model, state: state, title: title, card: card)
+        }
+
+        let separateMeetingState = sttRouter.separateMeetingModelState
+        let dictation = status(
+            for: sttRouter.selectedModel,
+            state: sttRouter.modelDownloadState,
+            title: separateMeetingState == nil ? "Voice model files" : "Dictation model files"
+        )
+        guard let separateMeetingState else { return [dictation] }
+        return [dictation, status(
+            for: sttRouter.selectedMeetingModel,
+            state: separateMeetingState,
+            title: "Meeting model files"
+        )]
+    }
+
+    func modelStatusAction(for status: VoiceModelStatus) -> VoiceModelStatusAction? {
         // Only an idle or failed script-installed model needs the install
         // check; skip the disk walk in every other state.
         let needsInstallCheck: Bool
-        switch state {
+        switch status.state {
         case .notLoaded, .failed: needsInstallCheck = true
         case .downloading, .cached, .loading, .ready: needsInstallCheck = false
         }
         return FirstRunExperience.modelStatusAction(
-            for: state,
-            model: model,
-            isLocallyInstalled: needsInstallCheck ? isLocalModelInstalled(model) : true
+            for: status.state,
+            model: status.model,
+            isLocallyInstalled: needsInstallCheck ? isLocalModelInstalled(status.model) : true
         )
     }
 
-    var modelDownloadActionTitle: String? {
-        modelStatusAction?.title
+    func modelDownloadActionTitle(for status: VoiceModelStatus) -> String? {
+        modelStatusAction(for: status)?.title
     }
 
-    func modelDownloadAction(page: TranscriptedSettingsPage) -> (() -> Void)? {
-        switch modelStatusAction {
+    func modelDownloadAction(for status: VoiceModelStatus, page: TranscriptedSettingsPage = .general) -> (() -> Void)? {
+        switch modelStatusAction(for: status) {
         case nil:
             return nil
         case .pickModel(let model, _):
             // A model this Mac can't run: switching is the only fix.
             return { updatePreferredTranscriptionModel(model, page: page) }
         case .load:
-            return {
-                trackSettingsAction("download_model", page: page)
-                Task { @MainActor in
-                    await sttRouter.initializeSelectedModelInBackground()
-                }
+            return { loadVoiceModel(status.model, page: page) }
+        }
+    }
+
+    func loadVoiceModel(_ model: TranscriptionModelChoice, page: TranscriptedSettingsPage = .general) {
+        trackSettingsAction("download_model", page: page)
+        Task { @MainActor in
+            if model == sttRouter.selectedModel {
+                await sttRouter.initializeSelectedModelInBackground()
+            } else if model == sttRouter.selectedMeetingModel {
+                await sttRouter.initialize(model: model)
             }
         }
     }
