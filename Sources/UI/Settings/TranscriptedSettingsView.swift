@@ -128,6 +128,7 @@ struct TranscriptedSettingsView: View {
     /// Home's Starred filter: only starred meetings, across the whole library.
     @State var homeStarredOnly = false
     @State var homeMeetingPreviewLoadTask: Task<Void, Never>?
+    @State var homeMeetingPreviewCache = HomeMeetingPreviewCache()
     @State var modelCacheCleanupStatusDetails: String?
     @State var captureLibraryMigrationStatusDetails: String?
     @State var speakerInboxScrollRequest = 0
@@ -439,11 +440,13 @@ struct TranscriptedSettingsView: View {
             homeMeetingOpenState.sync(openID: item.id)
             homeExpandedMeetingID = item.id
         }
-        homeExpandedMeetingPreview = nil
+        // A reopened card shows its last read at once; the load below
+        // re-reads only if the file changed since (nil = still current).
+        homeExpandedMeetingPreview = homeMeetingPreviewCache.cachedPreview(for: item)
         homeMeetingPreviewLoadTask?.cancel()
         homeMeetingPreviewLoadTask = Task { @MainActor in
-            let readResult = await Self.readMeetingMarkdown(at: item.transcriptURL)
-            guard !Task.isCancelled, homeExpandedMeetingID == item.id else { return }
+            let readResult = await homeMeetingPreviewCache.load(item)
+            guard !Task.isCancelled, homeExpandedMeetingID == item.id, let readResult else { return }
             switch readResult {
             case .success(let markdown, let content, let timed):
                 homeExpandedMeetingPreview = HomeMeetingPreview(
