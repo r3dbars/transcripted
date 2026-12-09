@@ -22,10 +22,12 @@ struct ModelCacheSnapshot: Equatable {
     /// The agent search model (Settings > Agent > Better search for agents),
     /// plus any partial download.
     var agentSearchModelBytes: Int64 = 0
+    /// Cohere downloads per variant; inside the app cache, not in `transcriptedCacheBytes`.
+    var cohereModelBytes: [CohereModelVariant: Int64] = [:]
 
     var totalKnownBytes: Int64 {
         fluidAudioModelsBytes + transcriptedCacheBytes + meetingTitlesModelBytes + writingModelBytes
-            + agentSearchModelBytes
+            + agentSearchModelBytes + cohereModelBytes.values.reduce(0, +)
     }
 
     var formattedAgentSearchModelSize: String {
@@ -67,13 +69,15 @@ struct ModelCacheSnapshot: Equatable {
     func reclaimableBytes(
         includeWhisper: Bool,
         includeMeetingTitles: Bool = false,
-        includeAgentSearch: Bool = false
+        includeAgentSearch: Bool = false,
+        includeCohere: [CohereModelVariant] = []
     ) -> Int64 {
         staleFluidAudioModelBytes
             + (includeWhisper ? whisperModelsBytes : staleWhisperModelBytes)
             + (includeMeetingTitles ? meetingTitlesModelBytes : 0)
             + (includeAgentSearch ? agentSearchModelBytes : 0)
             + writingModelBytes
+            + Set(includeCohere).reduce(0) { $0 + cohereBytes(for: $1) }
     }
 
     func formattedReclaimableSize(
@@ -209,10 +213,11 @@ enum ModelCacheInventory {
             whisperBytes: whisper.totalBytes,
             fileManager: fileManager
         )
+        let cohereBytes = measureCohereModels(in: transcriptedCacheDirectory, fileManager: fileManager)
 
         return ModelCacheSnapshot(
             fluidAudioModelsBytes: fluid.totalBytes,
-            transcriptedCacheBytes: transcriptedCacheBytes,
+            transcriptedCacheBytes: max(0, transcriptedCacheBytes - cohereBytes.values.reduce(0, +)),
             whisperModelsBytes: whisper.totalBytes,
             staleFluidAudioModelBytes: fluid.trackedBytes,
             staleFluidAudioModelNames: fluid.trackedNames,
@@ -220,7 +225,8 @@ enum ModelCacheInventory {
             staleWhisperModelNames: whisper.trackedNames,
             meetingTitlesModelBytes: directorySize(at: meetingTitlesModelsDirectory, fileManager: fileManager),
             writingModelBytes: directorySize(at: writingModelsDirectory, fileManager: fileManager),
-            agentSearchModelBytes: directorySize(at: agentSearchModelsDirectory, fileManager: fileManager)
+            agentSearchModelBytes: directorySize(at: agentSearchModelsDirectory, fileManager: fileManager),
+            cohereModelBytes: cohereBytes
         )
     }
 

@@ -27,9 +27,14 @@ final class CohereNanoModel: ObservableObject {
     private var pendingUnload: Task<Void, Never>?
     private var cachedUserLanguageHint: (code: String?, readAt: TimeInterval)?
     private var generation = SupersessionEpoch()
+    private let physicalMemoryBytes: UInt64
 
-    init(engine: CohereNanoEngine = .shared) {
+    init(
+        engine: CohereNanoEngine = .shared,
+        physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
+    ) {
         self.engine = engine
+        self.physicalMemoryBytes = physicalMemoryBytes
     }
 
     func isDownloaded(for variant: CohereModelVariant) -> Bool {
@@ -57,10 +62,14 @@ final class CohereNanoModel: ObservableObject {
         )
     }
 
+    /// A cancelled caller stops waiting at once (so the router's lease for
+    /// it ends) while the shared load carries on; cancel the load itself
+    /// with `cancel()` or `release(variant:)`.
     func initialize(variant: CohereModelVariant) async {
         if isReady(for: variant) { return }
+        engine.noteUse(of: variant)
         if let initializationTask, stateOwner == variant {
-            await initializationTask.value
+            await SharedLoadWaiter.wait(for: initializationTask)
             return
         }
         guard !Task.isCancelled else { return }
@@ -76,18 +85,32 @@ final class CohereNanoModel: ObservableObject {
         }
         let token = generation.begin()
         let loadID = UUID()
+        // Owner and state change together, so nobody reads the previous
+        // variant's failure or `.cached` under this variant's name.
         stateOwner = variant
+        if let refusal = TranscriptionModelVisibilityPolicy.cohereLoadRefusal(
+            for: variant, physicalMemoryBytes: physicalMemoryBytes
+        ) {
+            modelDownloadState = .failed(refusal)
+            AppLogger.transcription.error("COHERE | \(variant.rawValue) needs more memory than this Mac has")
+            return
+        }
+        modelDownloadState = engine.isDownloaded(variant) ? .loading : .downloading(progress: 0)
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { self.inFlightLoads[variant]?.removeValue(forKey: loadID) }
+            defer {
+                self.inFlightLoads[variant]?.removeValue(forKey: loadID)
+                // Cleared here, not by the caller: a cancelled caller stops
+                // waiting before the load ends.
+                if self.generation.finishIfCurrent(token) {
+                    self.initializationTask = nil
+                }
+            }
             await self.load(token, variant: variant, awaiting: previousTask)
         }
         initializationTask = task
         inFlightLoads[variant, default: [:]][loadID] = task
-        await task.value
-        if generation.finishIfCurrent(token) {
-            initializationTask = nil
-        }
+        await SharedLoadWaiter.wait(for: task)
     }
 
     /// Stops a download or load in progress. A partial download stays for
@@ -145,7 +168,9 @@ final class CohereNanoModel: ObservableObject {
         else {
             throw CohereNanoEngine.Failure.inUse(variant)
         }
-        try await engine.removeDownload(variant: variant)
+        // The engine may be busy with the other variant. If this one is
+        // picked again before the removal gets its turn, the files stay.
+        try await engine.removeDownload(variant: variant, expectedUseEpoch: engine.useEpoch(of: variant))
     }
 
     func transcribe(

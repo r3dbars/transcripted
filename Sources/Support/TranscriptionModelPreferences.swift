@@ -66,6 +66,25 @@ enum CohereModelVariant: String, CaseIterable, Identifiable, Sendable {
         case .transcribe2B: return .cohereTranscribe2B
         }
     }
+
+    /// Free space a download must leave behind. These downloads start as
+    /// soon as the model is picked, and meeting audio, dictation audio and
+    /// the capture library usually share the volume, so a download that
+    /// only just fits could cut the next recording short.
+    var downloadHeadroomBytes: Int64 {
+        switch self {
+        case .nano: return 1 << 30
+        case .transcribe2B: return 2 << 30
+        }
+    }
+
+    /// Whether a download of `remainingBytes` leaves `downloadHeadroomBytes`
+    /// free. A volume that won't say how much is free is let through, like
+    /// the store's own check.
+    func hasRoomToDownload(remainingBytes: Int64, freeBytes: Int64?) -> Bool {
+        guard remainingBytes > 0, let freeBytes else { return true }
+        return freeBytes - remainingBytes >= downloadHeadroomBytes
+    }
 }
 
 enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
@@ -310,6 +329,22 @@ enum TranscriptionModelVisibilityPolicy {
     static func hasMemoryForCohereTranscribe2B(physicalMemoryBytes: UInt64) -> Bool {
         // macOS reports a 16 GB Mac as exactly 16 GiB.
         physicalMemoryBytes >= UInt64(cohereTranscribe2BMinimumMemoryGB) << 30
+    }
+
+    /// Why `variant` must not load on this Mac, or nil when it may. The
+    /// picker gate alone isn't enough: a selection synced or managed from a
+    /// bigger Mac, or picked before the gate, still reaches the loader. That
+    /// selection stays as it is (it's someone's explicit choice and may be
+    /// right on their other Mac) and shows this as the model's failure,
+    /// rather than loading anyway or quietly running another model.
+    static func cohereLoadRefusal(
+        for variant: CohereModelVariant,
+        physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
+    ) -> String? {
+        guard variant == .transcribe2B,
+              !hasMemoryForCohereTranscribe2B(physicalMemoryBytes: physicalMemoryBytes)
+        else { return nil }
+        return "\(variant.modelChoice.title) needs a Mac with \(cohereTranscribe2BMinimumMemoryGB) GB of memory or more. Pick \(TranscriptionModelChoice.cohereNano.title) or \(TranscriptionModelChoice.parakeetTDTv3.title) in Voice model."
     }
 }
 

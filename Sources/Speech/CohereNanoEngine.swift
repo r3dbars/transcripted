@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Synchronization
 #if canImport(TranscriptedCore)
 import TranscriptedCore
 #endif
@@ -93,6 +94,10 @@ actor CohereNanoEngine {
     /// Prepares in flight per variant. Removal of a variant waits until none is
     /// running for that variant.
     private var preparesInFlight: [CohereModelVariant: Int] = [:]
+    /// Bumped (off the actor, synchronously) whenever a load of a variant is
+    /// asked for. A removal checked on the main actor and then queued behind
+    /// other work here only deletes if no load was asked for meanwhile.
+    private nonisolated let useEpochs = Mutex<[CohereModelVariant: UInt64]>([:])
 
     init() {
         let root = FileManager.default.transcriptedAppSupportRootURL
@@ -127,6 +132,15 @@ actor CohereNanoEngine {
         loadedSession?.variant == variant
     }
 
+    /// Marks `variant` wanted, before any hop onto the actor.
+    nonisolated func noteUse(of variant: CohereModelVariant) {
+        useEpochs.withLock { $0[variant, default: 0] &+= 1 }
+    }
+
+    nonisolated func useEpoch(of variant: CohereModelVariant) -> UInt64 {
+        useEpochs.withLock { $0[variant, default: 0] }
+    }
+
     /// Loads the verified model, downloading it first when it's missing or
     /// failed its integrity check. Cancelling keeps the partial download so
     /// the next attempt resumes.
@@ -151,6 +165,10 @@ actor CohereNanoEngine {
         }
         try Task.checkCancellation()
         loadedSession = nil
+        removeStaleLoadLinks(for: variant)
+        guard variant.hasRoomToDownload(remainingBytes: store.remainingBytes, freeBytes: store.freeDiskSpace) else {
+            throw PinnedModelFailure.insufficientDiskSpace
+        }
         try await store.download(progress: progress)
         try Task.checkCancellation()
         _ = try residentSession(for: variant)
@@ -164,13 +182,38 @@ actor CohereNanoEngine {
         loadedSession = nil
     }
 
-    func removeDownload(variant: CohereModelVariant) throws {
+    /// `expectedUseEpoch` is `useEpoch(of:)` read when the caller decided the
+    /// variant was unused; a load asked for since then keeps the files.
+    func removeDownload(variant: CohereModelVariant, expectedUseEpoch: UInt64? = nil) throws {
         guard preparesInFlight[variant, default: 0] == 0 else { throw Failure.installInProgress(variant) }
+        if let expectedUseEpoch, useEpoch(of: variant) != expectedUseEpoch { throw Failure.inUse(variant) }
         try checkManagedFolder(for: variant)
         if loadedSession?.variant == variant {
             loadedSession = nil
         }
         try store(for: variant).remove()
+        removeStaleLoadLinks(for: variant)
+    }
+
+    /// `residentSession` gives the native loader a `.load-<UUID>` hard link
+    /// and removes it when the load returns. A crash or force quit mid-load
+    /// leaves the link, which keeps the weights' disk space after the model
+    /// is removed or replaced. Links to the current model file cost nothing
+    /// and may belong to another copy of the app that is loading right now,
+    /// so only links to some other (removed or replaced) file go.
+    private func removeStaleLoadLinks(for variant: CohereModelVariant) {
+        let store = store(for: variant)
+        let fileManager = FileManager.default
+        guard let names = try? fileManager.contentsOfDirectory(atPath: store.modelDirectory.path) else { return }
+        var current = stat()
+        let hasCurrent = lstat(store.modelURL.path, &current) == 0
+        for name in names where name.hasPrefix(".load-") {
+            let link = store.modelDirectory.appendingPathComponent(name, isDirectory: false)
+            var info = stat()
+            guard lstat(link.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { continue }
+            if hasCurrent, info.st_dev == current.st_dev, info.st_ino == current.st_ino { continue }
+            try? fileManager.removeItem(at: link)
+        }
     }
 
     /// `languageCode` nil lets the model detect the language. Throws
@@ -212,6 +255,7 @@ actor CohereNanoEngine {
         // verified inode while it loads. The loaded model owns its mapping.
         let weights = try store.openVerifiedModel()
         defer { try? weights.close() }
+        removeStaleLoadLinks(for: variant)
         let staged = store.modelDirectory.appendingPathComponent(".load-" + UUID().uuidString)
         try FileManager.default.linkItem(at: store.modelURL, to: staged)
         defer { try? FileManager.default.removeItem(at: staged) }
