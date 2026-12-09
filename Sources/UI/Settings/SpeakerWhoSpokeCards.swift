@@ -367,6 +367,14 @@ final class SpeakerWhoSpokeContainer: NSView {
     private var measurement = SpeakerWhoSpokeCardMeasurement()
     /// The review's height changed; reported after the current layout pass.
     var onHeight: ((CGFloat) -> Void)?
+    /// The tallest the review may be; a review that scrolls its voices fits
+    /// them under it so the header and buttons stay on screen. Nil: no cap.
+    var maximumHeight: CGFloat? {
+        didSet {
+            guard maximumHeight != oldValue else { return }
+            reportHeight()
+        }
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -379,6 +387,36 @@ final class SpeakerWhoSpokeContainer: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override var isFlipped: Bool { true }
+
+    /// The container landed in a window, its window moved screens, or the
+    /// displays changed. A host that caps by screen height recomputes here.
+    var onScreenChange: (() -> Void)?
+    nonisolated(unsafe) private var screenObservers: [NSObjectProtocol] = []
+
+    deinit {
+        let center = NotificationCenter.default
+        for observer in screenObservers {
+            center.removeObserver(observer)
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let center = NotificationCenter.default
+        screenObservers.forEach { center.removeObserver($0) }
+        screenObservers = []
+        guard let window else { return }
+        let changed: @Sendable (Notification) -> Void = { [weak self] _ in
+            Task { @MainActor [weak self] in self?.onScreenChange?() }
+        }
+        screenObservers = [
+            center.addObserver(forName: NSWindow.didChangeScreenNotification, object: window, queue: .main, using: changed),
+            center.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main, using: changed
+            ),
+        ]
+        onScreenChange?()
+    }
 
     func show(_ next: NotchIslandSpeakerReviewView) {
         guard next !== review else { return }
@@ -401,7 +439,12 @@ final class SpeakerWhoSpokeContainer: NSView {
         // Out of the current layout pass, so SwiftUI isn't changed mid-update.
         DispatchQueue.main.async { [weak self] in
             guard let self, let review = self.review else { return }
+            // A review that scrolls its voices needs a fit even with no cap,
+            // or its list stays zero high. The others ignore this.
+            review.fitVoiceViewport(within: self.maximumHeight ?? .greatestFiniteMagnitude)
             review.layoutSubtreeIfNeeded()
+            // The row being typed in may have grown past the old viewport.
+            review.revealPendingNameField()
             if let height = self.measurement.measured(review.fittingHeight) {
                 self.invalidateIntrinsicContentSize()
                 self.onHeight?(height)
