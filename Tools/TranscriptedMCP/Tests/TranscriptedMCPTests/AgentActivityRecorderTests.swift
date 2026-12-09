@@ -249,6 +249,38 @@ final class AgentActivityRecorderTests: XCTestCase {
         XCTAssertFalse(raw.contains("Sarah"))
     }
 
+    func testSearchAndRecentContextOnASourceThatIsOffAreLoggedAsBlocked() throws {
+        let recorder = makeRecorder()
+        let writingOff = MCPSearchSourcesConfig(meetings: true, dictations: true, writing: false)
+        let meetingsOff = MCPSearchSourcesConfig(meetings: false, dictations: true, writing: true)
+        let allOff = MCPSearchSourcesConfig(meetings: false, dictations: false, writing: false)
+        let cases: [(String, [String: Value], MCPSearchSourcesConfig)] = [
+            ("search", ["query": .string("pricing"), "kind": .string("writing")], writingOff),
+            ("search_meetings", ["query": .string("pricing")], meetingsOff),
+            ("recent_context", ["kind": .string("writing")], writingOff),
+            ("search", ["query": .string("pricing")], allOff),
+            ("recent_context", [:], allOff),
+        ]
+        for (tool, arguments, sources) in cases {
+            let result = call(tool, arguments, sources: sources, recorder: recorder)
+            XCTAssertNotEqual(result.isError, true, "the reply itself is unchanged")
+        }
+        let entries = AgentActivityLog.read(from: logURL)
+        XCTAssertEqual(entries.count, cases.count)
+        for entry in entries {
+            XCTAssertTrue(entry.blocked, "\(entry.tool) was blocked")
+            XCTAssertEqual(entry.kinds, [:])
+            XCTAssertNil(entry.resultCount)
+        }
+    }
+
+    func testASearchOverEnabledSourcesWithNoMatchIsNotBlocked() throws {
+        let on = MCPSearchSourcesConfig(meetings: true, dictations: true, writing: false)
+        _ = call("search", ["query": .string("zzzxqnomatch")], sources: on, recorder: makeRecorder())
+        let entry = try XCTUnwrap(AgentActivityLog.read(from: logURL).first)
+        XCTAssertFalse(entry.blocked)
+    }
+
     func testAReadOfASourceThatIsOnIsNotBlocked() throws {
         let on = MCPSearchSourcesConfig(meetings: true, dictations: false, writing: false)
         _ = call("read_meeting", ["filename": .string("2026-11-30_Q4-Pricing-Sync.md")], sources: on, recorder: makeRecorder())
@@ -381,7 +413,7 @@ final class AgentActivityRecorderTests: XCTestCase {
             recorder.record(params: params, result: reply, blocked: false)
         }
         gate.signal()
-        recorder.flush()
+        queue.sync {}
         XCTAssertEqual(AgentActivityLog.read(from: logURL).count, AgentActivityRecorder.maxPendingCalls)
     }
 
