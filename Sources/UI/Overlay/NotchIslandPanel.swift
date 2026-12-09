@@ -64,6 +64,17 @@ final class NotchIslandPanel: NSPanel {
         if sharingType != wanted { sharingType = wanted }
     }
 
+    /// Applies the switch as soon as it changes, so turning it off hides an
+    /// island already on screen even when nothing re-renders. The caller
+    /// keeps the token and removes it.
+    func observeScreenSharingPreference(userDefaults: UserDefaults = .standard) -> NSObjectProtocol {
+        NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: userDefaults, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyScreenSharingPreference(userDefaults: userDefaults) }
+        }
+    }
+
     /// AppKit keeps windows out of the menu bar; the island belongs there.
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
         frameRect

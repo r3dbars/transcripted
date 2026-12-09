@@ -89,6 +89,42 @@ enum NotchIslandMeetingCopy {
     static let otherSideLane = "Others"
 }
 
+// MARK: - Dictation notices in the wing
+
+extension NotchIslandPresentation {
+    /// A dictation notice's few words on the wing, or nil when there is none.
+    /// The cap countdown keeps only "28s left", the Esc confirm its short
+    /// form; both warn. The queued-start note is quiet: it's good news.
+    static func dictationNoticeItem(_ notice: String) -> NotchIslandItem? {
+        guard !notice.isEmpty else { return nil }
+        if DictationSessionCapWarningPolicy.isCapNotice(notice) {
+            return .text(notice.components(separatedBy: " · ").first ?? notice, .warning)
+        }
+        if notice == DictationEscapeCancelPolicy.confirmNotice {
+            return .text(DictationEscapeCancelPolicy.confirmWingNotice, .warning)
+        }
+        if notice == DictationQueuedStartPolicy.waitingNotice {
+            return .text(notice, .secondary)
+        }
+        return .text(notice, .warning)
+    }
+}
+
+extension NotchIslandItem {
+    /// True when a wing can go from `old` to `new` by changing label text in
+    /// place: the same items in the same order, where only a label's words
+    /// differ. The wing then keeps its views (the waveform keeps its bars)
+    /// instead of rebuilding and fading every second of the cap countdown.
+    static func updatesInPlace(from old: [NotchIslandItem], to new: [NotchIslandItem]) -> Bool {
+        guard old.count == new.count else { return false }
+        return zip(old, new).allSatisfy { before, after in
+            if before == after { return true }
+            if case .text(_, let oldStyle) = before, case .text(_, let newStyle) = after { return oldStyle == newStyle }
+            return false
+        }
+    }
+}
+
 // MARK: - Live transcript while the drop-down is closed
 
 extension NotchIslandPresentation {

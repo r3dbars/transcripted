@@ -38,4 +38,12 @@ extension FloatingOverlayController {
             self.pushStateToIsland()
         }
     }
+
+    /// A take that starts while the island is still up (the last take's
+    /// Pasted beat) points the island at its own app. The display stays.
+    func retargetIslandSourceApp(_ sourceApp: NSRunningApplication?) {
+        guard let sourceApp, sourceApp.processIdentifier != islandSourceApp?.processIdentifier else { return }
+        setIslandSourceApp(sourceApp)
+        pushStateToIsland()
+    }
 }

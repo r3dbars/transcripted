@@ -69,6 +69,55 @@ func testNotchIslandPresentation() {
         assertEqual(layout.right, [.dictationBars(count: 9), .text("Esc again to discard", .warning)])
     }
 
+    runSuite("A dictation notice shows after the take is released, not only while it listens") {
+        var writing = NotchIslandDictationContent(phase: .writing)
+        writing.notice = DictationEscapeCancelPolicy.confirmNotice
+        assertEqual(notchLayout(dictation: writing).left, [.dots, .text("Writing", .title)], "Writing never moves")
+        assertEqual(notchLayout(dictation: writing).right, [.text("Esc again to discard", .warning)],
+                    "a second Esc while writing would discard, so the ask shows in the shimmer's place")
+
+        writing.notice = DictationQueuedStartPolicy.waitingNotice
+        assertEqual(notchLayout(dictation: writing).right, [.text(DictationQueuedStartPolicy.waitingNotice, .secondary)],
+                    "a press while writing is acknowledged, so it doesn't look ignored")
+
+        var loading = NotchIslandDictationContent(phase: .loading(title: "Downloading", detail: "Once only.", progress: 0.42))
+        loading.notice = DictationEscapeCancelPolicy.confirmNotice
+        assertEqual(notchLayout(dictation: loading).right, [.text("Esc again to discard", .warning)])
+
+        var pasted = NotchIslandDictationContent(phase: .success(title: "Pasted"))
+        pasted.notice = DictationQueuedStartPolicy.waitingNotice
+        assertEqual(notchLayout(dictation: pasted).right, [.text(DictationQueuedStartPolicy.waitingNotice, .secondary)])
+
+        assertEqual(notchLayout(dictation: NotchIslandDictationContent(phase: .writing)).right, [.shimmer],
+                    "with no notice, writing is unchanged")
+    }
+
+    runSuite("A dictation during a meeting shows its notice on the short wing") {
+        var content = listening()
+        content.notice = DictationSessionCapWarningPolicy.notice(remainingSeconds: 28, shortcutMode: .pushToTalk)
+        assertEqual(notchLayout(dictation: content, meeting: recording()).right,
+                    [.symbol(.mic, .accent), .dictationBars(count: 9), .text("28s left", .warning)],
+                    "the cap countdown shows mid-meeting too")
+
+        var writing = NotchIslandDictationContent(phase: .writing)
+        writing.notice = DictationEscapeCancelPolicy.confirmNotice
+        assertEqual(notchLayout(dictation: writing, meeting: recording()).right,
+                    [.dots, .text("Esc again to discard", .warning)])
+    }
+
+    runSuite("The cap countdown's wing changes its words in place") {
+        let before: [NotchIslandItem] = [.dictationBars(count: 9), .text("28s left", .warning)]
+        let after: [NotchIslandItem] = [.dictationBars(count: 9), .text("27s left", .warning)]
+        assertTrue(NotchIslandItem.updatesInPlace(from: before, to: after),
+                   "a ticking countdown keeps the waveform instead of rebuilding the wing")
+        assertTrue(NotchIslandItem.updatesInPlace(from: before, to: before))
+        assertFalse(NotchIslandItem.updatesInPlace(from: [.dictationBars(count: 9), .live(.dictationTimer, .secondary)], to: before),
+                    "the timer giving way to the countdown is a new layout")
+        assertFalse(NotchIslandItem.updatesInPlace(from: before, to: [.dictationBars(count: 9), .text("28s left", .secondary)]),
+                    "a new look is a new layout")
+        assertFalse(NotchIslandItem.updatesInPlace(from: before, to: [.dictationBars(count: 9)]))
+    }
+
     runSuite("NotchIslandPresentation shows loading with a ring only for a real number") {
         let waiting = notchLayout(dictation: NotchIslandDictationContent(
             phase: .loading(title: "Warming up", detail: "Starts when ready.", progress: nil)

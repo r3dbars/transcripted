@@ -108,13 +108,23 @@ class FloatingOverlayController {
 
     // MARK: - Monitors
 
-    private var escapeMonitor: Any?
+    var escapeMonitor: Any?
+    /// Esc while one of Transcripted's own windows is in front, which the
+    /// global monitor never sees.
+    var localEscapeMonitor: Any?
+    /// When the mic first started recording in this session; nil before that.
+    /// Uptime, not wall clock, so a clock change can't make a long take look short.
+    var listeningStartedAt: TimeInterval?
+    /// A first Esc on a long take that is waiting for a second press.
+    var escapeFirstPressAt: TimeInterval?
+    var escapeConfirmResetTask: Task<Void, Never>?
 
     /// Combine subscriptions for engine state → island updates
     private var subscriptions = Set<AnyCancellable>()
 
     isolated deinit {
         if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
+        if let localEscapeMonitor { NSEvent.removeMonitor(localEscapeMonitor) }
         if let notPastedKeyMonitor { NSEvent.removeMonitor(notPastedKeyMonitor) }
         errorDismissTask?.cancel()
         loadingTimerTask?.cancel()
@@ -258,6 +268,10 @@ class FloatingOverlayController {
             let handler = errorActionHandler
             clearActionableErrorWithoutHiding()
             handler?()
+            // An action that shows nothing next (Open microphone settings, a
+            // retry with nothing to do) closes the island instead of leaving
+            // it on "Writing" with nothing being written.
+            if state == .drafting, errorMessage.isEmpty { _performHide() }
         case .dictationDismissMessage:
             dismissError()
         default:
@@ -297,6 +311,8 @@ class FloatingOverlayController {
         state = .starting
         if !isVisible {
             showPanel(near: sourceApp)
+        } else {
+            retargetIslandSourceApp(sourceApp)
         }
     }
 
@@ -346,6 +362,8 @@ class FloatingOverlayController {
         state = .loading
         if !isVisible {
             showPanel(near: sourceApp)
+        } else {
+            retargetIslandSourceApp(sourceApp)
         }
         if enteringLoading || loadingTimerTask == nil {
             loadingTimerTask?.cancel()
@@ -452,8 +470,10 @@ class FloatingOverlayController {
     /// "Pasted".
     private func watchForManualPaste(of text: String) {
         notPastedKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard flags == .command, event.charactersIgnoringModifiers?.lowercased() == "v" else { return }
+            guard DictationManualPasteKeystroke.isPaste(
+                modifierFlags: event.modifierFlags, keyCode: event.keyCode,
+                charactersIgnoringModifiers: event.charactersIgnoringModifiers
+            ) else { return }
             Task { @MainActor [weak self] in
                 guard let self, self.notPastedText == text, self.state == .drafting,
                       NSPasteboard.general.string(forType: .string) == text else { return }
@@ -489,6 +509,10 @@ class FloatingOverlayController {
         notPasted: NotPastedNotice? = nil
     ) {
         errorDismissTask?.cancel()
+        // A message after the Pasted beat (Retry saving audio) must outlive
+        // that beat's dismiss timer.
+        successDismissTask?.cancel()
+        successDismissTask = nil
         clearNotPasted()
         if let notPasted {
             notPastedText = notPasted.text
@@ -513,6 +537,7 @@ class FloatingOverlayController {
             showPanel(near: nil)
         }
         pushStateToIsland()  // Force update for error message
+        announceMessage(hint: notPasted?.hint, urgent: notPasted != nil || tone == .error)
         if let notPasted {
             // Runs down with the island's ring, and holds while hovered. A
             // notice without a countdown stays until it's used or dismissed.
@@ -539,13 +564,7 @@ class FloatingOverlayController {
         errorDismissTask = Task { @MainActor [weak self] in
             do {
                 try await Task.sleep(nanoseconds: dismissDelay)
-                // Hovering the island holds the message so it can be read, up
-                // to a cap, in case the pointer just sits there.
-                var heldNanoseconds: UInt64 = 0
-                while self?.isMouseOverPanel == true, heldNanoseconds < Self.messageHoverHoldLimit {
-                    try await Task.sleep(nanoseconds: 300_000_000)
-                    heldNanoseconds += 300_000_000
-                }
+                try await self?.holdWhileHovered()
             } catch { return }
             guard let self = self, !self.errorMessage.isEmpty else { return }
             self.dismissError()
@@ -553,6 +572,33 @@ class FloatingOverlayController {
     }
 
     private static let messageHoverHoldLimit: UInt64 = 30_000_000_000  // 30 s
+
+    /// Hovering the island holds a message so it can be read, up to a cap,
+    /// in case the pointer just sits there.
+    private func holdWhileHovered() async throws {
+        var heldNanoseconds: UInt64 = 0
+        while isMouseOverPanel, heldNanoseconds < Self.messageHoverHoldLimit {
+            try await Task.sleep(nanoseconds: 300_000_000)
+            heldNanoseconds += 300_000_000
+        }
+    }
+
+    /// VoiceOver hears what the island now says: the island is never
+    /// focused, so a message that closes by itself would otherwise pass in
+    /// silence. Words that didn't land and errors interrupt.
+    private func announceMessage(hint: String?, urgent: Bool) {
+        guard !errorMessage.isEmpty else { return }
+        var announcement = errorMessage
+        if let hint, !hint.isEmpty {
+            announcement += (announcement.last.map { ".!?".contains($0) } == true ? " " : ". ") + hint
+        }
+        let priority: NSAccessibilityPriorityLevel = urgent ? .high : .medium
+        NSAccessibility.post(
+            element: NSApplication.shared,
+            notification: .announcementRequested,
+            userInfo: [.announcement: announcement, .priority: priority.rawValue]
+        )
+    }
 
     private var isMouseOverPanel: Bool {
         isVisible && island?.isPointerOverIsland == true
@@ -596,6 +642,8 @@ class FloatingOverlayController {
         silentMicName: String? = nil
     ) {
         errorDismissTask?.cancel()
+        successDismissTask?.cancel()
+        successDismissTask = nil
         clearNotPasted()
         errorMessage = DictationNoSpeechPresentationPolicy.message(
             trigger: trigger,
@@ -611,6 +659,7 @@ class FloatingOverlayController {
             showPanel(near: nil)
         }
         pushStateToIsland()
+        announceMessage(hint: nil, urgent: false)
         // A muted mic needs reading and acting on, so it stays up as long
         // as other messages of its length; plain "no speech" is a flash.
         let dismissDelay = silentMicName == nil
@@ -622,6 +671,7 @@ class FloatingOverlayController {
         errorDismissTask = Task { @MainActor [weak self] in
             do {
                 try await Task.sleep(nanoseconds: dismissDelay)
+                try await self?.holdWhileHovered()
             } catch { return }
             guard let self = self else { return }
             self.errorMessage = ""
@@ -688,108 +738,5 @@ class FloatingOverlayController {
         // Reset state to idle as a safety measure.
         guard !isVisible else { return }
         state = .idle
-    }
-
-    // MARK: - Global Escape Monitor
-
-    private func installEscapeMonitor() {
-        guard escapeMonitor == nil else { return }
-        escapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            // Key repeat from a held Esc must not count as the confirming press.
-            guard event.keyCode == 53, !event.isARepeat else { return }
-            Task { @MainActor [weak self] in
-                guard let self = self else { return }
-                guard self.state == .starting || self.state == .loading || self.state == .listening || self.state == .drafting else { return }
-                if self.state == .drafting, !self.errorMessage.isEmpty {
-                    self.dismissError()
-                    return
-                }
-                self.handleEscapeDuringSession()
-            }
-        }
-    }
-
-    /// When the mic first started recording in this session; nil before that.
-    /// Uptime, not wall clock, so a clock change can't make a long take look short.
-    private var listeningStartedAt: TimeInterval?
-    /// A first Esc on a long take that is waiting for a second press.
-    private var escapeFirstPressAt: TimeInterval?
-    private var escapeConfirmResetTask: Task<Void, Never>?
-
-    private static func escapeClockNow() -> TimeInterval {
-        ProcessInfo.processInfo.systemUptime
-    }
-
-    private func updateEscapeCancelTracking() {
-        switch state {
-        case .listening:
-            if listeningStartedAt == nil {
-                listeningStartedAt = Self.escapeClockNow()
-            }
-        case .idle, .starting, .success:
-            listeningStartedAt = nil
-            clearEscapeConfirmation()
-        case .loading, .drafting:
-            // Stopping is an explicit "keep": a prompt from before the stop
-            // must not let the next Esc throw the take away while it
-            // transcribes. A new Esc here asks again.
-            clearEscapeConfirmation()
-        }
-    }
-
-    /// A retained recording being readmitted for another transcription pass.
-    /// It already holds real audio, so Esc must ask before discarding it even
-    /// though the overlay only just returned to listening.
-    func markRetainedRecordingForEscape() {
-        listeningStartedAt = Self.escapeClockNow() - DictationEscapeCancelPolicy.instantCancelLimitSeconds
-    }
-
-    private func handleEscapeDuringSession() {
-        onEscapeKeyDuringSession?()
-        let now = Self.escapeClockNow()
-        let decision = DictationEscapeCancelPolicy.decision(
-            capturedSeconds: listeningStartedAt.map { now - $0 },
-            secondsSinceFirstPress: escapeFirstPressAt.map { now - $0 }
-        )
-        switch decision {
-        case .cancel:
-            clearEscapeConfirmation()
-            onEscapeDuringSession?()
-        case .askToConfirm:
-            escapeFirstPressAt = now
-            listeningNotice = DictationEscapeCancelPolicy.confirmNotice
-            NSAccessibility.post(
-                element: NSApplication.shared,
-                notification: .announcementRequested,
-                userInfo: [
-                    .announcement: DictationEscapeCancelPolicy.confirmNotice,
-                    .priority: NSAccessibilityPriorityLevel.high.rawValue,
-                ]
-            )
-            escapeConfirmResetTask?.cancel()
-            escapeConfirmResetTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(
-                    nanoseconds: UInt64(DictationEscapeCancelPolicy.confirmWindowSeconds * 1_000_000_000)
-                )
-                guard !Task.isCancelled, let self else { return }
-                self.clearEscapeConfirmation()
-            }
-        }
-    }
-
-    private func clearEscapeConfirmation() {
-        escapeFirstPressAt = nil
-        escapeConfirmResetTask?.cancel()
-        escapeConfirmResetTask = nil
-        if listeningNotice == DictationEscapeCancelPolicy.confirmNotice {
-            listeningNotice = ""
-        }
-    }
-
-    private func removeEscapeMonitor() {
-        if let monitor = escapeMonitor {
-            NSEvent.removeMonitor(monitor)
-            escapeMonitor = nil
-        }
     }
 }

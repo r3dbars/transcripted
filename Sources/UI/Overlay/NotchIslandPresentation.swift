@@ -683,34 +683,22 @@ enum NotchIslandPresentation {
     private static func dictationWings(
         _ dictation: NotchIslandDictationContent
     ) -> ([NotchIslandItem], [NotchIslandItem]) {
+        let notice = dictationNoticeItem(dictation.notice)
         switch dictation.phase {
         case .starting:
             return ([.accentDot], [])
         case .loading(let title, _, let progress):
             let right: [NotchIslandItem] = progress == nil ? [] : [.live(.loadingPercent, .secondary)]
-            return ([progress == nil ? .spinner : .loadingRing, .text(title, .title)], right)
+            return ([progress == nil ? .spinner : .loadingRing, .text(title, .title)], notice.map { [$0] } ?? right)
         case .listening:
-            let notice = dictation.notice
-            if notice.isEmpty {
-                return ([.symbol(.mic, .accent), .text("Listening", .title)],
-                        [.dictationBars(count: 9), .live(.dictationTimer, .secondary)])
-            }
-            if DictationSessionCapWarningPolicy.isCapNotice(notice) {
-                let countdown = notice.components(separatedBy: " · ").first ?? notice
-                return ([.symbol(.mic, .accent), .text("Listening", .title)],
-                        [.dictationBars(count: 9), .text(countdown, .warning)])
-            }
-            // The Esc confirm takes the timer's place too, so "Listening"
-            // never moves and the island doesn't lurch wider for 3 s.
-            let wingNotice = notice == DictationEscapeCancelPolicy.confirmNotice
-                ? DictationEscapeCancelPolicy.confirmWingNotice
-                : notice
+            // A notice (the cap countdown, the Esc confirm) takes the timer's
+            // place, so "Listening" never moves and the island doesn't lurch wider.
             return ([.symbol(.mic, .accent), .text("Listening", .title)],
-                    [.dictationBars(count: 9), .text(wingNotice, .warning)])
+                    [.dictationBars(count: 9), notice ?? .live(.dictationTimer, .secondary)])
         case .writing:
-            return ([.dots, .text("Writing", .title)], [.shimmer])
+            return ([.dots, .text("Writing", .title)], [notice ?? .shimmer])
         case .success(let title):
-            return ([.symbol(.check, successTint(title)), .text(title, .title)], [])
+            return ([.symbol(.check, successTint(title)), .text(title, .title)], notice.map { [$0] } ?? [])
         case .message(let message):
             if let note = NotchIslandPassingNote.make(message) {
                 return ([.symbol(note.symbol, note.tint), .text(note.label, .title)],
@@ -721,15 +709,18 @@ enum NotchIslandPresentation {
     }
 
     private static func dictationMini(_ dictation: NotchIslandDictationContent) -> [NotchIslandItem] {
+        // The notice (cap countdown, Esc confirm, queued start) follows the
+        // status, as on the full wing.
+        let notice = dictationNoticeItem(dictation.notice).map { [$0] } ?? []
         switch dictation.phase {
         case .starting, .loading:
-            return [.accentDot]
+            return [.accentDot] + notice
         case .listening:
-            return [.symbol(.mic, .accent), .dictationBars(count: 9)]
+            return [.symbol(.mic, .accent), .dictationBars(count: 9)] + notice
         case .writing:
-            return [.dots]
+            return [.dots] + notice
         case .success(let title):
-            return [.symbol(.check, successTint(title))]
+            return [.symbol(.check, successTint(title))] + notice
         case .message(let message):
             if let note = NotchIslandPassingNote.make(message) { return [.symbol(note.symbol, note.tint)] }
             return [messageSymbol(message)]
