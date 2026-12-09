@@ -158,6 +158,73 @@ func testSpeakerReviewStack() {
         assertEqual(stack.voiceCount, 0)
         assertTrue(stack.calls.isEmpty)
     }
+
+    runSuite("With the cards closed every voice is listed, so the list matches the header's count") {
+        let fixture = ReviewStackFixture()
+        let stack = fixture.stack()
+        let closed = stack.directory(fixture.profiles, isSearching: false, hidingOpenCard: false)
+
+        assertEqual(closed.count, fixture.profiles.count, "the header counts every saved voice; so does the closed list")
+        assertTrue(closed.map(\.id).contains(fixture.ada), "the top card isn't drawn, so its voice stays in the list")
+
+        let finished = fixture.stack(heldOut: [fixture.designKey])
+        assertEqual(
+            finished.directory(fixture.profiles, isSearching: false, hidingOpenCard: false).count,
+            fixture.profiles.count,
+            "a finished card's voices are listed too once the cards are closed"
+        )
+        assertEqual(
+            stack.directory(fixture.profiles, isSearching: false, hidingOpenCard: true).map(\.id),
+            [fixture.bea, fixture.cal, fixture.dee, fixture.named],
+            "open cards still keep the top card's voice out of the list below it"
+        )
+    }
+
+    runSuite("When the top card holds every voice, closed cards still list them instead of a blank page") {
+        let fixture = ReviewStackFixture()
+        let onlyAda = [fixture.profile(fixture.ada)]
+        let stack = fixture.stack()
+
+        assertEqual(stack.directory(onlyAda, isSearching: false, hidingOpenCard: false).map(\.id), [fixture.ada])
+        assertTrue(stack.directory(onlyAda, isSearching: false, hidingOpenCard: true).isEmpty, "with the card open it sits in the card")
+    }
+
+    runSuite("The list puts named people first and unnamed voices after") {
+        let mark = sortProfile(name: "Mark Ellis", meetings: 12)
+        let dana = sortProfile(name: "Dana Cole", meetings: 3, disputes: 1)
+        let quietVoice = sortProfile(name: nil, meetings: 9)
+        let newVoice = sortProfile(name: nil, meetings: 1)
+        let priya = sortProfile(name: "Priya", meetings: 30)
+        let sorted = SpeakerPeopleReviewPolicy.sortedForPeopleSettings(
+            [mark, newVoice, priya, quietVoice, dana], duplicateIds: []
+        )
+        let listed = SpeakerPeopleQuietList.namedFirst(sorted) { $0.displayName != nil }
+
+        assertEqual(
+            listed.map(\.id),
+            [dana.id, priya.id, mark.id, quietVoice.id, newVoice.id],
+            "named people lead (a name to check first, then most meetings); unknown voices follow, most meetings first"
+        )
+        assertEqual(
+            SpeakerPeopleQuietList.namedFirst([1, 2, 3, 4, 5, 6]) { $0 % 2 == 0 },
+            [2, 4, 6, 1, 3, 5],
+            "each group keeps the order it came in"
+        )
+    }
+}
+
+private func sortProfile(name: String?, meetings: Int, disputes: Int = 0) -> SpeakerProfile {
+    SpeakerProfile(
+        id: UUID(),
+        displayName: name,
+        nameSource: name == nil ? nil : NameSource.userManual,
+        embedding: [0.1, 0.2, 0.3],
+        firstSeen: Date(timeIntervalSinceReferenceDate: 0),
+        lastSeen: Date(timeIntervalSinceReferenceDate: 10),
+        callCount: meetings,
+        confidence: 0.8,
+        disputeCount: disputes
+    )
 }
 
 /// Three calls, newest first: Design sync (Ada), Standup (Bea, Cal), Retro

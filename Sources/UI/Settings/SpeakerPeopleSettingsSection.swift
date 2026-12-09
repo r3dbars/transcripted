@@ -71,8 +71,6 @@ struct SpeakerPeopleSettingsSection: View {
     /// row) so opening one person always closes any other — one person open
     /// at a time, per spec.
     @State private var expandedPersonID: UUID?
-    /// Whether the "Who spoke?" cards are open (Start on the quiet line).
-    @State private var isReviewing = false
     @ObservedObject private var transcriptRequests = SpeakerTranscriptWhoSpokeRequests.shared
 
     var body: some View {
@@ -99,41 +97,53 @@ struct SpeakerPeopleSettingsSection: View {
             // meeting asked for from Meetings) and close after the last one.
             let meetingsToName = model.reviewStack.calls.count
             let hasFinishedCard = model.meetingReview.finished != nil
+            let hasTranscriptCard = transcriptRequests.card != nil
+            let cardsShown = SpeakerPeopleQuietList.showsReviewCards(
+                isReviewing: model.reviewCards.isOpen,
+                hasFinishedCard: hasFinishedCard,
+                hasSaveError: model.meetingSaveError != nil,
+                hasTranscriptCard: hasTranscriptCard
+            )
             VStack(alignment: .leading, spacing: 14) {
-                if SpeakerPeopleQuietList.showsNeedsNamingLine(meetings: meetingsToName, isReviewing: isReviewing),
+                if SpeakerPeopleQuietList.showsNeedsNamingLine(meetings: meetingsToName, cardsShown: cardsShown),
                    let line = SpeakerPeopleQuietList.needsNamingLine(meetings: meetingsToName) {
-                    SpeakerNeedsNamingLine(text: line) { isReviewing = true }
+                    SpeakerNeedsNamingLine(text: line) { model.reviewCards.open(meetingsWaiting: meetingsToName) }
                 }
-                if SpeakerPeopleQuietList.showsReviewCards(
-                    isReviewing: isReviewing,
-                    hasFinishedCard: hasFinishedCard,
-                    hasSaveError: model.meetingSaveError != nil,
-                    hasTranscriptCard: transcriptRequests.card != nil
-                ) {
+                if cardsShown {
+                    // The transcript card has its own Later; the queue's
+                    // cards close here.
+                    if !hasTranscriptCard {
+                        SpeakerReviewCardsCloseBar { model.closeReviewCards() }
+                    }
                     SpeakerWhoSpokeSection(model: model)
                 }
             }
             .id(ScrollTarget.reviewQueue)
             .accessibilityIdentifier("transcripted.speakers.inbox")
-            .onAppear { if model.takeReviewOpenRequest() { isReviewing = true } }
+            .onAppear {
+                model.reviewCards.pageAppeared(openRequested: model.takeReviewOpenRequest(), meetingsWaiting: meetingsToName)
+            }
             .onChange(of: model.reviewOpenRequested) { _, requested in
-                if requested, model.takeReviewOpenRequest() { isReviewing = true }
+                if requested, model.takeReviewOpenRequest() {
+                    model.reviewCards.open(meetingsWaiting: model.reviewStack.calls.count)
+                }
             }
             .onChange(of: meetingsToName) { _, left in
-                isReviewing = SpeakerPeopleQuietList.keepsReviewing(
-                    isReviewing: isReviewing, meetingsLeft: left, hasFinishedCard: model.meetingReview.finished != nil
-                )
+                model.reviewCards.stackChanged(meetingsLeft: left, hasFinishedCard: model.meetingReview.finished != nil)
             }
             .onChange(of: hasFinishedCard) { _, finished in
-                isReviewing = SpeakerPeopleQuietList.keepsReviewing(
-                    isReviewing: isReviewing, meetingsLeft: model.reviewStack.calls.count, hasFinishedCard: finished
-                )
+                model.reviewCards.stackChanged(meetingsLeft: model.reviewStack.calls.count, hasFinishedCard: finished)
+            }
+            .onChange(of: hasTranscriptCard) { _, open in
+                // A meeting asked for from Meetings closed: back to the line,
+                // never on into the rest of the queue.
+                if !open, !model.reviewOpenRequested { model.reviewCards.transcriptCardClosed() }
             }
 
-            // Voices on the open card above are left out of Everyone; voices
-            // on cards further down stay listed, badged, so they can be
-            // renamed, merged, or deleted without cycling the stack. When the
-            // open card holds every voice the directory stays hidden.
+            // While the cards are drawn, voices on the open card above are
+            // left out of the list; voices on cards further down stay listed
+            // so they can be renamed, merged, or deleted without cycling the
+            // stack. With the cards closed every voice is listed.
             if model.profiles.isEmpty {
                 // While people are still moving in, "No speakers yet" would be wrong.
                 if !model.isMovingPeopleToNewVoiceModel {
@@ -201,6 +211,23 @@ struct SpeakerNeedsNamingLine: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("transcripted.speakers.needs-naming")
+    }
+}
+
+/// One quiet Close at the top right of the open "Who spoke?" cards, so they
+/// can be put away without answering or skipping every meeting.
+struct SpeakerReviewCardsCloseBar: View {
+    let onClose: () -> Void
+
+    var body: some View {
+        HStack {
+            Spacer(minLength: 0)
+            Button(SpeakerPeopleQuietList.closeTitle, action: onClose)
+                .buttonStyle(.transcriptedQuiet)
+                .controlSize(.small)
+                .help(SpeakerPeopleQuietList.closeHelp)
+                .accessibilityIdentifier("transcripted.speakers.who-spoke.close")
+        }
     }
 }
 

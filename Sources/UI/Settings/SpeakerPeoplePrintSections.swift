@@ -1,7 +1,9 @@
 // SpeakerPeoplePrintSections.swift
 // The saved people in Settings › Speakers as one plain list, in the order the
-// view model gives them (named people first, newest first; unnamed voices
-// outside the open review card after). No section headers: what a person's
+// view model gives them (named people first, those needing a look and then
+// those in the most meetings leading; unnamed voices after, minus the open
+// review card's while it's drawn; `SpeakerPeopleQuietList.namedFirst`).
+// No section headers: what a person's
 // row says about them (meetings, "same as Mark?", "still learning") comes
 // from SpeakerPeopleQuietList (Foundation-pure, tested); each row is
 // SpeakerPersonRow.

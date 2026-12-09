@@ -151,6 +151,14 @@ import TranscriptedCore
         guard model.reviewStack.calls.allSatisfy(\.isImported) else {
             setupFailed("synthetic review cards must exclude Calendar before mounting the page")
         }
+        // Scroll with the "Who spoke?" card open above the list (the card's
+        // cached height is the known jump risk), the way Meetings' "N to
+        // name" opens it: a request the page takes when it appears.
+        model.reviewOpenRequested = true
+        model.reviewCards.open(meetingsWaiting: model.reviewStack.calls.count)
+        guard model.reviewCards.isOpen == (scenario.pendingMeetings > 0) else {
+            setupFailed("\(scenario.label): the review cards should be open exactly when meetings wait")
+        }
         let sections = SpeakerPrintDirectory.sections(model.directoryProfiles) { model.namingStanding(for: $0) }
         guard Set(sections.map(\.section)) == Set(SpeakerPrintDirectory.Section.allCases) else {
             setupFailed("\(scenario.label) should fill every section, got \(sections.map { "\($0.section)" })")
@@ -176,6 +184,9 @@ import TranscriptedCore
         window.orderFrontRegardless()
         defer { window.close() }
         pump(0.5)
+        guard model.reviewCards.isOpen == (scenario.pendingMeetings > 0) else {
+            setupFailed("\(scenario.label): the page should keep the requested review cards open")
+        }
 
         guard let scroll = firstScrollView(in: hosting) else {
             setupFailed("\(scenario.label): no scroll view under the page")
