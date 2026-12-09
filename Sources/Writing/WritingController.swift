@@ -88,6 +88,7 @@ final class WritingController {
     var saveMyWritingEnabled: Bool { Self.preferences().saveMyWritingEnabled }
     var saveMyWritingProblem: WritingDayFileRecorder.WriteFailure? { dayFiles?.recorder.lastWriteFailure }
     var appScope: WritingAppScope { Self.preferences().appScope }
+    var pickedBundleIdentifiers: [String] { Self.preferences().pickedBundleIdentifiers }
     var setupCompleted: Bool { WritingSetupState.isCompleted(defaults: Self.appDefaults()) }
     var pausedUntil: Date? { Self.settings().pausedUntil }
 
@@ -122,6 +123,9 @@ final class WritingController {
     private var quitAbandonsUnsavedWriting = false
     private var activationAllowed = false
     private var hasScheduledLaunchMaintenance = false
+    /// Bumped by each off-main stop and by turning Writing back on, so a stop
+    /// whose flush finishes after the user turned it back on does nothing.
+    private var stopGeneration = 0
 
     init(
         writingDirectory: @escaping @Sendable () -> URL = WritingDayFileWriter.defaultDirectory,
@@ -185,13 +189,16 @@ final class WritingController {
         if !shouldRun {
             if hasStarted {
                 log("WRITING | capture off; stopping")
-                tearDown()
+                tearDownAfterFlushingOffMain()
             } else if startFailed {
                 startFailed = false
                 NotificationCenter.default.post(name: .writingRuntimeStateDidChange, object: nil)
             }
         } else if !hasStarted {
             start(log: log)
+        } else {
+            // Back on before a pending stop's flush finished: keep running.
+            stopGeneration &+= 1
         }
     }
 
@@ -260,9 +267,27 @@ final class WritingController {
         dayFiles?.recorder.sealWithoutFlush()
     }
 
-    private func tearDown() {
+    /// Turning Writing off flushes the open entry on a background thread
+    /// (like quit does) and tears down on main once that's durable. A failed
+    /// flush keeps the runtime running, as the synchronous stop always has.
+    private func tearDownAfterFlushingOffMain() {
+        guard let dayFiles else {
+            tearDown()
+            return
+        }
+        stopGeneration &+= 1
+        let generation = stopGeneration
+        Task { @MainActor [weak self] in
+            let flushed = await dayFiles.flushOffMain()
+            guard let self, flushed, self.stopGeneration == generation, self.hasStarted,
+                  !self.isTerminated, self.dayFiles === dayFiles else { return }
+            self.tearDown(alreadyFlushed: true)
+        }
+    }
+
+    private func tearDown(alreadyFlushed: Bool = false) {
         let abandoning = isTerminated && quitAbandonsUnsavedWriting
-        guard abandoning || dayFiles?.stop() != false else { return }
+        guard abandoning || dayFiles?.stop(alreadyFlushed: alreadyFlushed) != false else { return }
         hasStarted = false
         runtimeStopCount &+= 1
         let wasRunning = isRunning

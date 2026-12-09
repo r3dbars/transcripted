@@ -56,7 +56,7 @@ public enum WritingSecretScrubber {
 
     /// Bumped whenever the rules change in a way worth re-running over files
     /// already on disk.
-    public static let rulesVersion = 5
+    public static let rulesVersion = 6
 
     private static let tokenPattern = regex(#"\x{27E8}redacted:([a-z-]+)\x{27E9}"#)
     static let tokenOpen = "\u{27E8}redacted:"
@@ -264,6 +264,7 @@ public enum WritingSecretScrubber {
         var previousCodeCandidateLine: String?
         var inCodeList = false
         var previousAsksPassword = false
+        var previousNamesPassword = false
 
         let firstEntryUnitIndex = units.firstIndex(where: { !$0.isContext })
         var index = 0
@@ -368,10 +369,23 @@ public enum WritingSecretScrubber {
             if previousAsksPassword, !trimmed.contains(where: \.isWhitespace), isLikelySecretValue(trimmed) {
                 mark(.password)
                 previousAsksPassword = false
+                previousNamesPassword = false
+                previousCodeCandidateLine = nil
+                continue
+            }
+            // `wifi password` with no colon: the next line has to look less
+            // like a word, and not like a link, a path or a smiley.
+            if previousNamesPassword, !trimmed.contains(where: \.isWhitespace), isLikelySecretValue(trimmed),
+               trimmed.count >= 6, trimmed.contains(where: { $0.isLetter || $0.isNumber }),
+               !trimmed.contains("://"), !trimmed.lowercased().hasPrefix("www."), !isPathLike(trimmed),
+               trimmed.contains(where: { !$0.isLetter }) || hasInnerUppercase(trimmed) {
+                mark(.password)
+                previousNamesPassword = false
                 previousCodeCandidateLine = nil
                 continue
             }
             previousAsksPassword = trimmed.utf8.contains(0x3A) && firstMatch(trimmed, asksPasswordPattern) != nil
+            previousNamesPassword = trimmed.utf8.count <= 40 && matchesWhole(trimmed, namesPasswordPattern)
             // An editor line is code, not a field someone typed a password into.
             if terminal != .editor,
                let kind = standalonePasswordKind(

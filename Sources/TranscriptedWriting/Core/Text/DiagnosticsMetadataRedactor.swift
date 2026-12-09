@@ -69,6 +69,8 @@ public enum DiagnosticsMetadataRedactor {
         // `personal-model-unreadable`'s reason (`PersonalHistoryStore`): why a
         // persisted trained model was discarded and rebuilt. Never its contents.
         "permissions", "size", "header", "authentication", "schema", "read",
+        // `launch`'s mode (`WritingController`): the capture-only runtime.
+        "capture_only",
     ]
 
     public static func logSafeEvent(_ event: String) -> String {
@@ -101,7 +103,10 @@ public enum DiagnosticsMetadataRedactor {
              // Whole token counts, no text.
              "cache_n", "prompt_n",
              // Transcripted: `writing-day-files-rescrubbed`, file counts only.
-             "scanned", "changed", "failures", "skipped":
+             "scanned", "changed", "failures", "skipped",
+             // Transcripted: `legacy-writing-data-cleaned`, how many old files
+             // and Keychain items launch cleanup removed. Counts only.
+             "removed", "keychain":
             safe = matches(value, #"^(?:[0-9]+(?:\.[0-9]+)?|none|unknown)$"#)
         case "willRestart", "firstInstall",
              // `llama-completion-timing`: whether the stream was cut once the

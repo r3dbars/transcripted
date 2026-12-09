@@ -17,6 +17,8 @@ struct DefaultExcludedAppsTests {
             "com.lastpass.LastPass",
             "org.keepassxc.KeePassXC",
             "com.KeePass.mac",
+            "com.hicknhacksoftware.MacPass",
+            "me.proton.pass.electron",
             "com.nordsec.nordpass",
             "in.sinew.Enpass-Desktop",
         ] {

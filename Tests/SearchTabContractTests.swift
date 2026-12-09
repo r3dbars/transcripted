@@ -79,6 +79,21 @@ func testSearchTabContract() async {
             "Hidden · capturing"
         )
         assertEqual(
+            SearchSettingsCopy.writingSubtitle(searchEnabled: false, captureEnabled: true, isPaused: true, dayCount: 2),
+            "Hidden · paused",
+            "paused capture with Writing hidden from search doesn't claim to be capturing"
+        )
+        assertEqual(
+            SearchSettingsCopy.writingHelp(
+                searchEnabled: false, captureEnabled: true, isPaused: true, pauseResumeTime: "3:00 PM", dayCount: 2
+            ),
+            "Hidden from your AI · paused until 3:00 PM"
+        )
+        assertEqual(
+            SearchSettingsCopy.writingHelp(searchEnabled: false, captureEnabled: true, dayCount: 2),
+            "Hidden from your AI · still saving what you type"
+        )
+        assertEqual(
             SearchSettingsCopy.writingSubtitle(searchEnabled: true, captureEnabled: true, dayCount: 2),
             "2 days"
         )

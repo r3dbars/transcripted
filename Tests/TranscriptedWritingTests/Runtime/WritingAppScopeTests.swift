@@ -69,6 +69,31 @@ struct WritingAppScopeTests {
         #expect(preferences.saveMyWritingEnabled)
     }
 
+    @Test("All apps remembers the picked apps for the next switch back")
+    func allAppsRemembersPickedApps() throws {
+        let suites = try Suites()
+        defer { suites.remove() }
+        let preferences = WritingPreferences(keyboard: suites.keyboard, app: suites.app)
+        #expect(preferences.pickedBundleIdentifiers.isEmpty)
+
+        preferences.appScope = .picked([Self.slack, Self.mail])
+        preferences.appScope = .all
+        #expect(preferences.appScope == .all)
+        #expect(preferences.allows(appBundleIdentifier: "com.apple.TextEdit"))
+        #expect(preferences.pickedBundleIdentifiers == [Self.mail, Self.slack])
+
+        // The keyboard still sees all apps, not the remembered list.
+        #expect(WritingAppScopeReader(defaults: suites.keyboard).current() == .all)
+
+        preferences.appScope = .picked(preferences.pickedBundleIdentifiers)
+        #expect(preferences.appScope == .picked([Self.slack, Self.mail]))
+
+        // Unpicking everything is still an empty list.
+        preferences.appScope = .picked([String]())
+        #expect(preferences.pickedBundleIdentifiers.isEmpty)
+        #expect(!preferences.allows(appBundleIdentifier: Self.slack))
+    }
+
     @Test("The keyboard re-reads the scope only when its revision moves")
     func keyboardReaderRevision() throws {
         let suites = try Suites()

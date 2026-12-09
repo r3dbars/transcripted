@@ -59,6 +59,7 @@ final class WritingCaptureCardModel: ObservableObject {
     private let keyboardRefresh = WritingKeyboardRefreshCoordinator<WritingKeyboardState>()
     private var isMounted = false
     private var hasLoadedInstalledApps = false
+    private var installedAppsScan = 0
     private var observers: [NSObjectProtocol] = []
     private var distributedObservers: [NSObjectProtocol] = []
     private var pauseExpiryTask: Task<Void, Never>?
@@ -102,7 +103,8 @@ final class WritingCaptureCardModel: ObservableObject {
         refreshState()
         refreshKeyboard()
         refreshStorage()
-        if scopeMode == .picked { loadInstalledAppsIfNeeded() }
+        // Rescan each time so an app installed since the last look shows up.
+        if scopeMode == .picked { loadInstalledApps() }
         startObserving()
     }
 
@@ -214,7 +216,7 @@ final class WritingCaptureCardModel: ObservableObject {
         let scope = controller.appScope
         let mode: ScopeMode = scope.mode == .all ? .all : .picked
         if scopeMode != mode { scopeMode = mode }
-        let picked = Set(scope.bundleIdentifiers)
+        let picked = Set(scope.mode == .picked ? scope.bundleIdentifiers : controller.pickedBundleIdentifiers)
         if pickedBundleIdentifiers != picked { pickedBundleIdentifiers = picked }
         let problem = controller.saveMyWritingProblem != nil
         if saveProblem != problem { saveProblem = problem }
@@ -266,14 +268,22 @@ final class WritingCaptureCardModel: ObservableObject {
 
     private func loadInstalledAppsIfNeeded() {
         guard !hasLoadedInstalledApps else { return }
+        loadInstalledApps()
+    }
+
+    private func loadInstalledApps() {
         hasLoadedInstalledApps = true
+        installedAppsScan &+= 1
+        let scan = installedAppsScan
         let excluded = WritingController.settings().personalHistoryExcludedApps
         let own = Bundle.main.bundleIdentifier
         Task { [weak self] in
             let apps = await Task.detached(priority: .userInitiated) {
                 Self.scanInstalledApps(excludedApps: excluded, ownBundleIdentifier: own)
             }.value
-            self?.installedApps = apps
+            // An older scan finishing late doesn't replace a newer one.
+            guard let self, self.installedAppsScan == scan else { return }
+            if self.installedApps != apps { self.installedApps = apps }
         }
     }
 
@@ -332,19 +342,32 @@ final class WritingCaptureCardModel: ObservableObject {
         ]
         var seen: Set<String> = []
         var apps: [AppChoice] = []
+        func addApp(at path: String) {
+            guard let identifier = Bundle(path: path)?.bundleIdentifier,
+                  identifier != ownBundleIdentifier,
+                  PersonalHistoryEvent.validBundleIdentifier(identifier),
+                  !DefaultExcludedApps.isExcluded(identifier, configuredExcludedApps: excludedApps),
+                  seen.insert(identifier).inserted
+            else { return }
+            var displayName = fileManager.displayName(atPath: path)
+            if displayName.hasSuffix(".app") { displayName = String(displayName.dropLast(4)) }
+            apps.append(AppChoice(bundleIdentifier: identifier, name: displayName))
+        }
         for root in roots {
             guard let names = try? fileManager.contentsOfDirectory(atPath: root) else { continue }
-            for name in names where name.hasSuffix(".app") {
+            for name in names where !name.hasPrefix(".") {
                 let path = (root as NSString).appendingPathComponent(name)
-                guard let identifier = Bundle(path: path)?.bundleIdentifier,
-                      identifier != ownBundleIdentifier,
-                      PersonalHistoryEvent.validBundleIdentifier(identifier),
-                      !DefaultExcludedApps.isExcluded(identifier, configuredExcludedApps: excludedApps),
-                      seen.insert(identifier).inserted
-                else { continue }
-                var displayName = fileManager.displayName(atPath: path)
-                if displayName.hasSuffix(".app") { displayName = String(displayName.dropLast(4)) }
-                apps.append(AppChoice(bundleIdentifier: identifier, name: displayName))
+                if name.hasSuffix(".app") {
+                    addApp(at: path)
+                    continue
+                }
+                // One level into plain folders (`Setapp`, a vendor's suite).
+                var isDirectory: ObjCBool = false
+                guard fileManager.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue,
+                      let inner = try? fileManager.contentsOfDirectory(atPath: path) else { continue }
+                for innerName in inner where innerName.hasSuffix(".app") {
+                    addApp(at: (path as NSString).appendingPathComponent(innerName))
+                }
             }
         }
         return apps.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }

@@ -33,7 +33,11 @@ struct WritingPreferences {
             )
         }
         nonmutating set {
-            keyboard.set(newValue.bundleIdentifiers, forKey: WritingAppScope.bundleIdentifiersKey)
+            // All apps keeps the stored pick list, so going back to picked
+            // apps brings the same apps back instead of an empty list.
+            if newValue.mode == .picked {
+                keyboard.set(newValue.bundleIdentifiers, forKey: WritingAppScope.bundleIdentifiersKey)
+            }
             keyboard.set(newValue.mode.rawValue, forKey: WritingAppScope.modeKey)
             // Last, so the keyboard re-reads only once both values are in.
             keyboard.set(
@@ -41,6 +45,14 @@ struct WritingPreferences {
                 forKey: WritingAppScope.revisionKey
             )
         }
+    }
+
+    /// The apps picked for "Only apps I pick", remembered while the scope is
+    /// all apps.
+    var pickedBundleIdentifiers: [String] {
+        WritingAppScope.picked(
+            keyboard.stringArray(forKey: WritingAppScope.bundleIdentifiersKey) ?? []
+        ).bundleIdentifiers
     }
 
     /// The one scope rule for both the keyboard and the day-file recorder.

@@ -124,9 +124,17 @@ final class WritingDayFileWriter {
         }
     }
 
+    /// The flush `stop()` needs, on a background thread, so turning Save my
+    /// writing off never waits on a slow capture library on main.
+    func flushOffMain() async -> Bool {
+        let recorder = recorder
+        return await Task.detached(priority: .userInitiated) { recorder.flush() }.value
+    }
+
+    /// `alreadyFlushed`: the caller just got `true` from `flushOffMain()`.
     @discardableResult
-    func stop() -> Bool {
-        guard recorder.flush() else { return false }
+    func stop(alreadyFlushed: Bool = false) -> Bool {
+        guard alreadyFlushed || recorder.flush() else { return false }
         isStarted = false
         rescrubAllowed.set(false)
         idleTimer?.invalidate()

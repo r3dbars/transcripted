@@ -236,6 +236,10 @@ extension WritingSecretScrubber {
         }
         add(codeLabelPattern, group: 1, kind: .code, when: hasCode) { value, _ in value.contains(where: isDigit) }
         add(otpLabelPattern, group: 1, kind: .code, when: lowerHas("otp")) { value, _ in value.contains(where: isDigit) }
+        // `passcode 482913`, `otp 4829`: unlike `pin`, neither is a verb.
+        add(bareOneTimeCodePattern, group: 1, kind: .code, when: lowerHas("passcode") || lowerHas("otp")) { _, match in
+            !isCountedNumber(match, group: 1, in: text)
+        }
         add(bareCodePattern, group: 2, kind: .code, when: hasCode) { _, match in
             let before = substring(match, group: 1, in: text)?.lowercased() ?? ""
             return !notSecretCodeWords.contains(before) && !isCountedNumber(match, group: 2, in: text)
@@ -256,6 +260,9 @@ extension WritingSecretScrubber {
         }
         add(mysqlAttachedPattern, group: 1, kind: .password, when: rawHas("-p") && (rawHas("mysql") || rawHas("mariadb")))
         add(sshpassPattern, group: 1, kind: .password, when: rawHas("sshpass"))
+        add(loginPasswordFlagPattern, group: 1, kind: .password, when: rawHas("-p") && (rawHas("login") || rawHas("mongo"))) { value, _ in
+            !isPlaceholderOrCode(value)
+        }
         add(redisPattern, group: 1, kind: .password, when: rawHas("redis-cli"))
         add(curlUserPattern, group: 1, kind: .password, when: rawHas("curl"))
         add(secretFlagPattern, group: 1, kind: .secret, when: rawHas("--")) { value, _ in
@@ -296,6 +303,14 @@ extension WritingSecretScrubber {
             }
             // A bare key in code or prose needs a digit or a symbol inside,
             // so `token: pasteToken` and `observerToken: Token?` stay.
+            let body = value.trimmingCharacters(in: bareKeyTrimChars)
+            return body.count >= 4 && body.contains { $0.isNumber || strongSymbols.contains($0) }
+        }
+        add(spacedSecretKeyPattern, group: 3, kind: .secret, when: hasColonOrEquals) { value, match in
+            // `api key: X` reads like `apiKey: X`, so it takes the bare-key test.
+            let joined = ((substring(match, group: 1, in: text) ?? "") + (substring(match, group: 2, in: text) ?? "")).lowercased()
+            guard secretKeyJoins.contains(joined), !isPlaceholderOrCode(value), !isPathLike(value),
+                  !matchesWhole(value, placeholderNamePattern) else { return false }
             let body = value.trimmingCharacters(in: bareKeyTrimChars)
             return body.count >= 4 && body.contains { $0.isNumber || strongSymbols.contains($0) }
         }
@@ -414,7 +429,7 @@ extension WritingSecretScrubber {
         return !(lower.hasSuffix("ing") || lower.hasSuffix("ed") || lower.hasSuffix("ly"))
     }
 
-    private static func hasInnerUppercase(_ value: String) -> Bool {
+    static func hasInnerUppercase(_ value: String) -> Bool {
         value.dropFirst().contains(where: \.isUppercase) && value.contains(where: \.isLowercase)
     }
 
@@ -448,8 +463,26 @@ extension WritingSecretScrubber {
         // `PASS` only as a shell variable's last word (`SMTP_PASS`), not
         // `pass_count` or `mid-pass`.
         if lowered.count > 1, lowered.last == "pass", key == key.uppercased() { return true }
+        // A shell variable ending in the word glued on: `PGPASSWORD`,
+        // `SSHPASS`, `GITHUBTOKEN`. A suffix, so `BYPASS` and `PASSES` stay.
+        if key == key.uppercased(), let last = lowered.last, isGluedSecretKeyPart(last) { return true }
         let joined = lowered.joined()
         return secretKeyJoins.contains { joined.contains($0) }
+    }
+
+    private static let gluedSecretKeySuffixes = ["password", "passwd", "pass", "token", "secret"]
+
+    /// Words that end in `pass` without being one.
+    private static let notPassWords: Set<String> = [
+        "bypass", "compass", "encompass", "surpass", "overpass", "underpass", "trespass", "impass", "askpass",
+    ]
+
+    private static func isGluedSecretKeyPart(_ part: String) -> Bool {
+        guard !notPassWords.contains(part) else { return false }
+        return gluedSecretKeySuffixes.contains { suffix in
+            part.count > suffix.count && part.hasSuffix(suffix)
+                && part.dropLast(suffix.count).allSatisfy { $0.isLetter }
+        }
     }
 
     // MARK: - Patterns
@@ -528,6 +561,13 @@ extension WritingSecretScrubber {
         caseInsensitive: true
     )
 
+    /// The same label with no colon, only when it's the whole line or its
+    /// second word (`wifi password`). The next line then needs a digit, a
+    /// symbol or an inner capital, so "Reset password" then "Done" stays.
+    static let namesPasswordPattern = wholeLine(
+        #"(?i:(?:[A-Za-z]+[^\S\n]+)?(?:password|passwd|passcode|passphrase))[^\S\n]*\??"#
+    )
+
     /// The words people build weak passwords from. `hunter22` and
     /// `Password123` count everywhere, not only in browsers.
     static let commonPasswordStems: Set<String> = [
@@ -599,6 +639,9 @@ extension WritingSecretScrubber {
     /// `PIN 4821` with nothing between: group 1 is `pin` as typed.
     private static let barePinPattern = regex(#"\b(pin)[^\S\n]+(\d{4,8})\b"#, caseInsensitive: true)
 
+    /// `passcode 482913`, `OTP 4829` with nothing between.
+    private static let bareOneTimeCodePattern = regex(#"\b(?:passcode|otp)[^\S\n]+(\d{4,8})\b"#, caseInsensitive: true)
+
     /// `verification code: 482913`, `my 2fa code is 4829 13`.
     private static let codeLabelPattern = regex(
         #"\b(?:verification|security|one[- ]time|login|sign[- ]in|2fa|mfa|auth|authentication|confirmation|access|backup|recovery)[^\S\n]+codes?[^\S\n]*(?:[:=]|[^\S\n]is|[^\S\n]was)?[^\S\n]*((?=[A-Za-z]{0,7}\d)[A-Za-z0-9]{2,8}(?:[ -]\d{2,8})?)\b"#,
@@ -655,6 +698,15 @@ extension WritingSecretScrubber {
     /// `sshpass -p X`.
     private static let sshpassPattern = regex(#"\bsshpass[^\S\n]+-p[^\S\n]*(\S+)"#)
 
+    /// `docker login -u me -p X`, `mongosh -u admin -p X`: a short `-p`
+    /// that takes the password as its own word. Not `docker run -p 80:80`.
+    /// The mongo tools count only as the command itself (line start, after
+    /// `;`, `&`, `|`, `(`, a `$` prompt or `sudo`), so a container named
+    /// `mongo` or `mongo-express -p 8081` keeps its port.
+    private static let loginPasswordFlagPattern = regex(
+        #"(?:\b(?:(?:docker|podman|nerdctl|buildah|skopeo)[^\S\n]+login|helm[^\S\n]+registry[^\S\n]+login)\b|(?:(?<![^\n])|[;&|($])[^\S\n]*(?:sudo[^\S\n]+)?(?:mongo|mongosh|mongodump|mongorestore|mongoexport|mongoimport)(?=[^\S\n]))[^\n;&|]*?[^\S\n]-p(?:[^\S\n]+|=)([^\s-]\S*)"#
+    )
+
     /// `redis-cli … -a X`.
     private static let redisPattern = regex(#"\bredis-cli\b[^\n]*?[^\S\n]-a[^\S\n]+(\S+)"#)
 
@@ -682,6 +734,13 @@ extension WritingSecretScrubber {
     /// `KEY_NAME=value`, `github_token: value`, `"apiKey": "value"`.
     private static let secretKeyPattern = regex(
         #"(?<![A-Za-z0-9_.-])["']?([A-Za-z][A-Za-z0-9_.-]*)["']?([^\S\n]*(?:=(?![=>~])|:(?![:=]))[^\S\n]*)("[^"\n]+"|'[^'\n]+'|`[^`\n]+`|[^\s"'`,;=][^\s"'`,;]*)"#
+    )
+
+    /// `api key: X`, `Access Token = X`: a two-word secret label. Groups 1
+    /// and 2 are its words, checked against `secretKeyJoins`.
+    private static let spacedSecretKeyPattern = regex(
+        #"(?<![A-Za-z0-9_.-])(api|access|private|secret|client|auth)[^\S\n]+(key|secret|token)[^\S\n]*(?:=(?![=>~])|:(?![:=]))[^\S\n]*("[^"\n]+"|'[^'\n]+'|`[^`\n]+`|[^\s"'`,;=][^\s"'`,;]*)"#,
+        caseInsensitive: true
     )
 
     /// `SENTRY_AUTH_TOKEN`: a shell variable name.
