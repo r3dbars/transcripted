@@ -177,9 +177,69 @@ enum DictationAudioArchive {
 
     /// Starts compressing a kept WAV off the main actor. The save result never
     /// waits on this; the WAV stays playable until the M4A is in place.
+    /// Compressions run one at a time, so a backlog (a retry after a crash, or
+    /// several quick takes) doesn't open an export session per file at once.
     static func compressInBackground(_ wavURL: URL) {
-        Task.detached(priority: .background) {
-            _ = await compress(wavURL)
+        backgroundCompression.enqueue(wavURL)
+    }
+
+    private static let backgroundCompression = SerialCompressionQueue()
+
+    /// A FIFO that compresses one kept WAV at a time on a background task.
+    /// A file already waiting or compressing isn't queued twice.
+    final class SerialCompressionQueue: @unchecked Sendable {
+        private let lock = NSLock()
+        private let compressOne: @Sendable (URL) async -> Void
+        private var pending: [URL] = []
+        private var queuedPaths: Set<String> = []
+        private var drainTask: Task<Void, Never>?
+
+        init(compressOne: @escaping @Sendable (URL) async -> Void = { _ = await DictationAudioArchive.compress($0) }) {
+            self.compressOne = compressOne
+        }
+
+        func enqueue(_ wavURL: URL) {
+            let path = wavURL.standardizedFileURL.path
+            lock.lock()
+            defer { lock.unlock() }
+            guard queuedPaths.insert(path).inserted else { return }
+            pending.append(wavURL)
+            guard drainTask == nil else { return }
+            drainTask = Task.detached(priority: .background) { [self] in
+                while let next = self.takeNext() {
+                    await self.compressOne(next)
+                    self.finished(next)
+                }
+            }
+        }
+
+        /// Waits until nothing is waiting or compressing. For tests.
+        func waitUntilIdle() async {
+            while let task = currentDrainTask() {
+                await task.value
+            }
+        }
+
+        private func takeNext() -> URL? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !pending.isEmpty else {
+                drainTask = nil
+                return nil
+            }
+            return pending.removeFirst()
+        }
+
+        private func finished(_ wavURL: URL) {
+            lock.lock()
+            queuedPaths.remove(wavURL.standardizedFileURL.path)
+            lock.unlock()
+        }
+
+        private func currentDrainTask() -> Task<Void, Never>? {
+            lock.lock()
+            defer { lock.unlock() }
+            return drainTask
         }
     }
 
@@ -205,8 +265,12 @@ enum DictationAudioArchive {
         )
         do {
             try await convert(wavURL, temp)
-            return try publishCompression(temp: temp, source: wavURL, destination: destination,
-                                          fileManager: fileManager, isUsable: isUsable)
+            // The usability check opens both files through AVFoundation; drain
+            // its autoreleased objects here rather than at the end of the task.
+            return try autoreleasepool {
+                try publishCompression(temp: temp, source: wavURL, destination: destination,
+                                       fileManager: fileManager, isUsable: isUsable)
+            }
         } catch {
             try? fileManager.removeItem(at: temp)
             return false

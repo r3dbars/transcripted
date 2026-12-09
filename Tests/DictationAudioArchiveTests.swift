@@ -25,6 +25,14 @@ private final class DictationArchiveFailureFileManager: FileManager, @unchecked 
     }
 }
 
+private actor DictationArchiveCompressionLog {
+    var running = 0
+    var mostAtOnce = 0
+    var order: [String] = []
+    func begin(_ name: String) { running += 1; mostAtOnce = max(mostAtOnce, running); order.append(name) }
+    func end() { running -= 1 }
+}
+
 func testDictationAudioArchive() async {
     let fm = FileManager.default
 
@@ -653,6 +661,38 @@ func testDictationAudioArchive() async {
         try? fm.moveItem(at: foreign, to: recovery.url)
         write("malformed", to: recovery.url.deletingPathExtension().appendingPathExtension("json"))
         assertNil(DictationStoppedAudioRecoveryStore.pendingAudioURL(relativePath: path, dictationsFolder: dictations, directory: directory))
+    }
+
+    await runSuite("Background compression runs one kept file at a time and never queues the same file twice") {
+        let log = DictationArchiveCompressionLog()
+        let queue = DictationAudioArchive.SerialCompressionQueue { url in
+            await log.begin(url.lastPathComponent)
+            await Task.yield()
+            await log.end()
+        }
+        let folder = makeRoot("serial-compress")
+        let first = folder.appendingPathComponent("\(UUID().uuidString).wav")
+        let second = folder.appendingPathComponent("\(UUID().uuidString).wav")
+        let third = folder.appendingPathComponent("\(UUID().uuidString).wav")
+        queue.enqueue(first)
+        queue.enqueue(second)
+        queue.enqueue(first)
+        queue.enqueue(third)
+        await queue.waitUntilIdle()
+        let mostAtOnce = await log.mostAtOnce
+        let order = await log.order
+        assertEqual(mostAtOnce, 1, "a backlog never opens more than one export at once")
+        assertEqual(
+            order,
+            [first.lastPathComponent, second.lastPathComponent, third.lastPathComponent],
+            "files compress in the order they were kept, and a file already waiting isn't compressed twice"
+        )
+
+        queue.enqueue(first)
+        await queue.waitUntilIdle()
+        let orderAfterRequeue = await log.order
+        assertEqual(orderAfterRequeue.last, first.lastPathComponent, "a file can be queued again once its compression finished")
+        assertEqual(orderAfterRequeue.count, 4)
     }
 
     runSuite("Dictation audio is kept for 30 days unless the user picks otherwise") {

@@ -2950,6 +2950,78 @@ func testClipboardRestoringTextPaster() async {
         assertEqual(finalClipboard, originalClipboard, "the user's clipboard from before the fallback should come back, not the old dictation")
     }
 
+    await runSuite("ClipboardRestoringTextPaster.paste — the clipboard saved before a fallback is let go when its restore window ends") {
+        @MainActor final class WaitLog { var requests: [UInt64] = [] }
+        let originalClipboard = "synthetic clipboard before an expired fallback"
+        let firstDictation = "synthetic unconfirmed dictation before expiry"
+        let pasteboardName = NSPasteboard.Name("TranscriptedFallbackExpiryTest-\(UUID().uuidString)")
+        let paster = await MainActor.run { ClipboardRestoringTextPaster() }
+        let log = await MainActor.run { () -> WaitLog in
+            let log = WaitLog()
+            // An instant wait stands in for the 300 s sleep, so no wall time is involved.
+            ClipboardRestoringTextPaster.clipboardSavedBeforeFallbackExpiryWait = { nanoseconds in
+                log.requests.append(nanoseconds)
+            }
+            return log
+        }
+
+        let heldRightAfterFallback = await MainActor.run { () -> Bool in
+            let pasteboard = NSPasteboard(name: pasteboardName)
+            pasteboard.clearContents()
+            pasteboard.setString(originalClipboard, forType: .string)
+            let outcome = paster.paste(
+                firstDictation,
+                pasteboard: pasteboard,
+                accessibilityTrusted: { true },
+                requestAccessibilityTrust: {},
+                pasteDispatcher: { true },
+                confirmationSource: { NeutralFocusConfirmationSource() },
+                pasteConfirmationWait: 0
+            )
+            assertEqual(outcome.copyReason, .pasteNotConfirmed, "the first paste should fall back to a manual copy")
+            return ClipboardRestoringTextPaster.holdsClipboardSavedBeforeFallback
+        }
+        assertTrue(heldRightAfterFallback, "the user's clipboard is held right after a fallback")
+
+        await ClipboardRestoringTextPaster.waitForClipboardSavedBeforeFallbackExpiry()
+        let (heldAfterExpiry, requests) = await MainActor.run {
+            (ClipboardRestoringTextPaster.holdsClipboardSavedBeforeFallback, log.requests)
+        }
+        assertEqual(
+            requests,
+            [UInt64(TranscriptedConstants.clipboardSavedBeforeFallbackMaxAge * 1_000_000_000)],
+            "the save is kept exactly as long as a restore would still be allowed"
+        )
+        assertFalse(heldAfterExpiry, "the saved clipboard is let go once the restore window ends")
+        let stillCopied = await MainActor.run { NSPasteboard(name: pasteboardName).string(forType: .string) }
+        assertEqual(stillCopied, firstDictation, "letting the save go never touches the clipboard itself")
+
+        await MainActor.run {
+            let pasteboard = NSPasteboard(name: pasteboardName)
+            _ = paster.paste(
+                "synthetic dictation after the window ended",
+                pasteboard: pasteboard,
+                accessibilityTrusted: { true },
+                requestAccessibilityTrust: {},
+                pasteDispatcher: {
+                    _ = pasteboard.string(forType: .string)
+                    return true
+                },
+                pasteConfirmed: { true },
+                restoreDelay: 5_000_000,
+                fallbackRestoreDelay: 20_000_000
+            )
+        }
+        await paster.waitForPendingClipboardRestore()
+        let finalClipboard = await MainActor.run { () -> String? in
+            ClipboardRestoringTextPaster.clipboardSavedBeforeFallbackExpiryWait = { nanoseconds in
+                try? await Task.sleep(nanoseconds: nanoseconds)
+            }
+            return NSPasteboard(name: pasteboardName).string(forType: .string)
+        }
+        assertEqual(finalClipboard, firstDictation, "an expired save is never restored, same as a too-old one")
+    }
+
     runSuite("ClipboardRestoringTextPaster.paste — the no-evidence notice never claims the paste failed") {
         let message = ClipboardRestoringTextPaster.pasteNotConfirmedMessage
         assertFalse(message.contains("didn't go through"), "a slow paste can still land, so the notice must not invite a double paste")
