@@ -425,6 +425,16 @@ extension TranscriptedSettingsView {
         if work.launchAtLogin { refreshLaunchAtLoginState() }
     }
 
+    /// Files that arrive from outside the app (an archive extracted into the
+    /// library, a sync client) post no notification, so the header counts and
+    /// Stats would stay on their last read. The watch re-arms when the library
+    /// moves (the `.task` id); a hidden window only marks the counts stale.
+    func watchLibraryFolderForOutsideChanges() async {
+        for await _ in LibraryFolderWatcher.changes(in: MeetingStoragePaths.transcriptsFolder) {
+            refreshRecentCaptures(isLibraryChange: true)
+        }
+    }
+
     func updateLibraryVisibility() {
         let shown = navigation.isWindowOpen
             && SettingsRecentCaptureRefreshPolicy.mode(for: navigation.selectedPage) == .homeDashboard

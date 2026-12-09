@@ -294,6 +294,7 @@ struct TranscriptedSettingsView: View {
             .receive(on: DispatchQueue.main)) { _ in
             refreshAfterAppActivation()
         }
+        .task(id: captureLibraryURL) { await watchLibraryFolderForOutsideChanges() }
         .onDisappear {
             // Closing the window takes this root out of it; that keeps
             // Home's state for the reopen (`SettingsWindowContentHost`).
