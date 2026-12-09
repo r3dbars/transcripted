@@ -291,6 +291,7 @@ extension TranscriptedSettingsView {
             recordingElapsed: meetingSession.isRecording
                 ? QuietWorkingRow.formatElapsed(meetingSession.recordingDuration)
                 : nil,
+            libraryTotals: libraryTotals,
             homeFindIsVisible: $homeFindIsVisible,
             homeMeetingSearchQuery: $homeMeetingSearchQuery,
             homeFindFieldFocusToken: homeFindFieldFocusToken,
@@ -525,10 +526,17 @@ extension TranscriptedSettingsView {
         toggleHomeMeetingExpansion(item)
     }
 
+    /// The Stats snapshot's all-time counts for the Meetings and Dictations
+    /// headers; nil until its first read finishes (no count while loading).
+    private var libraryTotals: StatsLibraryTotals? {
+        todayViewModel.hasLoaded ? todayViewModel.snapshot.overview.totals : nil
+    }
+
     private var dictationsPage: some View {
         DictationsSettingsPage(
             homeViewModel: homeViewModel,
             homeCopiedRowID: homeCopiedRowID,
+            libraryTotals: libraryTotals,
             onStartDictation: {
                 trackSettingsAction("empty_start_dictation", page: .dictations)
                 actions.startDictation()

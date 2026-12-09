@@ -40,6 +40,8 @@ struct HomeSettingsPage: View {
     let transcriptionActivity: HomeTranscriptionActivityPresentation?
     let transcriptionActivityIsCancellable: Bool
     let recordingElapsed: String?
+    /// All-time totals from the Stats snapshot; nil until it has loaded.
+    var libraryTotals: StatsLibraryTotals? = nil
 
     @Binding var homeFindIsVisible: Bool
     @Binding var homeMeetingSearchQuery: String
@@ -168,11 +170,15 @@ struct HomeSettingsPage: View {
 
     private var pageContent: some View {
         // Header slots: the folded search, then Import and Record. The status
-        // line is only the attention link (when something needs the person);
-        // all-time totals aren't loaded on this page.
+        // line is the quiet count ("142 meetings · 61 hours", from the cached
+        // Stats snapshot, not a read here) and the attention link when
+        // something needs the person.
         PageScaffold(
             title: "Meetings",
-            status: PageStatus.make(attention: attentionTitle),
+            status: PageStatus.make(
+                count: PageCountLine.meetings(libraryTotals),
+                attention: attentionTitle
+            ),
             onAttention: onAttention,
             attentionAutomationIdentifier: "transcripted.home.attention.link",
             search: {

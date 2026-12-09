@@ -12,6 +12,8 @@ import SwiftUI
 struct DictationsSettingsPage: View {
     @ObservedObject var homeViewModel: HomeViewModel
     let homeCopiedRowID: String?
+    /// All-time totals from the Stats snapshot; nil until it has loaded.
+    var libraryTotals: StatsLibraryTotals? = nil
     let onStartDictation: () -> Void
     /// The dictation key and how it starts (hold or tap), for the empty state.
     let keyHint: TodayKeyHint
@@ -44,10 +46,11 @@ struct DictationsSettingsPage: View {
     @State private var clock = MeetingsPageClock.current()
 
     var body: some View {
-        // No status line: the library's totals aren't loaded on this page
-        // (Home reads a recent slice and today's count), and Stats owns them.
+        // The count comes from the cached Stats snapshot: this page only
+        // reads a recent slice, so it must not scan the library for it.
         PageScaffold(
             title: "Dictations",
+            status: PageStatus.make(count: PageCountLine.dictations(libraryTotals)),
             search: {
                 HeaderSearchControl(
                     query: $searchQuery,
