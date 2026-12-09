@@ -92,6 +92,20 @@ enum DictationDeliveryPresentation: Equatable {
     case error(String)
 
     static let likelyPastedAutoSendNotice = "Pasted. Press Return to send it."
+
+    /// The notice when Auto Enter held back after a likely paste, naming the
+    /// key the user set: Return sends in one app, ⌘Return in another.
+    static func likelyPastedAutoSendNotice(for key: DictationAutoSendKey) -> String {
+        "Pasted. Press \(likelyPastedAutoSendKeyName(for: key)) to send it."
+    }
+
+    /// The key as the notice and the island's wing name it.
+    static func likelyPastedAutoSendKeyName(for key: DictationAutoSendKey) -> String {
+        switch key {
+        case .enter: return "Return"
+        case .commandEnter: return "⌘Return"
+        }
+    }
     static let pendingAudioNotice = "The recording is safe locally, but saving its audio needs repair."
 
     /// Audio retention must not take away Copy, Paste, or an Auto Enter warning.
@@ -117,7 +131,8 @@ enum DictationDeliveryPresentation: Equatable {
         outcome: TextPasteOutcome,
         saveFailureMessage: String?,
         autoSend: DictationAutoSendOutcome,
-        autoSendExpected: Bool
+        autoSendExpected: Bool,
+        autoSendKey: DictationAutoSendKey = .enter
     ) -> DictationDeliveryPresentation {
         switch outcome {
         case .pasted:
@@ -137,7 +152,7 @@ enum DictationDeliveryPresentation: Equatable {
             }
             // Auto Enter only presses Return after a confirmed paste.
             return autoSendExpected
-                ? .clipboardNotice(likelyPastedAutoSendNotice)
+                ? .clipboardNotice(likelyPastedAutoSendNotice(for: autoSendKey))
                 : .success(title: "Pasted")
         case .copied(let message, reason: let reason):
             if let saveFailureMessage {
@@ -147,8 +162,14 @@ enum DictationDeliveryPresentation: Equatable {
             // not a warning-triangle error.
             return .notPasted(message: message, unconfirmed: reason == .pasteNotConfirmed)
         case .failed(let message, reason: _):
-            let combined = saveFailureMessage.map { "\(message) \($0)" } ?? message
-            if saveFailureMessage == nil, case .clipboardBusy(let cause) = outcome.notPastedOffer {
+            // A save that also failed means the words aren't saved: drop the
+            // message's "it's saved" line and say what went wrong instead.
+            let combined = saveFailureMessage.map {
+                "\(DictationPasteSavedClaim.removed(from: message)) \($0)"
+            } ?? message
+            // The words never reached the clipboard; Copy is still the way
+            // to get them, whether or not the save worked.
+            if case .clipboardBusy(let cause) = outcome.notPastedOffer {
                 return .clipboardBusy(message: combined, hint: cause.notPastedHint)
             }
             return .error(combined)

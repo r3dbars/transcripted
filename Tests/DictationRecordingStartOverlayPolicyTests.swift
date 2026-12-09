@@ -58,6 +58,37 @@ func testDictationRecordingStartOverlayPolicy() async {
         }
     }
 
+    runSuite("Letting go while the microphone prompt is up asks for access, not a mic that wasn't ready") {
+        for mode in [DictationShortcutMode.pushToTalk, .handsFree, nil] {
+            assertEqual(
+                DictationEarlyReleasePresentationPolicy.message(
+                    shortcutMode: mode,
+                    pendingForMs: 4_000,
+                    pendingStage: .awaitingMicrophonePermission
+                ),
+                DictationEarlyReleasePresentationPolicy.awaitingPermissionMessage,
+                "the user let go to click Allow; nothing is wrong with their mic"
+            )
+            assertFalse(
+                DictationEarlyReleaseCancelReport.forwardsToSentry(
+                    shortcutMode: mode,
+                    pendingForMs: 4_000,
+                    pendingStage: .awaitingMicrophonePermission
+                ),
+                "a release during the permission prompt isn't a mic failure for Sentry"
+            )
+        }
+        assertEqual(
+            DictationEarlyReleasePresentationPolicy.message(
+                shortcutMode: .pushToTalk,
+                pendingForMs: 4_000,
+                pendingStage: .openingMicrophone
+            ),
+            DictationEarlyReleasePresentationPolicy.microphoneNotReadyMessage,
+            "a stalled microphone open still gets the honest message"
+        )
+    }
+
     runSuite("An unknown physical shortcut never receives Push to Talk advice") {
         assertEqual(
             DictationEarlyReleasePresentationPolicy.message(shortcutMode: nil, pendingForMs: 22),
@@ -448,6 +479,39 @@ func testDictationRecordingStartOverlayPolicy() async {
 
         assertTrue(plan.cancelStreamingTask, "idle streaming tasks can still be cancelled")
         assertFalse(plan.cancelSpeechEngine, "idle overlay cleanup should not reset the speech engine")
+    }
+
+    runSuite("Esc after the mic stopped drops the audio still in memory with its WAV") {
+        let discarded = DictationActiveTaskCancellationPolicy.plan(
+            cancelRecording: true,
+            recordingStartWasInFlight: false,
+            sttIsRecording: false,
+            sttIsTranscribing: false,
+            discardsRetainedRecording: true,
+            hasRecoverableRecording: true
+        )
+        assertTrue(discarded.cancelSpeechEngine,
+                   "kept in memory, a discarded take would refuse every new take and Quit")
+
+        let quitKeepsIt = DictationActiveTaskCancellationPolicy.plan(
+            cancelRecording: true,
+            recordingStartWasInFlight: false,
+            sttIsRecording: false,
+            sttIsTranscribing: false,
+            discardsRetainedRecording: false,
+            hasRecoverableRecording: true
+        )
+        assertFalse(quitKeepsIt.cancelSpeechEngine, "Quit's preserving cancel keeps the take's audio")
+
+        let transcribing = DictationActiveTaskCancellationPolicy.plan(
+            cancelRecording: true,
+            recordingStartWasInFlight: false,
+            sttIsRecording: false,
+            sttIsTranscribing: true,
+            discardsRetainedRecording: true,
+            hasRecoverableRecording: true
+        )
+        assertFalse(transcribing.cancelSpeechEngine, "active CoreML transcription still never races engine cleanup")
     }
 
     runSuite("DictationStartAvailabilityPolicy allows dictation during active meeting capture") {

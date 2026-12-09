@@ -386,6 +386,21 @@ func testDictationSessionPipeline() async {
         assertEqual(host.messages.last?.message, host.failedSaveMessage)
     }
 
+    await runSuite("Paste Anyway that didn't land keeps the words and their Paste, not a red error") {
+        let host = PipelineFakeHost()
+        host.heldBackText = "hola"
+        host.pasteOutcome = .copied("Press ⌘V.", reason: .pasteNotConfirmed)
+        host.finishEmptyTake(taskSessionID: host.currentDictationSessionID, host.emptySteps(.otherLanguage, heldFor: 5))
+        let offered = host.messages.count
+        host.messages.last?.action?()
+        await host.waitForEvent("delivery notice")
+
+        assertEqual(host.presentedDeliveries.first?.presentation, .notPasted(message: "Press ⌘V.", unconfirmed: true))
+        assertEqual(host.presentedDeliveries.first?.text, "hola", "the notice carries the words it would paste")
+        assertEqual(host.messages.count, offered, "no plain error message replaces the words")
+        assertFalse(host.events.all.contains("pasted"))
+    }
+
     await runSuite("Paste Anyway whose audio didn't move offers Retry Saving Audio") {
         let host = PipelineFakeHost()
         let recovery = host.recovery()
@@ -532,6 +547,8 @@ private final class PipelineFakeHost: DictationSessionPipelineHost {
     var heldBackText: String?
     var saveFails = false
     var pendingAudioRetention: DictationStoppedAudioRecovery?
+    var pasteOutcome: TextPasteOutcome = .pasted
+    var presentedDeliveries: [(presentation: DictationDeliveryPresentation, text: String)] = []
     var failedSaveMessage: String? {
         DictationTranscriptPersistenceResult(saved: nil, failureError: PipelineFakeError(), startedAt: 0, finishedAt: 0).failureMessage
     }
@@ -690,7 +707,12 @@ private final class PipelineFakeHost: DictationSessionPipelineHost {
 
     func pasteWithClipboardRestore(_ text: String, followCurrentFocus: Bool) -> TextPasteOutcome {
         events.append("paste \(text)")
-        return .pasted
+        return pasteOutcome
+    }
+
+    func presentDelivery(_ presentation: DictationDeliveryPresentation, of text: String) {
+        presentedDeliveries.append((presentation, text))
+        events.append("delivery notice")
     }
 
     func startPersistingDictationTranscript(

@@ -79,12 +79,17 @@ func testDictationSessionCap() {
             .error("Couldn't save."),
             "a failed save must not claim the words are saved"
         )
-        assertEqual(DictationSessionCapSavePolicy.pasteItResult(.pasted), .pasted, "Paste It that landed says Pasted")
-        assertEqual(DictationSessionCapSavePolicy.pasteItResult(.likelyPasted), .pasted, "a likely paste reads as pasted")
+        assertEqual(DictationSessionCapSavePolicy.pasteItResult(.pasted), .success(title: "Pasted"), "Paste It that landed says Pasted")
+        assertEqual(DictationSessionCapSavePolicy.pasteItResult(.likelyPasted), .success(title: "Pasted"), "a likely paste reads as pasted")
         assertEqual(
             DictationSessionCapSavePolicy.pasteItResult(.copied("On the clipboard.", reason: .focusChanged)),
-            .error("On the clipboard."),
-            "a Paste It that fell back to the clipboard says so"
+            .notPasted(message: "On the clipboard.", unconfirmed: false),
+            "a Paste It that fell back to the clipboard keeps the words and Paste"
+        )
+        assertEqual(
+            DictationSessionCapSavePolicy.pasteItResult(.failed("Clipboard busy.", reason: .clipboardSnapshotIncomplete(.tooLarge))),
+            .clipboardBusy(message: "Clipboard busy.", hint: ClipboardSnapshotCause.tooLarge.notPastedHint),
+            "words that never reached the clipboard are offered back with Copy"
         )
         assertEqual(
             DictationSessionCapSavePolicy.pasteItResult(.failed("Couldn't paste.", reason: .unknown)),
@@ -163,5 +168,51 @@ func testDictationSessionCap() {
         assertTrue(lost.cancelRecording, "with nothing kept, the recording is torn down")
         assertEqual(lost.action, .retryDictation, "with nothing kept, it offers a fresh dictation")
         assertEqual(lost.actionTitle, "Retry dictation")
+    }
+
+    runSuite("Only a take the 15-minute cap ended says it hit the limit") {
+        assertEqual(DictationSaveWithoutPasteReason(stopTrigger: .sessionCap), .sessionCap)
+        let recovered = DictationSaveWithoutPasteReason(stopTrigger: .unknown)
+        assertEqual(recovered, .recoveredAudio, "Transcribe captured audio and Retry saving stop with no trigger of their own")
+
+        assertTrue(DictationSessionCapSavePolicy.islandHint(audioRetentionPending: false, reason: .sessionCap)
+            .hasPrefix("Saved at the 15-minute limit."))
+        let recoveredHint = DictationSessionCapSavePolicy.islandHint(audioRetentionPending: false, reason: .recoveredAudio)
+        assertFalse(recoveredHint.contains("15-minute"), "a 20-second interrupted take never hit the cap")
+        assertTrue(recoveredHint.hasSuffix("It's also in Dictations."), "it still says where the words are")
+
+        assertEqual(DictationSaveWithoutPasteReason.sessionCap.diagnosticEvent, "dictation_session_cap_saved")
+        assertTrue(recovered.diagnosticEvent != DictationSaveWithoutPasteReason.sessionCap.diagnosticEvent,
+                   "recovered audio isn't counted as a cap save")
+        assertEqual(DictationSaveWithoutPasteReason.sessionCap.runtimeOutcome(saveFailed: false), "session_cap_saved")
+        assertFalse(recovered.runtimeOutcome(saveFailed: false).contains("cap"))
+        assertFalse(recovered.runtimeOutcome(saveFailed: true).contains("cap"))
+    }
+
+    runSuite("A press or Quit refused for interrupted audio offers its Transcribe captured audio again") {
+        func notice(
+            isDictating: Bool = false,
+            hasRecoverableRecording: Bool = true,
+            hasCheckpointSignal: Bool = false,
+            recoveryWAVExists: Bool = false,
+            interrupted: Bool = false
+        ) -> DictationTerminationAdmissionPolicy.RetainedAudioNotice {
+            DictationTerminationAdmissionPolicy.retainedAudioNotice(
+                isDictating: isDictating,
+                hasRecoverableRecording: hasRecoverableRecording,
+                hasCheckpointSignal: hasCheckpointSignal,
+                recoveryWAVExists: recoveryWAVExists,
+                interruptionKeptThisSessionsAudio: interrupted
+            )
+        }
+        assertEqual(notice(interrupted: true), .interruptedAudio,
+                    "the interruption's own action is the way out, not a dead end")
+        assertEqual(notice(hasCheckpointSignal: true), .retrySaving, "a failed stop checkpoint still offers Retry saving")
+        assertEqual(notice(hasCheckpointSignal: true, interrupted: true), .retrySaving,
+                    "a stop that ran after the interruption owns the audio now")
+        assertEqual(notice(), .contactSupport, "audio nobody can account for has no action to offer")
+        assertEqual(notice(isDictating: true, interrupted: true), .contactSupport)
+        assertEqual(notice(recoveryWAVExists: true, interrupted: true), .contactSupport)
+        assertEqual(notice(hasRecoverableRecording: false, interrupted: true), .contactSupport)
     }
 }

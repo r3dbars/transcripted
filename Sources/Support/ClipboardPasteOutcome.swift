@@ -5,6 +5,20 @@
 
 import Foundation
 
+/// The sentence a paste-back message ends with to say the words are safe.
+/// A take whose save also failed drops it: the words aren't saved.
+enum DictationPasteSavedClaim {
+    static let stillSaved = "It's still saved in Dictations."
+    static let dictationWasSaved = "The dictation was saved."
+
+    static func removed(from message: String) -> String {
+        for claim in [stillSaved, dictationWasSaved] where message.hasSuffix(claim) {
+            return String(message.dropLast(claim.count)).trimmingCharacters(in: .whitespaces)
+        }
+        return message
+    }
+}
+
 enum TextPasteCopyReason: Equatable {
     case accessibilityMissing
     case pasteEventCreationFailed
@@ -55,13 +69,13 @@ enum ClipboardSnapshotCause: String, Equatable {
     var refusalMessage: String {
         switch self {
         case .tooLarge:
-            return "Couldn't paste automatically without risking your current clipboard. It holds something too big to set aside. The dictation was saved."
+            return "Couldn't paste automatically without risking your current clipboard. It holds something too big to set aside. \(DictationPasteSavedClaim.dictationWasSaved)"
         case .timeout:
-            return "Couldn't paste automatically without risking your current clipboard. It took too long to read. The dictation was saved."
+            return "Couldn't paste automatically without risking your current clipboard. It took too long to read. \(DictationPasteSavedClaim.dictationWasSaved)"
         case .unreadable:
-            return "Couldn't paste automatically without risking your current clipboard. Something on it couldn't be read. The dictation was saved."
+            return "Couldn't paste automatically without risking your current clipboard. Something on it couldn't be read. \(DictationPasteSavedClaim.dictationWasSaved)"
         case .changed:
-            return "Couldn't paste automatically without risking your current clipboard. It changed before it could be set aside. The dictation was saved."
+            return "Couldn't paste automatically without risking your current clipboard. It changed before it could be set aside. \(DictationPasteSavedClaim.dictationWasSaved)"
         }
     }
 }

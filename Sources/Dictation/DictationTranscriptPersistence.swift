@@ -77,6 +77,32 @@ enum DictationSessionCapCompletionTelemetryPolicy {
     }
 }
 
+/// Why a take was saved without pasting: the 15-minute cap ended it, or the
+/// user saved audio already captured (Transcribe captured audio after an
+/// interruption, Retry saving). Only the cap gets the cap's words and events.
+enum DictationSaveWithoutPasteReason: Equatable {
+    case sessionCap
+    case recoveredAudio
+
+    init(stopTrigger: DictationTrigger) {
+        self = stopTrigger == .sessionCap ? .sessionCap : .recoveredAudio
+    }
+
+    var diagnosticEvent: String {
+        switch self {
+        case .sessionCap: return "dictation_session_cap_saved"
+        case .recoveredAudio: return "dictation_recovered_audio_saved"
+        }
+    }
+
+    func runtimeOutcome(saveFailed: Bool) -> String {
+        switch self {
+        case .sessionCap: return saveFailed ? "session_cap_save_failed" : "session_cap_saved"
+        case .recoveredAudio: return saveFailed ? "recovered_audio_save_failed" : "recovered_audio_saved"
+        }
+    }
+}
+
 /// How a take the 15-minute cap finalized without pasting is saved and shown.
 enum DictationSessionCapSavePolicy {
     /// The cap saves to Markdown without pasting; history records it as such.
@@ -100,24 +126,19 @@ enum DictationSessionCapSavePolicy {
         )
     }
 
-    /// The line under the words in the island's not-pasted notice.
-    static func islandHint(audioRetentionPending: Bool) -> String {
-        "Saved at the 15-minute limit. "
+    /// The line under the words in the island's not-pasted notice. Only a
+    /// take the cap ended says it hit the limit.
+    static func islandHint(audioRetentionPending: Bool, reason: DictationSaveWithoutPasteReason = .sessionCap) -> String {
+        (reason == .sessionCap ? "Saved at the 15-minute limit. " : "Saved without pasting. ")
             + (audioRetentionPending ? DictationDeliveryPresentation.pendingAudioNotice : "It's also in Dictations.")
     }
 
-    enum PasteItResult: Equatable {
-        case pasted
-        case error(String)
-    }
-
-    /// What the notice's Paste It button shows after it tries to paste.
-    static func pasteItResult(_ outcome: TextPasteOutcome) -> PasteItResult {
-        switch outcome {
-        case .pasted, .likelyPasted:
-            return .pasted
-        case .copied(let message, reason: _), .failed(let message, reason: _):
-            return .error(message)
-        }
+    /// What the notice's Paste button shows after it tries to paste: the
+    /// same as any take's paste, so a paste that didn't land keeps the words
+    /// and Paste (or Copy) instead of a red error that drops them.
+    static func pasteItResult(_ outcome: TextPasteOutcome) -> DictationDeliveryPresentation {
+        DictationDeliveryPresentation.resolve(
+            outcome: outcome, saveFailureMessage: nil, autoSend: .disabled, autoSendExpected: false
+        )
     }
 }

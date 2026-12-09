@@ -28,8 +28,11 @@ struct NotchIslandPassingNote: Equatable {
         case .notice:
             // The paste almost certainly landed and Auto Enter waits for a
             // proof it didn't get: the words are in, Return is up to you.
-            guard message.text == DictationDeliveryPresentation.likelyPastedAutoSendNotice else { return nil }
-            return NotchIslandPassingNote(symbol: .check, tint: .accent, label: "Pasted", trailing: "Press Return", hoverText: nil)
+            guard let key = DictationAutoSendKey.allCases.first(where: {
+                message.text == DictationDeliveryPresentation.likelyPastedAutoSendNotice(for: $0)
+            }) else { return nil }
+            let keyName = DictationDeliveryPresentation.likelyPastedAutoSendKeyName(for: key)
+            return NotchIslandPassingNote(symbol: .check, tint: .accent, label: "Pasted", trailing: "Press \(keyName)", hoverText: nil)
         case .error, .saved:
             return nil
         }

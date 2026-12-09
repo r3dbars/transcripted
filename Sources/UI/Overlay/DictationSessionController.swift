@@ -147,6 +147,9 @@ class DictationSessionController: ObservableObject {
     var stoppedAudioRecovery: DictationStoppedAudioRecovery?
     var stoppedAudioRecoveryPreservationSessionID: UUID?
     var stoppedAudioCheckpointSignal: DictationStoppedAudioCheckpointSignal?
+    /// The interruption that kept this take's audio in memory, so a later
+    /// press or Quit offers its Transcribe captured audio again.
+    var interruptedRetainedAudio: DictationInterruptedRetainedAudio?
     var autoSendRequestDecision = DictationAutoSendRequestDecision.notEvaluated
     /// A start-shortcut press that landed while the last take was still
     /// finishing. It starts as soon as that take is done. See
@@ -252,6 +255,7 @@ class DictationSessionController: ObservableObject {
         stoppedAudioRecovery = nil
         stoppedAudioRecoveryPreservationSessionID = nil
         stoppedAudioCheckpointSignal = nil
+        interruptedRetainedAudio = nil
         sessionSourceApp = sourceApp
         sessionPasteTarget = DictationPasteTarget.capture(sourceApp: sourceApp)
         primeAutoEnterTargetAccessibility()
@@ -408,7 +412,7 @@ class DictationSessionController: ObservableObject {
         if preserveStoppedAudio {
             stoppedAudioRecoveryPreservationSessionID = currentDictationSessionID
         }
-        cancelActiveTasks(cancelRecording: true)
+        cancelActiveTasks(cancelRecording: true, discardsRetainedRecording: !preserveStoppedAudio)
         if !preserveStoppedAudio {
             discardStoppedAudioRecovery(explicitDiscard: true)
             // The "discarded" cue only when something was actually thrown away;
@@ -455,7 +459,7 @@ class DictationSessionController: ObservableObject {
         )
     }
 
-    func cancelActiveTasks(cancelRecording: Bool) {
+    func cancelActiveTasks(cancelRecording: Bool, discardsRetainedRecording: Bool = false) {
         startActivation.cancel()
         let recordingStartWasInFlight = recordingStartRetryTask != nil
         let sttIsRecording = appState?.sttRouter.isRecording ?? false
@@ -464,7 +468,9 @@ class DictationSessionController: ObservableObject {
             cancelRecording: cancelRecording,
             recordingStartWasInFlight: recordingStartWasInFlight,
             sttIsRecording: sttIsRecording,
-            sttIsTranscribing: sttIsTranscribing
+            sttIsTranscribing: sttIsTranscribing,
+            discardsRetainedRecording: discardsRetainedRecording,
+            hasRecoverableRecording: appState?.sttRouter.hasRecoverableRecording ?? false
         )
 
         startupTask?.cancel()

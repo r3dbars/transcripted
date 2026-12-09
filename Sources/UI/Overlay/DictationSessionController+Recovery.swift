@@ -56,21 +56,30 @@ extension DictationSessionController {
 
     func showFailedCheckpointRecoveryError() {
         guard let overlayController else { return }
-        let message = "Audio is only in memory. Keep Transcripted open; check storage, then Retry saving."
-        guard !isDictating,
-              appState?.sttRouter.hasRecoverableRecording == true,
-              stoppedAudioCheckpointSignal != nil,
-              !currentStoppedAudioRecoveryWAVExists else {
+        let notice = DictationTerminationAdmissionPolicy.retainedAudioNotice(
+            isDictating: isDictating,
+            hasRecoverableRecording: appState?.sttRouter.hasRecoverableRecording == true,
+            hasCheckpointSignal: stoppedAudioCheckpointSignal != nil,
+            recoveryWAVExists: currentStoppedAudioRecoveryWAVExists,
+            interruptionKeptThisSessionsAudio: interruptedRetainedAudio?.sessionID == currentDictationSessionID
+        )
+        switch notice {
+        case .retrySaving:
+            overlayController.showError(
+                "Audio is only in memory. Keep Transcripted open; check storage, then Retry saving.",
+                actionTitle: "Retry saving",
+                action: { [weak self] in self?.retrySavingRetainedDictationAudio() }
+            )
+        case .interruptedAudio:
+            // The interruption's notice was dismissed or replaced; its audio
+            // is still in memory, so offer the same way out again.
+            guard let interrupted = interruptedRetainedAudio else { return }
+            showInterruptionNotice(interrupted)
+        case .contactSupport:
             overlayController.showError(
                 "Audio couldn't be saved safely. Keep Transcripted open and contact support."
             )
-            return
         }
-        overlayController.showError(
-            message,
-            actionTitle: "Retry saving",
-            action: { [weak self] in self?.retrySavingRetainedDictationAudio() }
-        )
     }
 
     private func retrySavingRetainedDictationAudio() {
@@ -157,6 +166,21 @@ extension DictationSessionController {
                 ]
             )
         )
+        let interrupted = DictationInterruptedRetainedAudio(
+            sessionID: interruptedSessionID,
+            plan: plan,
+            checkpointSignal: interruptedCheckpointSignal
+        )
+        interruptedRetainedAudio = plan.cancelRecording ? nil : interrupted
+        showInterruptionNotice(interrupted)
+    }
+
+    /// The interruption's message and its action. Shown again, unchanged,
+    /// when a press or Quit is refused for the audio it kept.
+    func showInterruptionNotice(_ interrupted: DictationInterruptedRetainedAudio) {
+        let plan = interrupted.plan
+        let interruptedSessionID = interrupted.sessionID
+        let interruptedCheckpointSignal = interrupted.checkpointSignal
         overlayController?.showError(
             plan.message,
             actionTitle: plan.actionTitle,
@@ -204,4 +228,12 @@ extension DictationSessionController {
             }
         )
     }
+}
+
+/// An interruption that kept its take's audio in memory: whose it was, and
+/// the notice it showed.
+struct DictationInterruptedRetainedAudio {
+    let sessionID: UUID
+    let plan: DictationInterruptionPlan
+    let checkpointSignal: DictationStoppedAudioCheckpointSignal?
 }

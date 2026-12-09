@@ -443,8 +443,9 @@ extension DictationSessionController {
             }
 
             if !autoPaste {
-                // Session cap reached (the user walked away mid-dictation).
-                // Recover the transcript by saving it to the daily Markdown file,
+                // Session cap reached (the user walked away mid-dictation),
+                // or audio kept by an interruption or a failed save is being
+                // saved now. Recover the transcript by saving it to the daily Markdown file,
                 // but do NOT paste it into whatever app now holds focus and do
                 // NOT auto-send — the cap exists to rescue abandoned sessions,
                 // not to inject text into an unattended app.
@@ -452,7 +453,8 @@ extension DictationSessionController {
                     text: text,
                     appState: appState,
                     overlayController: overlayController,
-                    sessionID: taskSessionID
+                    sessionID: taskSessionID,
+                    reason: DictationSaveWithoutPasteReason(stopTrigger: trigger)
                 )
                 return
             }
@@ -573,7 +575,8 @@ extension DictationSessionController {
                 outcome: pasteOutcome,
                 saveFailureMessage: saveFailureMessage,
                 autoSend: autoSendOutcome,
-                autoSendExpected: self.autoSendRequestDecision.expected
+                autoSendExpected: self.autoSendRequestDecision.expected,
+                autoSendKey: self.autoSendRequestDecision.key
             ).addingPendingAudioNotice(saveResult.pendingAudioRetention != nil)
             DictationQueuedStartPolicy.presentDelivery(
                 deliveryPresentation,
