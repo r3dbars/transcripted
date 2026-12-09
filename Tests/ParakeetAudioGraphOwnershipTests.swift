@@ -755,9 +755,11 @@ func testParakeetAudioGraphOwnership() async {
     // refusal, so it has to agree with `run` and clear when the calls return.
     await runSuite("Parakeet system-input circuit reports open exactly while two stuck calls hold it") {
         let timeouts = ManualSystemInputTimeouts()
+        let releases = TimedOutWorkerReleases()
         let coordinator = ParakeetReplaceableSystemInputWorkCoordinator(
             label: "test.parakeet.circuit-open-report",
-            scheduleTimeout: timeouts.schedule
+            scheduleTimeout: timeouts.schedule,
+            timedOutWorkerReleased: releases.record
         )
         assertTrue(
             coordinator.circuitOpenError(operation: "start_recording") == nil,
@@ -765,24 +767,13 @@ func testParakeetAudioGraphOwnership() async {
         )
 
         let releaseWorkers = DispatchSemaphore(value: 0)
-        let lateCleanupsFinished = ParakeetAsyncInterleavingGate()
-        let cleanupLock = NSLock()
-        var lateCleanups = 0
         for attempt in 0..<2 {
             let entered = DispatchSemaphore(value: 0)
             let stuck = Task {
                 try await coordinator.run(
                     operation: "stuck_\(attempt)",
                     timeoutNanoseconds: 20_000_000,
-                    cleanupAfterLateCompletion: { _ in
-                        let allFinished = cleanupLock.withLock { () -> Bool in
-                            lateCleanups += 1
-                            return lateCleanups == 2
-                        }
-                        if allFinished {
-                            Task { await lateCleanupsFinished.open() }
-                        }
-                    }
+                    cleanupAfterLateCompletion: { _ in }
                 ) { () -> Bool in
                     entered.signal()
                     // Backstop only, so a regression can't strand this worker.
@@ -823,7 +814,7 @@ func testParakeetAudioGraphOwnership() async {
 
         releaseWorkers.signal()
         releaseWorkers.signal()
-        await lateCleanupsFinished.wait()
+        await releases.wait(untilReleased: 2)
         assertTrue(
             coordinator.circuitOpenError(operation: "start_recording") == nil,
             "the circuit must report closed once the stuck calls return"
@@ -837,23 +828,21 @@ func testParakeetAudioGraphOwnership() async {
 
     await runSuite("Parakeet system-input coordinator swaps out a still-blocked queue as soon as the circuit closes") {
         let timeouts = ManualSystemInputTimeouts()
+        let releases = TimedOutWorkerReleases()
         let coordinator = ParakeetReplaceableSystemInputWorkCoordinator(
             label: "test.parakeet.circuit-partial-close",
-            scheduleTimeout: timeouts.schedule
+            scheduleTimeout: timeouts.schedule,
+            timedOutWorkerReleased: releases.record
         )
         let releaseFirst = DispatchSemaphore(value: 0)
         let releaseSecond = DispatchSemaphore(value: 0)
-        let firstCleanupDone = ParakeetAsyncInterleavingGate()
-        let secondCleanupDone = ParakeetAsyncInterleavingGate()
 
         let firstEntered = DispatchSemaphore(value: 0)
         let firstTask = Task {
             try await coordinator.run(
                 operation: "stuck_0",
                 timeoutNanoseconds: 20_000_000,
-                cleanupAfterLateCompletion: { _ in
-                    Task { await firstCleanupDone.open() }
-                }
+                cleanupAfterLateCompletion: { _ in }
             ) { () -> Bool in
                 firstEntered.signal()
                 _ = releaseFirst.wait(timeout: .now() + .seconds(30))
@@ -874,9 +863,7 @@ func testParakeetAudioGraphOwnership() async {
             try await coordinator.run(
                 operation: "stuck_1",
                 timeoutNanoseconds: 20_000_000,
-                cleanupAfterLateCompletion: { _ in
-                    Task { await secondCleanupDone.open() }
-                }
+                cleanupAfterLateCompletion: { _ in }
             ) { () -> Bool in
                 secondEntered.signal()
                 _ = releaseSecond.wait(timeout: .now() + .seconds(30))
@@ -900,7 +887,7 @@ func testParakeetAudioGraphOwnership() async {
         // Release ONLY the first stuck call while the second remains blocked on
         // the queue that was active when the circuit opened.
         releaseFirst.signal()
-        await firstCleanupDone.wait()
+        await releases.wait(untilReleased: 1)
         assertNil(
             coordinator.circuitOpenError(operation: "start_recording"),
             "releasing one of two stuck calls must close the circuit"
@@ -916,7 +903,7 @@ func testParakeetAudioGraphOwnership() async {
         )
 
         releaseSecond.signal()
-        await secondCleanupDone.wait()
+        await releases.wait(untilReleased: 2)
     }
 
     runSuite("Parakeet system-input budget that runs out before work starts skips it and spends no capacity") {
@@ -1306,6 +1293,36 @@ private final class ManualSystemInputTimeouts: @unchecked Sendable {
                 }
                 if alreadyScheduled { continuation.resume() }
             }
+        }
+    }
+}
+
+/// Counts timed-out workers the coordinator has let go of. The coordinator
+/// frees a worker's circuit slot only after its late cleanup returns, so a
+/// signal sent from inside that cleanup can arrive before the circuit closes.
+private final class TimedOutWorkerReleases: @unchecked Sendable {
+    private let lock = NSLock()
+    private var released = 0
+    private var waiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+
+    func record() {
+        let ready = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            released += 1
+            let ready = waiters.filter { $0.count <= released }.map(\.continuation)
+            waiters.removeAll { $0.count <= released }
+            return ready
+        }
+        ready.forEach { $0.resume() }
+    }
+
+    func wait(untilReleased count: Int) async {
+        await withCheckedContinuation { continuation in
+            let reached = lock.withLock { () -> Bool in
+                guard released < count else { return true }
+                waiters.append((count, continuation))
+                return false
+            }
+            if reached { continuation.resume() }
         }
     }
 }
