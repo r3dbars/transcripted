@@ -55,6 +55,7 @@ final class MeetingCallSpeakerNames {
     func recordingStarted(at recordingStartedAt: Date) {
         cancelAlignment(for: recordingStartedAt)
         store.drop(recordingStartedAt: recordingStartedAt)
+        pruneEvictedAlignmentTasks()
         dropRosterCue(recordingStartedAt: recordingStartedAt)
         recorder.start(recordingStartedAt: recordingStartedAt)
     }
@@ -102,6 +103,7 @@ final class MeetingCallSpeakerNames {
         }
         cancelAlignment(for: recordingStartedAt)
         store.drop(recordingStartedAt: recordingStartedAt)
+        pruneEvictedAlignmentTasks()
         dropRosterCue(recordingStartedAt: recordingStartedAt)
     }
 
