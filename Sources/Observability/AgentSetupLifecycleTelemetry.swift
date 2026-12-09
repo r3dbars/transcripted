@@ -190,6 +190,8 @@ enum AgentSetupLifecycleTelemetry {
             return "codex_inline_servers_unsupported"
         case AgentMCPConnectorError.codexConfigDefinesServerInUnsupportedForm:
             return "codex_server_shape_unsupported"
+        case AgentMCPConnectorError.codexConfigUnreadable:
+            return "codex_config_unreadable"
         default:
             return "unknown"
         }

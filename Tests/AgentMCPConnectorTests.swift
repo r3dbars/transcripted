@@ -226,6 +226,34 @@ func testAgentMCPConnector() {
         assertEqual(leftoverBackups.count, 0, "refused connect should not leave backup files behind")
     }
 
+    runSuite("AgentMCPConnector.connect(.codex) — refuses a config that isn't UTF-8 instead of replacing it") {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TranscriptedCodexUnreadableTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+        let paths = AgentMCPConnectorPaths(homeDirectory: tempRoot, applicationDirectories: [])
+        let codexDirectory = paths.codexConfigURL.deletingLastPathComponent()
+        // Latin-1 "é" (0xE9) alone is not valid UTF-8.
+        let existing = Data("[mcp_servers.other]\ncommand = \"/opt/caf".utf8) + Data([0xE9]) + Data("/other-mcp\"\n".utf8)
+
+        try? FileManager.default.createDirectory(at: codexDirectory, withIntermediateDirectories: true)
+        try? existing.write(to: paths.codexConfigURL)
+
+        do {
+            try AgentMCPConnector.connect(.codex, helperCommandPath: "/tmp/transcripted-mcp", paths: paths)
+            assertTrue(false, "a config that can't be read as text should refuse to connect")
+        } catch let error as AgentMCPConnectorError {
+            assertEqual(error, .codexConfigUnreadable, "an unreadable config should raise the dedicated error")
+        } catch {
+            assertTrue(false, "unexpected error type: \(error)")
+        }
+
+        assertEqual(
+            try? Data(contentsOf: paths.codexConfigURL),
+            existing,
+            "a refused connect must leave the user's other servers in place"
+        )
+    }
+
     runSuite("AgentMCPConnector.connect(.codex) — backs up the existing config before the first write") {
         let tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("TranscriptedCodexBackupTests-\(UUID().uuidString)", isDirectory: true)

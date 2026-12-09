@@ -135,8 +135,8 @@ enum MeaningRanking {
         timeZone: TimeZone = .current
     ) -> Outcome {
         let dots = snapshot.dots(query)
-        let speakerNames = scope.speaker.map(names(for:))
-        let labelMatches = speakerNames.map { names in snapshot.speakerLabels.map { speakerMatches($0, names: names) } }
+        let speakerNames = scope.speaker.map(SpeakerNameMatcher.init)
+        let labelMatches = speakerNames.map { matcher in snapshot.speakerLabels.map { matcher.matches($0) } }
         let fileLive: [Bool] = snapshot.files.indices.map { file in
             guard let liveStamps else { return true }
             guard let live = liveStamps[snapshot.files[file]] else { return false }
@@ -264,7 +264,7 @@ enum MeaningRanking {
         queryWords: [String],
         snippetsPerItem: Int
     ) -> [RankedSearchItem] {
-        let speakerNames = speaker.map(names(for:))
+        let speakerNames = speaker.map(SpeakerNameMatcher.init)
         return candidates.compactMap { candidate -> RankedSearchItem? in
             let wordGroup = candidate.word?.resultGroup
             guard let position = candidate.position, let detail = details[snapshot.ids[position]] else {
@@ -298,22 +298,11 @@ enum MeaningRanking {
         "\(kind.rawValue)\u{1}\(filename)\u{1}\(entryId ?? "")"
     }
 
-    static func names(for speaker: String) -> [String] {
-        NameVariants.expandName(speaker).map { $0.lowercased() }
-    }
-
-    /// The word search's rule: the name or a variant, exactly or inside the
-    /// label ("Jenny" finds "Jenny Wen"), ignoring case.
-    static func speakerMatches(_ label: String, names: [String]) -> Bool {
-        let lower = label.lowercased()
-        return names.contains { lower == $0 || lower.contains($0) }
-    }
-
     private static func meaningGroup(
         item: MeaningSnapshot.Item,
         isSummary: Bool,
         detail: MeaningStore.PassageDetail,
-        speakerNames: [String]?,
+        speakerNames: SpeakerNameMatcher?,
         queryWords: [String],
         snippetsPerItem: Int,
         wordSnippets: [ContextSearchSnippet]
@@ -327,7 +316,7 @@ enum MeaningRanking {
                 sourceAppName: nil, delivery: nil
             )]
         case .meeting:
-            let turns = speakerNames.map { names in detail.turns.filter { speakerMatches($0.speaker, names: names) } } ?? detail.turns
+            let turns = speakerNames.map { matcher in detail.turns.filter { matcher.matches($0.speaker) } } ?? detail.turns
             snippets = pickTurns(turns, limit: limit, queryWords: queryWords).map {
                 let seconds = Int($0.start)
                 return ContextSearchSnippet(

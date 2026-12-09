@@ -124,3 +124,89 @@ struct TranscriptedDataDirectories {
         )
     }
 }
+
+/// The capture folders a running server reads. Agent hosts keep their server
+/// running for days, and the app can move or switch the capture library
+/// meanwhile, so the folders are resolved again whenever a file that records
+/// the app's choice (`CaptureLibraryResolver.appLibraryRecordFiles`) changes
+/// on disk. Checking costs one `stat` per file. The index folder never
+/// changes: the index outlives a library change and reconcile brings it in
+/// line with the new folders.
+final class MCPLiveDirectories: @unchecked Sendable {
+    private struct Stamp: Equatable {
+        let inode: UInt64
+        let size: Int64
+        let mtimeSec: Int
+        let mtimeNsec: Int
+    }
+
+    private let lock = NSLock()
+    private let recordFiles: [URL]
+    private let resolveDirectories: () -> TranscriptedDataDirectories
+    private var stamps: [Stamp?]
+    private var directories: TranscriptedDataDirectories
+
+    init(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        fileManager: FileManager = .default,
+        homeDirectory: URL? = nil
+    ) {
+        let resolve = {
+            TranscriptedDataDirectories.resolve(
+                environment: environment,
+                fileManager: fileManager,
+                homeDirectory: homeDirectory
+            )
+        }
+        self.resolveDirectories = resolve
+        self.recordFiles = CaptureLibraryResolver.appLibraryRecordFiles(
+            homeDirectory: homeDirectory,
+            fileManager: fileManager
+        )
+        // Stamp before resolving, so a change landing in between is seen by
+        // the next refresh instead of being folded into this one.
+        self.stamps = recordFiles.map(Self.stamp)
+        self.directories = resolve()
+    }
+
+    var current: TranscriptedDataDirectories {
+        lock.withLock { directories }
+    }
+
+    /// Resolves again when a library record file changed. Returns the new
+    /// folders when the meeting, dictation or writing folders moved, else nil.
+    func refresh() -> TranscriptedDataDirectories? {
+        let latest = recordFiles.map(Self.stamp)
+        return lock.withLock {
+            guard latest != stamps else { return nil }
+            stamps = latest
+            let resolved = resolveDirectories()
+            func paths(_ urls: [URL]) -> [String] { urls.map(\.standardizedFileURL.path) }
+            guard paths(resolved.meetingDirs) != paths(directories.meetingDirs)
+                || paths(resolved.dictationDirs) != paths(directories.dictationDirs)
+                || paths(resolved.writingDirs) != paths(directories.writingDirs) else {
+                return nil
+            }
+            directories = TranscriptedDataDirectories(
+                meetingDirs: resolved.meetingDirs,
+                dictationDirs: resolved.dictationDirs,
+                writingDirs: resolved.writingDirs,
+                indexDir: directories.indexDir,
+                resolutionSource: resolved.resolutionSource,
+                legacyFallbackAppended: resolved.legacyFallbackAppended
+            )
+            return directories
+        }
+    }
+
+    private static func stamp(_ url: URL) -> Stamp? {
+        var info = stat()
+        guard stat(url.path, &info) == 0 else { return nil }
+        return Stamp(
+            inode: UInt64(info.st_ino),
+            size: Int64(info.st_size),
+            mtimeSec: Int(info.st_mtimespec.tv_sec),
+            mtimeNsec: Int(info.st_mtimespec.tv_nsec)
+        )
+    }
+}

@@ -258,6 +258,97 @@ final class TranscriptIndexTests: XCTestCase {
         XCTAssertEqual(history.meetingCount, 1)
     }
 
+    func testSpeakerLookupsMatchWholeNamesNotSubstrings() throws {
+        try writeFixture(
+            makeFixtureJSON(
+                date: "2026-03-29T10:00:00-0500",
+                speakers: [("mic_0", "You", nil), ("system_0", "Jordan Price", nil)],
+                utterances: [("system_0", 0.0, 5.0, "The harbor budget looks fine")]
+            ),
+            filename: "Call_2026-03-29_10-00-00",
+            to: tempDir
+        )
+        try writeFixture(
+            makeFixtureJSON(
+                date: "2026-03-30T10:00:00-0500",
+                speakers: [("mic_0", "You", nil), ("system_0", "Mike Jones", nil)],
+                utterances: [("system_0", 0.0, 5.0, "The harbor permits are filed")]
+            ),
+            filename: "Call_2026-03-30_10-00-00",
+            to: tempDir
+        )
+        try writeFixture(
+            makeFixtureJSON(
+                date: "2026-03-31T10:00:00-0500",
+                speakers: [("mic_0", "You", nil), ("system_0", "Dan Reyes", nil), ("system_1", "Mike Smith", nil)],
+                utterances: [
+                    ("system_0", 0.0, 5.0, "The harbor schedule slipped"),
+                    ("system_1", 5.0, 10.0, "The harbor crane is booked"),
+                ]
+            ),
+            filename: "Call_2026-03-31_10-00-00",
+            to: tempDir
+        )
+        try index.reconcile(meetingsDir: tempDir, dictationsDir: tempDir)
+
+        let dan = try index.getPersonProfile(speaker: "Dan")
+        XCTAssertEqual(dan.meetingCount, 1, "who_is Dan must not pull in Jordan")
+        XCTAssertEqual(dan.recentMeetings.map(\.filename), ["Call_2026-03-31_10-00-00"])
+
+        let mikeSmith = try index.getPersonProfile(speaker: "Mike Smith")
+        XCTAssertEqual(mikeSmith.meetingCount, 1, "who_is Mike Smith must not pull in Mike Jones")
+        XCTAssertEqual(mikeSmith.recentMeetings.map(\.filename), ["Call_2026-03-31_10-00-00"])
+
+        let danTurns = try index.searchUtterances(query: "harbor", speaker: "Dan", dateFrom: nil, dateTo: nil)
+        XCTAssertEqual(danTurns.results.map(\.filename), ["Call_2026-03-31_10-00-00"])
+        XCTAssertEqual(Set(danTurns.results.flatMap(\.snippets).map(\.speaker)), ["Dan Reyes"])
+
+        let mikeTurns = try index.searchUtterances(query: "harbor", speaker: "Mike Smith", dateFrom: nil, dateTo: nil)
+        XCTAssertEqual(mikeTurns.results.map(\.filename), ["Call_2026-03-31_10-00-00"])
+        XCTAssertEqual(Set(mikeTurns.results.flatMap(\.snippets).map(\.speaker)), ["Mike Smith"])
+    }
+
+    func testUnreachableCaptureFolderKeepsItsRowsUntilItCanBeReadAgain() throws {
+        // A library on a drive: "volume" stands in for the mount point.
+        let volume = tempDir.appendingPathComponent("volume", isDirectory: true)
+        let meetingsDir = volume.appendingPathComponent("meetings", isDirectory: true)
+        let dictationsDir = volume.appendingPathComponent("dictations", isDirectory: true)
+        try FileManager.default.createDirectory(at: meetingsDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dictationsDir, withIntermediateDirectories: true)
+        try writeFixture(makeFixtureJSON(), filename: "Call_2026-03-29_10-00-00", to: meetingsDir)
+        try writeFixture(makeDictationDayJSON(), filename: "Dictations_2026-04-07", to: dictationsDir)
+        try index.reconcile(meetingsDir: meetingsDir, dictationsDir: dictationsDir)
+        XCTAssertEqual(try index.listMeetings(count: 10).count, 1)
+
+        // The drive goes away: neither folder nor its parent exists.
+        let ejected = tempDir.appendingPathComponent("ejected", isDirectory: true)
+        try FileManager.default.moveItem(at: volume, to: ejected)
+        try index.reconcile(meetingsDir: meetingsDir, dictationsDir: dictationsDir)
+        XCTAssertEqual(try index.listMeetings(count: 10).map(\.filename), ["Call_2026-03-29_10-00-00"],
+                       "an unreachable folder is not an empty one")
+        XCTAssertEqual(try index.listDictationDays(count: 10).count, 1)
+
+        // Back again, and a real deletion in a readable folder still clears rows.
+        try FileManager.default.moveItem(at: ejected, to: volume)
+        try FileManager.default.removeItem(at: meetingsDir.appendingPathComponent("Call_2026-03-29_10-00-00.md"))
+        try index.reconcile(meetingsDir: meetingsDir, dictationsDir: dictationsDir)
+        XCTAssertTrue(try index.listMeetings(count: 10).isEmpty)
+        XCTAssertEqual(try index.listDictationDays(count: 10).count, 1)
+    }
+
+    func testMissingFolderUnderAnExistingParentCountsAsEmpty() throws {
+        let library = tempDir.appendingPathComponent("library", isDirectory: true)
+        let meetingsDir = library.appendingPathComponent("meetings", isDirectory: true)
+        try FileManager.default.createDirectory(at: meetingsDir, withIntermediateDirectories: true)
+        try writeFixture(makeFixtureJSON(), filename: "Call_2026-03-29_10-00-00", to: meetingsDir)
+        try index.reconcile(meetingsDir: meetingsDir, dictationsDir: meetingsDir)
+        XCTAssertEqual(try index.listMeetings(count: 10).count, 1)
+
+        try FileManager.default.removeItem(at: meetingsDir)
+        try index.reconcile(meetingsDir: meetingsDir, dictationsDir: meetingsDir)
+        XCTAssertTrue(try index.listMeetings(count: 10).isEmpty, "a folder deleted from a readable library is empty")
+    }
+
     func testGetSpeakerHistoryUnknownSpeaker() throws {
         let history = try index.getSpeakerHistory(speaker: "Nonexistent Person")
         XCTAssertEqual(history.meetingCount, 0)

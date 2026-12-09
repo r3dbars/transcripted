@@ -264,3 +264,57 @@ extension TranscriptIndex {
         exec("CREATE INDEX IF NOT EXISTS idx_summary_documents_filename ON meeting_summary_documents(filename)")
     }
 }
+
+// MARK: - In-place reset
+//
+// Used by the schema gate and corruption recovery in TranscriptIndex.swift.
+// Both empty the index in place so other servers' open connections keep
+// working (deleting the file under them failed every query).
+
+extension TranscriptIndex {
+    /// `PRAGMA quick_check`'s first row, or nil when it couldn't run.
+    func quickCheck() -> String? {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "PRAGMA quick_check", -1, &stmt, nil) == SQLITE_OK else { return nil }
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_ROW, let text = sqlite3_column_text(stmt, 0) else { return nil }
+        return String(cString: text)
+    }
+
+    /// Drops every table of the index in one transaction, in place.
+    func dropAllTables() throws {
+        try sqlExecOrThrow(db: db, sql: "BEGIN IMMEDIATE")
+        do {
+            // Virtual tables first: dropping one drops its shadow tables,
+            // which must never be dropped on their own.
+            for name in schemaObjectNames(virtualTablesOnly: true) {
+                try sqlExecOrThrow(db: db, sql: "DROP TABLE IF EXISTS \(Self.quotedIdentifier(name))")
+            }
+            for name in schemaObjectNames(virtualTablesOnly: false) {
+                try sqlExecOrThrow(db: db, sql: "DROP TABLE IF EXISTS \(Self.quotedIdentifier(name))")
+            }
+            try sqlExecOrThrow(db: db, sql: "COMMIT")
+        } catch {
+            sqlExec(db: db, sql: "ROLLBACK")
+            throw error
+        }
+    }
+
+    /// The index's own tables (triggers and indexes go with them).
+    private func schemaObjectNames(virtualTablesOnly: Bool) -> [String] {
+        let filter = virtualTablesOnly ? " AND sql LIKE 'CREATE VIRTUAL TABLE%'" : ""
+        let sql = "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'\(filter)"
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+        defer { sqlite3_finalize(stmt) }
+        var names: [String] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            names.append(colText(stmt, 0))
+        }
+        return names
+    }
+
+    private static func quotedIdentifier(_ name: String) -> String {
+        "\"" + name.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+    }
+}

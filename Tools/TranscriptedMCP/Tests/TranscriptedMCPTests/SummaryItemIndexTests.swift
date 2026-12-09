@@ -197,6 +197,45 @@ final class SummaryItemIndexTests: XCTestCase {
         XCTAssertEqual(try newerServer.listMeetings(count: 10).count, 1)
     }
 
+    func testCorruptIndexRebuildsFromDiskWithoutStaleWAL() throws {
+        try writeFixture(makeMeetingWithInlineSummary(), filename: "Call_2026-04-18_09-15-00", to: tempDir)
+        try index.reconcile(meetingsDir: tempDir, dictationsDir: tempDir)
+        index = nil
+
+        let dbPath = tempDir.appendingPathComponent("mcp_index.sqlite").path
+        var raw: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbPath, &raw), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(raw, "PRAGMA wal_checkpoint(TRUNCATE)", nil, nil, nil), SQLITE_OK)
+        var stmt: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(raw, "SELECT rootpage FROM sqlite_master WHERE name = 'meetings'", -1, &stmt, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_step(stmt), SQLITE_ROW)
+        let rootPage = Int(sqlite3_column_int64(stmt, 0))
+        sqlite3_finalize(stmt)
+        XCTAssertEqual(sqlite3_prepare_v2(raw, "PRAGMA page_size", -1, &stmt, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_step(stmt), SQLITE_ROW)
+        let pageSize = Int(sqlite3_column_int64(stmt, 0))
+        sqlite3_finalize(stmt)
+        sqlite3_close(raw)
+        XCTAssertGreaterThan(rootPage, 1)
+
+        // Give the meetings table's root page an invalid page type.
+        let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: dbPath))
+        try handle.seek(toOffset: UInt64((rootPage - 1) * pageSize))
+        try handle.write(contentsOf: Data([0x00]))
+        try handle.close()
+
+        let reopened = try TranscriptIndex(indexDir: tempDir)
+        try reopened.reconcile(meetingsDir: tempDir, dictationsDir: tempDir)
+        XCTAssertEqual(try reopened.listMeetings(count: 10).map(\.filename), ["Call_2026-04-18_09-15-00"])
+        var check: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbPath, &check), SQLITE_OK)
+        defer { sqlite3_close(check) }
+        XCTAssertEqual(sqlite3_prepare_v2(check, "PRAGMA quick_check", -1, &stmt, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_step(stmt), SQLITE_ROW)
+        XCTAssertEqual(sqlite3_column_text(stmt, 0).map { String(cString: $0) }, "ok", "the rebuilt index passes its check")
+        sqlite3_finalize(stmt)
+    }
+
     func testV10UpgradeKeepsLegacySummaryItemsWorking() throws {
         // Keeping schemaVersion at 10 lets live v10 MCP helpers keep reading
         // and maintaining meeting_summary_items. (The old sentence-vector

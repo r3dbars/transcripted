@@ -220,12 +220,15 @@ final class MeaningSearch: @unchecked Sendable {
     }
 
     /// The word index changed. Indexing catches up only once a semantic search
-    /// has started it.
+    /// has started it; before that, deleted captures still leave the meaning
+    /// tables right away, without starting the embedder.
     func noteLibraryChanged() {
         lock.lock()
         dirty = true
-        if started { scheduleLocked() }
+        let isStarted = started
+        if isStarted { scheduleLocked() }
         lock.unlock()
+        if !isStarted { dropDeletedCaptures() }
     }
 
     /// Five-minute watcher tick: retries a backed-off pass / waiting refusals
@@ -774,6 +777,24 @@ extension MeaningSearch {
             lock.withLock { dirty = true }
         }
         return .notReady
+    }
+
+    /// Before indexing has started: drops the passages (and their text) of
+    /// files the word index no longer has. Never creates the tables, cuts
+    /// text or touches the embedder. When another pass holds the lock it
+    /// does this itself, so a busy lock is skipped.
+    private func dropDeletedCaptures() {
+        guard store.generation() != nil else { return }
+        guard let descriptor = Self.tryLock(at: lockPath) else { return }
+        defer { Self.unlock(descriptor) }
+        do {
+            guard try store.prepareSchema() else { return }
+            let lexical = try store.lexicalFiles()
+            let present = try store.passageFiles().union(store.builtFiles().keys)
+            try store.removePassages(filenames: present.filter { lexical[$0] == nil }.sorted())
+        } catch {
+            log("Meaning index could not drop removed captures; it retries on the next change")
+        }
     }
 
     private func announceReadyIfComplete() {

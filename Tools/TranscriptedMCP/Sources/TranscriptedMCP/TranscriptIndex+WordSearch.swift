@@ -434,12 +434,11 @@ extension TranscriptIndex {
         """
         var bindings: [SQLBinding] = [.text(match)]
         if let speaker {
-            let names = NameVariants.expandName(speaker)
-            // Exact names or a substring ("Jenny" finds "Jenny Wen").
-            let conditions = names.map { _ in "u.speaker_name COLLATE NOCASE = ?" }
-                + names.map { _ in "u.speaker_name COLLATE NOCASE LIKE ?" }
-            sql += " AND (\(conditions.joined(separator: " OR ")))"
-            bindings += names.map { .text($0) } + names.map { .text("%\($0)%") }
+            // Exact names or whole words in the label ("Jenny" finds
+            // "Jenny Wen", "Dan" never finds "Jordan").
+            let condition = SpeakerNameMatcher(speaker).sqlCondition(column: "u.speaker_name")
+            sql += " AND \(condition.sql)"
+            bindings += condition.bindings.map { .text($0) }
         }
         appendDateFilter(column: "m.date", dateFrom: dateFrom, dateTo: dateTo, to: &sql, bindings: &bindings)
         if needsRankLimit {

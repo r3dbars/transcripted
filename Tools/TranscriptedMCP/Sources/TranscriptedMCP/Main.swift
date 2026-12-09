@@ -40,21 +40,15 @@ struct TranscriptedMCP {
             }
         }
 
-        let directories = TranscriptedDataDirectories.resolve()
+        // Resolved again when the app moves or switches the capture library,
+        // so a long-running agent host never searches the old folders.
+        let library = MCPLiveDirectories()
+        let directories = library.current
         let sourcesLoader = MCPSearchSourcesLoader(supportRoot: supportRoot())
 
         log("Starting transcripted-mcp v\(serverVersion)")
 
-        var createdDirectoryCount = 0
-        for directory in directories.directoriesToCreate {
-            if !FileManager.default.fileExists(atPath: directory.path) {
-                try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                createdDirectoryCount += 1
-            }
-        }
-        if createdDirectoryCount > 0 {
-            log("Created missing MCP data directories (count_bucket=\(MCPLogPrivacy.countBucket(createdDirectoryCount)))")
-        }
+        createMissingCaptureDirectories(directories.directoriesToCreate)
 
         // Create and populate index
         let index: TranscriptIndex
@@ -62,11 +56,10 @@ struct TranscriptedMCP {
             // Meaning search goes through the shared embedding process. Nothing
             // starts here: the meaning index begins on the first tool call, and
             // only when the model and the program are installed.
-            let meetingDirs = directories.meetingDirs
             index = try TranscriptIndex(
                 indexDir: directories.indexDir,
                 embedder: EmbeddingBackend.shared(supportRoot: supportRoot()),
-                meetingTitle: { frontmatterMeetingTitle(for: $0, meetingDirs: meetingDirs) },
+                meetingTitle: { frontmatterMeetingTitle(for: $0, meetingDirs: library.current.meetingDirs) },
                 enabledKinds: { sourcesLoader.current().enabledKinds }
             )
         } catch {
@@ -76,24 +69,7 @@ struct TranscriptedMCP {
 
         // Snapshot each directory before initial indexing. Changes during that
         // pass remain visible to the watcher's first catch-up scan.
-        let watchers = directories.watchedDirectories.enumerated().map { offset, directory in
-            // One watcher's timer resumes meaning indexing that was put off
-            // (another helper held the lock, or a pass failed and backed off).
-            FileWatcher(
-                directory: directory,
-                onPeriodicTick: offset == 0 ? { index.meaning?.notePeriodicTick() } : nil
-            ) {
-                do {
-                    try index.reconcile(
-                        meetingDirs: directories.meetingDirs,
-                        dictationDirs: directories.dictationDirs,
-                        writingDirs: directories.writingDirs
-                    )
-                } catch {
-                    log("Failed to reconcile the watched capture index")
-                }
-            }
-        }
+        let watchers = MCPLibraryWatchers(index: index, library: library)
         do {
             try MCPStartupIndexing.prepareForAttach(
                 index: index,
@@ -109,7 +85,7 @@ struct TranscriptedMCP {
             log("MCP startup failed during lexical index preparation")
             throw error
         }
-        watchers.forEach { $0.start() }
+        watchers.start()
 
         // Create MCP server
         let server = Server(
@@ -122,7 +98,11 @@ struct TranscriptedMCP {
             )
         )
 
-        await registerToolHandlers(server: server, index: index, directories: directories) {
+        await registerToolHandlers(
+            server: server,
+            index: index,
+            directories: { watchers.followLibrary() }
+        ) {
             sourcesLoader.current()
         }
 
@@ -136,8 +116,21 @@ struct TranscriptedMCP {
 
         await server.waitUntilCompleted()
 
-        watchers.forEach { $0.stop() }
+        watchers.stop()
         log("MCP server stopped")
+    }
+
+    static func createMissingCaptureDirectories(_ directories: [URL]) {
+        var createdDirectoryCount = 0
+        for directory in directories {
+            if !FileManager.default.fileExists(atPath: directory.path) {
+                try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                createdDirectoryCount += 1
+            }
+        }
+        if createdDirectoryCount > 0 {
+            log("Created missing MCP data directories (count_bucket=\(MCPLogPrivacy.countBucket(createdDirectoryCount)))")
+        }
     }
 
     private static let helpText = """
@@ -276,5 +269,87 @@ private struct TranscriptedMCPSelfTestResult: Codable {
         case meetingFileCount = "meeting_file_count"
         case dictationFileCount = "dictation_file_count"
         case writingFileCount = "writing_file_count"
+    }
+}
+
+/// The capture-folder watchers of a running server. When the app moves or
+/// switches the capture library they are pointed at the new folders and the
+/// index is reconciled against them, so tools stop reading the old ones.
+final class MCPLibraryWatchers: @unchecked Sendable {
+    private let lock = NSLock()
+    private let index: TranscriptIndex
+    private let library: MCPLiveDirectories
+    private var watchers: [FileWatcher] = []
+
+    init(index: TranscriptIndex, library: MCPLiveDirectories) {
+        self.index = index
+        self.library = library
+        watchers = makeWatchers(for: library.current)
+    }
+
+    func start() {
+        lock.withLock { watchers.forEach { $0.start() } }
+    }
+
+    func stop() {
+        lock.withLock { watchers.forEach { $0.stop() } }
+    }
+
+    /// The folders to read now. Checks for a library change first (one
+    /// `stat` per record file) and follows it before answering.
+    func followLibrary() -> TranscriptedDataDirectories {
+        lock.withLock {
+            guard let moved = library.refresh() else { return }
+            log("Capture library changed; following it")
+            watchers.forEach { $0.stop() }
+            TranscriptedMCP.createMissingCaptureDirectories(
+                moved.directoriesToCreate.filter { $0.standardizedFileURL != moved.indexDir.standardizedFileURL }
+            )
+            // Snapshot before reconciling, as at startup.
+            watchers = makeWatchers(for: moved)
+            reconcile(moved)
+            watchers.forEach { $0.start() }
+        }
+        return library.current
+    }
+
+    private func makeWatchers(for directories: TranscriptedDataDirectories) -> [FileWatcher] {
+        let index = index
+        let library = library
+        return directories.watchedDirectories.enumerated().map { offset, directory in
+            // One watcher's timer resumes meaning indexing that was put off
+            // (another helper held the lock, or a pass failed and backed off)
+            // and notices a library change no tool call has seen yet.
+            FileWatcher(
+                directory: directory,
+                onPeriodicTick: offset == 0 ? { [weak self] in
+                    index.meaning?.notePeriodicTick()
+                    _ = self?.followLibrary()
+                } : nil
+            ) {
+                let current = library.current
+                do {
+                    try index.reconcile(
+                        meetingDirs: current.meetingDirs,
+                        dictationDirs: current.dictationDirs,
+                        writingDirs: current.writingDirs
+                    )
+                } catch {
+                    log("Failed to reconcile the watched capture index")
+                }
+            }
+        }
+    }
+
+    private func reconcile(_ directories: TranscriptedDataDirectories) {
+        do {
+            try index.reconcile(
+                meetingDirs: directories.meetingDirs,
+                dictationDirs: directories.dictationDirs,
+                writingDirs: directories.writingDirs
+            )
+        } catch {
+            log("Failed to reconcile the moved capture library")
+        }
     }
 }

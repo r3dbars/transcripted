@@ -140,6 +140,7 @@ enum AgentMCPConnectorError: LocalizedError, Equatable {
     case agentCLITimedOut(AgentMCPAgent)
     case codexConfigUsesInlineServers
     case codexConfigDefinesServerInUnsupportedForm
+    case codexConfigUnreadable
 
     var errorDescription: String? {
         switch self {
@@ -156,6 +157,8 @@ enum AgentMCPConnectorError: LocalizedError, Equatable {
             return "Your Codex config defines mcp_servers inline. Add Transcripted there manually, or convert it to [mcp_servers.transcripted] table form."
         case .codexConfigDefinesServerInUnsupportedForm:
             return "Your Codex config already defines mcp_servers.transcripted in a form Transcripted can't safely edit. Remove or update that entry in ~/.codex/config.toml, then connect again."
+        case .codexConfigUnreadable:
+            return "Your Codex config at ~/.codex/config.toml couldn't be read as UTF-8 text, so Transcripted left it unchanged. Fix or remove that file, then connect again."
         }
     }
 }
@@ -351,7 +354,18 @@ enum AgentMCPConnector {
             withIntermediateDirectories: true
         )
 
-        let existing = (try? String(contentsOf: configURL, encoding: .utf8)) ?? ""
+        // A missing config starts empty. One that exists but can't be read as
+        // UTF-8 text must never be treated as empty: rewriting it would drop
+        // every other server the user configured.
+        let existing: String
+        if fileManager.fileExists(atPath: configURL.path) {
+            guard let text = try? String(contentsOf: configURL, encoding: .utf8) else {
+                throw AgentMCPConnectorError.codexConfigUnreadable
+            }
+            existing = text
+        } else {
+            existing = ""
+        }
         let updated = try codexConfigText(updating: existing, commandPath: helperCommandPath)
         guard updated != existing else {
             fileManager.restrictFileToOwnerOnly(at: configURL)

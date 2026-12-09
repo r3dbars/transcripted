@@ -350,7 +350,7 @@ final class ToolHandlersTests: XCTestCase {
         XCTAssertEqual(writingPayload.indexedWritingDays, 0)
         XCTAssertEqual(writingPayload.indexedWritingEntries, 0)
         XCTAssertTrue(writingPayload.hint.contains("No writing is indexed"))
-        XCTAssertTrue(writingPayload.hint.contains("Capture my writing is on (Transcripted › Agent page)"))
+        XCTAssertTrue(writingPayload.hint.contains("the Writing switch is on (Transcripted › Agent page)"))
     }
 
     func testSearchContextAliasTracksSearchTelemetry() throws {
@@ -391,6 +391,16 @@ final class ToolHandlersTests: XCTestCase {
         let profile = try JSONDecoder().decode(PersonProfile.self, from: Data(resultText(foundResult).utf8))
         XCTAssertEqual(profile.name, "Jenny Wen")
         XCTAssertEqual(profile.meetingCount, 1)
+        // Every other tool replies in snake_case; who_is must too.
+        let raw = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(resultText(foundResult).utf8)) as? [String: Any]
+        )
+        XCTAssertEqual(raw["meeting_count"] as? Int, 1)
+        XCTAssertNotNil(raw["total_word_count"])
+        XCTAssertNil(raw["meetingCount"])
+        let firstMeeting = try XCTUnwrap((raw["recent_meetings"] as? [[String: Any]])?.first)
+        XCTAssertNotNil(firstMeeting["word_count"])
+        XCTAssertNotNil(firstMeeting["other_speakers"])
         XCTAssertEqual(telemetry.observations.last?.toolKind, "speaker_lookup")
         XCTAssertEqual(telemetry.observations.last?.captureKind, "meeting")
         XCTAssertEqual(telemetry.observations.last?.result, "success")

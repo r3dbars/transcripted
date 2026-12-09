@@ -246,7 +246,7 @@ struct AgentConnectionSettingsPage: View {
             }
 
             if agent == .claudeDesktop, let claudeDesktopSelfTest {
-                Text("\(claudeDesktopSelfTest.meetingFileCount) meetings, \(claudeDesktopSelfTest.dictationFileCount) dictation files visible.")
+                Text("\(claudeDesktopSelfTest.meetingFileCount) \(claudeDesktopSelfTest.meetingFileCount == 1 ? "meeting" : "meetings"), \(claudeDesktopSelfTest.dictationFileCount) dictation \(claudeDesktopSelfTest.dictationFileCount == 1 ? "file" : "files") visible.")
                     .font(LibraryTokens.meta)
                     .monospacedDigit()
                     .foregroundStyle(LibraryTokens.ink2)
