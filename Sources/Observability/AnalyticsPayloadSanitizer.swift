@@ -16,7 +16,8 @@ enum AnalyticsPayloadSanitizer {
 
     static func sanitizeProperties(
         _ properties: [String: String],
-        allowedKeys: Set<String>
+        allowedKeys: Set<String>,
+        allowedFailureKind: String? = nil
     ) -> [String: String] {
         var sanitized: [String: String] = [:]
 
@@ -25,6 +26,7 @@ enum AnalyticsPayloadSanitizer {
             guard !shouldDrop(key: key) else { continue }
             guard WorkCircuitDiagnostics.allows(key: key, value: value) else { continue }
             guard SpeakerAccuracyAnalyticsValues.allows(key: key, value: value) else { continue }
+            if key == "failure_kind", let allowedFailureKind, value != allowedFailureKind { continue }
             if uuidValuedKeys.contains(key), PayloadSanitizationCore.uuid(value) == nil { continue }
             if categoryValuedKeys.contains(key), PayloadSanitizationCore.category(value) == nil { continue }
 

@@ -1,17 +1,29 @@
 import Foundation
 
 func testParakeetShortAudioGate() {
-    runSuite("Every empty-dictation reason has an allowlisted fleet event") {
-        for reason: DictationEmptyTranscriptionReason in [
-            .noSpeech, .recordingTooShort, .modelFailure, .audioNeedsRecovery, .otherLanguage
-        ] {
-            let policy = AnalyticsEventPolicy.policy(forEvent: reason.analyticsEventName)
-            assertNotNil(policy, "\(reason.rawValue) must not be silently dropped by AnalyticsReporter")
-            assertTrue(
-                policy?.allowedProperties.contains("duration_bucket") == true &&
-                    policy?.allowedProperties.contains("trigger") == true,
-                "empty-dictation telemetry must keep only useful categorical context"
+    runSuite("Each terminal dictation event sends its specific failure kind") {
+        let cases: [(DictationEmptyTranscriptionReason, String)] = [
+            (.noSpeech, "no_speech"), (.recordingTooShort, "recording_too_short"),
+            (.modelFailure, "model_failure"), (.audioNeedsRecovery, "audio_needs_recovery"),
+            (.otherLanguage, "other_language"),
+        ]
+        for (reason, expectedKind) in cases {
+            guard let policy = AnalyticsEventPolicy.policy(forEvent: reason.analyticsEventName) else {
+                assertTrue(false, "Missing analytics policy for \(reason.analyticsEventName)")
+                continue
+            }
+            let context = reason.failureContext.merging(["duration_bucket": "1_4s", "trigger": "hotkey"]) { current, _ in current }
+            let sanitized = AnalyticsPayloadSanitizer.sanitizeProperties(
+                context, allowedKeys: policy.allowedProperties, allowedFailureKind: policy.allowedFailureKind
             )
+            assertEqual(sanitized, ["duration_bucket": "1_4s", "trigger": "hotkey", "failure_kind": expectedKind])
+
+            let unexpected = AnalyticsPayloadSanitizer.sanitizeProperties(
+                ["failure_kind": "arbitrary_device_label"],
+                allowedKeys: policy.allowedProperties.union(TelemetryContext.keys),
+                allowedFailureKind: policy.allowedFailureKind
+            )
+            assertNil(unexpected["failure_kind"], "the event accepts only its own kind")
         }
     }
     runSuite("Empty ASR keeps usable stopped audio after an empty focused retry") {
@@ -47,6 +59,7 @@ func testParakeetShortAudioGate() {
 
         assertFalse(decision.shouldTranscribe, "sub-second dictation should be skipped")
         assertEqual(decision.event, "recording_too_short", "short dictation should emit the non-error skip event")
+        assertEqual(decision.context["failure_kind"], "recording_too_short")
         assertEqual(decision.message, "Dictation audio too short for transcription", "short dictation should use the user-facing skip message")
         assertEqual(decision.context["native_samples"], "24000", "native sample count should be preserved for diagnostics")
         assertEqual(decision.context["samples"], "8000", "resampled sample count should be preserved for diagnostics")

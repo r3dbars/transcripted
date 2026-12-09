@@ -370,23 +370,22 @@ extension DictationSessionController {
                         heldBackText: { appState.sttRouter.heldBackDictationText },
                         report: { emptyDecision in
                             appState.logger.log("DICTATION | no transcription (\(emptyReason.rawValue)), cancelling")
+                            let duration = CFAbsoluteTimeGetCurrent() - self.sessionStartTime
+                            let failureContext = emptyReason.failureContext
                             EventReporter.shared.capture(
                                 level: .warning,
                                 engine: "overlay",
                                 event: emptyReason.localEventName,
                                 message: emptyReason.localEventMessage,
                                 context: self.dictationContext(
-                                    extra: [
-                                        "duration_ms": "\(Int((CFAbsoluteTimeGetCurrent() - self.sessionStartTime) * 1000))",
-                                        "trigger": self.currentDictationTrigger.rawValue,
-                                        "reason": emptyReason.rawValue
-                                    ]
+                                    extra: failureContext.merging([
+                                        "duration_ms": "\(Int(duration * 1000))",
+                                    ]) { current, _ in current }
                                 )
                             )
                             var analyticsExtra = [
-                                "duration_bucket": AnalyticsReporter.durationBucket(
-                                    seconds: CFAbsoluteTimeGetCurrent() - self.sessionStartTime
-                                ),
+                                "duration_bucket": AnalyticsReporter.durationBucket(seconds: duration),
+                                "failure_kind": emptyReason.rawValue,
                                 "trigger": self.currentDictationTrigger.rawValue,
                             ]
                             if emptyReason == .recordingTooShort {
@@ -403,7 +402,7 @@ extension DictationSessionController {
                                 stage: "dictation_transcribe",
                                 result: emptyDecision.countsAsCancelled ? .cancelled : .giveUp,
                                 failureKind: emptyReason.frictionFailureKind,
-                                elapsedBucket: AnalyticsReporter.durationBucket(seconds: CFAbsoluteTimeGetCurrent() - self.sessionStartTime),
+                                elapsedBucket: analyticsExtra["duration_bucket"],
                                 routeShape: self.dictationAnalyticsProperties()["route_shape"],
                                 modelState: ProductFrictionTelemetry.modelState(isReady: appState.sttRouter.isModelLoaded)
                             )
