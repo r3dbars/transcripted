@@ -230,6 +230,43 @@ enum TextRole: CaseIterable, Sendable {
     }
 }
 
+/// SF Symbol sizes. Icons are glyphs, not text, so they stay out of `TextRole`;
+/// this is the small set a screen picks from instead of a one-off point size.
+/// Use `Image(systemName:).font(IconSize.chevron.font(weight: .semibold))`.
+extension DesignTokens {
+    enum IconSize: CaseIterable, Sendable {
+        /// Disclosure chevrons and tiny dismiss marks. 9.
+        case chevron
+        /// Inline glyphs beside small text: search, check, clear. 11.
+        case glyph
+        /// Icon buttons and info marks. 12.
+        case control
+        /// Transport controls and alert glyphs. 14.
+        case large
+
+        var points: CGFloat {
+            switch self {
+            case .chevron: return 9
+            case .glyph: return 11
+            case .control: return 12
+            case .large: return 14
+            }
+        }
+
+        func font(weight: Font.Weight = .regular) -> Font {
+            .system(size: points, weight: weight)
+        }
+    }
+
+    /// Always-dark card surface for review cards that sit on the paper
+    /// background but must look like the black island (the Speakers "Who
+    /// spoke?" cards). Near-black, a touch cooler than `NotchIslandPalette`'s
+    /// pure black so the card edge still reads on a dark window.
+    static let darkCardSurface = Color(red: 0.043, green: 0.043, blue: 0.047)
+    /// Edge of `darkCardSurface`: the same hue, one step lighter.
+    static let darkCardEdge = Color(red: 0.07, green: 0.07, blue: 0.075)
+}
+
 extension View {
     /// Applies a text role: font, tracking and (for `.label`) uppercase.
     func textRole(_ role: TextRole, weight: Font.Weight? = nil) -> some View {
