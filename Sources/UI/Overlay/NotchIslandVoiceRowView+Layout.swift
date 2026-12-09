@@ -318,7 +318,7 @@ extension NotchIslandVoiceRowView {
                 self.rebuildBelow()
                 self.onChange?()
             }
-            more.setAccessibilityLabel("Show \(names.hidden) more invitees")
+            more.setAccessibilityLabel("Show \(names.hidden) more \(names.hidden == 1 ? "invitee" : "invitees")")
             views.append(more)
         }
         let chips = NSStackView()

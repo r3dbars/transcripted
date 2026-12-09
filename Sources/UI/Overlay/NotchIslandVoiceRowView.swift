@@ -208,6 +208,12 @@ final class NotchIslandVoiceRowView: NSView, NSTextFieldDelegate {
         }
     }
 
+    /// Mid-answer: an open name box with the keyboard or words in it
+    /// (`Policy.isAnswering`).
+    var isAnswering: Bool {
+        Policy.isAnswering(answered: isAnswered, fieldFocused: titleField.isFocused, typed: nameField.stringValue)
+    }
+
     /// The name this voice has been given here, so invitee chips don't
     /// offer the same person twice.
     var chosenName: String? {

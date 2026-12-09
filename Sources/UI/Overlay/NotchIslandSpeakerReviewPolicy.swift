@@ -583,15 +583,18 @@ enum NotchIslandSpeakerReviewPolicy {
         /// Nothing yet: Later with the untouched default You. Nothing is
         /// written that the person never chose; it waits for a Done.
         case waits
-        /// Saved as You (Done with the default, or You chosen again).
+        /// Saved as You (Done with the default, or You chosen again, including
+        /// "Not just me?" then "Just me").
         case savesYou
         /// Its own answer, like any other voice (the person said "Not just me").
         case savesOwnAnswer
     }
 
-    static func micVoiceOnFinish(_ finish: Finish, keepMicAsYou: Bool, startedAsYou: Bool) -> MicVoiceOnFinish {
+    static func micVoiceOnFinish(
+        _ finish: Finish, keepMicAsYou: Bool, startedAsYou: Bool, toggled: Bool
+    ) -> MicVoiceOnFinish {
         guard keepMicAsYou else { return .savesOwnAnswer }
-        let untouched = keepMicAsYou == startedAsYou
+        let untouched = micYouIsUntouchedDefault(keepMicAsYou: keepMicAsYou, startedAsYou: startedAsYou, toggled: toggled)
         return finish == .later && untouched ? .waits : .savesYou
     }
 
@@ -685,6 +688,14 @@ enum NotchIslandSpeakerReviewPolicy {
     /// holds it too: closing would save a half-typed name.
     static func hardCapClosesNow(hovered: Bool, answering: Bool) -> Bool {
         !hovered && !answering
+    }
+
+    /// Whether an open name box is an answer under way: it has the keyboard
+    /// or something typed. An empty "Not Taylor?" box left behind (Escape, a
+    /// click elsewhere) is not, so it doesn't hold the hard cap forever.
+    static func isAnswering(answered: Bool, fieldFocused: Bool, typed: String) -> Bool {
+        guard !answered else { return false }
+        return fieldFocused || !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// The asked and recognized voices of one review, keyed for looking up

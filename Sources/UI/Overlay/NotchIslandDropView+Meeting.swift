@@ -18,23 +18,36 @@ extension NotchIslandDropView {
             liveTranscriptView.removeFromSuperview()
             stack.addArrangedSubview(liveTranscriptView) // not add(): it pins its own size
             readableText.append(liveTranscriptView)
-            DispatchQueue.main.async { [weak liveTranscriptView] in liveTranscriptView?.scrollToNewest() }
+            // A rebuild while open (Mute, the call-audio pill) keeps a reader
+            // who scrolled up where they were; opening shows the newest words.
+            if !liveTranscriptView.readerScrolledUp {
+                DispatchQueue.main.async { [weak liveTranscriptView] in liveTranscriptView?.scrollToNewest() }
+            }
             add(buttonRow(leading: leading + [warning].compactMap { $0 }, trailing: trailing))
         } else {
             var micMuted = false
-            if case .meetingControls(_, _, _, _, .meetingMicUnmute?) = drop { micMuted = true }
-            add(buttonRow(leading: [sidesLabel(micMuted: micMuted)] + leading + [warning].compactMap { $0 }, trailing: trailing))
+            var callAudioNote: NotchIslandMeetingContent.CallAudioNote?
+            if case .meetingControls(let note, _, _, _, let micAction) = drop {
+                callAudioNote = note
+                if case .meetingMicUnmute? = micAction { micMuted = true }
+            }
+            let sides = sidesLabel(micMuted: micMuted, callAudioNote: callAudioNote)
+            add(buttonRow(leading: [sides] + leading + [warning].compactMap { $0 }, trailing: trailing))
         }
     }
 
-    /// Copy, which shows a checkmark for a beat.
+    /// Copy, which shows a checkmark for a beat once it copied something.
     func copyTranscriptButton(_ spec: NotchIslandDropButton) -> NotchIslandButton {
         let button = self.button(spec.title, Self.style(for: spec), spec.action, symbol: spec.symbol,
                                  accessibilityLabel: spec.accessibilityLabel)
         let symbol = spec.symbol ?? "doc.on.doc"
         let label = spec.accessibilityLabel ?? spec.title
         button.onPress = { [weak self, weak button] in
+            // Copy reads the same log and copies nothing while it's empty, so
+            // no checkmark or "Copied" before any words arrive.
+            let copies = !LiveMeetingCaptions.shared.log.isEmpty
             self?.onAction?(.meetingCopyTranscript)
+            guard copies else { return }
             button?.replaceSymbol("checkmark")
             button?.setAccessibilityLabel("Copied")
             Task { @MainActor [weak button] in
@@ -48,7 +61,7 @@ extension NotchIslandDropView {
 
     /// "● You · ● Others": who the recording hears, each dot lit by its
     /// side's level. A muted mic greys your dot.
-    private func sidesLabel(micMuted: Bool) -> NSView {
+    private func sidesLabel(micMuted: Bool, callAudioNote: NotchIslandMeetingContent.CallAudioNote?) -> NSView {
         let you = Self.dot(micMuted ? NSColor(white: 1, alpha: 0.3) : NotchIslandPalette.accent)
         let others = Self.dot(NSColor(white: 1, alpha: 0.78))
         meetingDots = (you, others)
@@ -64,9 +77,9 @@ extension NotchIslandDropView {
         strip.setCustomSpacing(10, after: separator)
         strip.setAccessibilityElement(true)
         strip.setAccessibilityRole(.staticText)
-        strip.setAccessibilityLabel(micMuted
-            ? "Recording others, \(NotchIslandMeetingCopy.micMuted.lowercased())"
-            : "Recording: \(NotchIslandMeetingCopy.bothSides)")
+        strip.setAccessibilityLabel(
+            NotchIslandDropButtons.meetingSidesAccessibilityLabel(callAudioNote: callAudioNote, micMuted: micMuted)
+        )
         return strip
     }
 

@@ -77,7 +77,9 @@ enum NotchIslandDropButtons {
             var buttons = [NotchIslandDropButton(title: dismissTitle, role: .standard,
                                                  action: .dictationDismissMessage, countdown: ring)]
             if let title = message.actionTitle ?? (message.preview != nil ? "Paste" : nil) {
-                buttons.append(.init(title: title, role: .primary, action: .dictationMessageAction))
+                let opensSystemSettings = title == StaleAccessibilityGrantCopy.islandActionTitle
+                buttons.append(.init(title: title, role: .primary, action: .dictationMessageAction,
+                                     accessibilityLabel: opensSystemSettings ? openSystemSettingsAccessibilityLabel : nil))
             }
             return buttons
         case .justInserted:
@@ -142,7 +144,8 @@ enum NotchIslandDropButtons {
             if grantsSystemAudio || grantsMicrophone {
                 // The meeting overlay's primary action opens the matching
                 // Settings pane while the start's denial is on screen.
-                buttons.append(.init(title: "Open Settings", role: .primary, action: .meetingOpen))
+                buttons.append(.init(title: "Open Settings", role: .primary, action: .meetingOpen,
+                                     accessibilityLabel: openSystemSettingsAccessibilityLabel))
             } else if canOpen {
                 buttons.append(.init(title: "Open", role: .primary, action: .meetingOpen))
             }
@@ -167,6 +170,10 @@ enum NotchIslandDropButtons {
 
     static let copyTranscriptTip = "Copy live transcript"
 
+    /// The island's "Open Settings" opens System Settings, not Transcripted's
+    /// own; VoiceOver says which.
+    static let openSystemSettingsAccessibilityLabel = "Open System Settings"
+
     /// The recording footer's amber pill, or nil when all is well. One at
     /// most: call audio trouble first, then a muted mic.
     static func meetingWarning(for drop: NotchIslandDrop) -> NotchIslandMeetingWarning? {
@@ -184,11 +191,25 @@ enum NotchIslandDropButtons {
         return nil
     }
 
+    /// What VoiceOver hears on the recording strip ("● You · ● Others"): who
+    /// is actually being recorded. Call audio off (or only on from the next
+    /// meeting) leaves just your mic; a muted mic leaves just the call.
+    static func meetingSidesAccessibilityLabel(
+        callAudioNote: NotchIslandMeetingContent.CallAudioNote?, micMuted: Bool
+    ) -> String {
+        let callAudioRecords = callAudioNote == nil
+        switch (callAudioRecords, micMuted) {
+        case (true, false): return "Recording: \(NotchIslandMeetingCopy.bothSides)"
+        case (true, true): return "Recording others, \(NotchIslandMeetingCopy.micMuted.lowercased())"
+        case (false, false): return "Recording: You"
+        case (false, true): return "Recording no one, \(NotchIslandMeetingCopy.micMuted.lowercased())"
+        }
+    }
+
     /// What VoiceOver hears on a button with a countdown ring: what happens
     /// by itself when the ring runs out, and when.
     static func countdownAccessibilityValue(for action: NotchIslandAction, secondsLeft: Int) -> String {
-        let seconds = max(0, secondsLeft)
-        let when = "in \(seconds) \(seconds == 1 ? "second" : "seconds")"
+        let when = countdownWhen(secondsLeft: secondsLeft)
         switch action {
         case .meetingPrompt(_, .inactivity(_, _)):
             return "Stops \(when)"
@@ -201,6 +222,17 @@ enum NotchIslandDropButtons {
         default:
             return "Goes ahead by itself \(when)"
         }
+    }
+
+    /// The same words for a ring that just closes its view (the speaker
+    /// review's Later or Done): "Closes in 12 seconds".
+    static func closesCountdownAccessibilityValue(secondsLeft: Int) -> String {
+        "Closes \(countdownWhen(secondsLeft: secondsLeft))"
+    }
+
+    private static func countdownWhen(secondsLeft: Int) -> String {
+        let seconds = max(0, secondsLeft)
+        return "in \(seconds) \(seconds == 1 ? "second" : "seconds")"
     }
 
     static func insertTitle(appName: String?) -> String {
