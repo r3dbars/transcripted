@@ -50,23 +50,24 @@ func testMeetingFailureKind() {
         )
     }
 
-    runSuite("Cohere Nano's load and transcribe failures get their own failure kinds") {
-        assertEqual(
-            MeetingFailureKind.classify(message: "\(TranscriptionModelChoice.cohereNano.title) model not loaded"),
-            .modelNotLoaded,
-            "a Nano that never loaded is a model problem, not a generic pipeline failure"
-        )
-        assertEqual(MeetingFailureKind.classify(message: "Cohere Nano model not loaded"), .modelNotLoaded)
-        assertEqual(
-            MeetingFailureKind.classify(message: "Cohere Nano failed to transcribe this audio."),
-            .transcriptionInferenceFailed,
-            "a Nano decode failure is an inference failure"
-        )
-        assertEqual(
-            MeetingFailureKind.classify(errorKind: nil, message: "Retry failed: Cohere Nano failed to transcribe this audio."),
-            .transcriptionInferenceFailed,
-            "the retry prefix doesn't hide the kind"
-        )
+    runSuite("Cohere Nano and Cohere Transcribe 2B load and transcribe failures get their own failure kinds") {
+        for model in [TranscriptionModelChoice.cohereNano, .cohereTranscribe2B] {
+            assertEqual(
+                MeetingFailureKind.classify(message: "\(model.title) model not loaded"),
+                .modelNotLoaded,
+                "\(model.title) not loaded is a model problem, not a generic pipeline failure"
+            )
+            assertEqual(
+                MeetingFailureKind.classify(message: "\(model.title) failed to transcribe this audio."),
+                .transcriptionInferenceFailed,
+                "\(model.title) decode failure is an inference failure"
+            )
+            assertEqual(
+                MeetingFailureKind.classify(errorKind: nil, message: "Retry failed: \(model.title) failed to transcribe this audio."),
+                .transcriptionInferenceFailed,
+                "the retry prefix doesn't hide the kind for \(model.title)"
+            )
+        }
     }
 
     runSuite("MeetingFailureKind classifies recording-too-short errors") {

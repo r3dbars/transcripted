@@ -57,25 +57,72 @@ func testSTTRouterPolicy() {
                   "an unknown id shows no label rather than a wrong one")
     }
 
-    runSuite("A meeting saved by Cohere Nano is labeled Cohere Nano, never Parakeet") {
+    runSuite("A meeting saved by Cohere Nano or Cohere Transcribe 2B is labeled accurately, never Parakeet") {
         let nano = TranscriptionModelChoice.cohereNano
         assertEqual(nano.transcriptionEngineIdentifier, "cohere_nano_local")
         assertEqual(nano.transcriptionEngineDisplayName, "Cohere Nano")
         assertEqual(TranscriptionModelChoice.shortTitle(forTranscriptionEngineIdentifier: "cohere_nano_local"), "Cohere Nano",
                     "Home shows Cohere Nano for a transcript Nano made")
-        for parakeet in [TranscriptionModelChoice.parakeetTDTv3, .parakeetUltraExperimental] {
-            assertTrue(nano.transcriptionEngineIdentifier != parakeet.transcriptionEngineIdentifier,
-                       "Nano's saved engine id must not be \(parakeet.rawValue)'s")
+
+        let twoB = TranscriptionModelChoice.cohereTranscribe2B
+        assertEqual(twoB.transcriptionEngineIdentifier, "cohere_transcribe_2b_local")
+        assertEqual(twoB.transcriptionEngineDisplayName, "Cohere Transcribe 2B")
+        assertEqual(TranscriptionModelChoice.shortTitle(forTranscriptionEngineIdentifier: "cohere_transcribe_2b_local"), "Cohere 2B",
+                    "Home shows Cohere 2B for a transcript Cohere Transcribe 2B made")
+
+        for cohere in [nano, twoB] {
+            for parakeet in [TranscriptionModelChoice.parakeetTDTv3, .parakeetUltraExperimental] {
+                assertTrue(cohere.transcriptionEngineIdentifier != parakeet.transcriptionEngineIdentifier,
+                           "\(cohere.rawValue)'s saved engine id must not be \(parakeet.rawValue)'s")
+            }
+            assertFalse(cohere.transcriptionEngineDisplayName.contains("Parakeet"))
         }
-        assertFalse(nano.transcriptionEngineDisplayName.contains("Parakeet"))
     }
 
-    runSuite("Cohere Nano runs on its own runtime, not Parakeet's or Whisper's") {
-        let nano = TranscriptionModelChoice.cohereNano
-        assertEqual(nano.runtime, .cohereNano, "Nano loads and waits on its own engine")
-        assertNil(nano.parakeetVariant, "Nano has no Parakeet variant, so it never packs meeting segments into Parakeet's window")
-        assertFalse(nano.isWhisper, "Nano is not a Whisper model")
-        assertNil(nano.whisperKitModelName, "Nano never asks WhisperKit for a bundle")
+    runSuite("Cohere Nano and Cohere Transcribe 2B share the Cohere runtime, not Parakeet's or Whisper's") {
+        for model in [TranscriptionModelChoice.cohereNano, .cohereTranscribe2B] {
+            assertEqual(model.runtime, .cohere, "\(model.rawValue) loads and waits on the Cohere engine")
+            assertTrue(model.isCohere)
+            assertNil(model.parakeetVariant, "\(model.rawValue) has no Parakeet variant, so it never packs meeting segments into Parakeet's window")
+            assertFalse(model.isWhisper, "\(model.rawValue) is not a Whisper model")
+            assertNil(model.whisperKitModelName, "\(model.rawValue) never asks WhisperKit for a bundle")
+        }
+    }
+
+    runSuite("CohereModelStatePolicy scopes shared engine state to the owning variant") {
+        assertEqual(
+            CohereModelStatePolicy.state(
+                for: .nano,
+                owner: .nano,
+                storedState: .ready,
+                emittedState: .downloading(progress: 0.4),
+                isDownloaded: false
+            ),
+            .downloading(progress: 0.4),
+            "owning variant receives the emitted state"
+        )
+        assertEqual(
+            CohereModelStatePolicy.state(
+                for: .transcribe2B,
+                owner: .nano,
+                storedState: .ready,
+                emittedState: .ready,
+                isDownloaded: false
+            ),
+            .notLoaded,
+            "unloaded non-owner variant must not inherit Nano's ready state"
+        )
+        assertEqual(
+            CohereModelStatePolicy.state(
+                for: .nano,
+                owner: .transcribe2B,
+                storedState: .downloading(progress: 0.5),
+                emittedState: .downloading(progress: 0.5),
+                isDownloaded: true
+            ),
+            .cached,
+            "downloaded non-owner variant reports cached while the other variant downloads"
+        )
     }
 
     runSuite("STTRouter policy — Parakeet routes to the parakeet engine") {
@@ -114,9 +161,9 @@ func testSTTRouterPolicy() {
 
     runSuite("STTRouter policy — every model classifies to exactly one engine") {
         // Mirror STTRouter's switch: every case must map to exactly one of the
-        // parakeet, whisper or Cohere Nano engine paths.
+        // parakeet, whisper or Cohere engine paths.
         for model in TranscriptionModelChoice.allCases {
-            let enginePaths = ["parakeet", "whisper", "cohere_nano"].filter { $0 == model.engineName }
+            let enginePaths = ["parakeet", "whisper", "cohere_nano", "cohere_transcribe_2b"].filter { $0 == model.engineName }
             assertEqual(
                 enginePaths.count,
                 1,
@@ -165,6 +212,10 @@ func testSTTRouterPolicy() {
             TranscriptionModelChoice.cohereNano.transcriptionEngineIdentifier,
             "cohere_nano_local"
         )
+        assertEqual(
+            TranscriptionModelChoice.cohereTranscribe2B.transcriptionEngineIdentifier,
+            "cohere_transcribe_2b_local"
+        )
 
         // Identifiers must be unique across all cases.
         let ids = TranscriptionModelChoice.allCases.map { $0.transcriptionEngineIdentifier }
@@ -197,6 +248,7 @@ func testSTTRouterPolicy() {
         assertEqual(TranscriptionModelChoice.whisperLargeV3Turbo.rawValue, "whisper-large-v3-turbo")
         assertEqual(TranscriptionModelChoice.parakeetUltraExperimental.rawValue, "parakeet-ultra-experimental")
         assertEqual(TranscriptionModelChoice.cohereNano.rawValue, "cohere-nano")
+        assertEqual(TranscriptionModelChoice.cohereTranscribe2B.rawValue, "cohere-transcribe-2b")
 
         for model in TranscriptionModelChoice.allCases {
             assertEqual(

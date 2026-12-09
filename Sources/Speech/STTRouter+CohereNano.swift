@@ -4,62 +4,75 @@ import NaturalLanguage
 import TranscriptedCore
 #endif
 
-/// Cohere Nano's routes through the shared router. Every caller has
-/// already taken a foreground lease on `.cohereNano`; a Nano failure is
-/// reported as Nano's, never retried on another model under Nano's name.
+/// Cohere Transcribe 2 (Nano and 2B) routes through the shared router. Every
+/// caller has already taken a foreground lease on `.cohere`; a Cohere failure
+/// is reported as that model's, never retried on another model under its name.
 extension STTRouter {
-    /// Cohere Nano's weights are on disk (Settings offers to remove them
-    /// while another model is selected).
-    var isCohereNanoDownloaded: Bool { cohereNano.isDownloaded }
-    var cohereNanoBytesOnDisk: Int64 { cohereNano.bytesOnDisk }
+    /// Whether a Cohere variant's weights are on disk (Settings offers to
+    /// remove unused downloads while another model is selected).
+    func isCohereDownloaded(for variant: CohereModelVariant) -> Bool {
+        cohereNano.isDownloaded(for: variant)
+    }
+
+    func cohereBytesOnDisk(for variant: CohereModelVariant) -> Int64 {
+        cohereNano.bytesOnDisk(for: variant)
+    }
 
     /// Live and saved dictation: the person's one language when they have
-    /// just one, otherwise Nano's own detection, and the cleanup setting
+    /// just one, otherwise Cohere's own detection, and the cleanup setting
     /// (Cohere's clean style for dictation, verbatim when cleanup is off).
-    func transcribeDictationWithCohereNano(_ samples: [Float]) async throws -> String {
-        guard cohereNano.isReady() else { throw Self.cohereNanoNotLoadedError }
+    func transcribeDictationWithCohere(_ samples: [Float], variant: CohereModelVariant) async throws -> String {
+        guard cohereNano.isReady(for: variant) else { throw Self.cohereNotLoadedError(for: variant) }
         let text = try await cohereNano.transcribe(
             samples,
+            variant: variant,
             style: DictationCleanupPreferences.isEnabled() ? .clean : .verbatim,
             languageCode: cohereNano.userLanguageHint()
         )
-        return Self.correctedCohereNanoText(text)
+        return Self.correctedCohereText(text)
     }
 
     /// Meetings, live meeting text, imports and retries: verbatim, in the
     /// saved or detected language (see `CohereNanoLanguagePolicy`).
-    func transcribeCohereNanoSegment(
+    func transcribeCohereSegment(
         _ samples: [Float],
+        variant: CohereModelVariant,
         language: TranscriptionLanguageContext?
     ) async throws -> String {
         let languageCode = try CohereNanoLanguagePolicy.languageCode(
             for: language,
             userHint: cohereNano.userLanguageHint()
         )
-        guard cohereNano.isReady() else { throw Self.cohereNanoNotLoadedError }
+        guard cohereNano.isReady(for: variant) else { throw Self.cohereNotLoadedError(for: variant) }
         do {
-            let text = try await cohereNano.transcribe(samples, style: .verbatim, languageCode: languageCode)
-            return Self.correctedCohereNanoText(text)
+            let text = try await cohereNano.transcribe(
+                samples,
+                variant: variant,
+                style: .verbatim,
+                languageCode: languageCode
+            )
+            return Self.correctedCohereText(text)
         } catch CohereNanoEngine.Failure.unsupportedLanguage {
             throw TranscriptionLanguageModelErrors.savedLanguageNeedsLanguageModel()
         }
     }
 
     /// A meeting or import's language, once, from up to three of its speech
-    /// windows. Nano doesn't report the language it heard, so each window is
+    /// windows. Cohere doesn't report the language it heard, so each window is
     /// transcribed with no hint and the text is classified on this Mac. The
     /// text stays in memory and is dropped here. Only windows that agree
     /// set a language; mixed or unclear speech keeps per-segment handling.
-    func resolveCohereNanoLanguage(
+    func resolveCohereLanguage(
         representativeSamples: [[Float]],
-        selection: TranscriptionLanguageSelection
+        selection: TranscriptionLanguageSelection,
+        variant: CohereModelVariant
     ) async throws -> TranscriptionLanguageContext {
         let unresolved = TranscriptionLanguageContext(selection: selection, languageCode: nil, resolution: .unsupported)
         if let code = try CohereNanoLanguagePolicy.languageCode(for: unresolved) {
             return TranscriptionLanguageContext(selection: selection, languageCode: code, resolution: .explicit)
         }
-        await initializeRetainedModel(.cohereNano)
-        guard cohereNano.isReady() else { return unresolved }
+        await initializeRetainedModel(variant.modelChoice)
+        guard cohereNano.isReady(for: variant) else { return unresolved }
         var observations: [String?] = []
         for samples in representativeSamples.prefix(3) {
             try Task.checkCancellation()
@@ -69,7 +82,12 @@ extension STTRouter {
                 continue
             }
             do {
-                let text = try await cohereNano.transcribe(window, style: .verbatim, languageCode: nil)
+                let text = try await cohereNano.transcribe(
+                    window,
+                    variant: variant,
+                    style: .verbatim,
+                    languageCode: nil
+                )
                 let recognizer = NLLanguageRecognizer()
                 recognizer.processString(text)
                 let best = recognizer.languageHypotheses(withMaximum: 1).first
@@ -92,24 +110,28 @@ extension STTRouter {
         }
     }
 
-    /// Deletes Cohere Nano's downloaded weights. Settings offers it only
-    /// while another Voice model is selected; a selected or in-use Nano is
+    /// Deletes a Cohere variant's downloaded weights. Settings offers it only
+    /// while another Voice model is selected; a selected or in-use variant is
     /// refused so a queued job never loses its model.
-    func removeCohereNanoDownload() async throws {
-        guard selectedModel != .cohereNano, !warmupOwnership.hasForegroundUse(on: .cohereNano) else {
-            throw CohereNanoEngine.Failure.inUse
+    func removeCohereDownload(for variant: CohereModelVariant) async throws {
+        let model = variant.modelChoice
+        guard selectedModel != model, !warmupOwnership.hasForegroundUse(of: model) else {
+            throw CohereNanoEngine.Failure.inUse(variant)
         }
         defer { objectWillChange.send() }
-        try await cohereNano.removeDownload()
+        try await cohereNano.removeDownload(variant: variant) { [weak self] in
+            guard let self else { return false }
+            return self.selectedModel != model && !self.warmupOwnership.hasForegroundUse(of: model)
+        }
     }
 
-    private static var cohereNanoNotLoadedError: NSError {
+    private static func cohereNotLoadedError(for variant: CohereModelVariant) -> NSError {
         NSError(domain: "STTRouter", code: 1, userInfo: [
-            NSLocalizedDescriptionKey: "\(TranscriptionModelChoice.cohereNano.title) model not loaded"
+            NSLocalizedDescriptionKey: "\(variant.modelChoice.title) model not loaded"
         ])
     }
 
-    private static func correctedCohereNanoText(_ text: String) -> String {
+    private static func correctedCohereText(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? trimmed : CustomDictionaryTextProcessor.apply(to: trimmed)
     }

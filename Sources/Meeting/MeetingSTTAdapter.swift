@@ -174,12 +174,12 @@ final class MeetingSTTAdapter: ObservableObject, SpeechToTextEngine {
         }
     }
 
-    /// Whisper and Cohere Nano read the language windows
+    /// Whisper and Cohere models read the language windows
     /// (STTRouter.resolveLanguage); Parakeet ignores them, so the pipeline
     /// skips the scan.
     var usesRepresentativeLanguageSamples: Bool {
         let model = activeJobModel ?? preparedModel ?? router.selectedModel
-        return model.isWhisper || model == .cohereNano
+        return model.isWhisper || model.isCohere
     }
 
     func resolveLanguage(

@@ -40,13 +40,15 @@ mkdir -p "$notices"
 cp -R "$runtime/licenses/." "$notices/"
 cp "$staging/APACHE-2.0.txt" "$notices/"
 cat > "$notices/MODEL.txt" <<'NOTICE'
-Cohere Labs Cohere Transcribe 2.0 Nano, licensed under Apache-2.0:
+Cohere Labs Cohere Transcribe 2.0 Nano and Cohere Transcribe 2.0 (2B), licensed under Apache-2.0:
 https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano
+https://huggingface.co/CohereLabs/cohere-transcribe-2.0
 
 Handy Computer converted the original weights to GGUF and quantized them to Q8_0:
 https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/tree/e964315c3683c5c767418452ccce0819f455ac11
+https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/tree/c5ee570b152bafdede71a08da15a10526d889209
 
-Transcripted downloads these weights when the user enables Nano. The bundled
-transcribe.cpp v0.6.0 runtime is released under the MIT license:
+Transcripted downloads these weights on demand when the user selects either Cohere
+model. The bundled transcribe.cpp v0.6.0 runtime is released under the MIT license:
 https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0
 NOTICE

@@ -14,7 +14,7 @@ struct MeetingLanguageSettingRow: View {
                 title: "Meeting language",
                 info: GeneralInfo(
                     title: "Meeting language",
-                    message: "The language new meetings and imported files are transcribed in, not dictation. With Whisper, Auto-detect checks speech from across the recording and keeps a language when the checks confidently agree; mixed or uncertain speech stays automatic. Parakeet always detects on its own. Cohere Nano can be set to one of its 14 languages and otherwise detects on its own. Pick a language when you know which will be spoken. With Whisper, a meeting whose audio is kept can be fixed with Transcribe again in… in its ⋯ menu."
+                    message: "The language new meetings and imported files are transcribed in, not dictation. With Whisper, Auto-detect checks speech from across the recording and keeps a language when the checks confidently agree; mixed or uncertain speech stays automatic. Parakeet always detects on its own. Cohere Nano and Cohere Transcribe 2B can be set to one of their 14 languages and otherwise detect on their own. Pick a language when you know which will be spoken. With Whisper, a meeting whose audio is kept can be fixed with Transcribe again in… in its ⋯ menu."
                 ),
                 automationIdentifier: "transcripted.settings.general.meeting-language",
                 showsDivider: false
@@ -61,14 +61,14 @@ struct MeetingLanguageSettingRow: View {
         switch model {
         case .whisperLargeV3Turbo:
             return nil
-        case .cohereNano:
+        case .cohereNano, .cohereTranscribe2B:
             guard savedIsWaiting else { return nil }
             return [
-                "Cohere Nano can't transcribe \(TranscriptionLanguagePreferences.displayName(for: saved)), so it detects languages automatically. It's saved for Whisper."
+                "\(model.title) can't transcribe \(TranscriptionLanguagePreferences.displayName(for: saved)), so it detects languages automatically. It's saved for Whisper."
             ]
         case .parakeetTDTv3, .parakeetUltraExperimental:
             var lines = [
-                "Choose Whisper or Cohere Nano to set a language. Parakeet detects languages automatically."
+                "Choose Whisper or Cohere to set a language. Parakeet detects languages automatically."
             ]
             if savedIsWaiting {
                 lines.append("\(TranscriptionLanguagePreferences.displayName(for: saved)) is saved for Whisper.")

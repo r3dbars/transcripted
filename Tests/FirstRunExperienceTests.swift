@@ -326,6 +326,24 @@ func testFirstRunExperience() {
         assertEqual(card.status, "25% complete", "Whisper card should keep progress behavior")
     }
 
+    runSuite("FirstRunExperience.modelCard — Cohere Nano and Cohere Transcribe 2B show their sizes and failure details") {
+        let twoBDownloading = FirstRunExperience.modelCard(
+            for: .downloading(progress: 0.5),
+            model: .cohereTranscribe2B
+        )
+        assertEqual(twoBDownloading.title, "Downloading Cohere Transcribe 2B")
+        assertTrue(twoBDownloading.detail.contains("~2.4 GB"), "Cohere 2B card should show ~2.4 GB download size")
+        assertEqual(twoBDownloading.status, "50% complete")
+
+        for model in [TranscriptionModelChoice.cohereNano, .cohereTranscribe2B] {
+            let reason = "\(model.title) couldn't download. Check your connection and try again."
+            let failed = FirstRunExperience.modelCard(for: .failed(reason), model: model)
+            assertEqual(failed.title, "Couldn't load \(model.title)")
+            assertEqual(failed.detail, reason, "\(model.title) should surface its specific failure detail")
+            assertEqual(failed.tone, .failed)
+        }
+    }
+
     runSuite("FirstRunExperience.onboardingDoneModelPresentation — Done only says You're set once the model is on this Mac") {
         for state in [ParakeetModelState.ready, .cached] {
             let done = FirstRunExperience.onboardingDoneModelPresentation(for: state)

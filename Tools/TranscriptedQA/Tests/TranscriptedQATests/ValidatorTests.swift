@@ -104,13 +104,14 @@ final class ValidatorTests: XCTestCase {
             "apple_speech_local",
             "parakeet_ultra_local",
             "cohere_nano_local",
+            "cohere_transcribe_2b_local",
         ] {
             try writeTranscriptWithEngine(engine)
         }
 
         let results = TranscriptValidator(directory: tempRoot).validate()
         let engineResults = results.filter { $0.check == "transcript/yaml-engine-stt" }
-        XCTAssertEqual(engineResults.count, 7)
+        XCTAssertEqual(engineResults.count, 8)
         XCTAssertTrue(engineResults.allSatisfy { $0.status == .pass })
         XCTAssertFalse(results.contains { $0.status == .fail })
     }
