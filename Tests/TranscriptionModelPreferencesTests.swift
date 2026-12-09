@@ -297,21 +297,42 @@ func testTranscriptionModelPreferences() {
             assertEqual(TranscriptionModelPreferences.preferredModel(userDefaults: defaults), .cohereNano)
             assertEqual(defaults.string(forKey: "transcription-model-preference"), "cohere-nano",
                         "reading the preference must not rewrite a valid Nano choice")
-            assertEqual(TranscriptionModelPreferences.preferredModel(userDefaults: defaults), .cohereNano,
-                        "a second read still says Nano")
+            let models = TranscriptionModelPreferences.preferredModels(userDefaults: defaults)
+            assertEqual(models.dictation, .cohereNano)
+            assertEqual(models.meeting, .cohereNano)
         }
     }
 
-    runSuite("The 1.1.83 dictation Nano switch, on with the download present, makes Nano the Voice model") {
-        withModelTestDefaults { defaults in
-            defaults.set(true, forKey: TranscriptionModelPreferences.legacyCohereNanoSwitchKey)
-            let result = TranscriptionModelPreferences.migrateLegacyCohereNanoSwitch(
-                userDefaults: defaults, cohereNanoIsDownloaded: { true }
-            )
-            assertEqual(result, .selectedCohereNano)
-            assertEqual(TranscriptionModelPreferences.preferredModel(userDefaults: defaults), .cohereNano)
-            assertNil(defaults.object(forKey: TranscriptionModelPreferences.legacyCohereNanoSwitchKey),
-                      "the old switch is gone once migrated")
+    runSuite("A downloaded 1.1.83 Nano opt-in keeps Nano for dictation and preserves the prior meeting model") {
+        let priorModels: [(String?, TranscriptionModelChoice)] = [
+            (nil, .parakeetTDTv3),
+            ("parakeet-tdt-v3", .parakeetTDTv3),
+            ("whisper-large-v3-turbo", .whisperLargeV3Turbo),
+            ("parakeet-ultra-experimental", .parakeetUltraExperimental),
+            ("whisper-large-v3", .whisperLargeV3Turbo),
+        ]
+        for (stored, meeting) in priorModels {
+            withModelTestDefaults { defaults in
+                defaults.set(stored, forKey: "transcription-model-preference")
+                defaults.set(true, forKey: TranscriptionModelPreferences.legacyCohereNanoSwitchKey)
+                let result = TranscriptionModelPreferences.migrateLegacyCohereNanoSwitch(
+                    userDefaults: defaults, cohereNanoIsDownloaded: { true }
+                )
+                assertEqual(result, .selectedCohereNanoForDictation)
+                let models = TranscriptionModelPreferences.preferredModels(userDefaults: defaults)
+                assertEqual(models.dictation, .cohereNano)
+                assertEqual(models.meeting, meeting, "prior model: \(stored ?? "default")")
+                assertNil(defaults.object(forKey: TranscriptionModelPreferences.legacyCohereNanoSwitchKey))
+                assertEqual(
+                    TranscriptionModelPreferences.migrateLegacyCohereNanoSwitch(
+                        userDefaults: defaults, cohereNanoIsDownloaded: { false }
+                    ),
+                    .notNeeded
+                )
+                let nextLaunch = TranscriptionModelPreferences.preferredModels(userDefaults: defaults)
+                assertEqual(nextLaunch.dictation, .cohereNano)
+                assertEqual(nextLaunch.meeting, meeting)
+            }
         }
     }
 
@@ -323,14 +344,15 @@ func testTranscriptionModelPreferences() {
                 userDefaults: defaults, cohereNanoIsDownloaded: { false }
             )
             assertEqual(result, .keptModel(.whisperLargeV3Turbo))
-            assertEqual(TranscriptionModelPreferences.preferredModel(userDefaults: defaults), .whisperLargeV3Turbo,
-                        "no Nano files, no Nano selection")
+            let models = TranscriptionModelPreferences.preferredModels(userDefaults: defaults)
+            assertEqual(models.dictation, .whisperLargeV3Turbo, "no Nano files, no Nano selection")
+            assertEqual(models.meeting, .whisperLargeV3Turbo)
             assertEqual(defaults.string(forKey: "transcription-model-preference"), "whisper-large-v3-turbo")
             assertNil(defaults.object(forKey: TranscriptionModelPreferences.legacyCohereNanoSwitchKey))
         }
     }
 
-    runSuite("The old Nano switch keeps a Whisper user whose meeting language Nano can't do") {
+    runSuite("A meeting language unsupported by Nano stays available in Whisper while dictation uses Nano") {
         withModelTestDefaults { defaults in
             defaults.set("whisper-large-v3-turbo", forKey: "transcription-model-preference")
             defaults.set("ru", forKey: TranscriptionLanguagePreferences.preferenceKey)
@@ -338,10 +360,13 @@ func testTranscriptionModelPreferences() {
             let result = TranscriptionModelPreferences.migrateLegacyCohereNanoSwitch(
                 userDefaults: defaults, cohereNanoIsDownloaded: { true }
             )
-            assertEqual(result, .keptModel(.whisperLargeV3Turbo),
-                        "Russian meetings would stop working on Nano, so Whisper stays")
-            assertEqual(TranscriptionModelPreferences.preferredModel(userDefaults: defaults), .whisperLargeV3Turbo)
-            assertNil(defaults.object(forKey: TranscriptionModelPreferences.legacyCohereNanoSwitchKey))
+            assertEqual(result, .selectedCohereNanoForDictation)
+            let models = TranscriptionModelPreferences.preferredModels(userDefaults: defaults)
+            assertEqual(models.dictation, .cohereNano)
+            assertEqual(models.meeting, .whisperLargeV3Turbo)
+            let language = TranscriptionLanguagePreferences.preferredLanguageCode(userDefaults: defaults)
+            assertEqual(language, "ru")
+            assertTrue(models.meeting.supportsLanguage(language))
         }
     }
 
@@ -352,38 +377,57 @@ func testTranscriptionModelPreferences() {
             let result = TranscriptionModelPreferences.migrateLegacyCohereNanoSwitch(
                 userDefaults: defaults, cohereNanoIsDownloaded: { true }
             )
-            assertTrue(result != .selectedCohereNano, "an off switch never selects Nano")
-            assertEqual(TranscriptionModelPreferences.preferredModel(userDefaults: defaults), .whisperLargeV3Turbo)
+            assertEqual(result, .keptModel(.whisperLargeV3Turbo))
+            let models = TranscriptionModelPreferences.preferredModels(userDefaults: defaults)
+            assertEqual(models.dictation, .whisperLargeV3Turbo)
+            assertEqual(models.meeting, .whisperLargeV3Turbo)
             assertNil(defaults.object(forKey: TranscriptionModelPreferences.legacyCohereNanoSwitchKey))
         }
     }
 
-    runSuite("Without the old Nano switch the migration does nothing, and a later Parakeet pick sticks") {
-        withModelTestDefaults { defaults in
-            defaults.set("whisper-large-v3-turbo", forKey: "transcription-model-preference")
-            let before = defaults.dictionaryRepresentation()
-            assertEqual(
-                TranscriptionModelPreferences.migrateLegacyCohereNanoSwitch(
-                    userDefaults: defaults, cohereNanoIsDownloaded: { true }
-                ),
-                .notNeeded
-            )
-            assertTrue(NSDictionary(dictionary: before).isEqual(to: defaults.dictionaryRepresentation()),
-                       "no legacy key, no writes")
+    runSuite("Without the old Nano switch, dictation and meetings share the Voice model") {
+        let priorModels: [(String?, TranscriptionModelChoice)] = [
+            (nil, .parakeetTDTv3),
+            ("whisper-large-v3-turbo", .whisperLargeV3Turbo),
+        ]
+        for (stored, expected) in priorModels {
+            withModelTestDefaults { defaults in
+                defaults.set(stored, forKey: "transcription-model-preference")
+                let before = defaults.dictionaryRepresentation()
+                assertEqual(
+                    TranscriptionModelPreferences.migrateLegacyCohereNanoSwitch(
+                        userDefaults: defaults, cohereNanoIsDownloaded: { true }
+                    ),
+                    .notNeeded
+                )
+                assertTrue(NSDictionary(dictionary: before).isEqual(to: defaults.dictionaryRepresentation()),
+                           "no legacy key, no writes")
+                let models = TranscriptionModelPreferences.preferredModels(userDefaults: defaults)
+                assertEqual(models.dictation, expected)
+                assertEqual(models.meeting, expected)
+            }
         }
-        withModelTestDefaults { defaults in
-            defaults.set(true, forKey: TranscriptionModelPreferences.legacyCohereNanoSwitchKey)
-            TranscriptionModelPreferences.migrateLegacyCohereNanoSwitch(userDefaults: defaults, cohereNanoIsDownloaded: { true })
-            TranscriptionModelPreferences.setPreferredModel(.parakeetTDTv3, userDefaults: defaults)
-            assertEqual(
+    }
+
+    runSuite("A later Voice model choice applies to both surfaces, including an explicit pick of Nano") {
+        let choices: [TranscriptionModelChoice] = [.parakeetTDTv3, .cohereNano]
+        for choice in choices {
+            withModelTestDefaults { defaults in
+                defaults.set(true, forKey: TranscriptionModelPreferences.legacyCohereNanoSwitchKey)
                 TranscriptionModelPreferences.migrateLegacyCohereNanoSwitch(
                     userDefaults: defaults, cohereNanoIsDownloaded: { true }
-                ),
-                .notNeeded,
-                "the next launch has nothing to migrate"
-            )
-            assertEqual(TranscriptionModelPreferences.preferredModel(userDefaults: defaults), .parakeetTDTv3,
-                        "moving off Nano is not undone by a later launch")
+                )
+                TranscriptionModelPreferences.setPreferredModel(choice, userDefaults: defaults)
+                assertEqual(
+                    TranscriptionModelPreferences.migrateLegacyCohereNanoSwitch(
+                        userDefaults: defaults, cohereNanoIsDownloaded: { true }
+                    ),
+                    .notNeeded
+                )
+                let models = TranscriptionModelPreferences.preferredModels(userDefaults: defaults)
+                assertEqual(models.dictation, choice)
+                assertEqual(models.meeting, choice)
+            }
         }
     }
 
@@ -403,8 +447,10 @@ func testTranscriptionModelPreferences() {
         let result = TranscriptionModelPreferences.migrateLegacyCohereNanoSwitch(
             userDefaults: defaults, cohereNanoIsDownloaded: { true }
         )
-        assertTrue(result != .selectedCohereNano, "a forced model is not replaced by Nano")
-        assertEqual(TranscriptionModelPreferences.preferredModel(userDefaults: defaults), .whisperLargeV3Turbo)
+        assertEqual(result, .keptModel(.whisperLargeV3Turbo))
+        let models = TranscriptionModelPreferences.preferredModels(userDefaults: defaults)
+        assertEqual(models.dictation, .whisperLargeV3Turbo)
+        assertEqual(models.meeting, .whisperLargeV3Turbo)
         let persistent = defaults.persistentDomain(forName: suiteName) ?? [:]
         assertNil(persistent["transcription-model-preference"] as? String,
                   "nothing is written under the forced value")

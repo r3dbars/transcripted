@@ -66,21 +66,19 @@ extension TranscriptedSettingsView {
     }
 
     var generalModelSettingsEditor: some View {
-        let modelCard = FirstRunExperience.modelCard(
-            for: sttRouter.modelDownloadState,
-            model: effectiveTranscriptionModel,
-            isLocallyInstalled: isLocalModelInstalled(effectiveTranscriptionModel)
-        )
-        let showsModelStatus = modelCard.tone != .ready || modelCard.progress != nil
+        let usesSeparateDictationModel = sttRouter.selectedModel != sttRouter.selectedMeetingModel
+        let statuses = voiceModelStatuses.filter { $0.card.tone != .ready || $0.card.progress != nil }
         return VStack(alignment: .leading, spacing: 0) {
             SettingsControlRow(
                 title: "Voice model",
                 info: GeneralInfo(
                     title: "Voice model",
-                    message: "Every voice model runs on this Mac and is used for dictation, meetings and imported files. Parakeet V3 suits most people; Whisper covers more languages; Cohere Nano handles 14 languages and downloads when you pick it."
+                    message: usesSeparateDictationModel
+                        ? "Your earlier Cohere Nano choice still applies to dictation. Changing the Voice model applies your new choice to dictation, meetings and imported files."
+                        : "Every voice model runs on this Mac and is used for dictation, meetings and imported files. Parakeet V3 suits most people; Whisper covers more languages; Cohere Nano handles 14 languages and downloads when you pick it."
                 ),
                 automationIdentifier: "transcripted.settings.general.model",
-                showsDivider: showsModelStatus
+                showsDivider: !statuses.isEmpty || usesSeparateDictationModel
             ) {
                 Picker("Voice model", selection: Binding(
                     get: { preferredTranscriptionModel },
@@ -95,17 +93,26 @@ extension TranscriptedSettingsView {
                 .fixedSize()
             }
 
+            if usesSeparateDictationModel {
+                SettingsControlRow(title: "Dictation uses Cohere Nano", showsDivider: !statuses.isEmpty) {
+                    SettingsInlineActionButton(title: "Use Voice Model") {
+                        updatePreferredTranscriptionModel(sttRouter.selectedMeetingModel, page: .general)
+                    }
+                }
+            }
+
             // Only surface model-file state when something needs attention or
             // is in flight; a healthy ready state stays quiet.
-            if showsModelStatus {
+            ForEach(statuses) { status in
+                let actionTitle = modelDownloadActionTitle(for: status)
                 SettingsStatusCard(
-                    title: "Voice model files",
-                    status: modelCard.status,
-                    detail: modelCard.detail,
-                    tone: tone(for: modelCard.tone),
-                    progress: modelCard.progress,
-                    actionTitle: modelDownloadActionTitle,
-                    action: modelDownloadAction(page: .general)
+                    title: status.title,
+                    status: status.card.status,
+                    detail: status.card.detail,
+                    tone: tone(for: status.card.tone),
+                    progress: status.card.progress,
+                    actionTitle: actionTitle,
+                    action: actionTitle.map { _ in { loadVoiceModel(status.model) } }
                 )
                 .padding(14)
             }

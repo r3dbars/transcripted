@@ -1,6 +1,68 @@
 import Foundation
 
 func testMeetingWarmupStatusPolicy() {
+    runSuite("Ready dictation and diarization never hide a separate meeting speech model failure") {
+        let status = MeetingWarmupStatusPolicy.status(
+            dictationState: .ready,
+            meetingState: .ready,
+            isMeetingWarmupInFlight: false,
+            shouldSurfaceMeetingWarmupFailure: true,
+            separateMeetingSpeechState: .failed("Could not load the meeting speech model.")
+        )
+
+        assertEqual(status.dictationStatus, "Ready")
+        assertEqual(status.meetingsStatus, "Failed")
+        assertFalse(status.isReadyForMenuHeader)
+    }
+
+    runSuite("A separate meeting speech model must finish loading before meetings are ready") {
+        let cached = MeetingWarmupStatusPolicy.status(
+            dictationState: .ready,
+            meetingState: .ready,
+            isMeetingWarmupInFlight: false,
+            shouldSurfaceMeetingWarmupFailure: false,
+            separateMeetingSpeechState: .cached
+        )
+        let ready = MeetingWarmupStatusPolicy.status(
+            dictationState: .ready,
+            meetingState: .ready,
+            isMeetingWarmupInFlight: false,
+            shouldSurfaceMeetingWarmupFailure: false,
+            separateMeetingSpeechState: .ready
+        )
+
+        assertEqual(cached, .dictationReadyMeetingsOnDemand)
+        assertEqual(ready, .ready)
+    }
+
+    runSuite("A requested meeting model failure is visible while dictation is cached") {
+        let status = MeetingWarmupStatusPolicy.status(
+            dictationState: .cached,
+            meetingState: .ready,
+            isMeetingWarmupInFlight: false,
+            shouldSurfaceMeetingWarmupFailure: true,
+            separateMeetingSpeechState: .failed("Could not load the meeting speech model.")
+        )
+
+        assertEqual(status.dictationStatus, "Cached")
+        assertEqual(status.meetingsStatus, "Failed")
+        assertFalse(status.isReadyForMenuHeader)
+    }
+
+    runSuite("A separately started meeting model download shows as loading") {
+        let status = MeetingWarmupStatusPolicy.status(
+            dictationState: .ready,
+            meetingState: .ready,
+            isMeetingWarmupInFlight: false,
+            shouldSurfaceMeetingWarmupFailure: false,
+            separateMeetingSpeechState: .downloading(progress: 0.5)
+        )
+
+        assertEqual(status.dictationStatus, "Ready")
+        assertEqual(status.meetingsStatus, "Loading")
+        assertFalse(status.isReadyForMenuHeader)
+    }
+
     runSuite("MeetingWarmupStatusPolicy.status — keeps background meeting warmup failures quiet") {
         let status = MeetingWarmupStatusPolicy.status(
             dictationState: .ready,

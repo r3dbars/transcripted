@@ -97,7 +97,7 @@ extension MeetingSessionController {
             if case .recording = state { isRecordingNow = true } else { isRecordingNow = false }
             callAudioAsk.startAttemptEnded(recording: isRecordingNow)
         }
-        recordingSTTModel = sttRouter.selectedModel
+        recordingSTTModel = sttRouter.selectedMeetingModel
         recordingLanguageSelection = TranscriptionLanguageSelection(
             rawValue: TranscriptionLanguagePreferences.effectiveLanguageCode(for: recordingSTTModel)
         ) ?? .automatic

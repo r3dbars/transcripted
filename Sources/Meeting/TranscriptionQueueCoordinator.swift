@@ -177,7 +177,7 @@ final class TranscriptionQueueCoordinator {
                 splitLocalSpeakers: request.options.splitLocalSpeakers
             ),
             startTrigger: startTrigger,
-            sttModel: sttModel ?? controller.sttRouter.selectedModel,
+            sttModel: sttModel ?? controller.sttRouter.selectedMeetingModel,
             languageSelection: languageSelection,
             stoppedAudioRecovery: nil,
             promptTelemetryProperties: promptTelemetryProperties,
@@ -207,7 +207,7 @@ final class TranscriptionQueueCoordinator {
                 recordingDate: recordingDate
             ),
             startTrigger: startTrigger,
-            sttModel: sttModel ?? controller.sttRouter.selectedModel,
+            sttModel: sttModel ?? controller.sttRouter.selectedMeetingModel,
             languageSelection: languageSelection,
             stoppedAudioRecovery: stoppedAudioRecovery,
             promptTelemetryProperties: nil,
@@ -663,7 +663,7 @@ final class TranscriptionQueueCoordinator {
             let model = TranscriptionModelPreferences.migratedModel(
                 forStoredRawValue: record.sttModelRawValue,
                 languageRawValue: record.languageRawValue
-            ) ?? controller.sttRouter.selectedModel
+            ) ?? controller.sttRouter.selectedMeetingModel
             queuedTranscriptionJobs.append(
                 QueuedTranscriptionJob(
                     id: record.id,

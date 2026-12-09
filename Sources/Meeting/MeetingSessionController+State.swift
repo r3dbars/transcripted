@@ -697,7 +697,8 @@ final class MeetingSessionController: ObservableObject {
             dictationState: dictationState,
             meetingState: MeetingWarmupMeetingState(diarization.modelState),
             isMeetingWarmupInFlight: isMeetingWarmupInFlight,
-            shouldSurfaceMeetingWarmupFailure: shouldSurfaceMeetingWarmupFailure
+            shouldSurfaceMeetingWarmupFailure: shouldSurfaceMeetingWarmupFailure,
+            separateMeetingSpeechState: sttRouter.separateMeetingModelState
         )
     }
 

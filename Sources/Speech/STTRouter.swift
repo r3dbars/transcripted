@@ -17,8 +17,12 @@ class STTRouter: ObservableObject {
     private let whisperEngine = WhisperEngine()
     let cohereNano = CohereNanoModel()
 
+    /// The dictation selection. Only a migrated Nano opt-in can differ
+    /// from the Voice model used for meetings and imports.
     @Published private(set) var selectedModel: TranscriptionModelChoice
+    @Published private(set) var selectedMeetingModel: TranscriptionModelChoice
     @Published private(set) var modelDownloadState: ParakeetModelState = .notLoaded
+    @Published private(set) var separateMeetingModelState: ParakeetModelState?
     @Published var isRecording = false
     /// True while the engine finishes a take or while Transcribe again runs
     /// over a saved dictation file, so a new dictation queues behind either.
@@ -85,12 +89,13 @@ class STTRouter: ObservableObject {
     }
 
     init() {
-        // 1.1.83's separate Nano dictation switch becomes the Voice model
-        // before anything reads the selection.
+        // Carry over the dictation-only opt-in before reading the selections.
         TranscriptionModelPreferences.migrateLegacyCohereNanoSwitch(
             cohereNanoIsDownloaded: { CohereNanoEngine.shared.isDownloaded }
         )
-        selectedModel = TranscriptionModelPreferences.preferredModel()
+        let models = TranscriptionModelPreferences.preferredModels()
+        selectedModel = models.dictation
+        selectedMeetingModel = models.meeting
         let audioLevels = DictationAudioLevels()
         self.audioLevels = audioLevels
         parakeetEngine = ParakeetEngine(audioLevels: audioLevels)
@@ -108,29 +113,27 @@ class STTRouter: ObservableObject {
             .sink { [weak self] state in
                 guard let self else { return }
                 // @Published emits before storage changes. Forward the emitted
-                // value only when it belongs to the selected concrete variant.
-                self.refreshModelDownloadState(
-                    publishedState: self.selectedModel.parakeetVariant == self.parakeetEngine.modelVariant
-                        ? state : nil
-                )
+                // value with its concrete model so it updates the right selection.
+                let model: TranscriptionModelChoice = self.parakeetEngine.modelVariant == .v3
+                    ? .parakeetTDTv3 : .parakeetUltraExperimental
+                self.refreshModelDownloadState(publishedModel: model, publishedState: state)
             }
             .store(in: &cancellables)
 
         whisperEngine.$modelDownloadState
             .sink { [weak self] state in
                 guard let self else { return }
+                let model = TranscriptionModelChoice.whisperLargeV3Turbo
                 self.refreshModelDownloadState(
-                    publishedState: self.selectedModel.isWhisper
-                        ? self.whisperEngine.modelDownloadState(for: self.selectedModel, publishedState: state)
-                        : nil
+                    publishedModel: model,
+                    publishedState: self.whisperEngine.modelDownloadState(for: model, publishedState: state)
                 )
             }
             .store(in: &cancellables)
 
         cohereNano.$modelDownloadState
             .sink { [weak self] state in
-                guard let self else { return }
-                self.refreshModelDownloadState(publishedState: self.selectedModel == .cohereNano ? state : nil)
+                self?.refreshModelDownloadState(publishedModel: .cohereNano, publishedState: state)
             }
             .store(in: &cancellables)
 
@@ -157,18 +160,18 @@ class STTRouter: ObservableObject {
     }
 
     private func handleModelSelectionChange() {
-        let nextModel = TranscriptionModelPreferences.preferredModel()
-        guard nextModel != selectedModel else { return }
-        let previousModel = selectedModel
+        let next = TranscriptionModelPreferences.preferredModels()
+        guard next.dictation != selectedModel || next.meeting != selectedMeetingModel else { return }
+        let previousModels = Set([selectedModel, selectedMeetingModel])
 
-        if let obsoleteModel = warmupOwnership.takeBackgroundWarmup(
-            whenSwitchingFrom: previousModel
-        ) {
-            cancelAndTeardownModel(obsoleteModel)
-        } else if !warmupOwnership.hasForegroundUse(on: previousModel.runtime) {
-            cancelAndTeardownModel(previousModel)
+        for model in previousModels where model != next.dictation && model != next.meeting {
+            let hadBackgroundWarmup = warmupOwnership.takeBackgroundWarmup(whenSwitchingFrom: model) != nil
+            if hadBackgroundWarmup || !warmupOwnership.hasForegroundUse(on: model.runtime) {
+                cancelAndTeardownModel(model)
+            }
         }
-        selectedModel = nextModel
+        if selectedModel != next.dictation { selectedModel = next.dictation }
+        if selectedMeetingModel != next.meeting { selectedMeetingModel = next.meeting }
         refreshModelDownloadState()
         scheduleSelectedModelWarmup()
     }
@@ -259,7 +262,7 @@ class STTRouter: ObservableObject {
     private func endForegroundUse(of model: TranscriptionModelChoice) {
         guard warmupOwnership.releaseForegroundUse(of: model) else { return }
 
-        if model != selectedModel {
+        if model != selectedModel && model != selectedMeetingModel {
             cancelAndTeardownModel(model)
         }
         if !isModelLoaded(for: selectedModel) {
@@ -605,7 +608,7 @@ class STTRouter: ObservableObject {
         model: TranscriptionModelChoice? = nil,
         language: TranscriptionLanguageContext? = nil
     ) async throws -> String {
-        let resolvedModel = beginForegroundUse(of: model ?? selectedModel)
+        let resolvedModel = beginForegroundUse(of: model ?? selectedMeetingModel)
         defer { endForegroundUse(of: resolvedModel) }
         // The meeting pipeline calls this once per diarized segment (hundreds
         // of times for a long recording). Models are loaded once before the
@@ -746,16 +749,30 @@ class STTRouter: ObservableObject {
     }
 
 
-    private func refreshModelDownloadState(publishedState: ParakeetModelState? = nil) {
-        let refreshed = publishedState ?? modelDownloadState(for: selectedModel)
+    private func refreshModelDownloadState(
+        publishedModel: TranscriptionModelChoice? = nil,
+        publishedState: ParakeetModelState? = nil
+    ) {
+        func currentState(for model: TranscriptionModelChoice) -> ParakeetModelState {
+            (publishedModel == model ? publishedState : nil) ?? modelDownloadState(for: model)
+        }
+
         // Skip the redundant @Published reassignment when nothing changed.
-        // Background meeting transcription refreshes this state repeatedly
-        // (per segment / per wait tick), and every reassignment fires
-        // objectWillChange into the menubar, warmup-status, and settings
-        // subscribers even when the value is identical — thousands of
-        // pointless main-actor invalidations across a long meeting.
-        guard refreshed != modelDownloadState else { return }
-        modelDownloadState = refreshed
+        // Background meeting transcription refreshes these states per segment.
+        let dictationState = currentState(for: selectedModel)
+        if dictationState != modelDownloadState { modelDownloadState = dictationState }
+
+        let meetingState: ParakeetModelState?
+        if selectedMeetingModel == selectedModel {
+            meetingState = nil
+        } else if let variant = selectedMeetingModel.parakeetVariant, variant != parakeetEngine.modelVariant {
+            // The inactive variant is not loaded. Avoid probing its files
+            // every time the separate dictation engine reports progress.
+            meetingState = .notLoaded
+        } else {
+            meetingState = currentState(for: selectedMeetingModel)
+        }
+        if meetingState != separateMeetingModelState { separateMeetingModelState = meetingState }
     }
 
     private func modelDownloadState(

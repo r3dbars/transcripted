@@ -43,15 +43,46 @@ extension TranscriptedSettingsView {
         return ModelCacheInventory.activeParakeetModelDirectory(variant: variant) != nil
     }
 
-    var modelDownloadActionTitle: String? {
+    struct VoiceModelStatus: Identifiable {
+        let model: TranscriptionModelChoice
+        let state: ParakeetModelState
+        let title: String
+        let card: FirstRunModelCardState
+
+        var id: TranscriptionModelChoice { model }
+    }
+
+    var voiceModelStatuses: [VoiceModelStatus] {
+        func status(for model: TranscriptionModelChoice, state: ParakeetModelState, title: String) -> VoiceModelStatus {
+            let card = FirstRunExperience.modelCard(
+                for: state, model: model, isLocallyInstalled: isLocalModelInstalled(model)
+            )
+            return VoiceModelStatus(model: model, state: state, title: title, card: card)
+        }
+
+        let separateMeetingState = sttRouter.separateMeetingModelState
+        let dictation = status(
+            for: sttRouter.selectedModel,
+            state: sttRouter.modelDownloadState,
+            title: separateMeetingState == nil ? "Voice model files" : "Dictation model files"
+        )
+        guard let separateMeetingState else { return [dictation] }
+        return [dictation, status(
+            for: sttRouter.selectedMeetingModel,
+            state: separateMeetingState,
+            title: "Meeting model files"
+        )]
+    }
+
+    func modelDownloadActionTitle(for status: VoiceModelStatus) -> String? {
         // Script-installed models can't be downloaded; the button only re-checks
         // the install or retries the load.
-        let model = sttRouter.selectedModel
+        let model = status.model
         if model.parakeetVariant?.isLocalInstallOnly == true {
-            switch sttRouter.modelDownloadState {
+            switch status.state {
             case .notLoaded, .failed:
                 guard isLocalModelInstalled(model) else { return "Check Again" }
-                if case .failed = sttRouter.modelDownloadState { return "Try again" }
+                if case .failed = status.state { return "Try again" }
                 return "Load Now"
             case .cached:
                 return "Load Now"
@@ -59,7 +90,7 @@ extension TranscriptedSettingsView {
                 return nil
             }
         }
-        switch sttRouter.modelDownloadState {
+        switch status.state {
         case .notLoaded:
             return "Download Now"
         case .cached:
@@ -71,12 +102,13 @@ extension TranscriptedSettingsView {
         }
     }
 
-    func modelDownloadAction(page: TranscriptedSettingsPage) -> (() -> Void)? {
-        guard modelDownloadActionTitle != nil else { return nil }
-        return {
-            trackSettingsAction("download_model", page: page)
-            Task { @MainActor in
+    func loadVoiceModel(_ model: TranscriptionModelChoice) {
+        trackSettingsAction("download_model", page: .general)
+        Task { @MainActor in
+            if model == sttRouter.selectedModel {
                 await sttRouter.initializeSelectedModelInBackground()
+            } else if model == sttRouter.selectedMeetingModel {
+                await sttRouter.initialize(model: model)
             }
         }
     }
