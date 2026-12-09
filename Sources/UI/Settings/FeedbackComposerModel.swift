@@ -47,6 +47,7 @@ final class FeedbackComposerModel: ObservableObject {
     private let appVersion: String
     private let logsProvider: @MainActor () -> [FeedbackLogEntry]
     private var includedLogs: [FeedbackLogEntry] = []
+    private let pasteboard: NSPasteboard
 
     init(
         appVersion: String = TranscriptedAppVersion.description,
@@ -55,6 +56,7 @@ final class FeedbackComposerModel: ObservableObject {
             buildRevision: AnalyticsRuntimeConfiguration.buildRevision()
         ),
         logsProvider: @escaping @MainActor () -> [FeedbackLogEntry] = { [] },
+        pasteboard: NSPasteboard = .general,
         sender: @escaping @MainActor (FeedbackDraft) async throws -> FeedbackReceipt = {
             try await FeedbackSubmissionClient().send($0)
         }
@@ -63,6 +65,7 @@ final class FeedbackComposerModel: ObservableObject {
         self.diagnostics = diagnostics
         self.sender = sender
         self.logsProvider = logsProvider
+        self.pasteboard = pasteboard
     }
 
     var canReview: Bool {
@@ -96,6 +99,7 @@ final class FeedbackComposerModel: ObservableObject {
         errorMessage = nil
         if let lastReviewedDraft, draft != lastReviewedDraft {
             reportID = UUID()
+            copiedReport = false
         }
         lastReviewedDraft = draft
         step = .review
@@ -104,6 +108,8 @@ final class FeedbackComposerModel: ObservableObject {
     func edit() {
         guard !isSending else { return }
         errorMessage = nil
+        // A copy taken before an edit may no longer match the report.
+        copiedReport = false
         step = .compose
     }
 
@@ -114,7 +120,7 @@ final class FeedbackComposerModel: ObservableObject {
             return
         }
         guard urls.count + attachments.count <= 3 else {
-            errorMessage = "You can attach up to 3 screenshots."
+            errorMessage = FeedbackSubmissionError.tooManyAttachments.localizedDescription
             return
         }
         isLoadingAttachments = true
@@ -138,7 +144,7 @@ final class FeedbackComposerModel: ObservableObject {
     func addScreenshotProviders(_ providers: [NSItemProvider]) -> Bool {
         guard !providers.isEmpty, !isLoadingAttachments, !isSending, step == .compose else { return false }
         guard providers.count + attachments.count <= 3 else {
-            errorMessage = "You can attach up to 3 images. Remove one before adding another."
+            errorMessage = FeedbackSubmissionError.tooManyAttachments.localizedDescription
             return false
         }
         isLoadingAttachments = true
@@ -235,8 +241,8 @@ final class FeedbackComposerModel: ObservableObject {
     }
 
     func copyReport() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(draft.copyText, forType: .string)
+        pasteboard.clearContents()
+        pasteboard.setString(draft.copyText, forType: .string)
         copiedReport = true
     }
 

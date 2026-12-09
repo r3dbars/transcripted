@@ -39,6 +39,7 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
     let onMoveCapturesThenSwitchLibrary: (PendingCaptureLibraryChoice) -> Void
     let onCopyCapturesThenSwitchLibrary: (PendingCaptureLibraryChoice) -> Void
     let onSwitchLibraryWithoutCopying: (PendingCaptureLibraryChoice) -> Void
+    let onCancelCaptureLibraryChoice: (PendingCaptureLibraryChoice) -> Void
     let onRemoveReclaimableModelCaches: () -> Void
     let onLoadModelCacheSnapshot: () -> Void
     let onRefreshModelCacheSnapshot: () -> Void
@@ -468,7 +469,14 @@ private extension StorageSettingsPage {
                     onSwitchLibraryWithoutCopying(choice)
                 }
             }
-            Button("Cancel", role: .cancel) {}
+            // Captured with the alert, so Cancel still knows the choice
+            // whether SwiftUI clears the pending choice before or after it runs.
+            let cancelledChoice = pendingCaptureLibraryChoice
+            Button("Cancel", role: .cancel) {
+                if let cancelledChoice {
+                    onCancelCaptureLibraryChoice(cancelledChoice)
+                }
+            }
         case .meetingAudio:
             // Built with the alert, so it holds this prompt's window whether
             // SwiftUI runs the action before or after dismissal clears it.
@@ -529,6 +537,8 @@ struct PendingCaptureLibraryChoice: Equatable {
     let newLibrary: URL
     let preferenceURL: URL?
     let destinationKind: CaptureLibraryDestinationKind
+    /// Folders preparing `newLibrary` created; Cancel removes the ones still empty.
+    var createdFolders: [URL] = []
 
     var moveButtonTitle: String {
         switch destinationKind {
@@ -540,7 +550,7 @@ struct PendingCaptureLibraryChoice: Equatable {
     }
 
     var promptMessage: String {
-        "Your current library has saved meetings or dictations. Move puts them in the \(destinationDescription) and sends the old copies to the Trash. Copy instead keeps them in both places, which uses twice the space. Just switch leaves everything in \(currentLibrary.path), and Transcripted and connected agents will only see the \(destinationDescription)."
+        "Your current library has saved meetings, dictations, or writing. Move puts them in the \(destinationDescription) and sends the old copies to the Trash. Copy instead keeps them in both places, which uses twice the space. Just switch leaves everything in \(currentLibrary.path), and Transcripted and connected agents will only see the \(destinationDescription)."
     }
 
     var destinationDescription: String {

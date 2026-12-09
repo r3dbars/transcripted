@@ -297,7 +297,7 @@ struct SupportFilesSettingsRow: View {
             title: "Support files",
             info: GeneralInfo(
                 title: "Support files",
-                message: "Logs and app state for support. Not your transcripts."
+                message: "Logs and app state for support. If your library is in the default folder, the captures folder here holds your transcripts and audio, so don't share that one."
             ),
             automationIdentifier: "transcripted.settings.storage.support-files",
             showsDivider: false

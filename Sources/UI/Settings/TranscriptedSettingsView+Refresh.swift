@@ -17,6 +17,16 @@ extension TranscriptedSettingsView {
         updateActionEnabled(for: sparkleUpdater.updateStatus)
     }
 
+    /// Why the plain version line can't start a check right now, or nil. Only
+    /// the capture-safety gate applies: a click during a background check
+    /// still goes through, so the shared click path can park it.
+    var settingsFooterVersionCheckBlockedHelp: String? {
+        UpdateActionSafetyPolicy.captureSafetyHelp(
+            state: updateActionSafetyState(for: sparkleUpdater.updateStatus.state),
+            isCaptureActive: updateBlockedReason != nil
+        )
+    }
+
     var appStateFolder: URL {
         FileManager.default.transcriptedStateDir
     }
@@ -166,6 +176,9 @@ extension TranscriptedSettingsView {
         useSystemMeetingMicrophone = MeetingMicrophonePreferences.usesSystemInput()
         pinnedMicrophoneRecorderOn = PinnedMicrophoneCapturePreferences.isEnabled()
         microphoneChoice = MicrophoneChoicePreferences.choice()
+        // A mic plugged in since the last open shows up without Refresh.
+        // CoreAudio device enumeration only; no engine or inputNode.
+        refreshDictationInputCandidates()
         keepRecommendedMicrophoneActive = DictationPersistentInputPreferences.isEnabled()
         splitLocalSpeakersEnabled = LocalSpeakerPreferences.isEnabled()
         dictationShortcutsEnabled = HotkeyPreferences.dictationShortcutsEnabled()
@@ -173,6 +186,9 @@ extension TranscriptedSettingsView {
         refreshAutoEnterPreferences(includeCandidates: pageShowsAutoEnterSettings(navigation.selectedPage))
         crashReportingEnabled = CrashReportingPreferences.isEnabled()
         anonymousAnalyticsEnabled = AnalyticsPreferences.isEnabled()
+        // "Sent" promises the report ID goes along with Email support, which
+        // stops after an hour.
+        diagnosticsActionStatus = diagnosticsActionStatus?.current(at: Date())
         if case .unknown = sparkleUpdater.updateStatus.state {
             sparkleUpdater.refreshUpdateStatusForDisplay()
         }

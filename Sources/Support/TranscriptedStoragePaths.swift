@@ -253,6 +253,40 @@ enum TranscriptedStoragePreferences {
             return false
         }
     }
+
+    /// The folders `prepareCaptureLibraryURL` would create at `url` that don't
+    /// exist yet: the root, then its meetings, dictations and writing folders.
+    /// Settings records them before preparing a folder, so a cancelled switch
+    /// can take back only what it made.
+    static func captureLibraryFoldersMissing(
+        at url: URL,
+        fileManager: FileManager = .default
+    ) -> [URL] {
+        let root = url.standardizedFileURL
+        let folders = [
+            root,
+            FileManager.meetingsDirectory(in: root),
+            FileManager.dictationsDirectory(in: root),
+            FileManager.writingDirectory(in: root),
+        ]
+        return folders.filter { !fileManager.fileExists(atPath: $0.path) }
+    }
+
+    /// Removes folders a cancelled library switch created, children before
+    /// the root. Only `root` itself or its direct children are touched, and
+    /// `rmdir` refuses any folder that isn't empty, so nothing that landed
+    /// there since is ever deleted.
+    static func removeEmptyCreatedCaptureLibraryFolders(_ folders: [URL], root: URL) {
+        let root = root.standardizedFileURL
+        let owned = folders
+            .map(\.standardizedFileURL)
+            .filter { $0.path == root.path || $0.deletingLastPathComponent().path == root.path }
+        for folder in owned.sorted(by: { $0.path.count > $1.path.count }) {
+            _ = folder.withUnsafeFileSystemRepresentation { path in
+                path.map { Darwin.rmdir($0) }
+            }
+        }
+    }
 }
 
 extension FileManager {

@@ -215,12 +215,12 @@ extension TranscriptedSettingsView {
 
     func sendDiagnosticEvent() {
         guard CrashReporter.isAvailable else {
-            diagnosticsActionStatus = "Diagnostics aren't available in this build. Use Email support below and tell us what happened instead."
+            diagnosticsActionStatus = SupportDiagnosticsStatus("Diagnostics aren't available in this build. Use Email support below and tell us what happened instead.")
             return
         }
 
         guard crashReportingEnabled else {
-            diagnosticsActionStatus = "Turn on Crash reports first, then try again."
+            diagnosticsActionStatus = SupportDiagnosticsStatus("Turn on Crash reports first, then try again.")
             return
         }
 
@@ -228,12 +228,12 @@ extension TranscriptedSettingsView {
         diagnosticEventSendInFlight = true
         Task { @MainActor in
             defer { diagnosticEventSendInFlight = false }
-            guard let eventID = await actions.sendDiagnosticEvent() else {
-                diagnosticsActionStatus = "Diagnostics didn't send. Use Email support below and tell us what happened instead."
+            guard let report = await actions.sendDiagnosticEvent() else {
+                diagnosticsActionStatus = SupportDiagnosticsStatus("Diagnostics didn't send. Use Email support below and tell us what happened instead.")
                 return
             }
 
-            diagnosticsActionStatus = SupportDiagnosticsStatusCopy.sent(eventID: eventID)
+            diagnosticsActionStatus = .sent(report)
         }
     }
 
@@ -288,6 +288,7 @@ extension TranscriptedSettingsView {
             return
         }
 
+        let foldersPrepareCreates = TranscriptedStoragePreferences.captureLibraryFoldersMissing(at: destination)
         guard TranscriptedStoragePreferences.prepareCaptureLibraryURL(destination) else {
             refreshStoragePaths()
             showCaptureLibrarySelectionError()
@@ -299,13 +300,24 @@ extension TranscriptedSettingsView {
                 currentLibrary: currentLibrary,
                 newLibrary: destination,
                 preferenceURL: preferenceURL,
-                destinationKind: destinationKind
+                destinationKind: destinationKind,
+                createdFolders: foldersPrepareCreates
             )
             return
         }
 
         captureLibraryMigrationStatus = nil
         applyCaptureLibraryChoice(preferenceURL)
+    }
+
+    /// Cancel leaves the library where it was, so take back the empty
+    /// meetings, dictations and writing folders choosing it created.
+    func cancelCaptureLibraryChoice(_ choice: PendingCaptureLibraryChoice) {
+        pendingCaptureLibraryChoice = nil
+        TranscriptedStoragePreferences.removeEmptyCreatedCaptureLibraryFolders(
+            choice.createdFolders,
+            root: choice.newLibrary
+        )
     }
 
     func switchLibraryWithoutCopying(_ choice: PendingCaptureLibraryChoice) {
@@ -330,7 +342,10 @@ extension TranscriptedSettingsView {
                 }
                 await MainActor.run {
                     captureLibraryMigrationInProgress = false
-                    captureLibraryMigrationStatus = captureLibraryCopySummary(result)
+                    captureLibraryMigrationStatus = captureLibraryCopySummary(
+                        result,
+                        destinationDescription: choice.destinationDescription
+                    )
                     applyCaptureLibraryChoice(choice.preferenceURL)
                 }
             } catch {
@@ -394,14 +409,18 @@ extension TranscriptedSettingsView {
                 captureLibraryMigrationStatus = CaptureLibraryMoveSummary.text(
                     copy: copyResult,
                     removal: removal,
-                    oldLibraryPath: choice.currentLibrary.path
+                    oldLibraryPath: choice.currentLibrary.path,
+                    destinationDescription: choice.destinationDescription
                 )
             }
         }
     }
 
-    private func captureLibraryCopySummary(_ result: CaptureLibraryMigrationResult) -> String {
-        var summary = "Copied \(result.copiedCount) item\(result.copiedCount == 1 ? "" : "s") to the new folder. Originals stay in the old folder."
+    private func captureLibraryCopySummary(
+        _ result: CaptureLibraryMigrationResult,
+        destinationDescription: String
+    ) -> String {
+        var summary = "Copied \(result.copiedCount) item\(result.copiedCount == 1 ? "" : "s") to the \(destinationDescription). Originals stay in the old folder."
         if result.skippedExistingCount > 0 {
             summary += " Skipped \(result.skippedExistingCount) that already existed at the destination."
         }

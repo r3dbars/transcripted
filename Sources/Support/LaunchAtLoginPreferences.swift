@@ -16,6 +16,16 @@ enum LaunchAtLoginPreferences {
         userDefaults.set(enabled, forKey: enabledKey)
     }
 
+    /// What the login item most likely is, from saved preferences alone: an
+    /// explicit choice wins, otherwise on once the one-time default-enable ran.
+    /// A placeholder until the real (off-main) status read answers.
+    static func expectedEnabled(userDefaults: UserDefaults = .standard) -> Bool {
+        if hasExplicitChoice(userDefaults: userDefaults) {
+            return isEnabled(userDefaults: userDefaults)
+        }
+        return hasAppliedDefaultEnable(userDefaults: userDefaults)
+    }
+
     // MARK: - Default-on policy
 
     /// Whether the one-time default-enable has already run for this install.

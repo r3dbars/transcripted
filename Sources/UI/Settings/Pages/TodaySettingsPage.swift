@@ -18,12 +18,13 @@ struct TodaySettingsPage: View {
     let onDismissSetup: () -> Void
     let isRecordingMeeting: Bool
 
-    /// Nil until the person picks one: a meetings-only library opens on
-    /// Meetings instead of an empty Dictation view.
-    @State private var chosenStream: StatsStream?
+    /// The person's pick, or the default the first loaded library set: a
+    /// meetings-only library opens on Meetings instead of an empty Dictation
+    /// view, and stays there while the page is open.
+    @State private var streamSelection = StatsStreamSelection()
 
     private var stream: StatsStream {
-        chosenStream ?? (overview.dictation.headline == 0 && overview.meetings.headline > 0 ? .meetings : .dictation)
+        streamSelection.stream(for: overview)
     }
 
     private var snapshot: TodaySnapshot { todayViewModel.snapshot }
@@ -34,8 +35,11 @@ struct TodaySettingsPage: View {
         todayViewModel.hasLoaded && !overview.hasAnyCapture && snapshot.recent.isEmpty && !isRecordingMeeting
     }
 
+    /// Only before the first load: a later background refresh keeps the
+    /// first-day intro (or the numbers) on screen instead of blinking.
     private var isLoading: Bool {
-        !overview.hasAnyCapture && snapshot.recent.isEmpty && todayViewModel.isRefreshing && !isRecordingMeeting
+        !todayViewModel.hasLoaded && !overview.hasAnyCapture && snapshot.recent.isEmpty
+            && todayViewModel.isRefreshing && !isRecordingMeeting
     }
 
     /// The stream summary is on screen, so its switch must be too.
@@ -78,7 +82,15 @@ struct TodaySettingsPage: View {
             }
             .allowsHitTesting(false)
         }
+        .onAppear { settleDefaultStream() }
+        .onChange(of: todayViewModel.hasLoaded) { _, _ in settleDefaultStream() }
+        .onChange(of: overview.hasAnyCapture) { _, _ in settleDefaultStream() }
+        .onDisappear { streamSelection.pageDisappeared() }
         .accessibilityIdentifier("transcripted.today.page")
+    }
+
+    private func settleDefaultStream() {
+        streamSelection.observe(overview, hasLoaded: todayViewModel.hasLoaded)
     }
 
     private var loading: some View {
@@ -95,7 +107,7 @@ struct TodaySettingsPage: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             if showsStreams {
-                StatsStreamControl(selection: Binding(get: { stream }, set: { chosenStream = $0 }))
+                StatsStreamControl(selection: Binding(get: { stream }, set: { streamSelection.chosen = $0 }))
             }
         }
     }

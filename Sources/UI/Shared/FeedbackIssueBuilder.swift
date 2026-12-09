@@ -99,3 +99,43 @@ enum SupportDiagnosticsStatusCopy {
         "Sent. Next, click Email support and tell us what happened. Your report ID (\(eventID.prefix(8))) goes along with the email so we can find it."
     }
 }
+
+/// A diagnostic event sent this session. Email support includes its ID for an
+/// hour so the email and the event can be matched up; after that it is
+/// probably about something else.
+struct SupportDiagnosticReport: Equatable, Sendable {
+    static let emailWindow: TimeInterval = 60 * 60
+
+    let id: String
+    let sentAt: Date
+
+    /// The ID an email written at `now` carries, or nil once the hour is up.
+    func idForEmail(at now: Date) -> String? {
+        now.timeIntervalSince(sentAt) < Self.emailWindow ? id : nil
+    }
+}
+
+/// The line under Send Diagnostics. The "Sent" line keeps its report, because
+/// it promises that report's ID goes along with Email support.
+struct SupportDiagnosticsStatus: Equatable {
+    let text: String
+    var report: SupportDiagnosticReport?
+
+    init(_ text: String) {
+        self.text = text
+        report = nil
+    }
+
+    static func sent(_ report: SupportDiagnosticReport) -> SupportDiagnosticsStatus {
+        var status = SupportDiagnosticsStatus(SupportDiagnosticsStatusCopy.sent(eventID: report.id))
+        status.report = report
+        return status
+    }
+
+    /// What is still true at `now`: the "Sent" line goes once the email no
+    /// longer carries its ID. Other lines stay.
+    func current(at now: Date) -> SupportDiagnosticsStatus? {
+        guard let report else { return self }
+        return report.idForEmail(at: now) == nil ? nil : self
+    }
+}

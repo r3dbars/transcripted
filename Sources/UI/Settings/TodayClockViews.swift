@@ -18,7 +18,9 @@ struct TodayDayRollover: View {
                 .onChange(of: TodayClockPolicy.dayKey(context.date)) { _, newDay in
                     consider(now: newDay)
                 }
-                .onReceive(NotificationCenter.default.publisher(for: NSWorkspace.didWakeNotification)) { _ in
+                // NSWorkspace posts wake on its own center, not the default one.
+                .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
+                    .receive(on: DispatchQueue.main)) { _ in
                     consider(now: Date())
                 }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

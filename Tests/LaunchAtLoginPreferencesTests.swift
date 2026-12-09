@@ -128,6 +128,32 @@ func testLaunchAtLoginPreferences() {
         )
     }
 
+    runSuite("LaunchAtLoginPreferences.expectedEnabled — Settings' first guess comes from saved choices, not a status read") {
+        let suiteName = "LaunchAtLoginPreferencesTests.expected.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        assertFalse(
+            LaunchAtLoginPreferences.expectedEnabled(userDefaults: defaults),
+            "a fresh install with no choice and no default run should read off"
+        )
+        LaunchAtLoginPreferences.markDefaultEnableApplied(userDefaults: defaults)
+        assertTrue(
+            LaunchAtLoginPreferences.expectedEnabled(userDefaults: defaults),
+            "once the one-time default ran, the login item is expected on"
+        )
+        LaunchAtLoginPreferences.setEnabled(false, userDefaults: defaults)
+        assertFalse(
+            LaunchAtLoginPreferences.expectedEnabled(userDefaults: defaults),
+            "an explicit opt-out wins over the applied default"
+        )
+        LaunchAtLoginPreferences.setEnabled(true, userDefaults: defaults)
+        assertTrue(
+            LaunchAtLoginPreferences.expectedEnabled(userDefaults: defaults),
+            "an explicit opt-in reads on"
+        )
+    }
+
     runSuite("LaunchAtLoginNoticePolicy shows problems inline instead of in a tooltip") {
         assertNil(
             LaunchAtLoginNoticePolicy.notice(needsApproval: false, failureMessage: nil),

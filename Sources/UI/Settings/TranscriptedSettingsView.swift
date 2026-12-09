@@ -25,7 +25,10 @@ struct TranscriptedSettingsView: View {
     @State var dictationKeyBehavior = HotkeyPreferences.dictationKeyBehavior()
     @StateObject var shortcutRecorder = ShortcutRecorderModel()
     @State var showTranscriptedInDock = DockVisibilityPreferences.isVisible()
-    @State var launchAtLogin = LaunchAtLoginController.currentState
+    /// Seeded from the saved choice; `refreshState()` reads the real status
+    /// off main. `SMAppService.status` is a blocking XPC call, and this
+    /// initializer runs on main every time the view is rebuilt.
+    @State var launchAtLogin = LaunchAtLoginController.savedChoiceState
     @State var launchAtLoginReadGeneration = 0
     @State var launchAtLoginFailureMessage: String?
     @State var showCorrectionsSheet = false
@@ -62,7 +65,7 @@ struct TranscriptedSettingsView: View {
     @State var autoEnterCandidatesRefreshGeneration = SupersessionEpoch()
     @State var crashReportingEnabled = CrashReportingPreferences.isEnabled()
     @State var anonymousAnalyticsEnabled = AnalyticsPreferences.isEnabled()
-    @State var diagnosticsActionStatus: String?
+    @State var diagnosticsActionStatus: SupportDiagnosticsStatus?
     @State var diagnosticEventSendInFlight = false
     @State var permissionStates = PermissionSnapshot.current()
     @State var permissionRevalidationTask: Task<Void, Never>?
@@ -101,9 +104,8 @@ struct TranscriptedSettingsView: View {
     })
     @State var feedbackIsPresented = false
     @State var homeFindIsVisible = false
-    /// True while a footer-initiated update check is in flight or its
-    /// "Up to date" answer is lingering.
-    @State var footerVersionCheckActive = false
+    /// The footer's own update check; see `SettingsFooterVersionCheck`.
+    @State var footerVersionCheck = SettingsFooterVersionCheck()
     @State var homeFindConsumedFocusToken = 0
     @State var homeRevealConsumedToken = 0
     /// A meeting the pill's Open asked Home to expand, waiting for it to
@@ -293,7 +295,9 @@ struct TranscriptedSettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshAfterAppActivation()
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSWorkspace.didWakeNotification)) { _ in
+        // NSWorkspace posts wake on its own center, not the default one.
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
+            .receive(on: DispatchQueue.main)) { _ in
             refreshAfterAppActivation()
         }
         .onDisappear {
