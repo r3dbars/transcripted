@@ -567,6 +567,7 @@ APP_SOURCES=(
     "Sources/Speech/WhisperOperationGate.swift"
     "Sources/Speech/ModelLoadProgressWaiter.swift"
     "Sources/Speech/SharedLoadWaiter.swift"
+    "Sources/Speech/CohereUseEpochs.swift"
     "Sources/Speech/ASRInferenceWaiterQueue.swift"
     "Sources/Speech/ParakeetASRInferenceGate.swift"
     "Sources/Speech/ParakeetPrewarmPolicy.swift"

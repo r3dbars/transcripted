@@ -1,6 +1,5 @@
 import Darwin
 import Foundation
-import Synchronization
 #if canImport(TranscriptedCore)
 import TranscriptedCore
 #endif
@@ -94,10 +93,10 @@ actor CohereNanoEngine {
     /// Prepares in flight per variant. Removal of a variant waits until none is
     /// running for that variant.
     private var preparesInFlight: [CohereModelVariant: Int] = [:]
-    /// Bumped (off the actor, synchronously) whenever a load of a variant is
-    /// asked for. A removal checked on the main actor and then queued behind
-    /// other work here only deletes if no load was asked for meanwhile.
-    private nonisolated let useEpochs = Mutex<[CohereModelVariant: UInt64]>([:])
+    /// Bumped off the actor, synchronously, whenever a variant is picked,
+    /// claimed or asked to load. A removal checked on the main actor and then
+    /// queued behind other work here only deletes if none of that happened.
+    private nonisolated let useEpochs = CohereUseEpochs()
 
     init() {
         let root = FileManager.default.transcriptedAppSupportRootURL
@@ -134,11 +133,11 @@ actor CohereNanoEngine {
 
     /// Marks `variant` wanted, before any hop onto the actor.
     nonisolated func noteUse(of variant: CohereModelVariant) {
-        useEpochs.withLock { $0[variant, default: 0] &+= 1 }
+        useEpochs.noteUse(of: variant)
     }
 
     nonisolated func useEpoch(of variant: CohereModelVariant) -> UInt64 {
-        useEpochs.withLock { $0[variant, default: 0] }
+        useEpochs.epoch(of: variant)
     }
 
     /// Loads the verified model, downloading it first when it's missing or
@@ -183,16 +182,22 @@ actor CohereNanoEngine {
     }
 
     /// `expectedUseEpoch` is `useEpoch(of:)` read when the caller decided the
-    /// variant was unused; a load asked for since then keeps the files.
-    func removeDownload(variant: CohereModelVariant, expectedUseEpoch: UInt64? = nil) throws {
+    /// variant was unused; picking, claiming or loading it since then keeps
+    /// the files. Returns the bytes actually freed (0 when nothing was there).
+    @discardableResult
+    func removeDownload(variant: CohereModelVariant, expectedUseEpoch: UInt64? = nil) throws -> Int64 {
         guard preparesInFlight[variant, default: 0] == 0 else { throw Failure.installInProgress(variant) }
-        if let expectedUseEpoch, useEpoch(of: variant) != expectedUseEpoch { throw Failure.inUse(variant) }
+        if let expectedUseEpoch, !useEpochs.isUnchanged(variant, since: expectedUseEpoch) {
+            throw Failure.inUse(variant)
+        }
         try checkManagedFolder(for: variant)
         if loadedSession?.variant == variant {
             loadedSession = nil
         }
-        try store(for: variant).remove()
-        removeStaleLoadLinks(for: variant)
+        let store = store(for: variant)
+        let modelBytes = store.bytesOnDisk
+        try store.remove()
+        return modelBytes + removeStaleLoadLinks(for: variant)
     }
 
     /// `residentSession` gives the native loader a `.load-<UUID>` hard link
@@ -201,10 +206,14 @@ actor CohereNanoEngine {
     /// is removed or replaced. Links to the current model file cost nothing
     /// and may belong to another copy of the app that is loading right now,
     /// so only links to some other (removed or replaced) file go.
-    private func removeStaleLoadLinks(for variant: CohereModelVariant) {
+    /// Returns the bytes freed: a link only frees space when it was the
+    /// file's last name.
+    @discardableResult
+    private func removeStaleLoadLinks(for variant: CohereModelVariant) -> Int64 {
         let store = store(for: variant)
         let fileManager = FileManager.default
-        guard let names = try? fileManager.contentsOfDirectory(atPath: store.modelDirectory.path) else { return }
+        guard let names = try? fileManager.contentsOfDirectory(atPath: store.modelDirectory.path) else { return 0 }
+        var freed: Int64 = 0
         var current = stat()
         let hasCurrent = lstat(store.modelURL.path, &current) == 0
         for name in names where name.hasPrefix(".load-") {
@@ -212,8 +221,10 @@ actor CohereNanoEngine {
             var info = stat()
             guard lstat(link.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { continue }
             if hasCurrent, info.st_dev == current.st_dev, info.st_ino == current.st_ino { continue }
-            try? fileManager.removeItem(at: link)
+            guard (try? fileManager.removeItem(at: link)) != nil else { continue }
+            if info.st_nlink == 1 { freed += Int64(info.st_size) }
         }
+        return freed
     }
 
     /// `languageCode` nil lets the model detect the language. Throws

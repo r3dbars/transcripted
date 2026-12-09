@@ -80,20 +80,6 @@ struct ModelCacheSnapshot: Equatable {
             + Set(includeCohere).reduce(0) { $0 + cohereBytes(for: $1) }
     }
 
-    func formattedReclaimableSize(
-        includeWhisper: Bool,
-        includeMeetingTitles: Bool = false,
-        includeAgentSearch: Bool = false
-    ) -> String {
-        ModelCacheInventory.formattedByteCount(
-            reclaimableBytes(
-                includeWhisper: includeWhisper,
-                includeMeetingTitles: includeMeetingTitles,
-                includeAgentSearch: includeAgentSearch
-            )
-        )
-    }
-
     var staleModelSummary: String {
         staleFluidAudioModelNames.isEmpty ? "none" : staleFluidAudioModelNames.joined(separator: ", ")
     }
@@ -246,6 +232,12 @@ enum ModelCacheInventory {
         onSkippedDirectory: (() -> Void)? = nil,
         visit: (_ path: UnsafePointer<CChar>, _ pathLen: Int, _ size: Int64) -> Void
     ) {
+        // A file with several names (a hard link) takes its space once.
+        var seenLinked = Set<String>()
+        func countedSize(_ size: Int64, links: UInt16, device: Int32, inode: UInt64) -> Int64 {
+            guard links > 1 else { return size }
+            return seenLinked.insert("\(device):\(inode)").inserted ? size : 0
+        }
         if fileManager === FileManager.default {
             var cPath = Array(rootPath.utf8CString)
             let skipBytes = skipDirectoryPath.map { Array($0.utf8) }
@@ -256,7 +248,9 @@ enum ModelCacheInventory {
                 while let entry = fts_read(tree) {
                     let info = Int32(entry.pointee.fts_info)
                     if info == FTS_F {
-                        visit(entry.pointee.fts_path, Int(entry.pointee.fts_pathlen), Int64(entry.pointee.fts_statp.pointee.st_size))
+                        let st = entry.pointee.fts_statp.pointee
+                        let size = countedSize(Int64(st.st_size), links: st.st_nlink, device: st.st_dev, inode: st.st_ino)
+                        visit(entry.pointee.fts_path, Int(entry.pointee.fts_pathlen), size)
                     } else if info == FTS_D, let skipBytes, Int(entry.pointee.fts_pathlen) == skipBytes.count,
                               memcmp(entry.pointee.fts_path, skipBytes, skipBytes.count) == 0 {
                         fts_set(tree, entry, FTS_SKIP)
@@ -279,7 +273,10 @@ enum ModelCacheInventory {
             }
             let values = try? fileURL.resourceValues(forKeys: sizeResourceKeySet)
             guard values?.isRegularFile == true else { continue }
-            let size = Int64(values?.fileSize ?? 0)
+            var st = stat()
+            let size = lstat(fileURL.path, &st) == 0
+                ? countedSize(Int64(values?.fileSize ?? 0), links: st.st_nlink, device: st.st_dev, inode: st.st_ino)
+                : Int64(values?.fileSize ?? 0)
             fileURL.path.withCString { ptr in visit(ptr, strlen(ptr), size) }
         }
     }

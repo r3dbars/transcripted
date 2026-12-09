@@ -62,6 +62,15 @@ final class CohereNanoModel: ObservableObject {
         )
     }
 
+    /// Marks `variant` wanted the moment it's picked or claimed, before any
+    /// warmup hop or a lease that defers its load, so a removal already
+    /// queued on the engine leaves its files alone.
+    /// No-op for a non-Cohere model.
+    func noteSelection(of model: TranscriptionModelChoice) {
+        guard let variant = model.cohereVariant else { return }
+        engine.noteUse(of: variant)
+    }
+
     /// A cancelled caller stops waiting at once (so the router's lease for
     /// it ends) while the shared load carries on; cancel the load itself
     /// with `cancel()` or `release(variant:)`.
@@ -147,10 +156,11 @@ final class CohereNanoModel: ObservableObject {
     /// Deletes the downloaded weights for `variant`. Only offered while
     /// `variant` isn't the selected Voice model; leaves any other loaded
     /// Cohere variant untouched.
+    @discardableResult
     func removeDownload(
         variant: CohereModelVariant,
         isStillUnused: () -> Bool = { true }
-    ) async throws {
+    ) async throws -> Int64 {
         if stateOwner == variant || loadedVariant == variant {
             release(variant: variant)
         }
@@ -170,7 +180,7 @@ final class CohereNanoModel: ObservableObject {
         }
         // The engine may be busy with the other variant. If this one is
         // picked again before the removal gets its turn, the files stay.
-        try await engine.removeDownload(variant: variant, expectedUseEpoch: engine.useEpoch(of: variant))
+        return try await engine.removeDownload(variant: variant, expectedUseEpoch: engine.useEpoch(of: variant))
     }
 
     func transcribe(

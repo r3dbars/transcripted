@@ -275,8 +275,7 @@ extension TranscriptedSettingsView {
         let includeWhisper = !effectiveTranscriptionModel.isWhisper
         let includeMeetingTitles = !MeetingTitlesController.shared.isEnabled
         let includeAgentSearch = !AgentSearchModelController.shared.modelIsInUse
-        let cohereSnapshot = modelCacheSnapshot
-        let cohereVariants = cohereSnapshot?.reclaimableCohereVariants(
+        let cohereVariants = modelCacheSnapshot?.reclaimableCohereVariants(
             selected: effectiveTranscriptionModel.cohereVariant
         ) ?? []
         let router = sttRouter
@@ -303,9 +302,12 @@ extension TranscriptedSettingsView {
                 var cohereResult = ModelCacheCleanupResult.empty
                 for variant in cohereVariants {
                     do {
-                        try await router.removeCohereDownload(for: variant)
+                        // Credit what was actually freed, not the last scan:
+                        // the row's Remove Download may have run since.
+                        let removedBytes = try await router.removeCohereDownload(for: variant)
+                        guard removedBytes > 0 else { continue }
                         cohereResult = cohereResult.merging(ModelCacheCleanupResult(
-                            removedBytes: cohereSnapshot?.cohereBytes(for: variant) ?? 0,
+                            removedBytes: removedBytes,
                             removedNames: [variant.modelChoice.title]
                         ))
                     } catch is CohereNanoEngine.Failure {

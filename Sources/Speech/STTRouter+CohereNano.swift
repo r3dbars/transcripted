@@ -112,14 +112,15 @@ extension STTRouter {
 
     /// Deletes a Cohere variant's downloaded weights. Settings offers it only
     /// while another Voice model is selected; a selected or in-use variant is
-    /// refused so a queued job never loses its model.
-    func removeCohereDownload(for variant: CohereModelVariant) async throws {
+    /// refused so a queued job never loses its model. Returns the bytes freed.
+    @discardableResult
+    func removeCohereDownload(for variant: CohereModelVariant) async throws -> Int64 {
         let model = variant.modelChoice
         guard selectedModel != model, !warmupOwnership.hasForegroundUse(of: model) else {
             throw CohereNanoEngine.Failure.inUse(variant)
         }
         defer { objectWillChange.send() }
-        try await cohereNano.removeDownload(variant: variant) { [weak self] in
+        return try await cohereNano.removeDownload(variant: variant) { [weak self] in
             guard let self else { return false }
             return self.selectedModel != model && !self.warmupOwnership.hasForegroundUse(of: model)
         }

@@ -483,6 +483,22 @@ func testModelCacheInventory() {
             "Free up space counts the unselected Cohere download and never the selected one"
         )
 
+        // A load link a crash left next to the installed model is a second
+        // name for the same file, so it takes no extra space.
+        let nanoModel = cache.appendingPathComponent("cohere-nano/model.gguf")
+        try? FileManager.default.linkItem(at: nanoModel, to: cache.appendingPathComponent("cohere-nano/.load-same-file"))
+        let linked = ModelCacheInventory.snapshot(
+            fluidAudioModelsDirectory: fluid,
+            transcriptedCacheDirectory: cache,
+            whisperModelsDirectory: whisper,
+            meetingTitlesModelsDirectory: ModelCacheInventory.meetingTitlesModelsDirectory(in: modelsRoot),
+            writingModelsDirectory: ModelCacheInventory.writingModelsDirectory(in: modelsRoot),
+            agentSearchModelsDirectory: ModelCacheInventory.agentSearchModelsDirectory(in: modelsRoot)
+        )
+        assertEqual(linked.cohereBytes(for: .nano), 11, "a hard link to the model isn't counted twice")
+        assertEqual(linked.transcriptedCacheBytes, 7, "App cache stays right with the link there")
+        assertEqual(linked.totalKnownBytes, 46)
+
         let empty = ModelCacheInventory.snapshot(
             fluidAudioModelsDirectory: fluid,
             transcriptedCacheDirectory: root.appendingPathComponent("missing", isDirectory: true),

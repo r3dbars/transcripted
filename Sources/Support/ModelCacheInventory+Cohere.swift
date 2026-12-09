@@ -23,6 +23,22 @@ extension ModelCacheSnapshot {
     }
 }
 
+extension ModelCacheSnapshot {
+    func formattedReclaimableSize(
+        includeWhisper: Bool,
+        includeMeetingTitles: Bool = false,
+        includeAgentSearch: Bool = false
+    ) -> String {
+        ModelCacheInventory.formattedByteCount(
+            reclaimableBytes(
+                includeWhisper: includeWhisper,
+                includeMeetingTitles: includeMeetingTitles,
+                includeAgentSearch: includeAgentSearch
+            )
+        )
+    }
+}
+
 extension ModelCacheInventory {
     /// Bytes per variant folder: the model, any partial download, and any
     /// load link a crash left behind. A folder that is a link is skipped,
