@@ -55,6 +55,7 @@ enum MeetingTitlesFrontmatterWriter {
         _ label: MeetingTitlesLabel,
         replaceableTitle: String?,
         speakers: String,
+        summaryLength: MeetingTitlesSummaryLength = .short,
         at url: URL,
         generatedAt: Date = Date(),
         fileManager: FileManager = .default,
@@ -70,6 +71,7 @@ enum MeetingTitlesFrontmatterWriter {
                     byApplying: label,
                     replaceableTitle: replaceableTitle,
                     speakers: speakers,
+                    summaryLength: summaryLength,
                     to: raw,
                     generatedAt: generatedAt
                 ), updated != raw else { return .skipped }
@@ -164,6 +166,7 @@ enum MeetingTitlesFrontmatterWriter {
         byApplying label: MeetingTitlesLabel,
         replaceableTitle: String?,
         speakers: String,
+        summaryLength: MeetingTitlesSummaryLength = .short,
         to raw: String,
         generatedAt: Date = Date()
     ) -> String? {
@@ -190,7 +193,12 @@ enum MeetingTitlesFrontmatterWriter {
             writtenTitle = yamlSafe(title)
         }
         if let line = label.line { appended.append(yamlLine(MeetingTitlesKeys.line, line)) }
-        if let summary = label.summary { appended.append(yamlLine(MeetingTitlesKeys.summary, summary)) }
+        if let summary = label.summary {
+            appended.append(yamlLine(MeetingTitlesKeys.summary, summary))
+            // Only the non-default length is recorded, so Short files read
+            // exactly as before.
+            if summaryLength != .short { appended.append(yamlLine(MeetingTitlesKeys.summaryLength, summaryLength.rawValue)) }
+        }
         guard !appended.isEmpty else { return nil }
         appended += [
             yamlLine(MeetingTitlesKeys.model, model),

@@ -128,7 +128,7 @@ struct GeneralSettingsPage<
                 // people who meet in several languages find it.
                 MeetingLanguageSettingRow(model: meetingLanguageModel)
 
-                MeetingTitlesSettingsRow(showsDivider: false)
+                MeetingTitlesSettingsRows(showsDivider: false)
             }
             .padding(.top, 16)
 

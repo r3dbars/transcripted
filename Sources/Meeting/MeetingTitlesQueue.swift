@@ -59,6 +59,8 @@ final class MeetingTitlesQueue {
         /// its job (`.transcriptChanged`) is labeled again from the new file.
         /// Bounded so a file that keeps changing can't hold the queue.
         var transcriptChangedRetries: Int = 2
+        /// The person's summary length and instruction, read as each job starts.
+        var summaryOptions: @MainActor () -> MeetingTitlesSummaryOptions = { .standard }
     }
 
     enum Activity: Equatable {
@@ -484,7 +486,8 @@ final class MeetingTitlesQueue {
             },
             mayStartEngine: { [weak self] in
                 await self?.waitForQuietPeriod() ?? .cancelled
-            }
+            },
+            summaryOptions: environment.summaryOptions()
         )
         let task = Task.detached(priority: .utility) { await runner(job, host, hooks) }
         runningJob = task

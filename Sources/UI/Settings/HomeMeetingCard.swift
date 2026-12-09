@@ -435,6 +435,14 @@ struct QuietMeetingCard: View {
                     .frame(maxWidth: 620, alignment: .leading)
                     .padding(.top, 10)
                     .accessibilityIdentifier("transcripted.home.meeting.summary")
+                if let credit = item.summaryModelCredit {
+                    Text(credit)
+                        .font(LibraryTokens.meta)
+                        .foregroundStyle(LibraryTokens.ink3)
+                        .padding(.top, 6)
+                        .help("Written on this Mac by the on-device model. The model name is saved in the meeting's Markdown as ai_summary_model.")
+                        .accessibilityIdentifier("transcripted.home.meeting.summary-model")
+                }
             }
 
             if hasIssues {

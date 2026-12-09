@@ -52,18 +52,19 @@ enum MeetingTitlesLabeler {
     static func label(
         _ turns: [MeetingTitlesTurn],
         engine: any MeetingTitlesEngine,
+        options: MeetingTitlesSummaryOptions = .standard,
         budget: Int = MeetingTitlesFit.promptTokenBudget
     ) async throws -> Outcome {
-        let systemTokens = try await engine.countTokens(MeetingTitlesPrompt.system)
+        let systemTokens = try await engine.countTokens(MeetingTitlesPrompt.system(for: options))
         let fitted = try await MeetingTitlesFit.fit(
             turns,
             systemTokens: systemTokens,
             budget: budget,
             countTokens: { try await engine.countTokens($0) }
         )
-        let body = MeetingTitlesPrompt.chatRequestBody(transcript: fitted.transcript)
+        let body = MeetingTitlesPrompt.chatRequestBody(transcript: fitted.transcript, options: options)
         let reply = try await engine.chat(body: body)
-        guard let label = MeetingTitlesGuards.label(fromModelReply: reply), !label.isEmpty else {
+        guard let label = MeetingTitlesGuards.label(fromModelReply: reply, length: options.length), !label.isEmpty else {
             return .unusableReply
         }
         return .labeled(label, droppedTurns: fitted.droppedTurns)
