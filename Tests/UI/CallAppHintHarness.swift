@@ -164,7 +164,12 @@ struct CallAppHintHarness {
         check(capped.fittingHeight <= cap, "the popover review stays under its cap: \(capped.fittingHeight) > \(cap)")
         check(reportedHeight.map { $0 <= cap && $0 > 0 } ?? false,
               "the container reports a height under the cap: \(String(describing: reportedHeight))")
-        check(capped.rows.contains { $0.visibleRect.height > 0 }, "the capped list shows voices, not a zero-high strip")
+        /// How much of a voice row the scrolling list shows right now.
+        func shownHeight(_ row: NSView) -> CGFloat {
+            guard let clip = row.enclosingScrollView?.contentView else { return 0 }
+            return row.convert(row.bounds, to: clip).intersection(clip.bounds).height
+        }
+        check(capped.rows.contains { shownHeight($0) > 0 }, "the capped list shows voices, not a zero-high strip")
         let pinned = descendants(capped).filter { node in
             (node as? NSButton)?.title == "Done" || (node as? NSTextField)?.stringValue == "Synthetic all-hands"
         }
@@ -180,19 +185,24 @@ struct CallAppHintHarness {
               let clipView = last.enclosingScrollView?.contentView else { fatalError("No voices to scroll") }
         check(window.makeFirstResponder(first.nameField) && first.nameField.currentEditor() != nil,
               "the first voice's name field takes the keyboard")
+        // The field's focus look settles on a later main-queue turn.
+        pumpMainQueue()
+        check(first.titleField.isFocused, "the first voice shows as focused")
         last.scrollToVisible(last.bounds)
         let scrolledTo = clipView.bounds.origin.y
         check(scrolledTo > 0, "the list scrolls down to the last voice: \(scrolledTo)")
         last.toggleDiscard()
         pumpMainQueue()
-        check(clipView.bounds.origin.y >= scrolledTo - 1,
-              "answering a lower voice leaves the list there, not back at the typed one: \(clipView.bounds.origin.y)")
+        // The answered row shrinks, so the offset may clamp a little; what
+        // matters is that it stays in view and the typed one stays out.
+        check(shownHeight(last) > 0 && shownHeight(first) == 0,
+              "answering a lower voice leaves the list there, not back at the typed one: \(scrolledTo) -> \(clipView.bounds)")
         check(first.nameField.currentEditor() != nil, "the first voice keeps the keyboard")
         last.toggleDiscard()
         window.makeFirstResponder(nil)
         container.maximumHeight = nil
         pumpMainQueue()
-        check(reportedHeight.map { $0 > cap } ?? false && capped.rows.allSatisfy { $0.visibleRect.height > 0 },
+        check(reportedHeight.map { $0 > cap } ?? false && capped.rows.allSatisfy { shownHeight($0) >= $0.bounds.height - 0.5 },
               "with no cap the container grows and every voice shows")
         container.maximumHeight = cap
         pumpMainQueue()
