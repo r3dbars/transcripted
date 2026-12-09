@@ -74,7 +74,7 @@ enum SearchSettingsCopy {
             return dayCount == 1 ? "1 day · capture off" : "\(dayCount) days · capture off"
         }
         guard searchEnabled else {
-            return "Hidden · capturing"
+            return isPaused ? "Hidden · paused" : "Hidden · capturing"
         }
         let days = dayCount == 1 ? "1 day" : "\(dayCount) days"
         if isPaused {
@@ -105,7 +105,11 @@ enum SearchSettingsCopy {
                 : "Hidden from your AI"
         }
         guard searchEnabled else {
-            return "Hidden from your AI · still saving what you type"
+            guard isPaused else { return "Hidden from your AI · still saving what you type" }
+            if let pauseResumeTime {
+                return "Hidden from your AI · paused until \(pauseResumeTime)"
+            }
+            return "Hidden from your AI · writing capture is paused"
         }
         if isPaused {
             if let pauseResumeTime {

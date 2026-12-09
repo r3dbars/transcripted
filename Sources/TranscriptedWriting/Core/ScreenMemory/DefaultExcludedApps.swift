@@ -42,6 +42,9 @@ public enum DefaultExcludedApps {
         // KeePass family
         "org.keepassxc.KeePassXC",
         "com.KeePass.mac",
+        "com.hicknhacksoftware.MacPass",
+        // Proton Pass
+        "me.proton.pass.electron",
         // NordPass
         "com.nordsec.nordpass",
         // Enpass

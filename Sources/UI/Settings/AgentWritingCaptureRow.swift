@@ -88,6 +88,9 @@ struct WritingCaptureEnabledRow: View {
             if hasInlineDetail {
                 VStack(alignment: .leading, spacing: 10) {
                     if model.keyboardStatus != .ready { keyboardNotice }
+                    if model.startFailed {
+                        attentionNotice("Writing capture couldn't start, so nothing is being saved. If another copy of Transcripted is open, quit it, then reopen Transcripted.")
+                    }
                     if model.saveProblem {
                         attentionNotice("Writing couldn't be saved to this folder. Check that your capture folder is writable.")
                     }
@@ -125,6 +128,7 @@ struct WritingCaptureEnabledRow: View {
 
     private var hasInlineDetail: Bool {
         model.keyboardStatus != .ready
+            || model.startFailed
             || model.saveProblem
             || model.isDeleting
             || model.deleteFailed
@@ -171,7 +175,7 @@ struct WritingCaptureEnabledRow: View {
                 Button("Pause 1 hour") {
                     model.pauseForOneHour()
                 }
-                .disabled(model.isDeleting)
+                .disabled(model.isDeleting || !model.isRunning)
                 .accessibilityIdentifier("transcripted.settings.agent.writing-capture.pause")
             }
 
