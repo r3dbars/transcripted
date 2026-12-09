@@ -270,7 +270,16 @@ public enum SpeakerIdentityMutationService {
         let resolvedName = targetProfile?.displayName ?? sourceProfile?.displayName
 
         let sourceIds = speakerDB.mergedAliasIds(of: sourceId).union([sourceId])
-        let planned = try planAffectedTranscripts(matchingDbIds: sourceIds, directory: directory)
+        // An unnamed kept voice takes the absorbed person's name, so its own
+        // rows are named too: merging either way round reads the same. They
+        // keep their db_id.
+        let targetIdsTakingSourceName: Set<UUID> = targetProfile?.displayName == nil && resolvedName != nil
+            ? speakerDB.mergedAliasIds(of: targetId).union([targetId]).subtracting(sourceIds)
+            : []
+        let planned = try planAffectedTranscripts(
+            matchingDbIds: sourceIds.union(targetIdsTakingSourceName),
+            directory: directory
+        )
         guard !replacementBlocksMutation(planned, operation: "merge") else {
             return failure()
         }
@@ -329,6 +338,17 @@ public enum SpeakerIdentityMutationService {
                 }
                 content = content.replacingOccurrences(of: "db_id: \"\(id.uuidString)\"", with: targetIdReplacement)
             }
+            if let resolvedName {
+                for id in targetIdsTakingSourceName {
+                    TranscriptSaver.applyRetroactiveRename(
+                        in: &content,
+                        dbId: id,
+                        newName: resolvedName,
+                        fileName: entry.url.lastPathComponent
+                    )
+                }
+            }
+            guard content != entry.content else { continue }
             rewrites.append(PlannedRewrite(url: entry.url, originalContent: entry.content, rewrittenContent: content))
         }
 
@@ -423,6 +443,13 @@ public enum SpeakerIdentityMutationService {
         for url in TranscriptSaver.transcriptMarkdownFiles(under: directory) {
             guard TranscriptSaver.scanFrontmatter(at: url, forAny: needles) != .notMatched else { continue }
             guard let content = try? String(contentsOf: url, encoding: .utf8) else {
+                // A note that isn't UTF-8 (an old file in the same vault) can't
+                // be a transcript this app wrote; skip it when its bytes don't
+                // hold the db_id either.
+                if let data = try? Data(contentsOf: url),
+                   !needles.contains(where: { data.range(of: Data($0.utf8)) != nil }) {
+                    continue
+                }
                 AppLogger.speakers.error("Speaker identity planning could not read a flagged transcript", [
                     "file": url.lastPathComponent
                 ])

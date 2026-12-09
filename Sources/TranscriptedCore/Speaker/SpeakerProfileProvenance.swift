@@ -402,10 +402,16 @@ extension SpeakerDatabase {
             return false
         }
         guard let sourceSnapshot = Self.decodeProfileSnapshot(event.sourceSnapshot),
-              let targetSnapshot = Self.decodeProfileSnapshot(event.targetSnapshot) else {
+              let preMergeTargetSnapshot = Self.decodeProfileSnapshot(event.targetSnapshot) else {
             AppLogger.speakers.error("Un-merge failed — snapshot decode error", ["mergeId": mergeId.uuidString])
             return false
         }
+        // A rename after the merge is the person's newer answer; undo restores
+        // the voiceprint, counts and provenance, not the old name.
+        let targetSnapshot = preMergeTargetSnapshot.keepingNameChangedAfterMerge(
+            absorbing: sourceSnapshot,
+            current: getSpeakerImpl(id: event.targetId)
+        )
 
         // LIFO safety: a newer non-undone merge into the same keeper means restoring the
         // older target snapshot would silently drop the newer fuse. Refuse instead.
