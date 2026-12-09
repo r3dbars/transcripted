@@ -13,15 +13,41 @@
 # output directory it is given, which must be under build/.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-out="${1:-build/many-voices-fixture}"
-case "$(cd "$(dirname "$out")" 2>/dev/null && pwd)/$(basename "$out")" in
-    "$PWD"/build/*) ;;
-    *) echo "Output must be under $PWD/build/" >&2; exit 2 ;;
-esac
 command -v sox >/dev/null || { echo "Needs sox (brew install sox)" >&2; exit 2; }
+# Check the path before anything is created: no `..`, no symlink anywhere on
+# it, strictly inside build/ and never the app bundle. Prints the real path.
+out=$(python3 - "${1:-build/many-voices-fixture}" <<'PYOUT'
+from pathlib import Path
+import sys
+root = Path.cwd().resolve()
+build = root / "build"
+given = Path(sys.argv[1])
+if ".." in given.parts:
+    raise SystemExit("Output must not contain ..")
+target = given if given.is_absolute() else root / given
+node = target
+while True:
+    if node.is_symlink():
+        raise SystemExit(f"Refusing a symlinked output path: {node}")
+    if node == root or node.parent == node:
+        break
+    node = node.parent
+resolved = target.resolve()
+if (resolved == build or not resolved.is_relative_to(build)
+        or resolved.is_relative_to(build / "Transcripted.app")):
+    raise SystemExit(f"Output must be under {build}/")
+print(resolved)
+PYOUT
+) || exit 2
 mkdir -p "$out"
 parts=$(mktemp -d "$out/parts.XXXXXX")
-trap 'rm -rf "$parts"' EXIT
+cleanup() {
+    # Only the scratch folder this run made, never a redirected one.
+    if [ -d "$parts" ] && [ ! -L "$parts" ] && [ "$(dirname "$parts")" = "$out" ]; then
+        rm -rf "$parts"
+    fi
+}
+trap cleanup EXIT
 voices=("Samantha" "Daniel" "Karen" "Moira" "Rishi" "Tessa" "Aman" "Tara"
     "Eddy (English (US))" "Flo (English (US))" "Grandma (English (US))" "Grandpa (English (US))"
     "Reed (English (US))" "Rocko (English (US))" "Sandy (English (US))" "Shelley (English (US))"

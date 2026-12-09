@@ -414,7 +414,7 @@ final class SpeakerWhoSpokeContainer: NSView {
             review.fitVoiceViewport(within: self.maximumHeight ?? .greatestFiniteMagnitude)
             review.layoutSubtreeIfNeeded()
             // The row being typed in may have grown past the old viewport.
-            review.revealFocusedNameField()
+            review.revealPendingNameField()
             if let height = self.measurement.measured(review.fittingHeight) {
                 self.invalidateIntrinsicContentSize()
                 self.onHeight?(height)

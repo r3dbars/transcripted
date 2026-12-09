@@ -66,6 +66,8 @@ final class NotchIslandSpeakerReviewView: NSView {
     /// the header and buttons pinned: always on the island; on a page card
     /// only when its host can't grow (the Meetings popover).
     let scrollsVoices: Bool
+    /// The focused row whose own change is waiting for a host's refit.
+    private weak var pendingRevealRow: NotchIslandVoiceRowView?
 
     /// The rows changed height; the island should resize around them.
     var onLayoutChange: (() -> Void)?
@@ -264,6 +266,9 @@ final class NotchIslandSpeakerReviewView: NSView {
             clip: input.clips[entry.id] ?? .file(entry.clipURL), showsQuote: isPage
         )
         row.onChange = { [weak self, weak row] in
+            // Set before `rowChanged` reports the layout change, so a host
+            // that refits later (`revealPendingNameField`) reveals this row.
+            self?.pendingRevealRow = (row?.titleField.isFocused ?? false) ? row : nil
             self?.rowChanged()
             guard let row, row.titleField.isFocused else { return }
             self?.revealNameField(in: row)
@@ -372,11 +377,13 @@ final class NotchIslandSpeakerReviewView: NSView {
         voiceScroll.fit(within: maximumHeight - fixedHeight)
     }
 
-    /// After a refit, keep the row being typed in on screen.
-    func revealFocusedNameField() {
-        guard let row = displayedRows.first(where: { row in
-            row.nameField.currentEditor().map { $0 === window?.firstResponder } ?? false
-        }) else { return }
+    /// After a refit, keep the row being typed in on screen, but only when
+    /// that row itself just changed: a click on another row leaves the earlier
+    /// name field focused, and that click must not scroll back to it.
+    func revealPendingNameField() {
+        guard let row = pendingRevealRow else { return }
+        pendingRevealRow = nil
+        guard row.titleField.isFocused, displayedRows.contains(where: { $0 === row }) else { return }
         revealNameField(in: row)
     }
 

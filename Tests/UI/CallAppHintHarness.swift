@@ -119,21 +119,52 @@ struct CallAppHintHarness {
             title: "Synthetic all-hands", detail: nil, doneTitle: "Done", skipTitle: "Later", skipHelp: "Synthetic only")
         let uncapped = NotchIslandSpeakerReviewView(input: manyInput, chrome: .page(manyCard), width: 420)
         let capped = NotchIslandSpeakerReviewView(input: manyInput, chrome: .page(manyCard), width: 420, scrollsVoices: true)
-        let cap = HomeMeetingWhoSpokeSession.maximumReviewHeight(screenHeight: 800)
-        check(cap == 330 && HomeMeetingWhoSpokeSession.maximumReviewHeight(screenHeight: 400) == 300,
-              "the popover cap is half the screen less its chrome, never under 300: \(cap)")
+        // A 13" laptop at its larger-text scaling: about 638 pt of visible screen.
+        let cap = HomeMeetingWhoSpokeSession.maximumReviewHeight(screenHeight: 638)
+        let capWithError = HomeMeetingWhoSpokeSession.maximumReviewHeight(screenHeight: 638, showsSaveError: true)
+        // The popover adds its 30 pt padding and about 13 pt of arrow; a save
+        // error adds a 10 pt gap and up to two lines. All of it must fit on
+        // one side of the pill.
+        let oneSide: CGFloat = (638 - 20) / 2
+        check(cap + 30 + 13 <= oneSide && capWithError + 30 + 13 + 10 + 32 <= oneSide && capWithError < cap,
+              "the popover fits on one side of its pill, a save error included: \(cap), \(capWithError)")
+        check(HomeMeetingWhoSpokeSession.maximumReviewHeight(screenHeight: 400) + 30 + 13 <= (400 - 20) / 2,
+              "no floor pushes the popover past a very short screen")
         host.subviews.forEach { $0.removeFromSuperview() }
-        for review in [uncapped, capped] {
-            review.onDone = { _, _ in fatalError("Harness never presses Done") }
-            host.addSubview(review)
-            NSLayoutConstraint.activate([review.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 28),
-                                         review.topAnchor.constraint(equalTo: host.topAnchor, constant: 28)])
+        // The capped review goes through the popover's own container, so its
+        // cap, async refit and reported height are what the popover gets.
+        let container = SpeakerWhoSpokeContainer()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        var reportedHeight: CGFloat?
+        container.onHeight = { reportedHeight = $0 }
+        uncapped.onDone = { _, _ in fatalError("Harness never presses Done") }
+        capped.onDone = { _, _ in fatalError("Harness never presses Done") }
+        for node in [uncapped, container] as [NSView] {
+            host.addSubview(node)
+            NSLayoutConstraint.activate([node.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 28),
+                                         node.topAnchor.constraint(equalTo: host.topAnchor, constant: 28)])
         }
+        container.show(capped)
+        container.maximumHeight = cap
         uncapped.isHidden = true
-        capped.fitVoiceViewport(within: cap)
-        host.layoutSubtreeIfNeeded()
+        /// Runs the main queue until the container's scheduled measure has landed.
+        func pumpMainQueue() {
+            var drained = false
+            DispatchQueue.main.async { DispatchQueue.main.async { drained = true } }
+            var turns = 0
+            while !drained {
+                turns += 1
+                precondition(turns < 100_000, "the main queue never drained")
+                RunLoop.main.run(mode: .default, before: .distantPast)
+            }
+            host.layoutSubtreeIfNeeded()
+        }
+        pumpMainQueue()
         check(uncapped.fittingHeight > cap, "twelve voices outgrow the cap without scrolling: \(uncapped.fittingHeight)")
         check(capped.fittingHeight <= cap, "the popover review stays under its cap: \(capped.fittingHeight) > \(cap)")
+        check(reportedHeight.map { $0 <= cap && $0 > 0 } ?? false,
+              "the container reports a height under the cap: \(String(describing: reportedHeight))")
+        check(capped.rows.contains { $0.visibleRect.height > 0 }, "the capped list shows voices, not a zero-high strip")
         let pinned = descendants(capped).filter { node in
             (node as? NSButton)?.title == "Done" || (node as? NSTextField)?.stringValue == "Synthetic all-hands"
         }
@@ -142,6 +173,30 @@ struct CallAppHintHarness {
             return frame.minY >= 0 && frame.maxY <= capped.fittingHeight && node.enclosingScrollView == nil
         }, "the header and Done stay on screen, outside the scrolling voices")
         check(capped.rows.allSatisfy { $0.enclosingScrollView != nil }, "every voice sits in the scrolling list")
+
+        // Typing in the first voice, then scrolling down and answering the
+        // last one, must not snap the list back to the first voice.
+        guard let first = capped.rows.first, let last = capped.rows.last,
+              let clipView = last.enclosingScrollView?.contentView else { fatalError("No voices to scroll") }
+        check(window.makeFirstResponder(first.nameField) && first.nameField.currentEditor() != nil,
+              "the first voice's name field takes the keyboard")
+        last.scrollToVisible(last.bounds)
+        let scrolledTo = clipView.bounds.origin.y
+        check(scrolledTo > 0, "the list scrolls down to the last voice: \(scrolledTo)")
+        last.toggleDiscard()
+        pumpMainQueue()
+        check(clipView.bounds.origin.y >= scrolledTo - 1,
+              "answering a lower voice leaves the list there, not back at the typed one: \(clipView.bounds.origin.y)")
+        check(first.nameField.currentEditor() != nil, "the first voice keeps the keyboard")
+        last.toggleDiscard()
+        window.makeFirstResponder(nil)
+        container.maximumHeight = nil
+        pumpMainQueue()
+        check(reportedHeight.map { $0 > cap } ?? false && capped.rows.allSatisfy { $0.visibleRect.height > 0 },
+              "with no cap the container grows and every voice shows")
+        container.maximumHeight = cap
+        pumpMainQueue()
+        clipView.scroll(to: .zero)
         finishGroup("a many-voice popover review scrolls its voices under the cap")
         try render("many-voices-capped", of: capped)
         window.close()

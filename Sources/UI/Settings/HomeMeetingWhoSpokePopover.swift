@@ -36,17 +36,23 @@ final class HomeMeetingWhoSpokeSession: ObservableObject, Identifiable {
     static let contentWidth: CGFloat = 420
 
     /// The tallest the review may be in a popover on a screen this tall.
-    /// A popover opens above or below its pill, so half the screen fits on
-    /// one side (on very short screens the 300 pt floor wins); the voices
-    /// scroll under that, Later and Done stay.
-    static func maximumReviewHeight(screenHeight: CGFloat) -> CGFloat {
-        max(minimumReviewHeight, floor(screenHeight / 2) - popoverChrome)
+    /// A popover opens above or below its pill, so it gets the room on one
+    /// side of the pill less its own padding, arrow and edge margin, and less
+    /// the save error's line when one shows. Never more than that room, even
+    /// on a short or scaled screen; the voices scroll under it, Later and
+    /// Done stay.
+    static func maximumReviewHeight(screenHeight: CGFloat, showsSaveError: Bool = false) -> CGFloat {
+        let oneSide = floor((screenHeight - anchorAllowance) / 2)
+        let chrome = popoverChrome + (showsSaveError ? saveErrorAllowance : 0)
+        return max(0, oneSide - chrome)
     }
 
-    /// Room for the popover's padding, arrow and a save error.
-    private static let popoverChrome: CGFloat = 70
-    /// Enough for the header, a couple of voices and the buttons.
-    private static let minimumReviewHeight: CGFloat = 300
+    /// The pill the popover hangs from, with a little slack.
+    private static let anchorAllowance: CGFloat = 24
+    /// The popover's 16 + 14 pt padding, its arrow, and a screen-edge margin.
+    private static let popoverChrome: CGFloat = 56
+    /// The save error: the 10 pt gap and up to two lines of text.
+    private static let saveErrorAllowance: CGFloat = 44
 }
 
 // MARK: - Trigger
@@ -119,7 +125,9 @@ struct HomeMeetingWhoSpokePopoverContent: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("transcripted.home.meeting.who-spoke.save-error")
             }
-            HomeMeetingWhoSpokeReviewFrame(review: session.review, invitees: session.invitees)
+            HomeMeetingWhoSpokeReviewFrame(
+                review: session.review, invitees: session.invitees, showsSaveError: session.saveError != nil
+            )
                 .disabled(session.isSaving)
                 .opacity(session.isSaving ? 0.6 : 1)
         }
@@ -141,10 +149,11 @@ struct HomeMeetingWhoSpokePopoverContent: View {
 private struct HomeMeetingWhoSpokeReviewFrame: View {
     let review: NotchIslandSpeakerReviewView
     let invitees: [String]
+    let showsSaveError: Bool
     @State private var height: CGFloat = 0
 
     var body: some View {
-        HomeMeetingWhoSpokeReviewHost(review: review, invitees: invitees) { measured in
+        HomeMeetingWhoSpokeReviewHost(review: review, invitees: invitees, showsSaveError: showsSaveError) { measured in
             if abs(measured - height) > 0.5 { height = measured }
         }
         .frame(width: review.width, height: max(height, 10), alignment: .topLeading)
@@ -155,6 +164,7 @@ private struct HomeMeetingWhoSpokeReviewFrame: View {
 private struct HomeMeetingWhoSpokeReviewHost: NSViewRepresentable {
     let review: NotchIslandSpeakerReviewView
     let invitees: [String]
+    let showsSaveError: Bool
     let onHeight: (CGFloat) -> Void
 
     func makeNSView(context: Context) -> SpeakerWhoSpokeContainer {
@@ -173,7 +183,9 @@ private struct HomeMeetingWhoSpokeReviewHost: NSViewRepresentable {
         container.setInvitees(invitees)
         let screen = container.window?.screen ?? NSScreen.main
         if let height = screen?.visibleFrame.height {
-            container.maximumHeight = HomeMeetingWhoSpokeSession.maximumReviewHeight(screenHeight: height)
+            container.maximumHeight = HomeMeetingWhoSpokeSession.maximumReviewHeight(
+                screenHeight: height, showsSaveError: showsSaveError
+            )
         }
     }
 }
