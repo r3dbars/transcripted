@@ -66,18 +66,41 @@ func testLiveDictationIdleBackstop() async {
         // Offline, a failed load, or a lazy warmup: the model stays unloaded
         // and no lease is held. Every change that matters is published.
         let idle = await drive(releaseAt: .zero)
-        assertEqual(idle.checks.count, 0, "no re-checks when nothing is held")
+        assertEqual(idle.checks, [.zero], "only the one final wake when nothing is held")
         assertEqual(idle.endedAt, .zero, "and it doesn't even sleep")
 
         let released = await drive(releaseAt: .seconds(30))
         assertTrue(released.endedAt <= .seconds(30) + Backstop.steadyInterval,
                    "re-checks stop within one interval of the lease being let go")
-        assertTrue(released.checks.count <= 5, "and don't go on after that")
+        assertTrue(released.checks.count <= 6, "and don't go on after that")
     }
 
     await runSuite("The preview's first re-checks come quickly, and stop once it's done") {
         let run = await drive(releaseAt: .seconds(3600), freeAt: .seconds(2))
         assertEqual(run.seenAt, .seconds(2), "the first re-check is 2 s in")
         assertEqual(run.checks.count, 1, "no more re-checks after the waiter is done")
+    }
+
+    await runSuite("A lease let go before the backstop's first turn still wakes the waiter") {
+        // The waiter parks, then the lease is released before the backstop
+        // task first runs. Nothing was published, so the backstop's final
+        // wake is the only thing that makes the waiter look again.
+        var woke = 0
+        await Backstop.run(
+            sleep: { _ in },
+            isCancelled: { false },
+            isHolding: { false },
+            wake: { woke += 1 }
+        )
+        assertEqual(woke, 1, "it wakes the waiter once on the way out")
+
+        var wokeCancelled = 0
+        await Backstop.run(
+            sleep: { _ in },
+            isCancelled: { true },
+            isHolding: { false },
+            wake: { wokeCancelled += 1 }
+        )
+        assertEqual(wokeCancelled, 0, "a cancelled backstop doesn't wake anyone")
     }
 }

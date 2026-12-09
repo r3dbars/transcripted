@@ -23,7 +23,8 @@ enum LiveDictationIdleBackstop {
     }
 
     /// Calls `wake` on the schedule while `isHolding` says a lease is held,
-    /// and returns once it isn't (or on cancellation). `sleep`, `isCancelled`
+    /// and returns once it isn't (or on cancellation). It wakes once more on
+    /// the way out unless cancelled. `sleep`, `isCancelled`
     /// and `isHolding` are injected so tests drive it on a virtual clock.
     /// Runs on the caller's actor, so `isHolding` reads the router's state
     /// there, and the caller sees "done" in the same turn `run` returns.
@@ -41,5 +42,10 @@ enum LiveDictationIdleBackstop {
             wake()
             index += 1
         }
+        // One last wake when it ended because nothing is held (not because
+        // it was cancelled). The lease can be let go before the first turn
+        // of this task, after the waiter parked and with nothing published;
+        // without this the waiter would never look again.
+        if !isCancelled() { wake() }
     }
 }
