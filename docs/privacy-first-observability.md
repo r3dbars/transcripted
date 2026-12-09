@@ -464,6 +464,31 @@ The shared regression corpus for off-device scrubbers lives at
 analytics sanitizer tests should stay pinned to that same corpus so privacy
 coverage does not drift quietly between the two lanes.
 
+## Local agent activity log (not analytics)
+
+The Agents page shows what AI tools asked for. `transcripted-mcp` appends one
+line per tool call to `agent-activity.jsonl` in the app's Application Support
+folder (`~/Library/Application Support/Transcripted/`). It is a local record
+for the person who owns the Mac, not an observability lane:
+
+- It is never sent anywhere: not to PostHog, Sentry, Sparkle, a log shipper or
+  any network. `AgentActivityRecorder` imports no networking and shares no code
+  path with `AgentCaptureQueryTelemetry`, the coarse bucketed analytics event
+  (`agent_capture_query_observed`), which is unchanged. No analytics event,
+  diagnostics bundle or support export reads this file.
+- Each line holds the time, the tool name, the client name from the MCP
+  handshake (`clientInfo.name`), a short note on what was asked (the search
+  words, a day, a filename, a speaker name), how many captures came back, and
+  the first ten of them (meeting titles; dictation and writing days by file
+  name). Because it can hold search words and meeting titles, the privacy
+  contract above (nothing off-device) is what keeps it safe: do not copy these
+  fields into logs, analytics, Sentry or QA reports.
+- `add_dictionary_words` logs only how many words were sent, never the words.
+- It is bounded to the newest 200 lines and 256 KB, written off the reply path,
+  owner-only (0600), and Clear on the Agents page deletes the file.
+- Queries from inside Transcripted (Write for Me's context search sets
+  `TRANSCRIPTED_MCP_DISABLE_ANALYTICS=1`) are not an agent's and are not logged.
+
 ## Meeting measurement scope
 
 Meeting capture diagnostics add three fixed, non-identifying descriptors:

@@ -12,6 +12,10 @@ TranscriptedCaptureKit (the CLI writes dictionary words and the MCP helper
 stages them for the app's approval). If the copies drift, the app and the
 tools disagree about the format, the lock, or the request files.
 
+AgentActivityLog.swift also exists twice: the MCP helper appends the local
+record of what AI tools asked for, and the app reads and clears it on the
+Agents page. If the copies drift, the two sides disagree about the line format.
+
 The agent search model's pin and paths are hand-copied literals in two build
 units: the app (Sources/Support/AgentSearchModel.swift, which downloads the
 model and copies the program) and the MCP helper
@@ -55,6 +59,10 @@ SYNCED_GROUPS = [
     [
         "Sources/Support/CustomDictionaryRequests.swift",
         "Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/CustomDictionaryRequests.swift",
+    ],
+    [
+        "Sources/Support/AgentActivityLog.swift",
+        "Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/AgentActivityLog.swift",
     ],
 ]
 
