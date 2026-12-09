@@ -83,59 +83,122 @@ enum DictationRetranscription {
         return raw.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Frames decoded per read. Keeps a long take from holding the whole file
+    /// decoded, the converted copy and the returned array at once.
+    static let loadChunkFrameCount: AVAudioFrameCount = 65_536
+
     /// 16 kHz mono Float32 samples from an audio file (M4A or WAV).
+    ///
+    /// Reads the file in chunks and appends straight into the returned array,
+    /// so the peak is about one copy of the 16 kHz result instead of three
+    /// whole-file buffers. A file already in 16 kHz mono Float32 skips the
+    /// converter (it would only copy). The samples are the same, bit for bit,
+    /// as decoding the whole file in one read and one conversion.
     @Sendable
     static func loadSamples16k(from url: URL) throws -> [Float] {
         let file = try AVAudioFile(forReading: url)
         let inputFormat = file.processingFormat
-        let frameCount = AVAudioFrameCount(clamping: file.length)
-        guard frameCount > 0,
-              let input = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: frameCount) else { return [] }
-        try file.read(into: input)
+        let totalFrames = AVAudioFramePosition(AVAudioFrameCount(clamping: file.length))
+        guard totalFrames > 0,
+              let input = AVAudioPCMBuffer(
+                  pcmFormat: inputFormat,
+                  frameCapacity: AVAudioFrameCount(min(AVAudioFramePosition(loadChunkFrameCount), totalFrames))
+              ) else { return [] }
 
         guard let outputFormat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
             sampleRate: 16_000,
             channels: 1,
             interleaved: false
-        ),
-            let converter = AVAudioConverter(from: inputFormat, to: outputFormat) else {
+        ) else {
+            throw Failure.unreadableAudio
+        }
+        let source = ChunkedFileInput(file: file, buffer: input, remainingFrames: totalFrames)
+
+        if inputFormat == outputFormat {
+            var samples: [Float] = []
+            samples.reserveCapacity(Int(totalFrames))
+            while let chunk = try source.nextChunk() {
+                guard let channel = chunk.floatChannelData?[0] else { throw Failure.unreadableAudio }
+                samples.append(contentsOf: UnsafeBufferPointer(start: channel, count: Int(chunk.frameLength)))
+            }
+            return samples
+        }
+
+        guard let converter = AVAudioConverter(from: inputFormat, to: outputFormat) else {
             throw Failure.unreadableAudio
         }
         converter.downmix = true
         let ratio = outputFormat.sampleRate / inputFormat.sampleRate
-        let capacity = AVAudioFrameCount(Double(input.frameLength) * ratio) + 4_096
-        guard let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: capacity) else {
+        let outputChunkCapacity = AVAudioFrameCount(Double(input.frameCapacity) * ratio) + 4_096
+        guard let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: outputChunkCapacity) else {
             throw Failure.unreadableAudio
         }
-
-        let source = OneShotInput(buffer: input)
-        var conversionError: NSError?
-        let status = converter.convert(to: output, error: &conversionError) { _, inputStatus in
-            if source.delivered {
-                inputStatus.pointee = .endOfStream
-                return nil
+        var samples: [Float] = []
+        samples.reserveCapacity(Int(Double(totalFrames) * ratio) + 4_096)
+        while true {
+            output.frameLength = 0
+            var conversionError: NSError?
+            let status = converter.convert(to: output, error: &conversionError) { _, inputStatus in
+                source.provide(inputStatus)
             }
-            source.delivered = true
-            inputStatus.pointee = .haveData
-            return source.buffer
+            if let readError = source.readError { throw readError }
+            guard status != .error, conversionError == nil,
+                  let channel = output.floatChannelData?[0] else {
+                throw Failure.unreadableAudio
+            }
+            samples.append(contentsOf: UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
+            // .haveData means the output chunk filled with more to come.
+            if status != .haveData { break }
         }
-        guard status != .error, conversionError == nil,
-              let channel = output.floatChannelData?[0] else {
-            throw Failure.unreadableAudio
-        }
-        return Array(UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
+        return samples
     }
 
-    /// The one input buffer for `convert(to:)`. The SDK marks the input block
-    /// `@Sendable`, but the converter calls it synchronously on this thread,
-    /// so the buffer and flag never cross threads.
-    private final class OneShotInput: @unchecked Sendable {
+    /// Feeds the file to `convert(to:)` one chunk at a time, reusing one
+    /// buffer. The SDK marks the input block `@Sendable`, but the converter
+    /// calls it synchronously on this thread, so the buffer and counters never
+    /// cross threads. The converter asks for the next chunk only after it has
+    /// used the last one, so reusing the buffer is safe.
+    private final class ChunkedFileInput: @unchecked Sendable {
+        let file: AVAudioFile
         let buffer: AVAudioPCMBuffer
-        var delivered = false
+        var remainingFrames: AVAudioFramePosition
+        var readError: Error?
 
-        init(buffer: AVAudioPCMBuffer) {
+        init(file: AVAudioFile, buffer: AVAudioPCMBuffer, remainingFrames: AVAudioFramePosition) {
+            self.file = file
             self.buffer = buffer
+            self.remainingFrames = remainingFrames
+        }
+
+        /// The next chunk, or nil at the end of the file.
+        func nextChunk() throws -> AVAudioPCMBuffer? {
+            guard remainingFrames > 0 else { return nil }
+            let wanted = AVAudioFrameCount(min(AVAudioFramePosition(buffer.frameCapacity), remainingFrames))
+            try autoreleasepool {
+                try file.read(into: buffer, frameCount: wanted)
+            }
+            guard buffer.frameLength > 0 else {
+                remainingFrames = 0
+                return nil
+            }
+            remainingFrames -= AVAudioFramePosition(buffer.frameLength)
+            return buffer
+        }
+
+        /// The converter's input block. A read error ends the stream and is
+        /// rethrown by the caller once `convert(to:)` returns.
+        func provide(_ inputStatus: UnsafeMutablePointer<AVAudioConverterInputStatus>) -> AVAudioBuffer? {
+            do {
+                if let chunk = try nextChunk() {
+                    inputStatus.pointee = .haveData
+                    return chunk
+                }
+            } catch {
+                readError = error
+            }
+            inputStatus.pointee = .endOfStream
+            return nil
         }
     }
 }

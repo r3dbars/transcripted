@@ -6,7 +6,7 @@ import TranscriptedCore
 enum TranscriptionModelRuntime: Hashable {
     case parakeet
     case whisper
-    case cohereNano
+    case cohere
 }
 
 extension TranscriptionModelChoice {
@@ -16,8 +16,8 @@ extension TranscriptionModelChoice {
             return .parakeet
         case .whisperLargeV3Turbo:
             return .whisper
-        case .cohereNano:
-            return .cohereNano
+        case .cohereNano, .cohereTranscribe2B:
+            return .cohere
         }
     }
 }

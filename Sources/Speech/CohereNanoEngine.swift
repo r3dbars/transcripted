@@ -4,12 +4,14 @@ import Foundation
 import TranscriptedCore
 #endif
 
-/// Cohere Labs' Transcribe 2.0 Nano, run by the bundled transcribe.cpp
-/// runtime over 16 kHz mono samples the existing recorders already make
-/// (dictation's mic graph, meeting tracks, imported files), so it never opens
-/// an input device. The actor owns one native session and runs loads,
-/// inference and unloading one at a time on its own queue, so a long decode
-/// never holds a cooperative-pool thread.
+/// Cohere Labs' Transcribe 2 models (Nano 456M and 2B), run by the bundled
+/// transcribe.cpp runtime over 16 kHz mono samples the existing recorders
+/// already make (dictation's mic graph, meeting tracks, imported files), so it
+/// never opens an input device (unchanged when AirPods or another Bluetooth
+/// headset is the default input). The actor owns one native session at a time
+/// and runs loads, inference and unloading serially on its own queue, so a
+/// long decode never holds a cooperative-pool thread and switching variants
+/// always closes the previous native engine before opening the next.
 actor CohereNanoEngine {
     static let shared = CohereNanoEngine()
 
@@ -33,21 +35,32 @@ actor CohereNanoEngine {
     }
 
     enum Failure: LocalizedError, Equatable {
-        case unavailable, invalidAudio, decode, installInProgress, unsupportedLanguage, inUse
+        case unavailable(CohereModelVariant)
+        case invalidAudio
+        case decode(CohereModelVariant)
+        case installInProgress(CohereModelVariant)
+        case unsupportedLanguage(CohereModelVariant)
+        case inUse(CohereModelVariant)
 
         var errorDescription: String? {
             switch self {
-            case .unavailable: "Cohere Nano could not load."
-            case .installInProgress: "A Cohere Nano download is already in progress."
-            case .invalidAudio: "The audio contains invalid samples."
-            case .decode: "Cohere Nano failed to transcribe this audio."
-            case .unsupportedLanguage: "Cohere Nano can't transcribe the selected language."
-            case .inUse: "Cohere Nano is in use. Pick another Voice model, or wait for transcription to finish."
+            case .unavailable(let variant):
+                "\(variant.modelChoice.title) could not load."
+            case .installInProgress(let variant):
+                "A \(variant.modelChoice.title) download is already in progress."
+            case .invalidAudio:
+                "The audio contains invalid samples."
+            case .decode(let variant):
+                "\(variant.modelChoice.title) failed to transcribe this audio."
+            case .unsupportedLanguage(let variant):
+                "\(variant.modelChoice.title) can't transcribe the selected language."
+            case .inUse(let variant):
+                "\(variant.modelChoice.title) is in use. Pick another Voice model, or wait for transcription to finish."
             }
         }
     }
 
-    static let asset = PinnedModelAsset(
+    static let nanoAsset = PinnedModelAsset(
         identifier: "cohere-nano",
         repository: "handy-computer/cohere-transcribe-2.0-nano-gguf",
         revision: "e964315c3683c5c767418452ccce0819f455ac11",
@@ -56,69 +69,118 @@ actor CohereNanoEngine {
         sha256: "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89"
     )
 
+    static let transcribe2BAsset = PinnedModelAsset(
+        identifier: "cohere-transcribe-2b",
+        repository: "handy-computer/cohere-transcribe-2.0-gguf",
+        revision: "c5ee570b152bafdede71a08da15a10526d889209",
+        fileName: "cohere-transcribe-2.0-Q8_0.gguf",
+        expectedBytes: 2_352_361_856,
+        sha256: "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca"
+    )
+
+    static func asset(for variant: CohereModelVariant) -> PinnedModelAsset {
+        switch variant {
+        case .nano: return nanoAsset
+        case .transcribe2B: return transcribe2BAsset
+        }
+    }
+
     private let queue = DispatchSerialQueue(label: "com.transcripted.cohere-nano", qos: .userInitiated)
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
-    private let store: PinnedModelStore
-    private var session: Session?
-    /// Prepares in flight. They queue on the store's download gate rather
-    /// than fail each other; removal waits until none is running.
-    private var preparesInFlight = 0
+    private let stores: [CohereModelVariant: PinnedModelStore]
+    private var loadedSession: (variant: CohereModelVariant, session: Session)?
+    /// Prepares in flight per variant. Removal of a variant waits until none is
+    /// running for that variant.
+    private var preparesInFlight: [CohereModelVariant: Int] = [:]
 
     init() {
-        let folder = FileManager.default.transcriptedAppSupportRootURL
-            .appendingPathComponent("cache/cohere-nano", isDirectory: true)
-        store = PinnedModelStore(
-            asset: Self.asset, rootDirectory: folder, modelDirectory: folder, modelFileName: Self.asset.fileName
-        )
+        let root = FileManager.default.transcriptedAppSupportRootURL
+        var map: [CohereModelVariant: PinnedModelStore] = [:]
+        for variant in CohereModelVariant.allCases {
+            let asset = Self.asset(for: variant)
+            let folder = root.appendingPathComponent("cache/\(variant.cacheFolderName)", isDirectory: true)
+            map[variant] = PinnedModelStore(
+                asset: asset, rootDirectory: folder, modelDirectory: folder, modelFileName: asset.fileName
+            )
+        }
+        stores = map
+    }
+
+    private nonisolated func store(for variant: CohereModelVariant) -> PinnedModelStore {
+        // Every variant is populated in init() from CaseIterable.
+        stores[variant]!
     }
 
     /// The full pinned file is on disk. Cheap (a size check); the hash runs
     /// when the model loads.
-    nonisolated var isDownloaded: Bool { store.isInstalled }
+    nonisolated func isDownloaded(_ variant: CohereModelVariant) -> Bool {
+        store(for: variant).isInstalled
+    }
 
     /// Model plus any partial download.
-    nonisolated var bytesOnDisk: Int64 { store.bytesOnDisk }
+    nonisolated func bytesOnDisk(_ variant: CohereModelVariant) -> Int64 {
+        store(for: variant).bytesOnDisk
+    }
 
-    var isLoaded: Bool { session != nil }
+    func isLoaded(_ variant: CohereModelVariant) -> Bool {
+        loadedSession?.variant == variant
+    }
 
     /// Loads the verified model, downloading it first when it's missing or
     /// failed its integrity check. Cancelling keeps the partial download so
     /// the next attempt resumes.
-    func prepare(progress: @escaping @Sendable (_ received: Int64, _ total: Int64) -> Void) async throws {
-        if session != nil { return }
-        preparesInFlight += 1
-        defer { preparesInFlight -= 1 }
+    func prepare(
+        variant: CohereModelVariant,
+        progress: @escaping @Sendable (_ received: Int64, _ total: Int64) -> Void
+    ) async throws {
+        try Task.checkCancellation()
+        if loadedSession?.variant == variant { return }
+        preparesInFlight[variant, default: 0] += 1
+        defer { preparesInFlight[variant, default: 1] -= 1 }
 
-        try checkManagedFolder()
+        let store = store(for: variant)
+        try checkManagedFolder(for: variant)
         if store.isInstalled {
             do {
-                _ = try residentSession()
+                _ = try residentSession(for: variant)
                 return
             } catch let error as PinnedModelFailure where error == .invalidModel || error == .checksumMismatch {
                 // The store removed the file that failed its check. Download fresh bytes.
             }
         }
-        session = nil
+        try Task.checkCancellation()
+        loadedSession = nil
         try await store.download(progress: progress)
         try Task.checkCancellation()
-        _ = try residentSession()
+        _ = try residentSession(for: variant)
     }
 
-    func unload() {
-        session = nil
+    /// Closes the loaded native session. Passing a variant only unloads when
+    /// that variant is the one currently resident, so an abandoned load for
+    /// one variant can never evict a newer variant's session.
+    func unload(variant: CohereModelVariant? = nil) {
+        if let variant, loadedSession?.variant != variant { return }
+        loadedSession = nil
     }
 
-    func removeDownload() throws {
-        guard preparesInFlight == 0 else { throw Failure.installInProgress }
-        try checkManagedFolder()
-        session = nil
-        try store.remove()
+    func removeDownload(variant: CohereModelVariant) throws {
+        guard preparesInFlight[variant, default: 0] == 0 else { throw Failure.installInProgress(variant) }
+        try checkManagedFolder(for: variant)
+        if loadedSession?.variant == variant {
+            loadedSession = nil
+        }
+        try store(for: variant).remove()
     }
 
     /// `languageCode` nil lets the model detect the language. Throws
     /// `CancellationError` when the calling task is cancelled mid-decode.
-    func transcribe(_ samples: [Float], style: TranscriptStyle, languageCode: String?) async throws -> Transcription {
+    func transcribe(
+        _ samples: [Float],
+        variant: CohereModelVariant,
+        style: TranscriptStyle,
+        languageCode: String?
+    ) async throws -> Transcription {
         try Task.checkCancellation()
         guard samples.allSatisfy(\.isFinite) else { throw Failure.invalidAudio }
         // Like Whisper, an encoder-decoder can write text for room tone,
@@ -126,21 +188,25 @@ actor CohereNanoEngine {
         guard WhisperVoicedSpeechGate.hasVoicedSpeech(samples) else {
             return Transcription(text: "", partialReason: nil)
         }
-        let session = try residentSession()
+        let session = try residentSession(for: variant)
         // Clear any stop request left from an earlier run before this one can
         // be cancelled; a cancel that lands from here on stops this run.
         session.resetCancel()
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
-            return try session.run(samples, style: style, languageCode: languageCode)
+            return try session.run(samples, variant: variant, style: style, languageCode: languageCode)
         } onCancel: {
             session.cancel()
         }
     }
 
-    private func residentSession() throws -> Session {
-        if let session { return session }
-        try checkManagedFolder()
+    private func residentSession(for variant: CohereModelVariant) throws -> Session {
+        if let loadedSession, loadedSession.variant == variant { return loadedSession.session }
+        // Close any other variant's native session first so bridge.c's single
+        // active_engine slot is released before opening the new weights.
+        loadedSession = nil
+        try checkManagedFolder(for: variant)
+        let store = store(for: variant)
         // The native API opens a GGUF several times, so it cannot use macOS's
         // shared-offset /dev/fd path. Give it a stable hard link to the exact
         // verified inode while it loads. The loaded model owns its mapping.
@@ -154,17 +220,17 @@ actor CohereNanoEngine {
         guard fstat(weights.fileDescriptor, &verifiedFile) == 0,
               lstat(staged.path, &stagedFile) == 0,
               stagedFile.st_dev == verifiedFile.st_dev, stagedFile.st_ino == verifiedFile.st_ino
-        else { throw Failure.unavailable }
-        let next = try Session(weights: staged)
-        session = next
+        else { throw Failure.unavailable(variant) }
+        let next = try Session(weights: staged, variant: variant)
+        loadedSession = (variant, next)
         return next
     }
 
-    private func checkManagedFolder() throws {
+    private func checkManagedFolder(for variant: CohereModelVariant) throws {
         let root = FileManager.default.transcriptedAppSupportRootURL.resolvingSymlinksInPath()
-        let expected = root.appendingPathComponent("cache/cohere-nano").standardizedFileURL
-        guard store.modelDirectory.resolvingSymlinksInPath().standardizedFileURL.path == expected.path else {
-            throw Failure.unavailable
+        let expected = root.appendingPathComponent("cache/\(variant.cacheFolderName)").standardizedFileURL
+        guard store(for: variant).modelDirectory.resolvingSymlinksInPath().standardizedFileURL.path == expected.path else {
+            throw Failure.unavailable(variant)
         }
     }
 
@@ -190,11 +256,11 @@ actor CohereNanoEngine {
         private let cancelFunction: Signal
         private let resetCancelFunction: Signal
 
-        init(weights: URL) throws {
+        init(weights: URL, variant: CohereModelVariant) throws {
             let helpers = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers", isDirectory: true)
             guard let library = dlopen(helpers.appendingPathComponent("libTranscriptedCohereNano.dylib").path,
                                        RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE)
-            else { throw Failure.unavailable }
+            else { throw Failure.unavailable(variant) }
 
             guard let openSymbol = dlsym(library, "transcripted_cohere_nano_open"),
                   let runSymbol = dlsym(library, "transcripted_cohere_nano_run"),
@@ -204,7 +270,7 @@ actor CohereNanoEngine {
                   let engine = weights.path.withCString({ unsafeBitCast(openSymbol, to: Open.self)($0) })
             else {
                 dlclose(library)
-                throw Failure.unavailable
+                throw Failure.unavailable(variant)
             }
 
             self.library = library
@@ -224,11 +290,16 @@ actor CohereNanoEngine {
 
         func resetCancel() { resetCancelFunction(engine) }
 
-        func run(_ samples: [Float], style: TranscriptStyle, languageCode: String?) throws -> Transcription {
+        func run(
+            _ samples: [Float],
+            variant: CohereModelVariant,
+            style: TranscriptStyle,
+            languageCode: String?
+        ) throws -> Transcription {
             var status: Int32 = 0
             let result: UnsafeMutablePointer<CChar>? = try samples.withUnsafeBufferPointer { buffer in
                 guard let address = buffer.baseAddress, let count = Int32(exactly: buffer.count) else {
-                    throw Failure.decode
+                    throw Failure.decode(variant)
                 }
                 if let languageCode {
                     return languageCode.withCString { runFunction(engine, address, count, style.rawValue, $0, &status) }
@@ -238,8 +309,8 @@ actor CohereNanoEngine {
             guard let result else {
                 switch status {
                 case Self.statusAborted: throw CancellationError()
-                case Self.statusUnsupportedLanguage: throw Failure.unsupportedLanguage
-                default: throw Failure.decode
+                case Self.statusUnsupportedLanguage: throw Failure.unsupportedLanguage(variant)
+                default: throw Failure.decode(variant)
                 }
             }
             defer { free(result) }

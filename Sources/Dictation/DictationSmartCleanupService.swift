@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 #if canImport(TranscriptedCore)
 import TranscriptedCore
@@ -79,6 +80,7 @@ final class DictationSmartCleanupService {
     private var idleTTLTask: Task<Void, Never>?
     private var idleTTLGeneration: UInt64 = 0
     private var memoryPressureSource: DispatchSourceMemoryPressure?
+    private var stopTriggerObservers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
     private var launched = false
 
     init(
@@ -122,6 +124,53 @@ final class DictationSmartCleanupService {
         }
         source.resume()
         memoryPressureSource = source
+        observeStopTriggers()
+    }
+
+    /// Lets go of a warm helper (about 3 GB) as soon as nothing can use it:
+    /// when the Mac goes to sleep, or when Smart Cleanup is turned off. The
+    /// next long take warms it again while the user speaks, the same as after
+    /// the idle timeout, so nothing the user sees changes. A take being
+    /// recorded or refined is never interrupted (`stopIfIdle`).
+    private func observeStopTriggers() {
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        let sleepToken = workspaceCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.stopIfWarmAndIdle(outcome: "system_sleep_stop")
+            }
+        }
+        // Any in-process defaults write lands here, so the check is two bool
+        // reads and only a warm helper with cleanup off goes further.
+        let defaultsToken = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.environment.isCleanupEnabled() else { return }
+                self.stopIfWarmAndIdle(outcome: "cleanup_disabled_stop")
+            }
+        }
+        stopTriggerObservers = [
+            (workspaceCenter, sleepToken),
+            (NotificationCenter.default, defaultsToken),
+        ]
+    }
+
+    private func stopIfWarmAndIdle(outcome: String) {
+        guard engine.isWarm || activeWarmTask != nil, !isRefining, !isRecording else { return }
+        logDiagnostic(
+            level: "info",
+            message: "Smart dictation cleanup stopping while idle",
+            metadata: ["outcome": outcome]
+        )
+        Task { @MainActor [weak self] in
+            await self?.stopIfIdle()
+        }
     }
 
     /// Schedules delayed pre-warm for a recording. Short takes (< `prewarmDelay`)
@@ -338,6 +387,10 @@ final class DictationSmartCleanupService {
         cancelTimers(includeActiveWarm: true)
         memoryPressureSource?.cancel()
         memoryPressureSource = nil
+        for observer in stopTriggerObservers {
+            observer.center.removeObserver(observer.token)
+        }
+        stopTriggerObservers = []
         engine.stopNow()
     }
 

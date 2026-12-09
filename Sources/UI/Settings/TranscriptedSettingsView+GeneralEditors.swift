@@ -77,7 +77,7 @@ extension TranscriptedSettingsView {
                 title: "Voice model",
                 info: GeneralInfo(
                     title: "Voice model",
-                    message: "Every voice model runs on this Mac and is used for dictation, meetings and imported files. Parakeet V3 suits most people; Whisper covers more languages; Cohere Nano handles 14 languages and downloads when you pick it."
+                    message: "Every voice model runs on this Mac and is used for dictation, meetings and imported files. Parakeet V3 suits most people; Whisper covers more languages; Cohere Nano and Cohere Transcribe 2B handle 14 languages and download when you pick them."
                 ),
                 automationIdentifier: "transcripted.settings.general.model",
                 showsDivider: showsModelStatus
@@ -110,9 +110,11 @@ extension TranscriptedSettingsView {
                 .padding(14)
             }
 
-            // Counts a partial download too, so a cancelled one can be cleared.
-            if sttRouter.selectedModel != .cohereNano, sttRouter.cohereNanoBytesOnDisk > 0 {
-                CohereNanoDownloadRow(router: sttRouter)
+            // Counts partial downloads too, so a cancelled one can be cleared.
+            ForEach(CohereModelVariant.allCases) { variant in
+                if sttRouter.selectedModel != variant.modelChoice, sttRouter.cohereBytesOnDisk(for: variant) > 0 {
+                    CohereNanoDownloadRow(router: sttRouter, variant: variant)
+                }
             }
         }
     }

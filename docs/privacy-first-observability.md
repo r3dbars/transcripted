@@ -170,6 +170,7 @@ allowlist.
 - `dictation_pinned_microphone_fell_back_to_engine`
 - `dictation_pinned_microphone_silent_input`
 - `cohere_nano_partial`
+- `cohere_transcribe_2b_partial`
 - `meeting_recording_started`
 - `meeting_recording_start_failed`
 - `meeting_system_audio_prompt_answered`

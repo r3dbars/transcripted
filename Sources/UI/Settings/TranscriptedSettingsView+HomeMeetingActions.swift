@@ -48,7 +48,7 @@ extension TranscriptedSettingsView {
             isEnabled: isEnabled,
             automationIdentifier: "transcripted.home.meeting.retranscribe-language",
             toolTip: languageModel.supportsMeetingLanguageChoice
-                ? nil : "Choose Whisper or Cohere Nano in Settings to pick a specific language.",
+                ? nil : "Choose Whisper or Cohere in Settings to pick a specific language.",
             submenu: lines
         ) {
             // A VoiceOver row action has no ⋯ menu to hang off: show the

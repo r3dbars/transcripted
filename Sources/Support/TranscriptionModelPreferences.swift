@@ -47,13 +47,37 @@ enum ParakeetModelVariant: String, CaseIterable, Sendable {
     }
 }
 
+/// App-owned identity for Cohere Transcribe 2 models run by the bundled
+/// transcribe.cpp Metal runtime. Both share the same 14 languages and native
+/// engine; only one variant stays loaded in Metal memory at a time.
+enum CohereModelVariant: String, CaseIterable, Identifiable, Sendable {
+    case nano = "cohere-nano"
+    case transcribe2B = "cohere-transcribe-2b"
+
+    var id: String { rawValue }
+
+    /// Folder under `<AppSupport>/cache/`. Keep `"cohere-nano"` unchanged so
+    /// existing downloads stay valid across upgrades.
+    var cacheFolderName: String { rawValue }
+
+    var modelChoice: TranscriptionModelChoice {
+        switch self {
+        case .nano: return .cohereNano
+        case .transcribe2B: return .cohereTranscribe2B
+        }
+    }
+}
+
 enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
     case parakeetTDTv3 = "parakeet-tdt-v3"
     case whisperLargeV3Turbo = "whisper-large-v3-turbo"
     case parakeetUltraExperimental = "parakeet-ultra-experimental"
-    /// Cohere Transcribe 2.0 Nano, run by the bundled transcribe.cpp runtime.
-    /// Its weights download only after someone picks it.
+    /// Cohere Transcribe 2.0 Nano (456M), run by the bundled transcribe.cpp
+    /// runtime. Its weights download only after someone picks it.
     case cohereNano = "cohere-nano"
+    /// Cohere Transcribe 2.0 (2B), run by the bundled transcribe.cpp runtime.
+    /// Its weights download only after someone picks it.
+    case cohereTranscribe2B = "cohere-transcribe-2b"
 
     var id: String { rawValue }
 
@@ -67,6 +91,8 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
             return "Parakeet Ultra (Experimental)"
         case .cohereNano:
             return "Cohere Nano"
+        case .cohereTranscribe2B:
+            return "Cohere Transcribe 2B"
         }
     }
 
@@ -80,6 +106,8 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
             return "Parakeet Ultra"
         case .cohereNano:
             return "Cohere Nano"
+        case .cohereTranscribe2B:
+            return "Cohere 2B"
         }
     }
 
@@ -94,19 +122,33 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
             return "Experimental. Moondream's retrained Parakeet V3 (Parakeet Ultra, CC-BY-4.0), converted to run on this Mac."
         case .cohereNano:
             return "Cohere Labs' Transcribe 2.0 Nano (Apache-2.0), run on this Mac in 14 languages."
+        case .cohereTranscribe2B:
+            return "Cohere Labs' Transcribe 2.0 2B (Apache-2.0), run on this Mac in 14 languages."
         }
     }
 
     var isWhisper: Bool {
         switch self {
-        case .parakeetTDTv3, .parakeetUltraExperimental, .cohereNano:
+        case .parakeetTDTv3, .parakeetUltraExperimental, .cohereNano, .cohereTranscribe2B:
             return false
         case .whisperLargeV3Turbo:
             return true
         }
     }
 
-    /// Whisper and Cohere Nano can transcribe a meeting in a chosen
+    var isCohere: Bool {
+        cohereVariant != nil
+    }
+
+    var cohereVariant: CohereModelVariant? {
+        switch self {
+        case .cohereNano: return .nano
+        case .cohereTranscribe2B: return .transcribe2B
+        case .parakeetTDTv3, .whisperLargeV3Turbo, .parakeetUltraExperimental: return nil
+        }
+    }
+
+    /// Whisper and Cohere models can transcribe a meeting in a chosen
     /// language; Parakeet is always automatic.
     var supportsMeetingLanguageChoice: Bool {
         supportedLanguageCodes != nil
@@ -121,7 +163,7 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
             return nil
         case .whisperLargeV3Turbo:
             return TranscriptionLanguagePreferences.supportedLanguageCodes
-        case .cohereNano:
+        case .cohereNano, .cohereTranscribe2B:
             return Self.cohereNanoLanguageCodes
         }
     }
@@ -131,9 +173,10 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
         supportedLanguageCodes?.contains(code) ?? false
     }
 
-    /// The languages the pinned Cohere Nano GGUF advertises
-    /// (transcribe_capabilities.languages at revision e964315c). The native
-    /// runtime rejects any other hint with TRANSCRIBE_ERR_UNSUPPORTED_LANGUAGE.
+    /// The 14 languages shared by Cohere Transcribe 2.0 Nano and 2.0 (2B)
+    /// GGUFs (`transcribe_capabilities.languages` at revisions e964315c and
+    /// c5ee570b). The native runtime rejects any other hint with
+    /// TRANSCRIBE_ERR_UNSUPPORTED_LANGUAGE.
     static let cohereNanoLanguageCodes: Set<String> = [
         "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh",
     ]
@@ -146,6 +189,8 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
             return "whisper"
         case .cohereNano:
             return "cohere_nano"
+        case .cohereTranscribe2B:
+            return "cohere_transcribe_2b"
         }
     }
 
@@ -174,6 +219,8 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
             return "parakeet_ultra_local"
         case .cohereNano:
             return "cohere_nano_local"
+        case .cohereTranscribe2B:
+            return "cohere_transcribe_2b_local"
         }
     }
 
@@ -187,12 +234,14 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
             return "Parakeet Ultra"
         case .cohereNano:
             return "Cohere Nano"
+        case .cohereTranscribe2B:
+            return "Cohere Transcribe 2B"
         }
     }
 
     var whisperKitModelName: String? {
         switch self {
-        case .parakeetTDTv3, .parakeetUltraExperimental, .cohereNano:
+        case .parakeetTDTv3, .parakeetUltraExperimental, .cohereNano, .cohereTranscribe2B:
             return nil
         case .whisperLargeV3Turbo:
             return "large-v3-v20240930_turbo_632MB"
@@ -210,6 +259,8 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
             return "~600 MB"
         case .cohereNano:
             return "~528 MB"
+        case .cohereTranscribe2B:
+            return "~2.4 GB"
         }
     }
 
@@ -217,7 +268,7 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
         switch self {
         case .parakeetTDTv3: return .v3
         case .parakeetUltraExperimental: return .ultra
-        case .whisperLargeV3Turbo, .cohereNano: return nil
+        case .whisperLargeV3Turbo, .cohereNano, .cohereTranscribe2B: return nil
         }
     }
 }

@@ -1,17 +1,22 @@
 import Foundation
 
 func testTranscriptionModelPreferences() {
-    runSuite("User-facing STT choices are Parakeet V3, Whisper Large V3 Turbo and Cohere Nano") {
+    runSuite("User-facing STT choices are Parakeet V3, Whisper Large V3 Turbo, Cohere Nano and Cohere Transcribe 2B") {
         assertEqual(TranscriptionModelPreferences.defaultModel, .parakeetTDTv3)
         assertEqual(TranscriptionModelChoice.allCases, [
             .parakeetTDTv3,
             .whisperLargeV3Turbo,
             .parakeetUltraExperimental,
             .cohereNano,
+            .cohereTranscribe2B,
         ])
         assertEqual(TranscriptionModelChoice.parakeetTDTv3.parakeetVariant, .v3)
         assertEqual(TranscriptionModelChoice.parakeetUltraExperimental.parakeetVariant, .ultra)
         assertNil(TranscriptionModelChoice.whisperLargeV3Turbo.parakeetVariant)
+        assertNil(TranscriptionModelChoice.cohereNano.parakeetVariant)
+        assertNil(TranscriptionModelChoice.cohereTranscribe2B.parakeetVariant)
+        assertEqual(TranscriptionModelChoice.cohereNano.cohereVariant, .nano)
+        assertEqual(TranscriptionModelChoice.cohereTranscribe2B.cohereVariant, .transcribe2B)
 
         let visibleWithoutLocalInstall = TranscriptionModelChoice.allCases.filter { model in
             TranscriptionModelVisibilityPolicy.isVisible(
@@ -22,8 +27,8 @@ func testTranscriptionModelPreferences() {
         }
         assertEqual(
             visibleWithoutLocalInstall,
-            [.parakeetTDTv3, .whisperLargeV3Turbo, .cohereNano],
-            "normal installs see Parakeet, Whisper and Cohere Nano in the picker, never Ultra"
+            [.parakeetTDTv3, .whisperLargeV3Turbo, .cohereNano, .cohereTranscribe2B],
+            "normal installs see Parakeet, Whisper, Cohere Nano and Cohere Transcribe 2B in the picker, never Ultra"
         )
     }
 
@@ -84,6 +89,20 @@ func testTranscriptionModelPreferences() {
             TranscriptionModelPreferences.preferredModel(userDefaults: defaults),
             .whisperLargeV3Turbo,
             "users should be able to save Whisper Large V3 Turbo"
+        )
+    }
+
+    runSuite("TranscriptionModelPreferences stores a Cohere Transcribe 2B preference") {
+        let suiteName = "TranscriptionModelPreferencesTests.cohere2b.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        TranscriptionModelPreferences.setPreferredModel(.cohereTranscribe2B, userDefaults: defaults)
+
+        assertEqual(
+            TranscriptionModelPreferences.preferredModel(userDefaults: defaults),
+            .cohereTranscribe2B,
+            "users should be able to save Cohere Transcribe 2B"
         )
     }
 
