@@ -71,11 +71,15 @@ extension Transcription {
     /// truly empty recording still costs nothing and still fails the same way.
     /// A channel that yields only fillers or a single word is dropped, so
     /// noise that STT reads as "Mm." does not become a saved meeting.
+    /// Every piece that passes the speech check is added to `detectedSpeech`
+    /// before STT runs, so pieces STT reads nothing in still count as speech
+    /// for the low-speech skip, even when the channel's words are dropped.
     nonisolated static func lastChanceSpeechSweep(
         tracks: [LastChanceSweepTrack],
         parakeet: any SpeechToTextEngine,
         language: TranscriptionLanguageContext,
-        droppedSegments: inout Int
+        droppedSegments: inout Int,
+        detectedSpeech: inout LowSpeechSkipGate.DetectedSpeech
     ) async throws -> LastChanceSweepResult {
         var result = LastChanceSweepResult()
         for track in tracks {
@@ -120,6 +124,10 @@ extension Transcription {
                       AudioSignalRecovery.analyze(samples: prepared.samples, sampleRate: 16000).hasSpeechCandidate else {
                     droppedSegments += 1
                     continue
+                }
+                switch track.channel {
+                case .system: detectedSpeech.system.append((start: segment.start, end: segment.end))
+                case .microphone: detectedSpeech.mic.append((start: segment.start, end: segment.end))
                 }
                 let text = try await parakeet.transcribeSegment(
                     samples: prepared.samples,

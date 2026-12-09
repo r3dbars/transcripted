@@ -47,6 +47,8 @@ extension Transcription {
             // One scan of the whole mic track, shared by language sampling,
             // normalization and silence splitting below.
             let micSignalAnalysis = AudioSignalRecovery.analyze(samples: micSamples, sampleRate: 16000)
+            // The mic's loud frames, for the low-speech skip; measured only when it's on.
+            let micActivity = lowSpeechCheck == nil ? nil : MeetingMicActivity(samples: micSamples, analysis: micSignalAnalysis)
             // Only an engine that detects the spoken language reads these
             // windows (Whisper).
             var wantsLanguageSamples = false
@@ -70,7 +72,7 @@ extension Transcription {
                 ).samples
                 micSamples = []
                 var droppedSegments = 0
-                var unrecognizedSpeechSegments = 0
+                var detectedSpeech = LowSpeechSkipGate.DetectedSpeech()
                 let existingProfiles = speakerDB.allSpeakers()
                 let negativeExemplarsByProfile = speakerDB.negativeExemplarsByProfile()
                 var pendingMicPlan: MicChannelPlan?
@@ -83,7 +85,7 @@ extension Transcription {
                         existingProfiles: existingProfiles,
                         negativeExemplarsByProfile: negativeExemplarsByProfile,
                         droppedSegments: &droppedSegments,
-                        unrecognizedSpeechSegments: &unrecognizedSpeechSegments,
+                        detectedSpeech: &detectedSpeech.mic,
                         language: languageContext,
                         onProgress: onProgress
                     )
@@ -107,7 +109,8 @@ extension Transcription {
                         tracks: [LastChanceSweepTrack(url: micURL, channel: .microphone)],
                         parakeet: parakeet,
                         language: languageContext,
-                        droppedSegments: &droppedSegments
+                        droppedSegments: &droppedSegments,
+                        detectedSpeech: &detectedSpeech
                     ).micUtterances
                 }
                 // All throwing/cancellable STT stages and sweeps have now completed. Verify
@@ -116,11 +119,12 @@ extension Transcription {
                 // "Skip meetings with no real talk" decides here, before any speaker write.
                 try Self.enforceLowSpeechSkip(
                     lowSpeechCheck,
+                    detected: detectedSpeech,
+                    micActivity: micActivity,
                     micUtterances: splitMicUtterances,
                     micPlan: pendingMicPlan,
                     outcomes: (.usable, .notProvided),
-                    droppedSegments: droppedSegments,
-                    unrecognizedSpeechSegments: unrecognizedSpeechSegments
+                    droppedSegments: droppedSegments
                 )
                 if let micPlan = pendingMicPlan {
                     let micResult = Self.commitMicChannelPlan(
@@ -220,6 +224,8 @@ extension Transcription {
             micSamples = []
             try Self.enforceLowSpeechSkip(
                 lowSpeechCheck,
+                detected: LowSpeechSkipGate.DetectedSpeech(),
+                micActivity: micActivity,
                 micUtterances: micUtterances,
                 micPlan: nil,
                 outcomes: (.usable, .notProvided),

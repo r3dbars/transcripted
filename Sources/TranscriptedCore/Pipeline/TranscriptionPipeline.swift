@@ -290,7 +290,7 @@ extension Transcription {
             var speakerIdRemap: [Int: Int] = [:]
             var systemSpeakerContexts: [String: ChannelSpeakerContext] = [:]
             var droppedSegments = 0
-            var unrecognizedSpeechSegments = 0  // speech of 1 s or more that STT gave no words
+            var detectedSpeech = LowSpeechSkipGate.DetectedSpeech(system: LowSpeechSkipGate.spans(of: rawSegments + speakerSegments))
             let totalSegments = speakerSegments.count
 
             // Finish every throwing/cancellable STT step before mutating `speakerDB`
@@ -298,7 +298,7 @@ extension Transcription {
             // task is cancelled, no new profiles, call-count bumps, or voiceprint blends
             // are persisted.
             func recordTranscribedSystemSegment(_ segment: SpeakerSegment, text: String) {
-                guard !text.isEmpty else { unrecognizedSpeechSegments += 1; return }
+                guard !text.isEmpty else { return }
                 transcribedSystemSegments.append((segment: segment, text: text))
             }
 
@@ -407,7 +407,7 @@ extension Transcription {
                             parakeet: parakeet,
                             existingProfiles: existingProfiles,
                             negativeExemplarsByProfile: negativeExemplarsByProfile,
-                            droppedSegments: &droppedSegments, unrecognizedSpeechSegments: &unrecognizedSpeechSegments,
+                            droppedSegments: &droppedSegments, detectedSpeech: &detectedSpeech.mic,
                             language: languageContext,
                             onProgress: onProgress
                         )
@@ -448,7 +448,6 @@ extension Transcription {
                         }
                         func appendMicUtterance(_ pending: PendingMicSegment, text: String) {
                             guard !text.isEmpty else {
-                                if Self.isUnrecognizedSpeech(pending.prepared.samples) { unrecognizedSpeechSegments += 1 }
                                 var context = pending.prepared.analysis.context
                                 context["segment_index"] = "\(pending.index)"
                                 context["gain"] = String(format: "%.2f", pending.prepared.gain)
@@ -604,7 +603,7 @@ extension Transcription {
                     tracks: sweepTracks,
                     parakeet: parakeet,
                     language: languageContext,
-                    droppedSegments: &droppedSegments
+                    droppedSegments: &droppedSegments, detectedSpeech: &detectedSpeech
                 )
                 // Any speaker the diarizer did find said nothing STT could
                 // read, so its identity must not be pinned on the recovered
@@ -673,9 +672,9 @@ extension Transcription {
             // cancellation before committing system and split-mic speaker identities to `speakerDB`.
             try Task.checkCancellation()
             // "Skip meetings with no real talk" decides here, before any speaker write.
-            try Self.enforceLowSpeechSkip(lowSpeechCheck, systemSegments: transcribedSystemSegments, systemUtterances: systemUtterances,
-                micUtterances: micUtterances, micPlan: pendingMicPlan, outcomes: (microphoneAudioOutcome, systemAudioOutcome), droppedSegments: droppedSegments,
-                unrecognizedSpeechSegments: unrecognizedSpeechSegments)
+            try Self.enforceLowSpeechSkip(lowSpeechCheck, detected: detectedSpeech, micActivity: micActivity, systemSegments: transcribedSystemSegments,
+                systemUtterances: systemUtterances, micUtterances: micUtterances, micPlan: pendingMicPlan,
+                outcomes: (microphoneAudioOutcome, systemAudioOutcome), droppedSegments: droppedSegments)
 
             if !transcribedSystemSegments.isEmpty {
                 let identityPlan = Self.planSystemSpeakerIdentities(
