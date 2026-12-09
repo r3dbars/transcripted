@@ -499,6 +499,22 @@ func testModelCacheInventory() {
         assertEqual(linked.transcriptedCacheBytes, 7, "App cache stays right with the link there")
         assertEqual(linked.totalKnownBytes, 46)
 
+        // Removing the model and a load link to it frees its size once.
+        let nanoFolder = cache.appendingPathComponent("cohere-nano", isDirectory: true)
+        let freed = ModelCacheInventory.bytesFreed(in: nanoFolder) {
+            try? FileManager.default.removeItem(at: nanoModel)
+            try? FileManager.default.removeItem(at: nanoFolder.appendingPathComponent(".load-same-file"))
+        }
+        assertEqual(freed, 11, "a model with a leftover hard link is credited once, not twice")
+        let nothing = ModelCacheInventory.bytesFreed(in: nanoFolder) {}
+        assertEqual(nothing, 0, "a removal with nothing there frees nothing")
+        let keptLink = cache.appendingPathComponent("cohere-transcribe-2b/model.gguf.partial")
+        try? FileManager.default.linkItem(at: keptLink, to: cache.appendingPathComponent("cohere-transcribe-2b/.load-kept"))
+        let unlinkedOnly = ModelCacheInventory.bytesFreed(in: cache.appendingPathComponent("cohere-transcribe-2b")) {
+            try? FileManager.default.removeItem(at: keptLink)
+        }
+        assertEqual(unlinkedOnly, 0, "removing one name while another link keeps the file frees nothing")
+
         let empty = ModelCacheInventory.snapshot(
             fluidAudioModelsDirectory: fluid,
             transcriptedCacheDirectory: root.appendingPathComponent("missing", isDirectory: true),

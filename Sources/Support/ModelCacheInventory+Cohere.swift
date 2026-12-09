@@ -40,6 +40,19 @@ extension ModelCacheSnapshot {
 }
 
 extension ModelCacheInventory {
+    /// The disk space `remove` freed in `folder`: its size before minus
+    /// after, with a file that has several names (a hard link) counted once,
+    /// so removing a model and a load link to it isn't credited twice.
+    static func bytesFreed(
+        in folder: URL,
+        fileManager: FileManager = .default,
+        by remove: () throws -> Void
+    ) rethrows -> Int64 {
+        let before = directorySize(at: folder, fileManager: fileManager)
+        try remove()
+        return max(0, before - directorySize(at: folder, fileManager: fileManager))
+    }
+
     /// Bytes per variant folder: the model, any partial download, and any
     /// load link a crash left behind. A folder that is a link is skipped,
     /// like the rest of the cache walk.

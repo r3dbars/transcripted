@@ -195,9 +195,10 @@ actor CohereNanoEngine {
             loadedSession = nil
         }
         let store = store(for: variant)
-        let modelBytes = store.bytesOnDisk
-        try store.remove()
-        return modelBytes + removeStaleLoadLinks(for: variant)
+        return try ModelCacheInventory.bytesFreed(in: store.modelDirectory) {
+            try store.remove()
+            removeStaleLoadLinks(for: variant)
+        }
     }
 
     /// `residentSession` gives the native loader a `.load-<UUID>` hard link
@@ -206,14 +207,10 @@ actor CohereNanoEngine {
     /// is removed or replaced. Links to the current model file cost nothing
     /// and may belong to another copy of the app that is loading right now,
     /// so only links to some other (removed or replaced) file go.
-    /// Returns the bytes freed: a link only frees space when it was the
-    /// file's last name.
-    @discardableResult
-    private func removeStaleLoadLinks(for variant: CohereModelVariant) -> Int64 {
+    private func removeStaleLoadLinks(for variant: CohereModelVariant) {
         let store = store(for: variant)
         let fileManager = FileManager.default
-        guard let names = try? fileManager.contentsOfDirectory(atPath: store.modelDirectory.path) else { return 0 }
-        var freed: Int64 = 0
+        guard let names = try? fileManager.contentsOfDirectory(atPath: store.modelDirectory.path) else { return }
         var current = stat()
         let hasCurrent = lstat(store.modelURL.path, &current) == 0
         for name in names where name.hasPrefix(".load-") {
@@ -221,10 +218,8 @@ actor CohereNanoEngine {
             var info = stat()
             guard lstat(link.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { continue }
             if hasCurrent, info.st_dev == current.st_dev, info.st_ino == current.st_ino { continue }
-            guard (try? fileManager.removeItem(at: link)) != nil else { continue }
-            if info.st_nlink == 1 { freed += Int64(info.st_size) }
+            try? fileManager.removeItem(at: link)
         }
-        return freed
     }
 
     /// `languageCode` nil lets the model detect the language. Throws
