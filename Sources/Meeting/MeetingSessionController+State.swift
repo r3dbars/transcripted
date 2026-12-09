@@ -185,6 +185,8 @@ final class MeetingSessionController: ObservableObject {
     var activeDetectedPromptTranscriptionTelemetryProperties: [String: String]?
     var activeDetectedPromptTranscriptionRecordingStartedAt: Date?
     var activeRecordingTrigger: StartTrigger = .unknown
+    var activeRecordingWasAutoStarted = false
+    var onAutoStartedRecordingWillEnd: (() -> Void)?
     var activeRecordingIdentity: UUID?
     var stoppingRecordingIdentity: UUID?
     var micBoostPromptRecordingIdentity: UUID?
@@ -695,6 +697,7 @@ final class MeetingSessionController: ObservableObject {
             LiveMeetingTranscriptService.shared.finishCapture(sessionID: identity)
         }
         activeRecordingIdentity = nil
+        finishAutoStartedRecording()
         micBoostPromptRecordingIdentity = nil
         audioRouteWarning = nil
         systemAudioDegradationWarning = nil

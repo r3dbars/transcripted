@@ -160,6 +160,7 @@ struct NotchIslandMeetingContent: Equatable {
     /// "Live meeting words" is on: the recording drop-down shows the
     /// conversation so far instead of the quiet You · Others strip.
     var showsLiveTranscript = false
+    var autoRecordNote = false // opt-in auto-start note; yields to `prompt`
     /// "Discard this recording?" is asking, with this many seconds before
     /// it gives up and keeps the recording. Nil while nobody asked.
     var discardConfirmSecondsLeft: Double? = nil
@@ -271,6 +272,7 @@ enum MeetingIslandPromptIdentity: Equatable {
     case route(UUID, MeetingRouteWarning)
     case boost(UUID)
     case missedCall(UUID)
+    case autoRecord(UUID)
     /// The island's own "Discard this recording?" for this recording.
     case discardConfirm(UUID)
 }
@@ -632,6 +634,7 @@ enum NotchIslandPresentation {
         if let meeting, meeting.isRecording, meeting.asksAboutCallAudio, meeting.callAudioNote == .off {
             return .meetingCallAudioAsk
         }
+        if let note = MeetingAutoRecordNoteCopy.drop(for: meeting) { return note }
         return nil
     }
 

@@ -108,7 +108,7 @@ extension MeetingPromptDetector {
             if quiet {
                 recordSuppression(
                     candidate: runtimeCandidate(for: provider, now: now),
-                    reason: cooldown == MeetingPromptSuppressionReason.declinedThisCall.rawValue ? .declinedThisCall : .runtimeSuppressed,
+                    reason: MeetingAutoRecordPolicy.runtimeSuppressionReason(cooldownReason: cooldown),
                     now: now,
                     cooldownReason: cooldown
                 )

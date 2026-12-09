@@ -181,6 +181,9 @@ struct AdvancedSettingsSection<
 >: View {
     @Binding var uiSoundsEnabled: Bool
     @Binding var dictationMuffleEnabled: Bool
+    let autoDetectCallsEnabled: Bool
+    @Binding var autoRecordDetectedCallsEnabled: Bool
+    var onAutoRecordAppToggled: (String, Bool) -> Void = { _, _ in }
     @Binding var launchAtLoginEnabled: Bool
     let launchAtLoginStatus: String
     /// Inline line under the switch when it failed or macOS is waiting for
@@ -282,6 +285,24 @@ struct AdvancedSettingsSection<
             }
 
             SettingsGroup(title: "Meeting recording options", identifier: "transcripted.settings.section.advanced-meetings") {
+                GeneralToggleRow(
+                    title: "Record detected meetings automatically",
+                    isOn: $autoRecordDetectedCallsEnabled,
+                    help: autoRecordDetectedCallsEnabled
+                        ? "Starts recording the apps below once you're in the call."
+                        : "Ask before recording a detected meeting.",
+                    info: GeneralInfo(
+                        title: "Record detected meetings automatically",
+                        message: "Starts recording Zoom, Teams and Meet calls without asking, once you're really in the call. The island says it's recording, with Stop and Discard. Needs Auto-detect calls. Others on the call aren't asked, so it's off by default."
+                    ),
+                    automationIdentifier: "transcripted.settings.general.auto-record-detected-calls",
+                    isEnabled: autoDetectCallsEnabled
+                )
+
+                if autoDetectCallsEnabled && autoRecordDetectedCallsEnabled {
+                    AutoRecordDetectedCallsAppRows(onToggle: onAutoRecordAppToggled)
+                }
+
                 MeetingMicMuteControlRow()
 
                 LiveMeetingWordsRow()
