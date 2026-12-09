@@ -274,7 +274,7 @@ enum CLIContextStore {
         guard let markdownURL,
               let content = CaptureMarkdown.readBoundedContents(of: markdownURL),
               CaptureMarkdown.captureKind(of: markdownURL) == .meeting else {
-            throw ValidationError("Meeting not found: \(filename)")
+            throw CLIRuntimeError("Meeting not found: \(filename)")
         }
 
         return content
@@ -309,12 +309,12 @@ enum CLIContextStore {
         guard let markdownURL,
               CaptureMarkdown.captureKind(of: markdownURL) == .writingDay,
               let (payload, content) = loadWritingDay(at: markdownURL) else {
-            throw ValidationError("Writing not found: \(filename)")
+            throw CLIRuntimeError("Writing not found: \(filename)")
         }
 
         if let entryId {
             guard let entry = payload.entries.first(where: { $0.id == entryId }) else {
-                throw ValidationError("Writing entry not found: \(entryId)")
+                throw CLIRuntimeError("Writing entry not found: \(entryId)")
             }
 
             let markdown = """
@@ -366,12 +366,12 @@ enum CLIContextStore {
         guard let markdownURL,
               CaptureMarkdown.captureKind(of: markdownURL) == .dictationDay,
               let day = loadDictationDay(at: markdownURL) else {
-            throw ValidationError("Dictation not found: \(filename)")
+            throw CLIRuntimeError("Dictation not found: \(filename)")
         }
 
         if let entryId {
             guard let entry = day.entries.first(where: { $0.id == entryId }) else {
-                throw ValidationError("Dictation entry not found: \(entryId)")
+                throw CLIRuntimeError("Dictation entry not found: \(entryId)")
             }
 
             let markdown = """

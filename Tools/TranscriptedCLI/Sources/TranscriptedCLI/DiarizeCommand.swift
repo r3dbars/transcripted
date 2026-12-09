@@ -76,8 +76,8 @@ struct Diarize: AsyncParsableCommand {
         // Initialize diarizer
         DiarizerCompatibility.keepUnpinnedDiarizerCaches()
         let manager = OfflineDiarizerManager(config: diarizerConfig)
-        if let dir = modelsDir {
-            let models = try await OfflineDiarizerModels.load(from: URL(fileURLWithPath: dir))
+        if let directory = CLIDiarizationModels.pyannoteLoadDirectory(modelsDir: modelsDir) {
+            let models = try await OfflineDiarizerModels.load(from: directory)
             manager.initialize(models: models)
         } else {
             try await manager.prepareModels()

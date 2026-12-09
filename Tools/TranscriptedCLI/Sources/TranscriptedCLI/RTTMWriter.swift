@@ -14,7 +14,9 @@ enum RTTMText {
     static func output(fileId: String, segments: [(speakerId: String, start: Double, end: Double)], to path: String?) throws {
         let rttm = render(fileId: fileId, segments: segments)
         if let path {
-            try rttm.write(toFile: path, atomically: true, encoding: .utf8)
+            // End every line, the last too, so `cat *.rttm` keeps one segment per line.
+            let file = rttm.isEmpty ? rttm : rttm + "\n"
+            try file.write(toFile: path, atomically: true, encoding: .utf8)
         } else {
             print(rttm)
         }

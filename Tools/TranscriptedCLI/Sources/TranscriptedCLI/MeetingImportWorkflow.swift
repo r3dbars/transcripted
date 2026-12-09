@@ -291,10 +291,7 @@ enum MeetingImportModels {
         var nemotronAvailable: Bool { nemotron != nil || nemotronCache != nil }
     }
 
-    static let diarizationRequiredPaths = [
-        "Segmentation.mlmodelc", "Embedding.mlmodelc", "FBank.mlmodelc",
-        "PldaRho.mlmodelc", "plda-parameters.json", "xvector-transform.json"
-    ]
+    static let diarizationRequiredPaths = CLIDiarizationModels.requiredPaths
 
     static let nemotronCacheMarkerName = DiarizationBackend.nemotronCacheMarkerName
     static let nemotronCacheSilenceName = DiarizationBackend.nemotronCacheSilenceName
@@ -588,27 +585,20 @@ enum MeetingImportModels {
         }
     }
 
+    // pyannote folder rules are shared with `diarize` / `batch` in
+    // CLIDiarizationModels (CLIModelPaths.swift).
     static func bundledDiarizationModels(
         in resourceDirectories: [URL] = CLIModelPaths.bundledResourceDirectories()
     ) -> URL? {
-        resourceDirectories.map { resources in
-            let bundle = resources.appendingPathComponent("offline-diarizer-models", isDirectory: true)
-            return bundle
-        }.first { completeDiarizationModels(at: $0.appendingPathComponent("speaker-diarization", isDirectory: true)) }
+        CLIDiarizationModels.bundled(in: resourceDirectories)
     }
 
-    /// FluidAudio appends `speaker-diarization` to the directory passed to
-    /// OfflineDiarizerModels.load(from:). Passing the model folder itself can
-    /// create a second folder inside a signed app and invalidate its signature.
     static func fluidAudioRoot(for directory: URL) -> URL? {
-        let root = directory.lastPathComponent == "speaker-diarization"
-            ? directory.deletingLastPathComponent() : directory
-        let models = root.appendingPathComponent("speaker-diarization", isDirectory: true)
-        return completeDiarizationModels(at: models) ? root : nil
+        CLIDiarizationModels.fluidAudioRoot(for: directory)
     }
 
     static func completeDiarizationModels(at directory: URL) -> Bool {
-        diarizationRequiredPaths.allSatisfy { FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path) }
+        CLIDiarizationModels.complete(at: directory)
     }
 
     // Voiceprint resolution lives in MeetingImportVoiceprint.swift.

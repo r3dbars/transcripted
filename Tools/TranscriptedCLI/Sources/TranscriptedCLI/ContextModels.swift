@@ -1,6 +1,14 @@
 import ArgumentParser
 import Foundation
 
+/// A failure found while running a command, such as a capture that isn't
+/// there. Exits 1 without the usage block; `ValidationError` is for misuse.
+struct CLIRuntimeError: Error, LocalizedError, CustomStringConvertible {
+    let description: String
+    init(_ description: String) { self.description = description }
+    var errorDescription: String? { description }
+}
+
 enum CLIContextKind: String, ExpressibleByArgument, Codable {
     case all
     case meeting

@@ -74,9 +74,12 @@ struct Transcribe: AsyncParsableCommand {
             log: Self.logProgress
         )
 
-        var stdoutJSONOutputs: [TranscribeFileOutput] = []
-
-        for (index, mediaURL) in mediaURLs.enumerated() {
+        // One file failing (an undecodable .webm, say) must not throw away the
+        // ones that finished: keep going, print what worked, then exit nonzero.
+        let outcome = try await CLIBatchFiles.runEach(mediaURLs, onFailure: { index, error in
+            guard mediaURLs.count > 1 else { return }
+            Self.logProgress("Failed: \(mediaURLs[index].lastPathComponent): \(Self.message(for: error))")
+        }) { index, mediaURL -> TranscribeFileOutput? in
             if mediaURLs.count > 1 {
                 Self.logProgress("[\(index + 1)/\(mediaURLs.count)] \(mediaURL.lastPathComponent)")
             }
@@ -152,7 +155,7 @@ struct Transcribe: AsyncParsableCommand {
                 switch format {
                 case .json:
                     // Accumulate so multiple inputs print one valid JSON document.
-                    stdoutJSONOutputs.append(fileOutput)
+                    return fileOutput
                 case .text:
                     if mediaURLs.count > 1 {
                         print("## \(mediaURL.lastPathComponent)")
@@ -165,11 +168,18 @@ struct Transcribe: AsyncParsableCommand {
                     print(rendered, terminator: "")
                 }
             }
+            return nil
         }
 
+        let stdoutJSONOutputs = outcome.outputs.compactMap { $0 }
         if !stdoutJSONOutputs.isEmpty {
             let data = try TranscribeOutputBuilder.encodeJSON(stdoutJSONOutputs)
             print(String(data: data, encoding: .utf8)!)
+        }
+        if let failure = outcome.failures.first {
+            // A single input reads exactly as before: its own error.
+            if mediaURLs.count == 1 { throw failure.error }
+            throw CLIBatchFiles.SomeFilesFailed(failed: outcome.failures.count, total: mediaURLs.count)
         }
     }
 
