@@ -192,10 +192,34 @@ enum DictionaryPastMeetingFix {
         fileManager: FileManager = .default,
         isCancelled: () -> Bool = { Task.isCancelled }
     ) -> [CustomDictionaryEntry: DictionaryPastMeetingScan] {
+        scan(offering: entries, allEntries: entries, in: directory, cache: cache, fileManager: fileManager, isCancelled: isCancelled)
+    }
+
+    /// The saved meetings one correction would still change, or nil when none
+    /// would. Only this correction's matcher runs; `allEntries` only decides
+    /// which longer phrases win over it, the same as `fix`.
+    static func scan(
+        entry: CustomDictionaryEntry,
+        allEntries: [CustomDictionaryEntry],
+        in directory: URL,
+        fileManager: FileManager = .default,
+        isCancelled: () -> Bool = { Task.isCancelled }
+    ) -> DictionaryPastMeetingScan? {
+        scan(offering: [entry], allEntries: allEntries, in: directory, cache: nil, fileManager: fileManager, isCancelled: isCancelled)[entry]
+    }
+
+    private static func scan(
+        offering entries: [CustomDictionaryEntry],
+        allEntries: [CustomDictionaryEntry],
+        in directory: URL,
+        cache: DictionaryPastMeetingTextCache?,
+        fileManager: FileManager,
+        isCancelled: () -> Bool
+    ) -> [CustomDictionaryEntry: DictionaryPastMeetingScan] {
         let matchers = entries
             .filter(offersPastFix(for:))
             .compactMap { entry -> (Matcher, String)? in
-                guard let matcher = Matcher(entry: entry, allEntries: entries),
+                guard let matcher = Matcher(entry: entry, allEntries: allEntries),
                       let firstWord = entry.spoken.split(whereSeparator: \.isWhitespace).first else {
                     return nil
                 }

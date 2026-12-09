@@ -146,4 +146,5 @@ Then open Settings and check by hand:
 
 Core engine types stay behind Meeting seams. The module boundary check has no grandfathered crossings.
 
-- `HomeMeetingFixSpelling.swift` - the transcript line's right-click "Fix spelling…" popover (heard word, correct spelling, "Fix it in past meetings too", Save to Corrections) and the selection reader behind it. It lives only in that menu; the work is `MisheardWordFix` in UIShared.
+- `HomeMeetingFixSpelling.swift` - the transcript's right-click "Fix spelling…" popover: heard word, correct spelling (every occurrence in the meeting changes), "Fix it in past meetings too" (counts the meetings and spots and asks first), Save to Corrections, then the count and Undo. The work and its words are `MisheardWordFix` / `MisheardWordFixCopy` in UIShared; file work runs off the main actor.
+- `HomeMeetingSelectableText.swift` - the transcript's words as a read-only, selectable AppKit `NSTextView` (TextKit 1, the body role at 3 pt line spacing, ink or ink at 86%). Selectable SwiftUI `Text` shows only AppKit's text menu, so its `menu(for:)` adds "Fix spelling…" to that menu when the selection (or the word under the click) is a fixable word. It never touches the clipboard. Heights come from one shared off-screen layout stack, cached per width, so SwiftUI's size questions don't relay out the row.

@@ -62,6 +62,8 @@ struct HomeMeetingTranscriptReveal: View {
     /// Cancellable settle task for long-list reopen / viewport resize centering
     /// so starting a scrub or scrolling cancels it cleanly.
     @State private var settleScrollTask: Task<Void, Never>?
+    /// "Fix spelling…" on the plain-text transcript (no dialogue lines).
+    @State private var fallbackHeardWord: HomeMeetingHeardWord?
 
     private typealias P = HomeMeetingCardPresentation
 
@@ -156,17 +158,19 @@ struct HomeMeetingTranscriptReveal: View {
                     let cap = isShown ? Self.expandedMaxHeight : Self.compactMaxHeight
                     let needsExpand = measuredContentHeight > Self.compactMaxHeight + 8
                     ScrollView {
-                        Text(text)
-                            .font(LibraryTokens.body)
-                            .foregroundStyle(LibraryTokens.ink)
-                            .lineSpacing(3)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 4)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                                noteContentHeight(height)
+                        HomeMeetingSelectableText(text: text) { heard in
+                            fallbackHeardWord = HomeMeetingHeardWord(heard: heard)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .popover(item: $fallbackHeardWord, arrowEdge: .bottom) { word in
+                            HomeMeetingFixSpellingPopover(word: word, transcriptURL: item.transcriptURL) {
+                                fallbackHeardWord = nil
                             }
+                        }
+                        .padding(.vertical, 4)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            noteContentHeight(height)
+                        }
                     }
                     .frame(height: measuredContentHeight > 0 ? min(measuredContentHeight, cap) : nil)
                     .frame(maxHeight: cap)
@@ -447,13 +451,11 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
                 )
             }
 
-            Text(line.text)
-                .font(LibraryTokens.body)
-                .foregroundStyle(isActive ? LibraryTokens.ink : LibraryTokens.ink.opacity(0.86))
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
+            // AppKit text, so right-click shows "Fix spelling…" over the words.
+            HomeMeetingSelectableText(text: line.text, dimmed: !isActive) { heard in
+                heardWord = HomeMeetingHeardWord(heard: heard)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             if let clock, let start = playableStart {
                 Button {
@@ -485,16 +487,6 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
         )
         .contentShape(Rectangle())
         .onHover { isHovering = $0 }
-        .contextMenu {
-            // Acts on the text selected in this line; with nothing selected it does nothing.
-            Button("Fix spelling\u{2026}") {
-                if let heard = MisheardWordFix.heardWord(
-                    fromSelection: HomeMeetingSelectedText.current(), inLine: line.text
-                ) {
-                    heardWord = HomeMeetingHeardWord(heard: heard)
-                }
-            }
-        }
         .popover(item: $heardWord, arrowEdge: .bottom) { word in
             HomeMeetingFixSpellingPopover(word: word, transcriptURL: transcriptURL) { heardWord = nil }
         }
