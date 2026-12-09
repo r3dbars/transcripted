@@ -25,7 +25,10 @@ enum LiveDictationIdleBackstop {
     /// Calls `wake` on the schedule while `isHolding` says a lease is held,
     /// and returns once it isn't (or on cancellation). `sleep`, `isCancelled`
     /// and `isHolding` are injected so tests drive it on a virtual clock.
+    /// Runs on the caller's actor, so `isHolding` reads the router's state
+    /// there, and the caller sees "done" in the same turn `run` returns.
     static func run(
+        isolation: isolated (any Actor)? = #isolation,
         sleep: (Duration) async -> Void,
         isCancelled: () -> Bool,
         isHolding: () -> Bool,

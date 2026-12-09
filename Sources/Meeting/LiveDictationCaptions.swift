@@ -170,6 +170,9 @@ final class LiveDictationCaptions: ObservableObject {
                 router.$modelDownloadState.map { _ in () }.eraseToAnyPublisher(),
                 router.$selectedModel.map { _ in () }.eraseToAnyPublisher(),
                 router.parakeetEngine.$modelDownloadState.map { _ in () }.eraseToAnyPublisher(),
+                // A foreground lease can load a Cohere variant that isn't the
+                // selected one; the router doesn't republish that.
+                router.cohereNano.$modelDownloadState.map { _ in () }.eraseToAnyPublisher(),
             ])
             .sink { wake.yield() }
         }
