@@ -480,6 +480,27 @@ func testHomeMeetingCard() async {
         assertEqual(P.playFromLabel(MeetingAudioPlayback.clockText(3723)), "Play from 1:02:03")
     }
 
+    runSuite("VoiceOver hears which line is playing and which is current") {
+        assertEqual(P.lineTimeAccessibilityValue(isActive: true, isPlaying: true), "Playing")
+        assertEqual(P.lineTimeAccessibilityValue(isActive: true, isPlaying: false), "Current line")
+        assertEqual(P.lineTimeAccessibilityValue(isActive: false, isPlaying: false), "")
+    }
+
+    runSuite("A transcript's time pills share one width that fits its longest time") {
+        assertTrue(P.timeColumnWidth(longestClock: nil) == nil, "no timed lines, no time column")
+        let short = P.timeColumnWidth(longestClock: MeetingAudioPlayback.clockText(42)) ?? 0
+        let underHour = P.timeColumnWidth(longestClock: MeetingAudioPlayback.clockText(3599)) ?? 0
+        let overHour = P.timeColumnWidth(longestClock: MeetingAudioPlayback.clockText(3723)) ?? 0
+        let tenHours = P.timeColumnWidth(longestClock: MeetingAudioPlayback.clockText(36_123)) ?? 0
+        assertEqual(short, underHour, "short meetings keep the standard pill")
+        assertTrue(underHour >= P.minimumTimeColumnWidth, "never narrower than the standard pill")
+        assertTrue(overHour > underHour, "an hour-long meeting widens every pill, not just hovered ones")
+        assertTrue(tenHours > overHour, "a ten-hour clock widens it again")
+        // 6 pt padding each side + 9 pt glyph slot + 4 pt spacing + ~6.1 pt per 11 pt digit.
+        assertTrue(overHour >= 12 + 9 + 4 + 7 * 6.1, "\"1:02:03\" plus its glyph slot fits")
+        assertTrue(tenHours >= 12 + 9 + 4 + 8 * 6.1, "\"10:02:03\" plus its glyph slot fits")
+    }
+
     runSuite("Unnamed voices are spotted so subtitles don't list them as people") {
         for name in ["Speaker", "Speaker 2", "speaker 12", "Unknown"] {
             assertTrue(P.isUnnamedVoice(name), "\(name) is a voice nobody named yet")
