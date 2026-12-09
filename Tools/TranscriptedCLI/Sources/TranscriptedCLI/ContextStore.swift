@@ -118,12 +118,22 @@ enum CLIContextStore {
         })
     }
 
-    static func recent(in directories: CLIContextDirectories, kind: CLIContextKind, count: Int, dateFrom: String?, dateTo: String?, timeZone: TimeZone = .current) -> [CLIContextItem] {
-        var items: [CLIContextItem] = []
+    private enum RecentCandidate {
+        case meeting(MeetingRecord)
+        case dictation(filename: String, date: String, entry: CLIClientDictationEntry)
+        case writing(filename: String, date: String, entry: CLIClientWritingEntry)
 
-        if kind.includes(.meeting) {
-            items.append(contentsOf: loadMeetings(from: directories.meetingDirs).compactMap { meeting in
-                guard matches(date: meeting.date, dateFrom: dateFrom, dateTo: dateTo) else { return nil }
+        var datetime: String {
+            switch self {
+            case .meeting(let m): return m.datetime
+            case .dictation(_, _, let e): return e.createdAt
+            case .writing(_, _, let e): return e.createdAt
+            }
+        }
+
+        func materialize() -> CLIContextItem {
+            switch self {
+            case .meeting(let meeting):
                 return CLIContextItem(
                     kind: .meeting,
                     title: meeting.title,
@@ -131,41 +141,77 @@ enum CLIContextStore {
                     entryId: nil,
                     date: meeting.date,
                     datetime: meeting.datetime,
-                    preview: recentMeetingPreview(for: meeting),
+                    preview: CLIContextStore.recentMeetingPreview(for: meeting),
                     wordCount: meeting.wordCount,
                     speakers: meeting.speakers,
                     sourceAppName: nil,
                     delivery: nil
                 )
-            })
+            case .dictation(let filename, let date, let entry):
+                return CLIContextItem(
+                    kind: .dictation,
+                    title: entry.title,
+                    filename: filename,
+                    entryId: entry.id,
+                    date: date,
+                    datetime: entry.createdAt,
+                    preview: String(entry.text.prefix(220)),
+                    wordCount: entry.wordCount,
+                    speakers: nil,
+                    sourceAppName: entry.sourceAppName,
+                    delivery: entry.delivery
+                )
+            case .writing(let filename, let date, let entry):
+                return CLIContextItem(
+                    kind: .writing,
+                    title: entry.title,
+                    filename: filename,
+                    entryId: entry.id,
+                    date: date,
+                    datetime: entry.createdAt,
+                    preview: String(entry.text.prefix(220)),
+                    wordCount: entry.wordCount,
+                    speakers: nil,
+                    sourceAppName: entry.sourceAppName,
+                    delivery: nil
+                )
+            }
+        }
+    }
+
+    static func recent(in directories: CLIContextDirectories, kind: CLIContextKind, count: Int, dateFrom: String?, dateTo: String?, timeZone: TimeZone = .current) -> [CLIContextItem] {
+        var candidates: [RecentCandidate] = []
+
+        if kind.includes(.meeting) {
+            for meeting in loadMeetings(from: directories.meetingDirs) where matches(date: meeting.date, dateFrom: dateFrom, dateTo: dateTo) {
+                candidates.append(.meeting(meeting))
+            }
         }
 
         if kind.includes(.dictation) {
-            items.append(contentsOf: loadDictationDays(from: directories.dictationDirs).flatMap { day in
-                day.entries.compactMap { entry in
-                    guard matches(date: day.date, dateFrom: dateFrom, dateTo: dateTo) else { return nil }
-                    return CLIContextItem(
-                        kind: .dictation,
-                        title: entry.title,
-                        filename: day.filename,
-                        entryId: entry.id,
-                        date: day.date,
-                        datetime: entry.createdAt,
-                        preview: String(entry.text.prefix(220)),
-                        wordCount: entry.wordCount,
-                        speakers: nil,
-                        sourceAppName: entry.sourceAppName,
-                        delivery: entry.delivery
-                    )
+            for day in loadDictationDays(from: directories.dictationDirs) where matches(date: day.date, dateFrom: dateFrom, dateTo: dateTo) {
+                for entry in day.entries {
+                    candidates.append(.dictation(filename: day.filename, date: day.date, entry: entry))
                 }
-            })
+            }
         }
 
         if kind.includes(.writing) {
-            items.append(contentsOf: writingItems(in: directories, dateFrom: dateFrom, dateTo: dateTo) { _ in true })
+            for day in loadWritingDays(from: directories.writingDirs) where matches(date: day.payload.date, dateFrom: dateFrom, dateTo: dateTo) {
+                for entry in day.payload.entries {
+                    candidates.append(.writing(filename: day.filename, date: day.payload.date, entry: entry))
+                }
+            }
         }
 
-        return newestItems(items, count: count, timeZone: timeZone)
+        let parser = CLIContextInstantParser(timeZone: timeZone)
+        let ranked = candidates.indices.map { index in
+            (index: index, instant: parser.date(from: candidates[index].datetime)?.timeIntervalSinceReferenceDate ?? -Double.greatestFiniteMagnitude)
+        }.sorted {
+            if $0.instant != $1.instant { return $0.instant > $1.instant }
+            return $0.index < $1.index
+        }
+        return ranked.prefix(count).map { candidates[$0.index].materialize() }
     }
 
     static func search(query: String, speaker: String?, in directories: CLIContextDirectories, kind: CLIContextKind, count: Int, dateFrom: String?, dateTo: String?, timeZone: TimeZone = .current) -> [CLIContextItem] {
@@ -432,18 +478,17 @@ enum CLIContextStore {
 
     private static func loadMeetings(from directory: URL) -> [MeetingRecord] {
         let files = safeMarkdownFiles(in: directory)
-        return files.compactMap { url in
+        return parallelCompactMap(files) { url -> MeetingRecord? in
             let filename = url.deletingPathExtension().lastPathComponent
             guard url.pathExtension == "md",
-                  // Legacy sidecars are not standalone meeting transcripts.
+                  // Legacy sidecars and prefixed day files are never standalone meetings.
                   !filename.hasSuffix(".summary"),
-                  // Metadata identifies renamed day files in flat libraries.
-                  CaptureMarkdown.captureKind(of: url) == .meeting,
-                  // One read per meeting: the transcript parse and the title
-                  // extraction below both work off this same content. Reading
-                  // it once here also means the title comes from the
-                  // path-security-validated URL rather than a rebuilt one.
+                  !filename.hasPrefix(CaptureMarkdown.writingDayFilenamePrefix),
+                  !filename.hasPrefix(CaptureMarkdown.dictationDayFilenamePrefix),
+                  // One read per meeting: classify capture_type from frontmatter slice,
+                  // extract title, and parse transcript off the same bounded read.
                   let content = CaptureMarkdown.readBoundedContents(of: url),
+                  isMeetingCaptureType(in: content),
                   let transcript = meetingTranscript(fromMarkdown: content) else { return nil }
 
             let title = CaptureMarkdown.extractTitle(from: content) ?? filename
@@ -475,7 +520,7 @@ enum CLIContextStore {
 
     private static func loadDictationDays(from directory: URL) -> [DictationDayRecord] {
         let files = safeMarkdownFiles(in: directory)
-        return files.compactMap { url in
+        return parallelCompactMap(files) { url -> DictationDayRecord? in
             guard url.pathExtension == "md", CaptureMarkdown.captureKind(of: url) == .dictationDay else { return nil }
             guard let day = loadDictationDay(at: url) else { return nil }
 
@@ -497,7 +542,8 @@ enum CLIContextStore {
     }
 
     private static func loadWritingDays(from directory: URL) -> [WritingDayRecord] {
-        safeMarkdownFiles(in: directory).compactMap { url in
+        let files = safeMarkdownFiles(in: directory)
+        return parallelCompactMap(files) { url -> WritingDayRecord? in
             guard CaptureMarkdown.captureKind(of: url) == .writingDay,
                   let (payload, _) = loadWritingDay(at: url) else { return nil }
             return WritingDayRecord(
@@ -581,6 +627,48 @@ enum CLIContextStore {
         return deduplicated
     }
 
+    private static func isMeetingCaptureType(in content: String) -> Bool {
+        guard content.hasPrefix("---\n"),
+              let endFence = content.range(
+                of: "\n---\n",
+                range: content.index(content.startIndex, offsetBy: 4)..<content.endIndex
+              ) else {
+            return false
+        }
+        let headerSlice = content[..<endFence.upperBound]
+        guard headerSlice.contains("capture_type:") else { return true }
+        switch CaptureMarkdownParser.parseFrontmatter(from: String(headerSlice))?.values["capture_type"] {
+        case CaptureMarkdownKind.writingDay.rawValue, CaptureMarkdownKind.dictationDay.rawValue:
+            return false
+        default:
+            return true
+        }
+    }
+
+    /// Evaluates `transform` across `items` concurrently while preserving exact
+    /// input order. Falls back to sequential map for tiny inputs.
+    private static func parallelCompactMap<T, U>(_ items: [T], _ transform: (T) -> U?) -> [U] {
+        let count = items.count
+        guard count >= 4 else { return items.compactMap(transform) }
+        let buffer = UnsafeMutablePointer<U?>.allocate(capacity: count)
+        buffer.initialize(repeating: nil, count: count)
+        defer {
+            buffer.deinitialize(count: count)
+            buffer.deallocate()
+        }
+        DispatchQueue.concurrentPerform(iterations: count) { index in
+            buffer[index] = transform(items[index])
+        }
+        var results: [U] = []
+        results.reserveCapacity(count)
+        for index in 0..<count {
+            if let value = buffer[index] {
+                results.append(value)
+            }
+        }
+        return results
+    }
+
     private static func safeMarkdownFiles(in directory: URL) -> [URL] {
         let files = (try? FileManager.default.contentsOfDirectory(
             at: directory,
@@ -591,8 +679,7 @@ enum CLIContextStore {
         return files.compactMap { url in
             guard url.pathExtension == "md" else { return nil }
             switch CLIPathSecurity.validateExistingFile(url, under: directory) {
-            case .valid(let safeURL):
-                return CaptureMarkdown.looksLikeCaptureMarkdown(safeURL) ? safeURL : nil
+            case .valid(let safeURL): return safeURL
             case .missing, .invalid: return nil
             }
         }
@@ -695,36 +782,5 @@ enum CLIContextStore {
         }
 
         return ordered
-    }
-}
-
-/// Parses the recent feed's mixed datetime strings into instants: ISO 8601
-/// with a zone (dictation, writing), or a zoneless local wall-clock time
-/// (meetings), read in `timeZone`.
-struct CLIContextInstantParser {
-    private let zoned: [ISO8601DateFormatter]
-    private let local: [DateFormatter]
-
-    init(timeZone: TimeZone) {
-        let options: [ISO8601DateFormatter.Options] = [[.withInternetDateTime, .withFractionalSeconds], [.withInternetDateTime]]
-        zoned = options.map {
-            let f = ISO8601DateFormatter()
-            f.formatOptions = $0
-            return f
-        }
-        local = ["yyyy-MM-dd'T'HH:mm:ssZ", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm"].map {
-            let f = DateFormatter()
-            f.locale = Locale(identifier: "en_US_POSIX")
-            f.calendar = Calendar(identifier: .gregorian)
-            f.timeZone = timeZone
-            f.dateFormat = $0
-            return f
-        }
-    }
-
-    func date(from value: String) -> Date? {
-        for f in zoned { if let d = f.date(from: value) { return d } }
-        for f in local { if let d = f.date(from: value) { return d } }
-        return nil
     }
 }

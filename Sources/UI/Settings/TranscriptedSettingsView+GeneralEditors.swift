@@ -77,7 +77,7 @@ extension TranscriptedSettingsView {
                 title: "Voice model",
                 info: GeneralInfo(
                     title: "Voice model",
-                    message: "Every voice model runs on this Mac and is used for dictation, meetings and imported files. Parakeet V3 suits most people; Whisper covers more languages; Cohere Nano and Cohere Transcribe 2B handle 14 languages and download when you pick them."
+                    message: "Every voice model runs on this Mac and is used for dictation, meetings and imported files. Parakeet V3 suits most people; Whisper covers more languages; Cohere Nano handles 14 languages; Cohere Transcribe 2B is Cohere's most accurate model, best on non-English and mixed-language speech in those 14 languages, slower, and needs more memory (\(TranscriptionModelVisibilityPolicy.cohereTranscribe2BMinimumMemoryGB) GB+). Cohere models download when you pick them."
                 ),
                 automationIdentifier: "transcripted.settings.general.model",
                 showsDivider: showsModelStatus
@@ -614,6 +614,9 @@ extension TranscriptedSettingsView {
             }
             .task {
                 pastMeetingsModel.sheetOpened(rows: pastMeetingsRows)
+            }
+            .onDisappear {
+                pastMeetingsModel.sheetClosed()
             }
             .onChange(of: customDictionaryRows) { _, _ in
                 pastMeetingsModel.update(rows: pastMeetingsRows)

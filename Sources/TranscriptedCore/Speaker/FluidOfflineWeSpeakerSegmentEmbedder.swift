@@ -157,11 +157,12 @@ public final class FluidOfflineWeSpeakerSegmentEmbedder: ContextualSpeakerSegmen
             do {
                 let audioArray = try MLMultiArray(shape: fbankShape, dataType: .float32)
                 let audioPointer = audioArray.dataPointer.assumingMemoryBound(to: Float.self)
-                audioPointer.update(repeating: 0, count: audioArray.count)
                 let copy = min(length, audioArray.count)
                 audio.withUnsafeBufferPointer { buffer in
                     audioPointer.update(from: buffer.baseAddress! + start, count: copy)
                 }
+                // Zero only what the copy left, not the whole window first.
+                (audioPointer + copy).update(repeating: 0, count: audioArray.count - copy)
                 let fbankOut = try fbankModel.prediction(from: MLDictionaryFeatureProvider(dictionary: ["audio": audioArray]))
                 guard let features = fbankOut.featureValue(for: "fbank_features")?.multiArrayValue else { return nil }
 

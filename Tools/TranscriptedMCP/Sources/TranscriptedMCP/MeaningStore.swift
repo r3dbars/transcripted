@@ -55,8 +55,16 @@ final class MeaningStore: @unchecked Sendable {
         sqlite3_exec(handle, "PRAGMA busy_timeout=5000", nil, nil, nil)
         sqlite3_exec(handle, "PRAGMA journal_mode=WAL", nil, nil, nil)
         sqlite3_exec(handle, "PRAGMA synchronous=NORMAL", nil, nil, nil)
+        sqlite3_exec(handle, "PRAGMA cache_size=-4096", nil, nil, nil)
         db = handle
         return handle
+    }
+
+    /// Ask SQLite to free clean page-cache pages back to the allocator.
+    func releaseMemory() {
+        queue.sync {
+            if let db { _ = sqlite3_db_release_memory(db) }
+        }
     }
 
     // MARK: - Schema (writer only)
@@ -279,21 +287,24 @@ final class MeaningStore: @unchecked Sendable {
                 defer { sqlite3_finalize(pStmt); sqlite3_finalize(tStmt); sqlite3_finalize(fStmt) }
 
                 for item in files {
-                    let built = try readPassagesLocked(filename: item.filename, kind: item.kind, meetingTitle: item.meetingTitle)
-                    if item.needsDelete || built == nil {
-                        try deletePassagesLocked(db, filename: item.filename)
-                    }
-                    if let built {
-                        try insertLocked(db, passages: built.passages, pStmt: pStmt, tStmt: tStmt)
-                        sqlBind(stmt: fStmt, index: 1, value: .text(item.filename))
-                        sqlBind(stmt: fStmt, index: 2, value: .double(built.modified))
-                        guard sqlite3_step(fStmt) == SQLITE_DONE else { throw MCPIndexError.queryFailed(sqlDBError(db)) }
-                        sqlite3_reset(fStmt)
-                        sqlite3_clear_bindings(fStmt)
+                    try autoreleasepool {
+                        let built = try readPassagesLocked(filename: item.filename, kind: item.kind, meetingTitle: item.meetingTitle)
+                        if item.needsDelete || built == nil {
+                            try deletePassagesLocked(db, filename: item.filename)
+                        }
+                        if let built {
+                            try insertLocked(db, passages: built.passages, pStmt: pStmt, tStmt: tStmt)
+                            sqlBind(stmt: fStmt, index: 1, value: .text(item.filename))
+                            sqlBind(stmt: fStmt, index: 2, value: .double(built.modified))
+                            guard sqlite3_step(fStmt) == SQLITE_DONE else { throw MCPIndexError.queryFailed(sqlDBError(db)) }
+                            sqlite3_reset(fStmt)
+                            sqlite3_clear_bindings(fStmt)
+                        }
                     }
                 }
                 try bumpLocked(passages: true)
             }
+            _ = sqlite3_db_release_memory(db)
         }
     }
 

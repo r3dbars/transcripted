@@ -286,6 +286,29 @@ private func feedbackScreenshotProviderSuites() async {
             }
         }
 
+        await runSuite("Screenshot previews decode once, and a sent report lets its screenshots go") {
+            let sendingModel = FeedbackComposerModel(appVersion: "synthetic", diagnostics: diagnostics, sender: { draft in
+                FeedbackReceipt(id: draft.id.uuidString, status: "accepted")
+            })
+            sendingModel.message = "The layout breaks at this width."
+            do {
+                let photo = try feedbackProviderImage(type: UTType.jpeg.identifier, author: marker)
+                assertTrue(sendingModel.addScreenshotProviders([feedbackDataProvider(photo, type: UTType.jpeg.identifier)]), "a screenshot is accepted")
+                await feedbackWaitForAttachments(sendingModel)
+                guard let attachment = sendingModel.attachments.first else {
+                    assertTrue(false, "the screenshot should be attached")
+                    return
+                }
+                let preview = sendingModel.previewImage(for: attachment)
+                assertNotNil(preview, "an attached screenshot has a preview")
+                assertTrue(preview === sendingModel.previewImage(for: attachment), "a re-render reuses the same decoded preview")
+                sendingModel.review()
+                await sendingModel.send()
+                assertTrue(sendingModel.step == .sent, "the report is sent")
+                assertTrue(sendingModel.attachments.isEmpty, "a sent report keeps no screenshots")
+            } catch { assertTrue(false, "synthetic preview fixture failed: \(error)") }
+        }
+
         await runSuite("Invalid dropped data never fetches a network URL or discards existing attachments") {
             let keeper = model.attachments.first!
             for image in model.attachments.dropFirst() { model.removeScreenshot(image.id) }
