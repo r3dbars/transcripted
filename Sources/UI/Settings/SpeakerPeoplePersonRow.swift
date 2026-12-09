@@ -100,11 +100,6 @@ struct SpeakerPersonRow: View {
                     }
                 }
                 .help(rowHelp)
-                // "Check name" and "Waiting in review" aren't drawn; VoiceOver
-                // still says them, before the standing.
-                .accessibilityHint(
-                    SpeakerPeopleQuietList.rowAccessibilityHint(statusNote: statusNote, standingExplanation: standingExplanation) ?? ""
-                )
 
                 Spacer(minLength: 12)
 
@@ -144,6 +139,12 @@ struct SpeakerPersonRow: View {
             // its menu. Anywhere else on the row toggles the card.
             .onTapGesture { toggleExpansion() }
             .accessibilityElement(children: .contain)
+            // "Check name" and "Waiting in review" aren't drawn; VoiceOver
+            // still says them, on the row itself (the name button keeps its
+            // own "Open name editor" hint).
+            .accessibilityHint(
+                SpeakerPeopleQuietList.rowAccessibilityHint(statusNote: statusNote, standingExplanation: standingExplanation) ?? ""
+            )
             .accessibilityActions {
                 ForEach(accessibilityRowActions, id: \.title) { action in
                     Button(action.title) { perform(action) }

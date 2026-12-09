@@ -188,6 +188,9 @@ struct SpeakerPeopleSettingsSection: View {
             SpeakerClipPlayback.stop()
             // A card finished just before leaving saves now, not in a moment.
             model.saveFinishedMeetingNow()
+            // Fold the cards back so returning here never paints stale open
+            // cards (or hides top-card voices) before onAppear runs.
+            model.reviewCards.close()
         }
     }
 }
