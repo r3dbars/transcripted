@@ -17,8 +17,9 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
     }
     /// The Speakers page reads these several times per render; they're worked
     /// out once and dropped when an input changes (see the `didSet`s).
-    private var directoryProfilesMemo: [SpeakerProfile]?
-    private var directoryCountMemo: Int?
+    /// Keyed by whether the top card's voices are left out (cards drawn).
+    private var directoryProfilesMemo: (hidesTopCard: Bool, profiles: [SpeakerProfile])?
+    private var directoryCountMemo: (hidesTopCard: Bool, count: Int)?
     /// `whoSpokeInputSignature`, until profiles, standings or duplicates change.
     var whoSpokeSignatureMemo: Int?
     @Published private(set) var reviewQueueItems: [SpeakerPendingReviewItem] = [] {
@@ -39,6 +40,9 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
     /// Set when Meetings or Home asks for "Who spoke?"; the page opens its
     /// cards and takes the request (a page not on screen yet takes it later).
     @Published var reviewOpenRequested = false
+    /// Whether the "Who spoke?" cards are open on this visit (Start, Close).
+    /// The list leaves the top card's voices out only while it's drawn.
+    @Published var reviewCards = SpeakerPeopleQuietList.ReviewCards()
     /// Bumped to ask the "Search speakers" field to take focus (⌘F).
     @Published private(set) var searchFocusRequestToken = 0
     private var searchFocusLatch = SettingsFocusRequestLatch()
@@ -249,26 +253,46 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
         }
     }
 
-    /// The "Everyone" directory: every voice except the ones on the open
-    /// "Who spoke?" card right above it (and a card just finished). Voices on
-    /// cards further down the stack stay here, badged "Waiting in review", so
-    /// they can be renamed, merged, or deleted without cycling the stack, and
-    /// a search never hides a match. See `SpeakerReviewStack.directory`.
+    /// The list: named people first, then unnamed voices. While the
+    /// "Who spoke?" cards are drawn, the voices on the open card right above
+    /// it (and a card just finished) are left out; with the cards closed every
+    /// voice is listed, so the list matches the header's count. Voices on
+    /// cards further down stay listed, so they can be renamed, merged, or
+    /// deleted without cycling the stack, and a search never hides a match.
+    /// See `SpeakerReviewStack.directory`.
     var directoryProfiles: [SpeakerProfile] {
-        if let directoryProfilesMemo { return directoryProfilesMemo }
-        let result = reviewStack.directory(filteredProfiles, isSearching: isSearching)
-        directoryProfilesMemo = result
+        let hides = hidesTopCardVoices
+        if let memo = directoryProfilesMemo, memo.hidesTopCard == hides { return memo.profiles }
+        let listed = reviewStack.directory(filteredProfiles, isSearching: isSearching, hidingOpenCard: hides)
+        let result = SpeakerPeopleQuietList.namedFirst(listed) {
+            $0.displayName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        }
+        directoryProfilesMemo = (hides, result)
         return result
     }
 
     /// Directory membership count independent of the search filter, used to
-    /// decide whether the search field and the voice-print sections render
-    /// at all.
+    /// decide whether the search field and the list render at all.
     var directoryCount: Int {
-        if let directoryCountMemo { return directoryCountMemo }
-        let result = reviewStack.directory(profiles, isSearching: false).count
-        directoryCountMemo = result
+        let hides = hidesTopCardVoices
+        if let memo = directoryCountMemo, memo.hidesTopCard == hides { return memo.count }
+        let result = reviewStack.directory(profiles, isSearching: false, hidingOpenCard: hides).count
+        directoryCountMemo = (hides, result)
         return result
+    }
+
+    /// Whether the queue's top card is drawn above the list right now.
+    var hidesTopCardVoices: Bool {
+        let hasTranscriptCard = SpeakerTranscriptWhoSpokeRequests.shared.card != nil
+        return SpeakerPeopleQuietList.hidesTopCardVoices(
+            cardsShown: SpeakerPeopleQuietList.showsReviewCards(
+                isReviewing: reviewCards.isOpen,
+                hasFinishedCard: meetingReview.finished != nil,
+                hasSaveError: meetingSaveError != nil,
+                hasTranscriptCard: hasTranscriptCard
+            ),
+            hasTranscriptCard: hasTranscriptCard
+        )
     }
 
     private func invalidateDirectoryMemo() {

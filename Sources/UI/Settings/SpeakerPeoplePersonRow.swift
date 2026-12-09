@@ -3,7 +3,8 @@
 // quiet line under it ("12 meetings", "12 meetings · same as Mark?",
 // "3 meetings · still learning"; words in SpeakerPeopleQuietList). Play
 // sample, the ••• menu (rename, merge, undo merge, delete) and Name for an
-// unnamed voice show on hover. A click opens the rename field in place; the
+// unnamed voice show on hover or keyboard focus in the row, and each is also a
+// named VoiceOver action on the row. A click opens the rename field in place; the
 // "same as" words open the merge confirm. The list is
 // SpeakerPeoplePrintSections.swift.
 
@@ -30,6 +31,13 @@ struct SpeakerPersonRow: View {
     @State private var showUnmergeConfirmation = false
 
     @State private var isHovering = false
+    /// Keyboard focus anywhere in the row shows its actions, like hover.
+    @FocusState private var focusedControl: RowControl?
+    @State private var isMenuFocused = false
+    /// Bumped by VoiceOver's "Merge into…" to pop the ••• menu.
+    @State private var menuRequest = 0
+
+    private enum RowControl: Hashable { case name, sameAs, play, nameButton }
 
     private var isExpandedRow: Bool { expandedPersonID == profile.id }
     private var typedName: String { nameDraft ?? profile.displayName ?? "" }
@@ -45,6 +53,7 @@ struct SpeakerPersonRow: View {
                             .lineLimit(1)
                     }
                     .buttonStyle(.plain)
+                    .focused($focusedControl, equals: .name)
                     .accessibilityHint(isExpandedRow ? "Close name editor" : "Open name editor")
 
                     // "12 meetings", with at most one quiet extra: "same as
@@ -69,6 +78,7 @@ struct SpeakerPersonRow: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .focused($focusedControl, equals: .sameAs)
                             .padding(.vertical, -4)
                             .help("Merge into \(SpeakerDuplicateCandidate.displayName(for: duplicate))")
                             .accessibilityIdentifier("transcripted.speakers.person.same-as")
@@ -90,12 +100,18 @@ struct SpeakerPersonRow: View {
                     }
                 }
                 .help(rowHelp)
-                .accessibilityHint(standingExplanation ?? "")
+                // "Check name" and "Waiting in review" aren't drawn; VoiceOver
+                // still says them, before the standing.
+                .accessibilityHint(
+                    SpeakerPeopleQuietList.rowAccessibilityHint(statusNote: statusNote, standingExplanation: standingExplanation) ?? ""
+                )
 
                 Spacer(minLength: 12)
 
-                // Actions show on hover (or while the row is open or its
-                // sample plays); VoiceOver and keyboard still reach them.
+                // Actions show on hover, on keyboard focus anywhere in the
+                // row, while the row is open, or while its sample plays.
+                // Hidden, they take no clicks; VoiceOver reaches every one
+                // through the row's named actions below.
                 HStack(spacing: 4) {
                     if hasClip { playButton }
                     // An unnamed voice says what to do with it.
@@ -103,11 +119,13 @@ struct SpeakerPersonRow: View {
                         Button("Name") { toggleExpansion() }
                             .buttonStyle(.transcriptedQuiet)
                             .controlSize(.small)
+                            .focused($focusedControl, equals: .nameButton)
                             .accessibilityIdentifier("transcripted.speakers.person.name")
                     }
                     rowMenu
                 }
                 .opacity(showsActions ? 1 : 0)
+                .allowsHitTesting(showsActions)
                 .animation(.easeOut(duration: 0.12), value: showsActions)
             }
             .padding(.vertical, 10)
@@ -125,6 +143,12 @@ struct SpeakerPersonRow: View {
             // closing the card (its own tap gesture above wins); ••• opens
             // its menu. Anywhere else on the row toggles the card.
             .onTapGesture { toggleExpansion() }
+            .accessibilityElement(children: .contain)
+            .accessibilityActions {
+                ForEach(accessibilityRowActions, id: \.title) { action in
+                    Button(action.title) { perform(action) }
+                }
+            }
             .accessibilityIdentifier("transcripted.speakers.person.row")
 
             if let actionErrorMessage {
@@ -219,6 +243,8 @@ struct SpeakerPersonRow: View {
                 accessibilityLabel: profile.displayName == nil ? "Voice actions" : "Person actions",
                 accessibilityIdentifier: "transcripted.speakers.person.menu",
                 toolTip: "Rename, merge or delete",
+                menuRequest: menuRequest,
+                onFocusChange: { isMenuFocused = $0 },
                 buildMenu: {
                     let menu = NSMenu()
                     menu.autoenablesItems = false
@@ -479,9 +505,37 @@ struct SpeakerPersonRow: View {
         SpeakerPrintDirectory.row(standing: standing).section == .stillLearning
     }
 
-    /// Actions show on hover, while the row is open, or while its sample plays.
+    /// Actions show on hover, keyboard focus in the row, while the row is
+    /// open, or while its sample plays.
     private var showsActions: Bool {
-        isHovering || isExpandedRow || isPlaying
+        SpeakerPeopleQuietList.showsRowActions(
+            isHovering: isHovering,
+            hasKeyboardFocus: focusedControl != nil || isMenuFocused,
+            isExpanded: isExpandedRow,
+            isPlaying: isPlaying
+        )
+    }
+
+    /// Every hover-only button and ••• item as a named VoiceOver action.
+    private var accessibilityRowActions: [SpeakerPeopleQuietList.RowAction] {
+        SpeakerPeopleQuietList.rowActions(
+            hasClip: hasClip,
+            isPlaying: isPlaying,
+            isNamed: profile.displayName != nil,
+            hasMergeTargets: !model.mergeTargets(for: profile).isEmpty,
+            canUndoMerge: model.undoableMerge(for: profile) != nil
+        )
+    }
+
+    private func perform(_ action: SpeakerPeopleQuietList.RowAction) {
+        switch action {
+        case .playSample, .stopSample: model.playSample(for: profile.id)
+        case .name, .rename: expandedPersonID = profile.id
+        // The ••• menu holds every merge target, built only when asked.
+        case .merge: menuRequest += 1
+        case .undoMerge: showUnmergeConfirmation = true
+        case .delete: showDeleteConfirmation = true
+        }
     }
 
     /// Hover text for the name block: how far they are from being named on
@@ -507,6 +561,7 @@ struct SpeakerPersonRow: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focused($focusedControl, equals: .play)
         .help(SpeakerClipPlaybackPresentation.helpText(hasClip: hasClip, isPlaying: isPlaying))
         .accessibilityLabel(isPlaying ? "Stop sample" : "Play sample")
         .accessibilityIdentifier("transcripted.speakers.person.play")
@@ -539,10 +594,16 @@ private struct SpeakerRowMoreMenuButton: NSViewRepresentable {
     let accessibilityLabel: String
     let accessibilityIdentifier: String
     let toolTip: String
+    /// A change pops the menu (VoiceOver's "Merge into…").
+    var menuRequest = 0
+    /// Keyboard focus landing on or leaving the button.
+    var onFocusChange: @MainActor (Bool) -> Void = { _ in }
     let buildMenu: @MainActor () -> NSMenu
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(buildMenu: buildMenu)
+        let coordinator = Coordinator(buildMenu: buildMenu)
+        coordinator.shownRequest = menuRequest
+        return coordinator
     }
 
     func makeNSView(context: Context) -> SpeakerRowRetainingButton {
@@ -559,6 +620,7 @@ private struct SpeakerRowMoreMenuButton: NSViewRepresentable {
         button.setAccessibilityLabel(accessibilityLabel)
         button.identifier = NSUserInterfaceItemIdentifier(accessibilityIdentifier)
         button.setAccessibilityIdentifier(accessibilityIdentifier)
+        button.onFocusChange = onFocusChange
         return button
     }
 
@@ -570,6 +632,16 @@ private struct SpeakerRowMoreMenuButton: NSViewRepresentable {
         button.setAccessibilityLabel(accessibilityLabel)
         button.identifier = NSUserInterfaceItemIdentifier(accessibilityIdentifier)
         button.setAccessibilityIdentifier(accessibilityIdentifier)
+        button.onFocusChange = onFocusChange
+        if menuRequest != context.coordinator.shownRequest {
+            context.coordinator.shownRequest = menuRequest
+            // After this update pass, so the menu opens from a settled view.
+            let coordinator = context.coordinator
+            Task { @MainActor [weak button] in
+                guard let button else { return }
+                coordinator.showMenu(button)
+            }
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: SpeakerRowRetainingButton, context: Context) -> CGSize? {
@@ -578,6 +650,7 @@ private struct SpeakerRowMoreMenuButton: NSViewRepresentable {
 
     final class Coordinator: NSObject {
         var buildMenu: @MainActor () -> NSMenu
+        var shownRequest = 0
 
         init(buildMenu: @escaping @MainActor () -> NSMenu) {
             self.buildMenu = buildMenu
@@ -598,6 +671,25 @@ private final class SpeakerRowRetainingButton: NSButton {
     /// NSControl.target is weak; keep the coordinator alive with the button
     /// so SwiftUI view recycling cannot leave clicks as silent no-ops.
     var retainedActionTarget: AnyObject?
+    var onFocusChange: (@MainActor (Bool) -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        if became { report(focused: true) }
+        return became
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { report(focused: false) }
+        return resigned
+    }
+
+    /// Off the responder change, so SwiftUI state isn't set mid-update.
+    private func report(focused: Bool) {
+        let onFocusChange = onFocusChange
+        Task { @MainActor in onFocusChange?(focused) }
+    }
 }
 
 private final class SpeakerRowClosureMenuItem: NSMenuItem {
