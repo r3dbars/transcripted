@@ -229,7 +229,8 @@ extension MeetingOverlayController {
             asksAboutCallAudio: islandCallAudioAskPending,
             discardConfirmSecondsLeft: discardConfirmation.isAsking(about: meetingSession?.activeRecordingIdentity)
                 && MeetingSessionStateMachine.mayDiscardRecording(sessionState: sessionState)
-                ? discardConfirmation.secondsLeft : nil
+                ? discardConfirmation.secondsLeft : nil,
+            isSaving: phase == .recording && sessionState == .stoppingRecording
         )
     }
 
