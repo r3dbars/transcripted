@@ -108,6 +108,7 @@ extension Transcription {
         existingProfiles: [SpeakerProfile],
         negativeExemplarsByProfile: [UUID: [[Float]]],
         droppedSegments: inout Int,
+        unrecognizedSpeechSegments: inout Int,
         language: TranscriptionLanguageContext = .init(selection: .automatic, languageCode: nil, resolution: .unsupported),
         onProgress: ((Double) -> Void)?
     ) async throws -> MicChannelPlan {
@@ -145,6 +146,9 @@ extension Transcription {
         let totalSegments = speakerSegments.count
         func appendTranscribedMicSegment(_ pending: PendingDiarizedMicSegment, text: String) {
             guard !text.isEmpty else {
+                // The diarizer heard a voice here; a second or more of it with
+                // no words might be a missed word, so the meeting is kept.
+                if pending.segment.endTime - pending.segment.startTime >= 1 { unrecognizedSpeechSegments += 1 }
                 var context = pending.prepared.analysis.context
                 context["segment_index"] = "\(pending.index)"
                 context["gain"] = String(format: "%.2f", pending.prepared.gain)
@@ -455,6 +459,7 @@ extension Transcription {
         language: TranscriptionLanguageContext = .init(selection: .automatic, languageCode: nil, resolution: .unsupported),
         onProgress: ((Double) -> Void)?
     ) async throws -> MicChannelResult {
+        var unrecognizedSpeechSegments = 0
         let plan = try await Self.planMicChannelWithDiarization(
             samples: samples,
             diarization: diarization,
@@ -462,6 +467,7 @@ extension Transcription {
             existingProfiles: existingProfiles,
             negativeExemplarsByProfile: speakerDB.negativeExemplarsByProfile(),
             droppedSegments: &droppedSegments,
+            unrecognizedSpeechSegments: &unrecognizedSpeechSegments,
             language: language,
             onProgress: onProgress
         )

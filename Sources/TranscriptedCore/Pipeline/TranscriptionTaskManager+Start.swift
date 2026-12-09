@@ -208,24 +208,27 @@ extension TranscriptionTaskManager {
                 // less speech than their minimum, from a clean capture
                 // (`LowSpeechSkipCheck`). Same ownership checks as the
                 // accidental-start discard below; a shutdown that already
-                // preserved this audio, or a cancellation, wins. The unlink
-                // runs off the main actor, then the outcome is published.
+                // preserved this audio, or a cancellation, wins. Then the skip
+                // is made final on the main actor, so a later cancel or quit
+                // can't hand audio being deleted to a retry row. The unlink
+                // runs off the main actor; a cancel during it ends the task
+                // without the skip pill.
                 let ownsAudio = await MainActor.run { () -> Bool in
                     if self.consumePreservedForShutdownMarker(taskId: task.id) {
                         self.handleTaskCompletion(taskId: task.id)
                         return false
                     }
-                    return !self.finishCancelledTaskIfNeeded(taskId: task.id, error: skip)
+                    guard !self.finishCancelledTaskIfNeeded(taskId: task.id, error: skip) else { return false }
+                    self.beginLowSpeechDiscard(taskId: task.id)
+                    self.lowSpeechDiscardWillDeleteObserver?()
+                    return true
                 }
                 guard ownsAudio else { return }
                 await Task.detached(priority: Self.pipelinePriority) {
                     self.removeLowSpeechScratch(micURL: micURL, systemURL: systemURL)
                 }.value
                 await MainActor.run {
-                    if self.consumePreservedForShutdownMarker(taskId: task.id) {
-                        self.handleTaskCompletion(taskId: task.id)
-                        return
-                    }
+                    guard !self.finishCancelledTaskIfNeeded(taskId: task.id) else { return }
                     self.publishLowSpeechSkip(minimumSeconds: skip.minimumSeconds)
                     self.handleTaskCompletion(taskId: task.id)
                 }
