@@ -298,7 +298,7 @@ enum CustomDictionaryValidation {
         "than", "all", "some", "any", "one", "two", "get", "got", "go", "know", "think", "right",
     ]
 
-    private static func isOnlyCommonWords(_ phrase: String) -> Bool {
+    static func isOnlyCommonWords(_ phrase: String) -> Bool {
         let words = phrase.lowercased()
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
             .filter { !$0.isEmpty }

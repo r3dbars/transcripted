@@ -62,6 +62,8 @@ struct HomeMeetingTranscriptReveal: View {
     /// Cancellable settle task for long-list reopen / viewport resize centering
     /// so starting a scrub or scrolling cancels it cleanly.
     @State private var settleScrollTask: Task<Void, Never>?
+    /// "Fix spelling…" on the plain-text transcript (no dialogue lines).
+    @State private var fallbackHeardWord: HomeMeetingHeardWord?
 
     private typealias P = HomeMeetingCardPresentation
 
@@ -156,17 +158,19 @@ struct HomeMeetingTranscriptReveal: View {
                     let cap = isShown ? Self.expandedMaxHeight : Self.compactMaxHeight
                     let needsExpand = measuredContentHeight > Self.compactMaxHeight + 8
                     ScrollView {
-                        Text(text)
-                            .font(LibraryTokens.body)
-                            .foregroundStyle(LibraryTokens.ink)
-                            .lineSpacing(3)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 4)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                                noteContentHeight(height)
+                        HomeMeetingSelectableText(text: text) { heard in
+                            fallbackHeardWord = HomeMeetingHeardWord(heard: heard)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .popover(item: $fallbackHeardWord, arrowEdge: .bottom) { word in
+                            HomeMeetingFixSpellingPopover(word: word, transcriptURL: item.transcriptURL) {
+                                fallbackHeardWord = nil
                             }
+                        }
+                        .padding(.vertical, 4)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            noteContentHeight(height)
+                        }
                     }
                     .frame(height: measuredContentHeight > 0 ? min(measuredContentHeight, cap) : nil)
                     .frame(maxHeight: cap)
@@ -200,6 +204,7 @@ struct HomeMeetingTranscriptReveal: View {
                                 let lineStart = index < starts.count ? starts[index] : line.startSeconds
                                 HomeMeetingTranscriptLineRow(
                                     meetingID: item.id,
+                                    transcriptURL: item.transcriptURL,
                                     line: line,
                                     index: index,
                                     audio: item.audio,
@@ -392,6 +397,7 @@ struct HomeMeetingTranscriptReveal: View {
 
 private struct HomeMeetingTranscriptLineRow: View, Equatable {
     let meetingID: String
+    let transcriptURL: URL
     let line: HomeMeetingTranscriptLine
     let index: Int
     let audio: MeetingAudioAttachment?
@@ -410,6 +416,7 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
     let onAssign: (HomeMeetingSpeakerAssignment, @escaping (Bool) -> Void) -> Void
 
     @State private var isHovering = false
+    @State private var heardWord: HomeMeetingHeardWord?
 
     static let nameColumnWidth: CGFloat = 68
     static let glyphSlotSize: CGFloat = 9
@@ -422,6 +429,7 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
             && lhs.isSavedPerson == rhs.isSavedPerson
             && lhs.startSeconds == rhs.startSeconds
             && lhs.meetingID == rhs.meetingID
+            && lhs.transcriptURL == rhs.transcriptURL
             && lhs.audio?.id == rhs.audio?.id
             && lhs.line == rhs.line else {
             return false
@@ -473,13 +481,11 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
                 )
             }
 
-            Text(line.text)
-                .font(LibraryTokens.body)
-                .foregroundStyle(isActive ? LibraryTokens.ink : LibraryTokens.ink.opacity(0.86))
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
+            // AppKit text, so right-click shows "Fix spelling…" over the words.
+            HomeMeetingSelectableText(text: line.text, dimmed: !isActive) { heard in
+                heardWord = HomeMeetingHeardWord(heard: heard)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, 4)
         .padding(.horizontal, 6)
@@ -487,6 +493,9 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
             RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
                 .fill(isActive ? DesignTokens.fillStrong : Color.clear)
         )
+        .popover(item: $heardWord, arrowEdge: .bottom) { word in
+            HomeMeetingFixSpellingPopover(word: word, transcriptURL: transcriptURL) { heardWord = nil }
+        }
     }
 
     /// The timestamp is the play control. Without retained audio it is plain
