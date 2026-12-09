@@ -499,13 +499,14 @@ public final class SpeakerDatabase: @unchecked Sendable {
             if !sqlSucceeded {
                 AppLogger.speakers.error("CRITICAL: speaker update was NOT persisted to database — returning stale profile", ["id": existingId.uuidString])
             } else {
+                let inTransaction = isInTransaction
                 recordContributionImpl(profileId: existingId, embedding: embedding, kind: SpeakerProvenanceKind.contribution)
                 // Multi-exemplar voiceprints: fold this confirmed session mean into the profile's
                 // exemplar set so distinct capture conditions (clean in-person vs compressed remote)
                 // are stored separately rather than blended into one mediocre average. Gated on
                 // alpha > 0 — the same write-back quality gate that protects the average — so an
                 // ambiguous/frozen match never seeds or drifts an exemplar either.
-                if alpha > 0 {
+                if alpha > 0, !leftTransaction(since: inTransaction) {
                     updatedExemplars = updateExemplarsImpl(
                         profileId: existingId,
                         newMean: embedding,

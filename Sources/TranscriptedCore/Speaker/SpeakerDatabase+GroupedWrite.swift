@@ -36,6 +36,20 @@ extension SpeakerDatabase {
         return (result, false)
     }
 
+    /// Whether a transaction is open on the connection. Call on `queue`.
+    var isInTransaction: Bool {
+        db.map { sqlite3_get_autocommit($0) == 0 } ?? false
+    }
+
+    /// True when a transaction that was open has since been ended by SQLite
+    /// (a statement error such as disk-full or a constraint `RAISE(ROLLBACK)`
+    /// rolls the whole transaction back). The connection is then in
+    /// autocommit, so any later statement of the same logical write would
+    /// commit on its own; callers stop the write instead. Call on `queue`.
+    func leftTransaction(since wasInTransaction: Bool) -> Bool {
+        wasInTransaction && !isInTransaction
+    }
+
     /// If the grouped write rolled back, none of it is on disk, so hand back
     /// the stored profile instead of the one built for the lost write. A new
     /// speaker that never landed has no stored row and keeps the in-memory
