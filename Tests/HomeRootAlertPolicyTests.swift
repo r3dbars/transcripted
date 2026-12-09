@@ -67,4 +67,46 @@ func testHomeRootAlertPolicy() {
             "rename failures should explain the action without exposing raw NSError text"
         )
     }
+
+    runSuite("A rename that can't work yet says why instead of pointing at the capture folder") {
+        assertEqual(
+            HomeActionFailureCopy.renameFailureMessage(for: HomeMeetingRenameError.retranscriptionInProgress),
+            "That meeting is being re-transcribed. Try again when it finishes.",
+            "renaming during Transcribe again should say to wait, not to check the folder"
+        )
+        assertEqual(
+            HomeActionFailureCopy.renameFailureMessage(for: HomeMeetingRenameError.notOwnedMeeting),
+            "This meeting is not managed by Transcripted.",
+            "a transcript Transcripted doesn't own should say so"
+        )
+        assertEqual(
+            HomeActionFailureCopy.renameFailureMessage(for: HomeMeetingRenameError.writeFailed),
+            "Transcripted couldn't rename this meeting. Check that the file is still in your capture folder, then try again.",
+            "other rename failures keep the general folder line"
+        )
+        assertEqual(
+            HomeActionFailureCopy.renameFailureMessage(for: CocoaError(.fileWriteNoPermission)),
+            "Transcripted couldn't rename this meeting. Check that the file is still in your capture folder, then try again.",
+            "raw filesystem errors never reach the alert message"
+        )
+    }
+
+    runSuite("A failure with nothing to retry or copy closes with one OK") {
+        assertEqual(
+            HomeActionFailureCopy.buttons(canRetry: false, hasDetails: false),
+            .acknowledgeOnly,
+            "a non-retryable failure without details must not show OK and Dismiss side by side"
+        )
+        assertEqual(
+            HomeActionFailureCopy.buttons(canRetry: true, hasDetails: false),
+            .actionAndSecondary,
+            "a retryable failure keeps its action and Dismiss"
+        )
+        assertEqual(
+            HomeActionFailureCopy.buttons(canRetry: false, hasDetails: true),
+            .actionAndSecondary,
+            "details stay reachable through Copy Details"
+        )
+        assertEqual(HomeActionFailureCopy.acknowledgeTitle, "OK", "the single button reads OK")
+    }
 }

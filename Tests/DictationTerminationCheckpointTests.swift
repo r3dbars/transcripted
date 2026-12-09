@@ -204,8 +204,9 @@ func testDictationTerminationCheckpoint() async {
         assertTrue(acceptedQuit, "saved dictation audio admits Quit")
         assertEqual(
             accepted.events,
-            ["finishDictation", "meetingPrepare", "speakerSaves", "appStateShutdown", "restoreInput", "flushEvents", "markFinished", "reply:true"],
-            "meeting prep, Speakers' pending names, shutdown, input restore, and the event flush all finish before AppKit hears true"
+            ["finishDictation", "meetingPrepare", "speakerSaves", "pendingDeletes", "appStateShutdown", "restoreInput", "flushEvents",
+             "markFinished", "reply:true"],
+            "meeting prep, Speakers' pending names, deletes in their Undo window, shutdown, input restore, and the event flush all finish before AppKit hears true"
         )
     }
 
@@ -237,7 +238,7 @@ func testDictationTerminationCheckpoint() async {
                    "a Writing flush that keeps failing can't block Quit, logout or an update forever")
         assertEqual(
             confirmed.events,
-            ["finishDictation", "askWriting", "meetingPrepare", "speakerSaves", "appStateShutdown", "restoreInput",
+            ["finishDictation", "askWriting", "meetingPrepare", "speakerSaves", "pendingDeletes", "appStateShutdown", "restoreInput",
              "flushEvents", "markFinished", "reply:true"],
             "Quit Anyway still prepares the meeting and restores input before AppKit hears true"
         )
@@ -272,6 +273,7 @@ private final class AppTerminationRecorder {
             resetCleanupAdmission: { self.events.append("resetAdmission") },
             prepareMeetingForTermination: { await self.record("meetingPrepare") },
             finishSpeakerReviewSaves: { await self.record("speakerSaves") },
+            finishPendingDeletes: { await self.record("pendingDeletes") },
             shutDownAppState: { self.events.append("appStateShutdown") },
             stopAndRestorePersistentInput: { await self.record("restoreInput") },
             flushLocalEvents: { await self.record("flushEvents") },

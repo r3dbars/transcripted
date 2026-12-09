@@ -55,6 +55,26 @@ func testHomeMeetingSearchIndex() async {
         )
     }
 
+    runSuite("An import is found by the day it is listed under, as well as its recording day") {
+        let recorded = Calendar.current.date(byAdding: .day, value: -200, to: Date())!
+        var imported = searchIndexSampleItem(title: "Field interview", path: "/tmp/import.md", date: recorded)
+        imported.importedAt = Date()
+        assertTrue(
+            HomeMeetingListFilter.matches(query: "today", in: HomeMeetingListFilter.searchFields(for: imported)),
+            "an import listed under Today must match \"today\""
+        )
+        assertTrue(
+            HomeMeetingListFilter.searchFields(for: imported).contains(HomeMeetingListFilter.dateSearchText(for: recorded)),
+            "the recording date's words still find it"
+        )
+
+        let notImported = searchIndexSampleItem(title: "Field interview", path: "/tmp/recorded.md", date: recorded)
+        assertFalse(
+            HomeMeetingListFilter.matches(query: "today", in: HomeMeetingListFilter.searchFields(for: notImported)),
+            "a meeting recorded long ago is not listed under Today and does not match it"
+        )
+    }
+
     runSuite("Pre-speaker-name cache payloads require reparsing") {
         let payload = CachedRecentMeetingMetadata(
             title: "Old row",

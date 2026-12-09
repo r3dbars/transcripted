@@ -36,9 +36,24 @@ enum HomeRootAlertPolicy {
     }
 }
 
+/// Which buttons a Home failure alert shows.
+enum HomeFailureAlertButtons: Equatable {
+    /// One button that only closes the alert: nothing to retry or copy.
+    case acknowledgeOnly
+    /// The action (or OK) plus Dismiss / Copy Details.
+    case actionAndSecondary
+}
+
 enum HomeActionFailureCopy {
     static let retryTitle = "Try again"
     static let detailsTitle = "Copy Details"
+    static let acknowledgeTitle = "OK"
+
+    /// A failure with nothing to retry and no details to copy closes with a
+    /// single OK; a second button would do the same thing.
+    static func buttons(canRetry: Bool, hasDetails: Bool) -> HomeFailureAlertButtons {
+        canRetry || hasDetails ? .actionAndSecondary : .acknowledgeOnly
+    }
 
     static func message(forFailureTitle title: String) -> String {
         let normalized = title.lowercased()
@@ -56,5 +71,18 @@ enum HomeActionFailureCopy {
         }
 
         return "Transcripted couldn't finish that action. Check that your capture folder is available, then try again."
+    }
+
+    /// What a failed meeting rename says. Most failures get the general
+    /// "check the capture folder" line, but a meeting that is being
+    /// re-transcribed, or one Transcripted doesn't manage, says that instead:
+    /// checking the folder can't help with either.
+    static func renameFailureMessage(for error: Error) -> String {
+        if let renameError = error as? HomeMeetingRenameError,
+           renameError == .retranscriptionInProgress || renameError == .notOwnedMeeting,
+           let description = renameError.errorDescription {
+            return description
+        }
+        return message(forFailureTitle: "Could not rename meeting")
     }
 }

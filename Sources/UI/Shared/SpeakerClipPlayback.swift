@@ -62,8 +62,16 @@ final class SpeakerClipPlayback: ObservableObject {
     /// superseded seek or a late end never stops or restarts the current sample.
     private var retainedPlaybackGeneration = 0
 
-    init(retainedAudioPlayer: SpeakerRetainedAudioPlayer = AVPlayerRetainedAudioPlayer()) {
+    /// Pauses meeting audio (never stops it, never resumes it) when a voice
+    /// sample starts, so the sample isn't heard on top of the meeting.
+    private let pauseMeetingAudio: @MainActor () -> Void
+
+    init(
+        retainedAudioPlayer: SpeakerRetainedAudioPlayer = AVPlayerRetainedAudioPlayer(),
+        pauseMeetingAudio: @escaping @MainActor () -> Void = { MeetingAudioPlayback.shared.pause() }
+    ) {
         self.retainedAudioPlayer = retainedAudioPlayer
+        self.pauseMeetingAudio = pauseMeetingAudio
     }
 
     // MARK: - Static facade (AppKit consumers, existing call sites)
@@ -87,6 +95,7 @@ final class SpeakerClipPlayback: ObservableObject {
             let digest = SpeakerClipSidecarQuote.sha256Hex(wavData)
             let quote = SpeakerClipSidecarQuote.validatedText(nextTo: url, byteCount: wavData.count, digest: digest)
             lastLoadedPlay = LoadedPlay(wavData: wavData, quote: quote, sha256: digest)
+            pauseMeetingAudio()
             guard playLoadedWavData(wavData) else { return }
             activeURL = url
             activeValidatedQuote = quote
@@ -119,6 +128,7 @@ final class SpeakerClipPlayback: ObservableObject {
                 self.pendingLoadURL = nil
                 guard let sound else { return }
                 sound.delegate = self.playbackDelegate
+                self.pauseMeetingAudio()
                 if sound.play() {
                     self.lastLoadedPlay = LoadedPlay(wavData: wavData, quote: quote, sha256: digest)
                     self.activeURL = url
@@ -170,6 +180,7 @@ final class SpeakerClipPlayback: ObservableObject {
                 self.stop()
                 return
             }
+            self.pauseMeetingAudio()
             self.retainedAudioPlayer.play()
             self.notifyStateDidChange()
         }

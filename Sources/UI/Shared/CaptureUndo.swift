@@ -43,6 +43,8 @@ final class CaptureUndoManager: ObservableObject {
     private var pending: [String: PendingUndo] = [:]
     private var expirations: [String: DispatchWorkItem] = [:]
     private var pausedRemaining: [String: TimeInterval] = [:]
+    /// Off-main work making finalized deletes permanent, still running.
+    private var permanentWork: [UUID: Task<Void, Never>] = [:]
     private let graceWindow: TimeInterval
     private let now: () -> Date
 
@@ -95,16 +97,19 @@ final class CaptureUndoManager: ObservableObject {
     /// ALREADY performed — e.g. a lock-protected day-file rewrite done by
     /// the owner of that file's grammar (`DictationTranscriptStore`).
     /// `undoAction` must fully reverse it; `finalize` runs when the action
-    /// becomes permanent.
+    /// becomes permanent. `makePermanent` is file work that finishes the
+    /// delete off the main actor (removing kept audio, say); it runs first,
+    /// then `finalize`, and Quit waits for it (`finishPendingForTermination`).
     @discardableResult
     func stage(
         id: String,
         message: String,
         undoAction: @escaping () -> Void,
-        finalize: @escaping () -> Void = {}
+        finalize: @escaping () -> Void = {},
+        makePermanent: (@Sendable () -> Void)? = nil
     ) -> UndoOffer {
         cancelExisting(id)
-        return register(id: id, message: message, revert: undoAction, finalize: finalize)
+        return register(id: id, message: message, revert: undoAction, finalize: finalize, makePermanent: makePermanent)
     }
 
     // MARK: Undo / finalize
@@ -121,7 +126,33 @@ final class CaptureUndoManager: ObservableObject {
     /// elapses; safe to call again (or call after `undo`) — a no-op once
     /// `id` is no longer pending.
     func finalize(_ id: String) {
-        resolve(id) { $0.finalize() }
+        resolve(id) { pendingUndo in
+            guard let makePermanent = pendingUndo.makePermanent else {
+                pendingUndo.finalize()
+                return
+            }
+            let token = UUID()
+            let finalize = pendingUndo.finalize
+            let work = Task.detached(priority: .utility) { makePermanent() }
+            permanentWork[token] = work
+            Task { @MainActor [weak self] in
+                await work.value
+                self?.permanentWork[token] = nil
+                finalize()
+            }
+        }
+    }
+
+    /// Quit: a delete still inside its Undo window becomes permanent now, and
+    /// this returns once every delete's file work has finished, so quitting
+    /// right after a delete can't leave its kept audio behind.
+    func finishPendingForTermination() async {
+        for id in Array(pending.keys) {
+            finalize(id)
+        }
+        for work in Array(permanentWork.values) {
+            await work.value
+        }
     }
 
     // MARK: Private
@@ -129,16 +160,18 @@ final class CaptureUndoManager: ObservableObject {
     private struct PendingUndo {
         let revert: () -> Void
         let finalize: () -> Void
+        let makePermanent: (@Sendable () -> Void)?
     }
 
     private func register(
         id: String,
         message: String,
         revert: @escaping () -> Void,
-        finalize: @escaping () -> Void
+        finalize: @escaping () -> Void,
+        makePermanent: (@Sendable () -> Void)?
     ) -> UndoOffer {
         let offer = UndoOffer(id: id, message: message, expiresAt: now().addingTimeInterval(graceWindow))
-        pending[id] = PendingUndo(revert: revert, finalize: finalize)
+        pending[id] = PendingUndo(revert: revert, finalize: finalize, makePermanent: makePermanent)
         offers.append(offer)
         scheduleExpiration(id, after: graceWindow)
         return offer

@@ -29,6 +29,15 @@ struct TodayKeyHint: Equatable {
     var text: String {
         [lead, key ?? "", tail].filter { !$0.isEmpty }.joined(separator: " ")
     }
+
+    /// The empty Dictations list's line, saying to hold or tap the key the
+    /// way this Mac is set up, or the menu bar when shortcuts are off.
+    var dictationsEmptyMessage: String {
+        let start = key == nil
+            ? "Start dictation from the menu bar and talk in any app."
+            : "\(lead) your dictation key and talk in any app."
+        return start + " Transcripted types it and keeps a copy here."
+    }
 }
 
 /// One thing setup used to ask for and now leaves to the post-setup checklist.

@@ -216,6 +216,23 @@ private struct HomeMeetingPeopleStack: View {
     private var isFanned: Bool { isHovering || isShowingPeople }
 
     var body: some View {
+        // A real button, so Tab and Space reach the popover too.
+        Button { isShowingPeople.toggle() } label: { stackLabel }
+            .buttonStyle(.plain)
+            .onHover { hovering in
+                isHovering = hovering
+                if !hovering { hoveredPersonID = nil }
+            }
+            .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.78), value: isFanned)
+            .popover(isPresented: $isShowingPeople, arrowEdge: .bottom) {
+                HomeMeetingPeoplePopover(people: people)
+            }
+            .accessibilityLabel(Text("\(label): \(people.map(\.name).joined(separator: ", "))"))
+            .accessibilityHint(Text("Shows everyone on this call"))
+            .accessibilityIdentifier("transcripted.home.meeting.people")
+    }
+
+    private var stackLabel: some View {
         HStack(spacing: 7) {
             HStack(spacing: isFanned ? Self.fannedSpacing : Self.foldedSpacing) {
                 ForEach(Array(people.prefix(ringCount).enumerated()), id: \.element.id) { index, person in
@@ -244,21 +261,6 @@ private struct HomeMeetingPeopleStack: View {
         .padding(.leading, -4)
         .padding(.trailing, -8)
         .contentShape(Capsule(style: .continuous))
-        .onHover { hovering in
-            isHovering = hovering
-            if !hovering { hoveredPersonID = nil }
-        }
-        .onTapGesture { isShowingPeople.toggle() }
-        .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.78), value: isFanned)
-        .popover(isPresented: $isShowingPeople, arrowEdge: .bottom) {
-            HomeMeetingPeoplePopover(people: people)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("\(label): \(people.map(\.name).joined(separator: ", "))"))
-        .accessibilityHint(Text("Shows everyone on this call"))
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { isShowingPeople.toggle() }
-        .accessibilityIdentifier("transcripted.home.meeting.people")
     }
 
     private func disc(_ person: HomeMeetingPerson) -> some View {

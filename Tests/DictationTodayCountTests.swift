@@ -277,6 +277,32 @@ func testDictationTodayCount() async {
         }
     }
 
+    runSuite("Dictation stats cache — a load cut short (nil) is never cached, so the next read recounts") {
+        let cache = DictationFileStatsCache()
+        let signature = DictationFileStatsCache.Signature(
+            path: "/tmp/fixture/Dictations_2026-03-15.md",
+            modifiedAt: Date(timeIntervalSinceReferenceDate: 800_000_000),
+            size: 512
+        )
+        let cutShort = cache.stats(for: signature) { nil }
+        assertTrue(cutShort == nil, "a cancelled load reports no stats instead of a partial count")
+        assertEqual(cache.misses, 0, "a cancelled load is not stored")
+
+        var loads = 0
+        let full = cache.stats(for: signature) {
+            loads += 1
+            return DictationFileStats(entries: 3, words: 12)
+        }
+        assertEqual(full?.entries, 3, "the next read loads the whole file")
+        assertEqual(loads, 1, "the next read loads instead of serving a cached partial count")
+        let cached = cache.stats(for: signature) {
+            loads += 1
+            return DictationFileStats(entries: 0, words: 0)
+        }
+        assertEqual(cached?.words, 12, "a complete load is cached")
+        assertEqual(loads, 1, "a complete load is served from the cache")
+    }
+
     runSuite("savedDictationDayCounts — Stats word counts split on any whitespace, not punctuation") {
         withTodayCountDirectorySync { dir in
             var calendar = Calendar(identifier: .gregorian)

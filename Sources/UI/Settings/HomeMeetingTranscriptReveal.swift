@@ -373,7 +373,8 @@ struct HomeMeetingTranscriptReveal: View {
         .buttonStyle(.plain)
         .onHover { isExpandHovered = $0 }
         .padding(.top, 4)
-        .accessibilityLabel(Text(isShown ? "Collapse transcript" : "Expand transcript"))
+        // The visible words, so Voice Control's "Click Show less" works.
+        .accessibilityLabel(Text(isShown ? "Show less" : "Expand transcript"))
         .accessibilityIdentifier("transcripted.home.meeting.show-more")
     }
 }

@@ -49,6 +49,10 @@ enum HomeCaptureListCopy {
     /// on the page.
     enum TranscribeFileAction {
         static let title = "Transcribe a file\u{2026}"
+        /// The Meetings header button shows "Import"; its spoken name starts
+        /// with that word so Voice Control's "Click Import" finds it.
+        static let headerButtonTitle = "Import"
+        static let headerAccessibilityLabel = "Import a file to transcribe"
         static let help = "Choose audio or video to transcribe on this Mac. You can also drop files here or press \u{2318}O."
         static let automationIdentifier = "transcripted.home.new.transcribe-file"
     }

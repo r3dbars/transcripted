@@ -41,6 +41,27 @@ func testSpeakerClipPlayback() async {
         assertEqual(player.loadedURL, nil, "range completion should release the long recording")
     }
 
+    await runSuite("A voice sample pauses meeting audio when it starts, not before") {
+        let player = FakeRetainedAudioPlayer(recordingDuration: 2)
+        var meetingPauses = 0
+        let playback = SpeakerClipPlayback(retainedAudioPlayer: player, pauseMeetingAudio: { meetingPauses += 1 })
+        defer { playback.stop() }
+        let sample = SpeakerRetainedAudioSample(url: url, startTime: 0.2, duration: 0.4)
+        playback.play(sample)
+        assertEqual(meetingPauses, 0, "meeting audio keeps playing while the sample is still seeking")
+        player.finishSeek(0, finished: true)
+        assertTrue(player.isPlaying, "the sample starts once its seek lands")
+        assertEqual(meetingPauses, 1, "meeting audio pauses as the sample starts, so the two never overlap")
+
+        let profileClip = SpeakerClipPlayback(retainedAudioPlayer: FakeRetainedAudioPlayer(recordingDuration: 2),
+                                              pauseMeetingAudio: { meetingPauses += 1 })
+        defer { profileClip.stop() }
+        profileClip.playLoadedWavData = { _ in true }
+        profileClip.play(url)
+        assertTrue(profileClip.isPlaying(url), "the saved profile clip starts")
+        assertEqual(meetingPauses, 2, "a saved profile clip pauses meeting audio too")
+    }
+
     await runSuite("SpeakerClipPlayback keeps same-file voices distinct and ignores stale seeks") {
         let player = FakeRetainedAudioPlayer(recordingDuration: 2)
         let playback = SpeakerClipPlayback(retainedAudioPlayer: player)

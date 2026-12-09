@@ -13,6 +13,8 @@ struct DictationsSettingsPage: View {
     @ObservedObject var homeViewModel: HomeViewModel
     let homeCopiedRowID: String?
     let onStartDictation: () -> Void
+    /// The dictation key and how it starts (hold or tap), for the empty state.
+    let keyHint: TodayKeyHint
     let onLoadMoreDictations: () -> Void
     let onCopyDictation: (SavedDictationEntry) -> Void
     let dictationRowMenuItems: (SavedDictationEntry) -> [HomeRowMenuItem]
@@ -25,8 +27,9 @@ struct DictationsSettingsPage: View {
     var transcribeAgainUnavailableReason: String? = nil
     /// Local STT over 16 kHz mono samples. nil hides Transcribe again.
     var transcribeSamples: (([Float]) async throws -> String)? = nil
-    /// Shows a Transcribe again failure; the closure retries.
-    var onTranscribeAgainFailure: ((String, @escaping () -> Void) -> Void)? = nil
+    /// Shows a Transcribe again failure; the closure retries, and is nil when
+    /// trying again can't help (the audio or the entry is gone).
+    var onTranscribeAgainFailure: ((String, (() -> Void)?) -> Void)? = nil
     /// Read when the page disappears: false means the window closed.
     var windowIsOpen: () -> Bool = { true }
 
@@ -38,6 +41,7 @@ struct DictationsSettingsPage: View {
     @State private var playbackSession: DictationPlaybackController.Session?
     @State private var searchQuery = ""
     @State private var findFieldFocusToken = 0
+    @State private var clock = MeetingsPageClock.current()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -53,7 +57,17 @@ struct DictationsSettingsPage: View {
             )
         }
         .onAppear {
+            clock = .current()
             search.resumeIfStale()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in
+            clock = .current()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange).receive(on: DispatchQueue.main)) { _ in
+            clock = .current()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification).receive(on: DispatchQueue.main)) { _ in
+            clock = .current()
         }
         // Session changes affect the two card shells involved. Seeks and
         // playhead ticks are handled by the active player's own view.
@@ -86,7 +100,9 @@ struct DictationsSettingsPage: View {
                 libraryChanged()
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .dictationTranscriptDidSave)) { _ in
+        // Saves, deletes and undos post from background work; search state
+        // is main-actor, so hop to main like the shell's subscription does.
+        .onReceive(NotificationCenter.default.publisher(for: .dictationTranscriptDidSave).receive(on: DispatchQueue.main)) { _ in
             libraryChanged()
         }
         .accessibilityElement(children: .contain)
@@ -140,14 +156,15 @@ struct DictationsSettingsPage: View {
         captureUndo.offers.filter { DictationUndoID.isDictationUndoID($0.id) }
     }
 
+    /// Regrouped with the page's clock, so headers carry the year for older
+    /// days and roll over at midnight (as the Meetings page's do).
     private var listSections: [HomeDaySection<SavedDictationEntry>] {
         let sections = isSearching ? search.sections : homeViewModel.dictationDaySections
-        guard !undoOffers.isEmpty else { return sections }
-        return sections.compactMap { section in
-            let visibleEntries = section.items.filter { !captureUndo.isPending(DictationUndoID.id(for: $0)) }
-            guard !visibleEntries.isEmpty else { return nil }
-            return HomeDaySection(day: section.day, label: section.label, items: visibleEntries)
+        let hasPendingDeletes = !undoOffers.isEmpty
+        let entries = sections.lazy.flatMap(\.items).filter { entry in
+            !hasPendingDeletes || !captureUndo.isPending(DictationUndoID.id(for: entry))
         }
+        return DictationsPageSections.sections(Array(entries), clock: clock)
     }
 
     private var homeDictationsListSection: some View {
@@ -159,7 +176,7 @@ struct DictationsSettingsPage: View {
             emptyState: isSearching ? nil : HomeListEmptyState(
                 symbolName: "mic",
                 title: "No dictations yet",
-                message: "Hold your dictation key and talk in any app. Transcripted types it and keeps a copy here.",
+                message: keyHint.dictationsEmptyMessage,
                 actionTitle: "Start a dictation",
                 automationIdentifier: "transcripted.home.dictations.empty.start",
                 action: onStartDictation
@@ -227,18 +244,15 @@ struct DictationsSettingsPage: View {
         guard let transcribeSamples,
               DictationTranscribeAgainPolicy.isEnabled(transcribeAgainAvailability(for: entry)) else { return }
         guard let url = audioInfo.playableURL(for: entry) else {
-            onTranscribeAgainFailure?(
-                "Transcripted couldn't find this dictation's audio. It may have aged out or been deleted.",
-                {}
-            )
+            onTranscribeAgainFailure?(DictationTranscribeAgainPolicy.missingAudio.message, nil)
             return
         }
         transcribeAgain.start(
             entry: entry,
             audioURL: url,
             transcribe: transcribeSamples,
-            onFailure: { message in
-                onTranscribeAgainFailure?(message, { startTranscribeAgain(entry) })
+            onFailure: { failure in
+                onTranscribeAgainFailure?(failure.message, failure.canRetry ? { startTranscribeAgain(entry) } : nil)
             }
         )
     }

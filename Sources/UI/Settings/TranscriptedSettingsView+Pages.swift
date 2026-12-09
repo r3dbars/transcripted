@@ -533,6 +533,7 @@ extension TranscriptedSettingsView {
                 trackSettingsAction("empty_start_dictation", page: .dictations)
                 actions.startDictation()
             },
+            keyHint: todayKeyHint,
             onLoadMoreDictations: {
                 trackSettingsAction("load_more_dictations", page: navigation.selectedPage)
                 homeViewModel.loadMoreDictations()
@@ -549,6 +550,9 @@ extension TranscriptedSettingsView {
                 presentHomeActionFailure(
                     title: "Could not transcribe dictation again",
                     message: message,
+                    // Trying again can't bring back missing audio or a deleted
+                    // entry, so those close with a single OK.
+                    retryTitle: retry == nil ? HomeActionFailureCopy.acknowledgeTitle : HomeActionFailureCopy.retryTitle,
                     retry: retry
                 )
             },
@@ -610,21 +614,16 @@ extension TranscriptedSettingsView {
                                 presentHomeDeleteFailure(
                                     title: "Could not restore dictation",
                                     error: error,
-                                    retry: { refreshRecentCaptures(force: true) }
+                                    retry: { refreshRecentCaptures(isLibraryChange: true) }
                                 )
                             }
-                            refreshRecentCaptures(force: true)
+                            refreshRecentCaptures(isLibraryChange: true)
                         }
                     },
-                    finalize: {
-                        // The delete is permanent now, so its kept audio goes too.
-                        Task { @MainActor in
-                            await Task.detached(priority: .utility) {
-                                _ = DictationAudioArchive.deleteKeptAudio(for: entry)
-                            }.value
-                            refreshRecentCaptures(force: true)
-                        }
-                    }
+                    finalize: { refreshRecentCaptures(isLibraryChange: true) },
+                    // The delete is permanent now, so its kept audio goes too,
+                    // even when the app quits inside the Undo window.
+                    makePermanent: { Self.deleteKeptAudioOffMain(for: entry) }
                 )
             } catch {
                 presentHomeDeleteFailure(
@@ -636,13 +635,27 @@ extension TranscriptedSettingsView {
         }
     }
 
+    /// Runs inside `CaptureUndoManager`'s detached `makePermanent` task.
+    nonisolated private static func deleteKeptAudioOffMain(for entry: SavedDictationEntry) {
+        _ = DictationAudioArchive.deleteKeptAudio(for: entry)
+    }
+
     private func reviewHomeAttentionIssue(_ issue: HomeAttentionIssue) {
         switch issue.destination {
         case .failedMeetings:
-            // Failed meetings live inline in the day list now; the link just
-            // makes sure the user is on Home where those rows are.
+            // Failed meetings live inline in the day list. Make sure the user
+            // is on Home, clear a search or Starred filter that hides those
+            // rows, and open the newest one the way clicking its row does.
             trackSettingsAction("open_needs_attention_failed_meetings", page: .home)
             navigation.select(.home, source: .settingsAction)
+            if !homeMeetingSearchQuery.isEmpty {
+                homeMeetingSearchQuery = ""
+            }
+            homeStarredOnly = false
+            if let newest = meetingSession.failedMeetings.max(by: { $0.timestamp < $1.timestamp }),
+               homeExpandedMeetingID != MeetingsPageOpenState.failedMeetingKey(newest.id) {
+                toggleHomeFailedMeetingExpansion(newest)
+            }
         case .speakers:
             openHomeSpeakerReview(actionName: "open_needs_attention_speakers")
         case .privacy:

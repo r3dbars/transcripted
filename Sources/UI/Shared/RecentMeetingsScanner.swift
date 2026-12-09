@@ -109,7 +109,10 @@ enum RecentMeetingsScanner {
         cache: RecentMeetingMetadataCache? = .shared,
         previous: [String: RecentMeetingIndexEntry] = [:]
     ) -> [RecentMeetingIndexEntry]? {
-        loadIndex(directory: directory, cache: cache, previous: previous, includeSpeakerDetails: true)
+        // Search results read like the Meetings list: an import sits at the
+        // day it was imported (`listDate`), not weeks back.
+        loadIndex(directory: directory, cache: cache, previous: previous, includeSpeakerDetails: true,
+                  sortDate: { $0.listDate })
     }
 
     /// Today needs title and recording time, never the transcript's speaker
@@ -119,14 +122,16 @@ enum RecentMeetingsScanner {
         cache: RecentMeetingMetadataCache? = .shared,
         previous: [String: RecentMeetingIndexEntry] = [:]
     ) -> [RecentMeetingIndexEntry]? {
-        loadIndex(directory: directory, cache: cache, previous: previous, includeSpeakerDetails: false)
+        loadIndex(directory: directory, cache: cache, previous: previous, includeSpeakerDetails: false,
+                  sortDate: { $0.date })
     }
 
     private static func loadIndex(
         directory: URL?,
         cache: RecentMeetingMetadataCache?,
         previous: [String: RecentMeetingIndexEntry],
-        includeSpeakerDetails: Bool
+        includeSpeakerDetails: Bool,
+        sortDate: (RecentMeetingItem) -> Date
     ) -> [RecentMeetingIndexEntry]? {
         let dir = directory ?? MeetingStoragePaths.transcriptsFolder
         let fm = FileManager.default
@@ -288,9 +293,9 @@ enum RecentMeetingsScanner {
             }
         }
 
-        // Rows are listed by file date, but the Home list shows the recorded
-        // start time; sort on that so search results read newest first.
-        entries.sort { $0.item.date > $1.item.date }
+        // Rows are listed by file date; sort on the date the caller shows
+        // (recorded start for Today, list day for search) so they read newest first.
+        entries.sort { sortDate($0.item) > sortDate($1.item) }
         return entries
     }
 

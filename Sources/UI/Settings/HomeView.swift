@@ -134,7 +134,13 @@ struct HomeRowMoreMenuButton: NSViewRepresentable {
             hoverButton.retainedActionTarget = context.coordinator
         }
         button.target = context.coordinator
-        button.isEnabled = !items.isEmpty
+        // An AppKit button doesn't follow SwiftUI's `.disabled` on its own:
+        // read it here so a hidden ⋯ (closed, unhovered card) also leaves
+        // the key-view loop and the accessibility tree.
+        let swiftUIEnabled = context.environment.isEnabled
+        button.isEnabled = !items.isEmpty && swiftUIEnabled
+        button.refusesFirstResponder = !swiftUIEnabled
+        button.setAccessibilityElement(swiftUIEnabled)
         button.identifier = NSUserInterfaceItemIdentifier(automationIdentifier)
         button.setAccessibilityIdentifier(automationIdentifier)
     }

@@ -164,6 +164,51 @@ enum DictationTranscribeAgainPolicy {
     static func isEnabled(_ availability: Availability) -> Bool {
         availability == .available
     }
+
+    /// A Transcribe again failure in plain words. `canRetry` is false when
+    /// running it again can't help (the audio or the entry is gone), so the
+    /// alert offers OK instead of Try again.
+    struct Failure: Equatable {
+        let message: String
+        let canRetry: Bool
+    }
+
+    static let missingAudio = Failure(
+        message: "Transcripted couldn't find this dictation's audio. It may have aged out or been deleted.",
+        canRetry: false
+    )
+
+    static func failure(for error: Error) -> Failure {
+        switch error {
+        case let failure as DictationRetranscription.Failure:
+            return Failure(message: failure.message, canRetry: failure == .noWords)
+        case DictationEntryTextRewrite.RewriteError.entryNotFound:
+            return Failure(
+                message: "This dictation changed or was deleted while it was being transcribed again, so nothing was saved.",
+                canRetry: false
+            )
+        default:
+            return Failure(
+                message: "Transcripted couldn't transcribe this dictation again. The original text was kept.",
+                canRetry: true
+            )
+        }
+    }
+}
+
+/// The Dictations list's day sections, grouped and headed with the page's
+/// clock the way the Meetings page's are: "Today", "Yesterday", then the date
+/// with its year when it isn't this year. The page refreshes the clock at
+/// midnight, so "Today" moves on overnight.
+enum DictationsPageSections {
+    static func sections(
+        _ entries: [SavedDictationEntry],
+        clock: MeetingsPageClock
+    ) -> [HomeDaySection<SavedDictationEntry>] {
+        HomeMeetingCardPresentation.daySections(entries, date: \.createdAt, clock: clock).map { section in
+            HomeDaySection(day: section.day, label: section.label, items: section.items.map(\.item))
+        }
+    }
 }
 
 /// Automation ids for the Dictations card's ⋯ menu. The page picks the

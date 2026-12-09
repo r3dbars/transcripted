@@ -104,13 +104,18 @@ struct HomeMeetingScrubber: View {
     /// Updated from `playback.clock` only while this meeting is active so an
     /// open failed row never ticks at 10 Hz while another meeting plays.
     @State private var clockTime: TimeInterval = 0
-    @State private var dragFraction: Double?
+    /// `@GestureState`, like `HomeMeetingScrubRail`, so a drag the system
+    /// cancels (Cmd-Tab, the window losing focus) lets go of the bar instead
+    /// of leaving it frozen while the audio plays on.
+    @GestureState private var dragFraction: Double?
 
     private var isActive: Bool { playback.isActive(audio) }
 
+    /// The playing length, else the file's probed length, else the meeting's,
+    /// same as the saved meeting's rail, so a click on the bar plays from
+    /// there before the audio has ever been opened.
     private var total: TimeInterval {
-        if isActive, playback.duration > 0 { return playback.duration }
-        return fallbackDuration ?? 0
+        playback.knownDuration(for: audio, fallback: fallbackDuration)
     }
 
     var body: some View {
@@ -149,6 +154,9 @@ struct HomeMeetingScrubber: View {
         .onAppear {
             if isActive { clockTime = playback.currentPlaybackTime(for: audio) }
         }
+        .task(id: audio.id) {
+            playback.probeDurationIfNeeded(for: audio)
+        }
         .onReceive(playback.clock.$time) { time in
             guard isActive else { return }
             if clockTime != time { clockTime = time }
@@ -181,12 +189,11 @@ struct HomeMeetingScrubber: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        dragFraction = Double(min(max(value.location.x / width, 0), 1))
+                    .updating($dragFraction) { value, state, _ in
+                        state = Double(min(max(value.location.x / width, 0), 1))
                     }
                     .onEnded { value in
                         seek(to: Double(min(max(value.location.x / width, 0), 1)))
-                        dragFraction = nil
                     }
             )
         }
@@ -212,15 +219,20 @@ struct HomeMeetingScrubber: View {
 
     private func seek(to fraction: Double) {
         let clamped = min(max(fraction, 0), 1)
-        if isActive, playback.duration > 0 {
+        if isActive, total > 0 {
             let wasPaused = playback.isPaused
-            let effectiveDuration = playback.duration
+            let effectiveDuration = total
             playback.seek(audio, progress: clamped)
             if wasPaused, clamped * effectiveDuration < effectiveDuration - 0.05 { playback.resume() }
         } else if total > 0 {
-            playback.play(audio, from: clamped * total)
+            playback.play(
+                audio,
+                from: clamped * total,
+                fallbackDuration: total,
+                rejectsStartPastEnd: false
+            )
         } else {
-            playback.toggle(audio)
+            playback.toggle(audio, fallbackDuration: fallbackDuration)
         }
     }
 

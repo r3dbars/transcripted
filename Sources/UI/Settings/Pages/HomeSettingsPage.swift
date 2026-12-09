@@ -131,7 +131,42 @@ struct HomeSettingsPage: View {
         }
     }
 
+    /// The shell's top and bottom padding around every page
+    /// (`TranscriptedSettingsView.detailColumn`).
+    private static let shellVerticalPadding: CGFloat = 4 + 28
+
     private var page: some View {
+        ZStack(alignment: .topLeading) {
+            // Reaches the bottom of the visible page, so a drop below a short
+            // list or the empty state still lands on the page.
+            Color.clear
+                .containerRelativeFrame(.vertical) { height, _ in
+                    max(0, height - Self.shellVerticalPadding)
+                }
+                .accessibilityHidden(true)
+            pageContent
+        }
+        .contentShape(Rectangle())
+        .dropDestination(for: URL.self) { urls, _ in
+            // A card dragged back onto the page carries its own Markdown;
+            // that is not something to transcribe.
+            let fileURLs = urls.filter { $0.isFileURL && $0.pathExtension.lowercased() != "md" }
+            guard !fileURLs.isEmpty else { return false }
+            onDropAudioFiles(fileURLs)
+            return true
+        } isTargeted: { targeted in
+            isAudioDropTargeted = targeted
+        }
+        .overlay {
+            if isAudioDropTargeted {
+                HomeAudioDropTargetOverlay()
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: isAudioDropTargeted)
+    }
+
+    private var pageContent: some View {
         VStack(alignment: .leading, spacing: 24) {
             VStack(alignment: .leading, spacing: 10) {
                 QuietHomeHeader(
@@ -182,28 +217,17 @@ struct HomeSettingsPage: View {
         // ticks redraw its percent in place (`HomeMeetingSlotText`).
         .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: transcriptionActivity == nil)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: homeViewModel.scanWarning == nil)
-        .contentShape(Rectangle())
-        .dropDestination(for: URL.self) { urls, _ in
-            // A card dragged back onto the page carries its own Markdown;
-            // that is not something to transcribe.
-            let fileURLs = urls.filter { $0.isFileURL && $0.pathExtension.lowercased() != "md" }
-            guard !fileURLs.isEmpty else { return false }
-            onDropAudioFiles(fileURLs)
-            return true
-        } isTargeted: { targeted in
-            isAudioDropTargeted = targeted
-        }
-        .overlay {
-            if isAudioDropTargeted {
-                HomeAudioDropTargetOverlay()
-                    .transition(.opacity)
-            }
-        }
-        .animation(.easeOut(duration: 0.12), value: isAudioDropTargeted)
     }
 
     private var isSearchingMeetings: Bool {
         HomeMeetingSearchPaging.isActive(query: homeMeetingSearchQuery, starredOnly: false)
+    }
+
+    /// A search, or a library folder that couldn't be read, shows the
+    /// one-line empty message instead of the "No meetings yet" welcome and
+    /// setup checklist: neither means there are no meetings.
+    private var hidesEmptyMeetingsWelcome: Bool {
+        isSearchingMeetings || homeViewModel.scanWarning != nil
     }
 
     private var meetingsEmptyMessage: String {
@@ -222,7 +246,7 @@ struct HomeSettingsPage: View {
         let peopleLookup = knownPeopleByLowercasedName ?? Self.cachedPeopleLookup(for: knownPeople)
         return VStack(alignment: .leading, spacing: 0) {
             homeMeetingsList(sections: sections, peopleLookup: peopleLookup)
-            if !isSearchingMeetings && !homeViewModel.isLoading && sections.isEmpty && setupChecklist.isShown {
+            if !hidesEmptyMeetingsWelcome && !homeViewModel.isLoading && sections.isEmpty && setupChecklist.isShown {
                 TodaySetupChecklist(
                     state: setupChecklist,
                     onStep: onSetupStep,
@@ -241,7 +265,7 @@ struct HomeSettingsPage: View {
         HomeCaptureListSection(
             sections: sections,
             emptyMessage: meetingsEmptyMessage,
-            emptyState: isSearchingMeetings ? nil : HomeListEmptyState(
+            emptyState: hidesEmptyMeetingsWelcome ? nil : HomeListEmptyState(
                 symbolName: "waveform",
                 title: "No meetings yet",
                 message: "Record a call, or drop in a recording to transcribe it. Transcripts land here, with each speaker labeled.",
@@ -421,8 +445,28 @@ private struct HomeAudioDropTargetOverlay: View {
                         .font(TextRole.heading.font())
                 }
                 .foregroundStyle(LibraryTokens.ink)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // On a long list the overlay runs past the window; keep the
+                // words in the middle of the part that's on screen.
+                .visualEffect { content, proxy in
+                    content.offset(y: Self.visibleCenterOffset(
+                        height: proxy.size.height,
+                        visible: proxy.bounds(of: .scrollView)
+                    ))
+                }
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+    }
+
+    /// How far to move centered content so it sits in the middle of the part
+    /// of a `height`-tall view that `visible` (the scroll view's bounds in the
+    /// view's own space) shows. No move when nothing is known or shown.
+    nonisolated static func visibleCenterOffset(height: CGFloat, visible: CGRect?) -> CGFloat {
+        guard let visible else { return 0 }
+        let top = max(0, visible.minY)
+        let bottom = min(height, visible.maxY)
+        guard bottom > top else { return 0 }
+        return (top + bottom) / 2 - height / 2
     }
 }

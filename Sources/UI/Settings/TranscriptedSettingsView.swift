@@ -200,18 +200,7 @@ struct TranscriptedSettingsView: View {
                     }
                 )
             case .deleteFailure(let failure):
-                return Alert(
-                    title: Text(failure.title),
-                    message: Text(failure.message),
-                    primaryButton: .default(Text(failure.retryTitle)) {
-                        failure.retry()
-                    },
-                    secondaryButton: .cancel(Text(failure.details == nil ? "Dismiss" : HomeActionFailureCopy.detailsTitle)) {
-                        if let details = failure.details {
-                            copyHomeFailureDetails(details)
-                        }
-                    }
-                )
+                return failure.alert(copyDetails: copyHomeFailureDetails)
             }
         }
         .task(id: navigation.presentationID) {
@@ -753,26 +742,32 @@ struct TranscriptedSettingsView: View {
                             await Task.detached(priority: .userInitiated) {
                                 HomeMeetingDeletion.restore(payload)
                             }.value
-                            refreshRecentCaptures(force: true)
+                            refreshRecentCaptures(isLibraryChange: true)
                         }
                     },
-                    finalize: {
-                        refreshRecentCaptures(force: true)
-                        // A deleted meeting must not live on as a dictionary-fix backup.
-                        let deletedTranscripts = payload.plan.transcriptURLs
-                        Task.detached(priority: .utility) {
-                            DictionaryPastMeetingBackupStore.default().removeBackups(forMeetingsAt: deletedTranscripts)
-                        }
+                    finalize: { refreshRecentCaptures(isLibraryChange: true) },
+                    // A deleted meeting must not live on as a dictionary-fix
+                    // backup, even when the app quits inside the Undo window.
+                    makePermanent: { [deletedTranscripts = payload.plan.transcriptURLs] in
+                        DictionaryPastMeetingBackupStore.default().removeBackups(forMeetingsAt: deletedTranscripts)
                     }
                 )
                 trackSettingsAction("delete_meeting_confirm", page: .home)
+            } catch HomeMeetingDeletionError.retranscriptionInProgress {
+                // Refreshing the list can't help here; trying the delete again
+                // once transcription finishes can.
+                presentHomeActionFailure(
+                    title: "Could not delete meeting",
+                    message: HomeMeetingDeletionError.retranscriptionInProgress.localizedDescription,
+                    retry: { deleteMeetingWithUndo(item) }
+                )
             } catch let error as HomeMeetingDeletionError {
-                refreshRecentCaptures(force: true)
+                refreshRecentCaptures(isLibraryChange: true)
                 presentHomeActionFailure(
                     title: "Could not delete meeting",
                     message: error.localizedDescription,
                     retryTitle: "Refresh meetings",
-                    retry: { refreshRecentCaptures(force: true) }
+                    retry: { refreshRecentCaptures(isLibraryChange: true) }
                 )
             } catch {
                 presentHomeDeleteFailure(

@@ -51,20 +51,48 @@ struct HomeDeleteFailure: Identifiable {
     let message: String
     let retryTitle: String
     let details: String?
-    let retry: () -> Void
+    /// nil when retrying can't help; the alert then closes with one OK.
+    let retry: (() -> Void)?
 
     init(
         title: String,
         message: String,
         retryTitle: String = HomeActionFailureCopy.retryTitle,
         details: String? = nil,
-        retry: @escaping () -> Void = {}
+        retry: (() -> Void)? = nil
     ) {
         self.title = title
         self.message = message
         self.retryTitle = retryTitle
         self.details = details
         self.retry = retry
+    }
+}
+
+extension HomeDeleteFailure {
+    /// The shared Home failure alert. A failure with nothing to retry and no
+    /// details closes with a single OK; otherwise the action sits beside
+    /// Dismiss, or Copy Details when there are details.
+    func alert(copyDetails: @escaping (String) -> Void) -> Alert {
+        if HomeActionFailureCopy.buttons(canRetry: retry != nil, hasDetails: details != nil) == .acknowledgeOnly {
+            return Alert(
+                title: Text(title),
+                message: Text(message),
+                dismissButton: .default(Text(retryTitle))
+            )
+        }
+        return Alert(
+            title: Text(title),
+            message: Text(message),
+            primaryButton: .default(Text(retryTitle)) {
+                retry?()
+            },
+            secondaryButton: .cancel(Text(details == nil ? "Dismiss" : HomeActionFailureCopy.detailsTitle)) {
+                if let details {
+                    copyDetails(details)
+                }
+            }
+        )
     }
 }
 
@@ -85,10 +113,13 @@ struct HomeAttentionIssue: Identifiable {
 // MARK: - Activity rows
 
 enum HomeActivityRowFormatting {
+    /// The Mac's own short time (12- or 24-hour, as set), the same style the
+    /// Meetings cards use through `MeetingsPageClock`.
     static let timeFormatter: DateFormatter = {
         let f = DateFormatter()
-        f.locale = .current
-        f.dateFormat = "h:mm a"
+        f.locale = .autoupdatingCurrent
+        f.dateStyle = .none
+        f.timeStyle = .short
         return f
     }()
 }

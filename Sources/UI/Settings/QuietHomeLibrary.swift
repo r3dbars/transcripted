@@ -44,11 +44,11 @@ struct QuietHomeHeader: View {
                     focusRequestToken: searchFocusToken,
                     onFocusChange: onSearchFocusChange
                 )
-                Button("Import", action: onImportAudioFile)
+                Button(HomeCaptureListCopy.TranscribeFileAction.headerButtonTitle, action: onImportAudioFile)
                     .buttonStyle(.transcriptedSecondary)
                     .controlSize(.small)
                     .help(HomeCaptureListCopy.TranscribeFileAction.help)
-                    .accessibilityLabel(Text(HomeCaptureListCopy.TranscribeFileAction.title))
+                    .accessibilityLabel(Text(HomeCaptureListCopy.TranscribeFileAction.headerAccessibilityLabel))
                     .accessibilityIdentifier(HomeCaptureListCopy.TranscribeFileAction.automationIdentifier)
                 Button("Record", action: onStartMeeting)
                     .buttonStyle(.transcriptedPrimary)

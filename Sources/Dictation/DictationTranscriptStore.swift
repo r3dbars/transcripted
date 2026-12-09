@@ -137,7 +137,9 @@ enum DictationTranscriptStore {
                     DispatchQueue.concurrentPerform(iterations: misses.count) { idx in
                         if cancelCheck.isCancelled { return }
                         let url = URL(fileURLWithPath: misses[idx].1.path, isDirectory: false)
+                        // nil only on cancel, which the check below catches.
                         output.buffer[idx] = fileStats(in: url, isCancelled: { cancelCheck.isCancelled })
+                            ?? DictationFileStats(entries: 0, words: 0)
                     }
                 }
                 if Task.isCancelled {
@@ -152,7 +154,14 @@ enum DictationTranscriptStore {
                         return DictationTranscriptCounts(total: 0, today: 0, totalWords: 0)
                     }
                     let url = URL(fileURLWithPath: misses[idx].1.path, isDirectory: false)
-                    computed[idx] = fileStats(in: url)
+                    guard let stats = fileStats(in: url) else {
+                        return DictationTranscriptCounts(total: 0, today: 0, totalWords: 0)
+                    }
+                    computed[idx] = stats
+                }
+                // A file read cut short by cancel must never reach the cache.
+                if Task.isCancelled {
+                    return DictationTranscriptCounts(total: 0, today: 0, totalWords: 0)
                 }
             }
 
@@ -195,7 +204,7 @@ enum DictationTranscriptStore {
         }
         return statsCache.stats(for: signature) {
             fileStats(in: todayURL)
-        }.entries
+        }?.entries ?? 0
     }
 
     /// Entry and word counts per day file on or after `since` (or every day
@@ -230,8 +239,8 @@ enum DictationTranscriptStore {
             let day = calendar.startOfDay(for: parsed)
             if let earliest, day < earliest { continue }
             guard let signature = DictationFileStatsCache.Signature(url: file) else { continue }
-            let stats = statsCache.stats(for: signature) {
-                fileStats(in: file)
+            guard let stats = statsCache.stats(for: signature, load: { fileStats(in: file) }) else {
+                return []
             }
             result.append((day: day, entries: stats.entries, words: stats.words))
         }
@@ -415,8 +424,18 @@ enum DictationTranscriptStore {
             notifyURL = url
             try DictationTranscriptMutationLock.withLock {
                 let current = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
-                if current == newContent || current.isEmpty {
+                if current == newContent {
                     try TranscriptFileRewrite.write(originalContent, to: url)
+                } else if current.isEmpty {
+                    // The day file went away during the grace window (its
+                    // other entries were deleted too, and are still pending
+                    // their own Undo). Bring back only this deletion's
+                    // sections, never the other pending ones.
+                    let removedSections = missingSections(from: originalContent, comparedTo: newContent)
+                    guard !removedSections.isEmpty else { return }
+                    let rebuilt = headerPreface(in: originalContent)
+                        + removedSections.joined(separator: "\n\n") + "\n"
+                    try TranscriptFileRewrite.write(rebuilt, to: url)
                 } else {
                     let removedSections = missingSections(from: originalContent, comparedTo: newContent)
                     guard !removedSections.isEmpty else { return }
@@ -523,10 +542,12 @@ enum DictationTranscriptStore {
             .compactMap { parseEntry(fromLines: $0, in: url) }
     }
 
+    /// Entry and word counts for one day file, or nil when `isCancelled`
+    /// stopped the read partway (a partial count must not be cached).
     private static func fileStats(
         in url: URL,
         isCancelled: () -> Bool = { Task.isCancelled }
-    ) -> DictationFileStats {
+    ) -> DictationFileStats? {
         guard let content = try? String(contentsOf: url, encoding: .utf8) else {
             return DictationFileStats(entries: 0, words: 0)
         }
@@ -537,7 +558,7 @@ enum DictationTranscriptStore {
         var sawMetadataLine = false
 
         for rawLine in DictationDayFileBulkScanner.splitUTF8Lines(content) {
-            if isCancelled() { break }
+            if isCancelled() { return nil }
             if rawLine.hasPrefix("## "), isEntryHeading(rawLine) {
                 entries += 1
                 scanningMetadata = true

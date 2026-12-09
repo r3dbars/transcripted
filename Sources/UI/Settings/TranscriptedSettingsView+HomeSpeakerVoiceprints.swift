@@ -283,7 +283,7 @@ extension TranscriptedSettingsView {
             // A late completion must not replace whichever meeting the user
             // opened while the persistence work was running.
             reloadExpandedMeetingPreview(preview)
-            refreshRecentCaptures(force: true)
+            refreshRecentCaptures(isLibraryChange: true)
             completion(didSave)
             if didSave, namedTranscriptOnly {
                 presentHomeActionFailure(
@@ -303,7 +303,7 @@ extension TranscriptedSettingsView {
             // people are only linked by the local rewrite, which didn't land.
             discardNewlyEnrolled()
             reloadExpandedMeetingPreview(preview)
-            refreshRecentCaptures(force: true)
+            refreshRecentCaptures(isLibraryChange: true)
             completion(true)
             presentHomeActionFailure(
                 title: "Some speaker names were saved",

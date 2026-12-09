@@ -45,7 +45,7 @@ struct MeetingAudioSourceMenu: View {
             // menu itself, since a borderless menu can drop its label's frame.
             .frame(minHeight: LibraryTokens.minimumHitTarget)
             .contentShape(Rectangle())
-            .help("Play the mix, just you, or just the others")
+            .help(MeetingAudioSourceTitle.help(sourceStems: choices.map { MeetingAudioPlaybackLoadingPolicy.sourceStem(ofChoiceID: $0.id) }))
             .accessibilityLabel(Text("Audio track: \(Self.title(for: selectedChoice))"))
             .accessibilityIdentifier("transcripted.home.meeting.audio-source")
         }
@@ -68,5 +68,13 @@ enum MeetingAudioSourceTitle {
         case "system_audio": return "Others"
         default: return fallback
         }
+    }
+
+    /// The picker's tooltip names only what its menu lists: a meeting with no
+    /// kept mix offers just the two tracks.
+    static func help(sourceStems: [String]) -> String {
+        sourceStems.contains("playback")
+            ? "Play the mix, just you, or just the others"
+            : "Play just you or just the others"
     }
 }
