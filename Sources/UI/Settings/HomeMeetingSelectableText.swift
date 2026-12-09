@@ -41,6 +41,10 @@ struct HomeMeetingSelectableText: NSViewRepresentable {
 final class HomeMeetingTranscriptTextView: NSTextView {
     var onFixSpelling: ((String) -> Void)?
 
+    /// The view owns its TextKit 1 stack. A layout manager only points back at
+    /// its text storage, so a storage nobody keeps is freed at once and the
+    /// view draws nothing.
+    private var ownedStorage: NSTextStorage?
     private var appliedText: String?
     private var appliedDimmed: Bool?
     private var measuredSizes: [CGFloat: CGSize] = [:]
@@ -66,8 +70,10 @@ final class HomeMeetingTranscriptTextView: NSTextView {
         container.widthTracksTextView = true
         let layout = NSLayoutManager()
         layout.addTextContainer(container)
-        NSTextStorage().addLayoutManager(layout)
+        let storage = NSTextStorage()
+        storage.addLayoutManager(layout)
         let view = HomeMeetingTranscriptTextView(frame: .zero, textContainer: container)
+        view.ownedStorage = storage
         view.isEditable = false
         view.isSelectable = true
         view.isRichText = false
@@ -120,42 +126,77 @@ final class HomeMeetingTranscriptTextView: NSTextView {
 
     // MARK: Right-click
 
+    static let fixSpellingTitle = "Fix spelling\u{2026}"
+
     override func menu(for event: NSEvent) -> NSMenu? {
-        selectWordUnderClickIfOutsideSelection(event)
-        let menu = (super.menu(for: event)?.copy() as? NSMenu) ?? NSMenu()
-        if onFixSpelling != nil, let word = MisheardWordFix.heardWord(inLine: string, selectedRange: selectedRange()) {
-            let item = NSMenuItem(title: "Fix spelling\u{2026}", action: #selector(fixSpelling(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = word
-            menu.insertItem(.separator(), at: 0)
-            menu.insertItem(item, at: 0)
+        // Only a real click moves the selection; a menu opened from the
+        // keyboard keeps what the person selected.
+        if event.type == .rightMouseDown || event.type == .leftMouseDown || event.type == .otherMouseDown {
+            selectWordIfOutsideSelection(at: convert(event.locationInWindow, from: nil))
         }
+        return addingFixSpelling(to: (super.menu(for: event)?.copy() as? NSMenu) ?? NSMenu())
+    }
+
+    /// The word "Fix spelling…" would act on now, or nil.
+    var fixableWord: String? {
+        guard onFixSpelling != nil else { return nil }
+        return MisheardWordFix.heardWord(inLine: string, selectedRange: selectedRange())
+    }
+
+    /// Puts "Fix spelling…" at the top of `menu` when a fixable word is selected.
+    func addingFixSpelling(to menu: NSMenu) -> NSMenu {
+        guard let word = fixableWord else { return menu }
+        let item = NSMenuItem(title: Self.fixSpellingTitle, action: #selector(fixSpelling(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = word
+        menu.insertItem(.separator(), at: 0)
+        menu.insertItem(item, at: 0)
         return menu
     }
 
     /// A right-click on a word that isn't selected selects it first, as text
     /// views do, so "Fix spelling…" works without a separate double-click.
-    /// A click past the end of a short line selects nothing.
-    private func selectWordUnderClickIfOutsideSelection(_ event: NSEvent) {
-        guard let layoutManager, let textContainer else { return }
-        let point = convert(event.locationInWindow, from: nil)
-        let index = characterIndexForInsertion(at: point)
+    /// `point` is in this view's coordinates. Only a click on a glyph counts
+    /// (anywhere on it, including its trailing half); a click past the end
+    /// of a short line, or on a space, leaves the selection alone.
+    func selectWordIfOutsideSelection(at point: NSPoint) {
+        guard let layoutManager, let textContainer, layoutManager.numberOfGlyphs > 0 else { return }
+        let inContainer = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let glyph = layoutManager.glyphIndex(for: inContainer, in: textContainer, fractionOfDistanceThroughGlyph: nil)
+        let glyphBounds = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer)
+        guard glyphBounds.contains(inContainer) else { return }
+        let index = layoutManager.characterIndexForGlyph(at: glyph)
         let selection = selectedRange()
-        if selection.length > 0, index >= selection.location, index <= NSMaxRange(selection) { return }
-        guard index != NSNotFound, index < (string as NSString).length else { return }
+        if selection.length > 0, index >= selection.location, index < NSMaxRange(selection) { return }
         let word = selectionRange(forProposedRange: NSRange(location: index, length: 0), granularity: .selectByWord)
-        guard word.length > 0 else { return }
-        let glyphs = layoutManager.glyphRange(forCharacterRange: word, actualCharacterRange: nil)
-        var bounds = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
-        bounds.origin.x += textContainerOrigin.x
-        bounds.origin.y += textContainerOrigin.y
-        guard bounds.contains(point) else { return }
+        guard word.length > 0,
+              (string as NSString).substring(with: word).rangeOfCharacter(from: .alphanumerics) != nil else { return }
         setSelectedRange(word)
     }
 
     @objc private func fixSpelling(_ sender: NSMenuItem) {
         guard let word = sender.representedObject as? String else { return }
         onFixSpelling?(word)
+    }
+
+    // MARK: Accessibility
+
+    /// Read-only words, so VoiceOver says "text", not "text entry area".
+    override func accessibilityRoleDescription() -> String? {
+        NSAccessibility.Role.staticText.description(with: nil)
+    }
+
+    /// "Fix spelling…" for VoiceOver and keyboard users once a word is selected.
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        var actions = super.accessibilityCustomActions() ?? []
+        if fixableWord != nil {
+            actions.append(NSAccessibilityCustomAction(name: Self.fixSpellingTitle) { [weak self] in
+                guard let self, let word = self.fixableWord else { return false }
+                self.onFixSpelling?(word)
+                return true
+            })
+        }
+        return actions
     }
 
     /// One highlighted line at a time, like the `Text` it replaced.

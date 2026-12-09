@@ -124,9 +124,12 @@ enum MisheardWordFix {
     static func preview(
         _ plan: Plan,
         meetingsDirectory: URL,
-        storedRules: () -> [CustomDictionaryEntry] = { CustomDictionaryPreferences.entries() }
+        storedRules: () -> [CustomDictionaryEntry] = { CustomDictionaryPreferences.entries() },
+        isCancelled: () -> Bool = { Task.isCancelled }
     ) -> DictionaryPastMeetingScan? {
-        DictionaryPastMeetingFix.scan(entry: plan.rewrite, allEntries: storedRules(), in: meetingsDirectory)
+        DictionaryPastMeetingFix.scan(
+            entry: plan.rewrite, allEntries: storedRules(), in: meetingsDirectory, isCancelled: isCancelled
+        )
     }
 
     static func save(
@@ -209,12 +212,18 @@ enum MisheardWordFixCopy {
         return parts.joined(separator: " ")
     }
 
+    static let counting = "Counting meetings\u{2026}"
     static let differentSpelling = "Corrections already has a different spelling for this word."
     static let notSaved = "Couldn\u{2019}t save to Corrections. Try again."
 
     static func undone(_ result: DictionaryPastMeetingUndoResult) -> String {
-        let base = "Put the meetings back. The rule stays in Corrections."
-        guard let note = DictionaryPastMeetingFixCopy.undone(result) else { return base }
-        return base + " " + note
+        var parts: [String] = []
+        if !result.restoredURLs.isEmpty {
+            parts.append(result.restoredURLs.count == 1
+                ? "Put 1 meeting back. The rule stays in Corrections."
+                : "Put \(result.restoredURLs.count) meetings back. The rule stays in Corrections.")
+        }
+        if let note = DictionaryPastMeetingFixCopy.undone(result) { parts.append(note) }
+        return parts.isEmpty ? "Nothing to undo." : parts.joined(separator: " ")
     }
 }

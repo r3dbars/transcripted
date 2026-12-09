@@ -28,6 +28,9 @@ struct HomeMeetingFixSpellingPopover: View {
     @State private var alsoPast = false
     @State private var isWorking = false
     @State private var message: String?
+    /// The "past meetings too" count, cancelled if the popover closes first,
+    /// so a scan that finishes late never saves anything on its own.
+    @State private var previewToken: ScanCancellationToken?
     @FocusState private var isFieldFocused: Bool
 
     private var trimmed: String { correct.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -63,6 +66,10 @@ struct HomeMeetingFixSpellingPopover: View {
         .padding(14)
         .frame(width: 300)
         .onAppear { isFieldFocused = true }
+        .onDisappear {
+            previewToken?.cancel()
+            previewToken = nil
+        }
     }
 
     @ViewBuilder
@@ -109,12 +116,19 @@ struct HomeMeetingFixSpellingPopover: View {
             return
         }
         isWorking = true
-        message = nil
+        message = MisheardWordFixCopy.counting
+        let token = ScanCancellationToken()
+        previewToken = token
         Task {
             let scan = await Task.detached(priority: .userInitiated) {
-                MisheardWordFix.preview(plan, meetingsDirectory: MeetingStoragePaths.transcriptsFolder)
+                MisheardWordFix.preview(plan, meetingsDirectory: MeetingStoragePaths.transcriptsFolder) {
+                    token.isCancelled
+                }
             }.value
+            guard !token.isCancelled else { return }
+            previewToken = nil
             isWorking = false
+            message = nil
             if let scan {
                 stage = .confirming(plan, scan)
                 message = MisheardWordFixCopy.confirm(plan, scan: scan)
@@ -172,7 +186,8 @@ struct HomeMeetingFixSpellingPopover: View {
             if !result.restoredURLs.isEmpty {
                 CaptureLibraryChangeBroadcaster.shared.noteArtifactsChanged(transcriptURLs: result.restoredURLs)
             }
-            stage = .undone
+            // Busy meetings keep their backups; Undo stays so it can try again.
+            stage = result.remaining.map { .saved($0) } ?? .undone
             message = MisheardWordFixCopy.undone(result)
         }
     }

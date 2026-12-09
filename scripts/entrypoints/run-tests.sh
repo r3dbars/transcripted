@@ -925,6 +925,7 @@ APP_SOURCES=(
     "Sources/UI/Settings/AutoEnterDisplayNameResolver.swift"
     "Sources/UI/Settings/HomeBackgroundTapCatcher.swift"
     "Sources/UI/Settings/HomeMeetingOutsideClickMonitor.swift"
+    "Sources/UI/Settings/HomeMeetingSelectableText.swift"
     "Sources/UI/Overlay/MeetingDurationFormatter.swift"
     "Sources/Meeting/MeetingStartFailureClassifier.swift"
     "Sources/Meeting/MeetingSystemAudioStatusCopy.swift"
