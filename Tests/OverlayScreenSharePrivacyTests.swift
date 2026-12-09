@@ -60,6 +60,14 @@ func testOverlayScreenSharePrivacy() async {
             NotchIslandPreferences.setVisibleInScreenSharing(false, userDefaults: defaults)
             panel.applyScreenSharingPreference(userDefaults: defaults)
             assertEqual(panel.sharingType, .none, "turning the setting off hides the island again")
+
+            // An island already on screen follows the switch without a re-render.
+            let observer = panel.observeScreenSharingPreference(userDefaults: defaults)
+            defer { NotificationCenter.default.removeObserver(observer) }
+            NotchIslandPreferences.setVisibleInScreenSharing(true, userDefaults: defaults)
+            assertEqual(panel.sharingType, .readOnly, "turning the switch on shows the island on screen to sharing at once")
+            NotchIslandPreferences.setVisibleInScreenSharing(false, userDefaults: defaults)
+            assertEqual(panel.sharingType, .none, "turning the switch off hides the island on screen from sharing at once")
         } else {
             assertTrue(false, "expected a scratch UserDefaults suite")
         }

@@ -355,6 +355,9 @@ final class NotchIslandView: NSView {
         let dropChanged = layout.drop != dropView?.drop
         if replacesCallPrompt || (dropChanged && !(layout.drop.map { dropView?.adoptIfOnlyCountdownChanged($0) ?? false } ?? false)) {
             let hadDrop = dropView != nil
+            // Opening fresh shows the newest live words, wherever the reader
+            // left them last time.
+            if !hadDrop { liveTranscriptView?.forgetReaderPosition() }
             if let outgoing = dropView {
                 outgoing.removeFromSuperview()
                 if outgoing.drop.staysBuiltBetweenHovers { keptDictationDrop = outgoing }

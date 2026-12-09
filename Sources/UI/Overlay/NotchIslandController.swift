@@ -79,6 +79,7 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
     private var recentInsertTask: Task<Void, Never>?
     private var tickTask: Task<Void, Never>?
     private var screenObserver: NSObjectProtocol?
+    private var screenSharingObserver: NSObjectProtocol?
     /// Mouse monitors while the island is up: the window lets clicks through
     /// everywhere except over the island itself, and hover is judged from
     /// the pointer instead of tracking areas on a window that may ignore it.
@@ -116,6 +117,9 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
         hideFallbackTask?.cancel()
         if let screenObserver {
             NotificationCenter.default.removeObserver(screenObserver)
+        }
+        if let screenSharingObserver {
+            NotificationCenter.default.removeObserver(screenSharingObserver)
         }
         hoverTask?.cancel()
         recentInsertTask?.cancel()
@@ -591,6 +595,7 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
         view.menuProvider = { [weak self] in self?.meetingMenuProvider?() }
         view.targetAppIconProvider = { [weak self] in self?.targetAppIcon() }
         panel.contentView = view
+        screenSharingObserver = panel.observeScreenSharingPreference()
         self.panel = panel
         self.islandView = view
         return (panel, view)

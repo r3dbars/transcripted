@@ -52,6 +52,18 @@ final class NotchIslandWingView: NSView {
             updateLive(live)
             return
         }
+        // Only a label's words changed (the cap countdown ticking): keep the
+        // views, so the waveform doesn't drop flat and the wing doesn't fade.
+        if NotchIslandItem.updatesInPlace(from: items, to: newItems) {
+            for (index, item) in newItems.enumerated() where item != items[index] {
+                if case .text(let text, _) = item, let label = itemViews[index] as? NSTextField { label.stringValue = text }
+            }
+            items = newItems
+            updateLive(live)
+            measure()
+            needsLayout = true
+            return
+        }
         items = newItems
         itemViews.forEach { $0.removeFromSuperview() }
         itemViews = []

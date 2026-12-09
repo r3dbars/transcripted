@@ -342,6 +342,9 @@ extension DictationSessionController {
         overlayController.showError(
             microphoneUnavailableMessage(for: status, openedSettings: false),
             actionTitle: shouldOfferRecoveryAction ? TranscriptedPermissionKind.microphoneActionTitle(for: status) : nil,
+            // Allow and Open microphone settings hand off to a macOS prompt
+            // or System Settings; Review (authorized) retries the take.
+            actionShowsNothingNext: status != .authorized,
             action: shouldOfferRecoveryAction ? { [weak self] in
                 guard let self else { return }
                 switch status {

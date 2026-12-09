@@ -546,7 +546,10 @@ final class NotchIslandSpeakerReviewView: NSView {
     private func startCountdownRing(on button: NotchIslandButton) {
         countdownButton = button
         guard !laterStopped else { return }
-        button.startCountdown(seconds: max(1, laterDeadline.map { $0.timeIntervalSinceNow } ?? laterRemaining))
+        button.startCountdown(
+            seconds: max(1, laterDeadline.map { $0.timeIntervalSinceNow } ?? laterRemaining),
+            words: NotchIslandDropButtons.closesCountdownAccessibilityValue(secondsLeft:)
+        )
         button.setCountdownPaused(!laterRuns)
     }
 
@@ -621,7 +624,7 @@ final class NotchIslandSpeakerReviewView: NSView {
     }
 
     private func closeAtHardCapIfDue() { // also re-checked when an answer finishes (rowChanged)
-        guard hardCapReached, !isFinished, !confirmingDeletion, NotchIslandSpeakerReviewPolicy.hardCapClosesNow(hovered: isHovered, answering: recognizedRows.contains { !$0.isAnswered }) else { return }
+        guard hardCapReached, !isFinished, !confirmingDeletion, NotchIslandSpeakerReviewPolicy.hardCapClosesNow(hovered: isHovered, answering: recognizedRows.contains(where: \.isAnswering)) else { return }
         finishLater()
     }
 
@@ -650,7 +653,7 @@ final class NotchIslandSpeakerReviewView: NSView {
             // only what was answered; the mic's untouched default You waits
             // for a Done, so nothing is written that the user never chose.
             if row.isMic, NotchIslandSpeakerReviewPolicy.micVoiceOnFinish(
-                finish, keepMicAsYou: keepMicAsYou, startedAsYou: micDefaultsToYou
+                finish, keepMicAsYou: keepMicAsYou, startedAsYou: micDefaultsToYou, toggled: micLineWasToggled
             ) == .waits {
                 unanswered += 1
                 continue

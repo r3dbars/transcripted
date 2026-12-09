@@ -101,7 +101,7 @@ final class NotchIslandLiveTranscriptView: NSView {
             object: scrollView.contentView,
             queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updateFade() }
+            MainActor.assumeIsolated { self?.clipBoundsChanged() }
         }
 
         placeholder.frame = NSRect(x: 0, y: Self.height - 40, width: width, height: 34)
@@ -239,6 +239,23 @@ final class NotchIslandLiveTranscriptView: NSView {
         if window != nil, let pending {
             apply(pending.log, status: pending.status)
         }
+    }
+
+    /// The reader scrolled up to re-read. A rebuild of the open drop-down
+    /// (Mute, the call-audio pill) keeps their place; opening it again
+    /// (`forgetReaderPosition`) shows the newest words.
+    private(set) var readerScrolledUp = false
+
+    /// The drop-down is opening fresh: show the newest words again.
+    func forgetReaderPosition() {
+        readerScrolledUp = false
+    }
+
+    private func clipBoundsChanged() {
+        updateFade()
+        // Only a scroll the reader can see counts; moves while the view is
+        // out of the window (a rebuild, a hidden catch-up) don't.
+        if window != nil { readerScrolledUp = !isScrolledToBottom }
     }
 
     /// Opening the drop-down shows the newest words.

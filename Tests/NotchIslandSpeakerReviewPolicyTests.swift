@@ -5,16 +5,18 @@ func testNotchIslandSpeakerReviewPolicy() {
         typealias P = NotchIslandSpeakerReviewPolicy
         assertTrue(P.micStartsAsYou(micVoiceCount: 2), "the mic is the owner, so its voices start as You")
         assertFalse(P.micStartsAsYou(micVoiceCount: 0), "no mic voices, nothing kept")
-        assertEqual(P.micVoiceOnFinish(.later, keepMicAsYou: true, startedAsYou: true), .waits,
+        assertEqual(P.micVoiceOnFinish(.later, keepMicAsYou: true, startedAsYou: true, toggled: false), .waits,
                     "Later with the untouched default writes nothing")
-        assertEqual(P.micVoiceOnFinish(.done, keepMicAsYou: true, startedAsYou: true), .savesYou,
+        assertEqual(P.micVoiceOnFinish(.done, keepMicAsYou: true, startedAsYou: true, toggled: false), .savesYou,
                     "Done with the untouched default saves You")
         for finish in [P.Finish.later, .done] {
-            assertEqual(P.micVoiceOnFinish(finish, keepMicAsYou: false, startedAsYou: true), .savesOwnAnswer,
+            assertEqual(P.micVoiceOnFinish(finish, keepMicAsYou: false, startedAsYou: true, toggled: false), .savesOwnAnswer,
                         "after Not just me, each mic voice saves its own answer (\(finish))")
         }
-        assertEqual(P.micVoiceOnFinish(.later, keepMicAsYou: true, startedAsYou: false), .savesYou,
+        assertEqual(P.micVoiceOnFinish(.later, keepMicAsYou: true, startedAsYou: false, toggled: false), .savesYou,
                     "You picked by hand is a change, so Later saves it too")
+        assertEqual(P.micVoiceOnFinish(.later, keepMicAsYou: true, startedAsYou: true, toggled: true), .savesYou,
+                    "Not just me, then Just me, is a choice, so Later saves You")
     }
 
     runSuite("Only a You the person chose counts against the voice it covers") {
@@ -459,6 +461,18 @@ func testNotchIslandSpeakerReviewPolicy() {
             "a \"Not Taylor?\" box was opened: the pointer leaving must not close it mid-answer"
         )
         assertFalse(Policy.hardCapClosesNow(hovered: true, answering: true), "still answering with the pointer on it")
+    }
+
+    runSuite("An empty correction box left behind doesn't hold the who-was-on-the-call cap") {
+        typealias Policy = NotchIslandSpeakerReviewPolicy
+        assertTrue(Policy.isAnswering(answered: false, fieldFocused: true, typed: ""),
+                   "a \"Not Taylor?\" box with the keyboard is an answer under way")
+        assertTrue(Policy.isAnswering(answered: false, fieldFocused: false, typed: "Priya"),
+                   "words typed and left in the box still count")
+        assertFalse(Policy.isAnswering(answered: false, fieldFocused: false, typed: "  "),
+                    "Escape, then walking away: an empty box nobody is in doesn't hold the close")
+        assertFalse(Policy.isAnswering(answered: true, fieldFocused: true, typed: "Priya"),
+                    "an answered voice isn't mid-answer")
     }
 
     runSuite("A correction on a recognized voice reports that voice's match") {

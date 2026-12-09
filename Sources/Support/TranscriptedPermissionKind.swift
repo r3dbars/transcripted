@@ -93,7 +93,7 @@ enum TranscriptedPermissionKind: String, CaseIterable, Identifiable {
             return .init(actionTitle: "Granted", summary: systemAudioRecordingSummary, isVerified: true)
         }
         if state == .denied {
-            return .init(actionTitle: "Check", summary: "Access was denied. Enable System Audio Recording Only in Settings, then check again.", isVerified: false)
+            return .init(actionTitle: "Check", summary: "Access was denied. Enable System Audio Recording Only in System Settings, then check again.", isVerified: false)
         }
         if result != nil {
             return .init(actionTitle: "Check", summary: "Not yet verified. If access is enabled, you can continue. Play audio in another app, then check to verify.", isVerified: false)

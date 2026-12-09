@@ -464,7 +464,6 @@ final class NotchIslandVoiceScroll: NSScrollView {
         document.addSubview(rows)
         documentView = document
         drawsBackground = false
-        contentView.clipsToBounds = true
         hasVerticalScroller = true
         scrollerStyle = .overlay
         scrollerKnobStyle = .light
@@ -487,6 +486,16 @@ final class NotchIslandVoiceScroll: NSScrollView {
         viewportConstraint.constant = min(height, max(0, maximumHeight))
         let size = NSSize(width: rowWidth, height: height)
         if document.frame.size != size { document.setFrameSize(size) }
+        clipsOnlyWhileScrolling(height > viewportConstraint.constant)
+    }
+
+    /// A list that fits shows every row, so nothing needs clipping and a ✓'s
+    /// match burst spills past the edge like anywhere else in the review.
+    /// Only a list that scrolls clips to its viewport (and only then bounces).
+    private func clipsOnlyWhileScrolling(_ scrolls: Bool) {
+        clipsToBounds = scrolls
+        contentView.clipsToBounds = scrolls
+        verticalScrollElasticity = scrolls ? .automatic : .none
     }
 
     func reveal(_ row: NSView) {

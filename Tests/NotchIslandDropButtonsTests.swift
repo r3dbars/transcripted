@@ -96,9 +96,21 @@ func testNotchIslandDropButtons() {
         assertEqual(denied.map(\.title), ["Dismiss", "Open Settings"])
         let micDenied = NotchIslandDropButtons.buttons(for: .meetingError(title: "x", message: "y", canOpen: false, grantsMicrophone: true))
         assertEqual(micDenied.map(\.title), ["Dismiss", "Open Settings"])
+        for settings in [denied[1], micDenied[1]] {
+            assertEqual(settings.accessibilityLabel, "Open System Settings",
+                        "VoiceOver says Open Settings goes to System Settings, not Transcripted's own")
+        }
+        let staleGrant = NotchIslandDictationContent.Message(
+            tone: .notice, text: StaleAccessibilityGrantCopy.islandTitle,
+            actionTitle: StaleAccessibilityGrantCopy.islandActionTitle
+        )
+        assertEqual(NotchIslandDropButtons.buttons(for: .dictationMessage(staleGrant)).last?.accessibilityLabel,
+                    "Open System Settings", "the stale Accessibility notice's Open Settings says where it goes")
         assertEqual(NotchIslandDropButtons.buttons(for: .meetingCallAudioAsk).map(\.title), ["Dismiss", "Turn on"])
         let message = NotchIslandDictationContent.Message(tone: .error, text: "Mic didn't start.", actionTitle: "Try again")
         assertEqual(NotchIslandDropButtons.buttons(for: .dictationMessage(message)).map(\.title), ["Dismiss", "Try again"])
+        assertNil(NotchIslandDropButtons.buttons(for: .dictationMessage(message)).last?.accessibilityLabel,
+                  "other actions read their own title")
         assertEqual(NotchIslandDropButtons.buttons(for: .meetingSaved(title: nil)).map(\.title), ["Open"])
     }
 
@@ -154,6 +166,21 @@ func testNotchIslandDropButtons() {
         assertEqual(words(notice, 15), "Closes in 15 seconds")
         assertEqual(NotchIslandDropButtons.countdownAccessibilityValue(for: .callDismiss, secondsLeft: -2),
                     "Skips in 0 seconds", "never a negative count")
+        assertEqual(NotchIslandDropButtons.closesCountdownAccessibilityValue(secondsLeft: 20), "Closes in 20 seconds",
+                    "the speaker review's Later or Done ring says it closes, and when")
+        assertEqual(NotchIslandDropButtons.closesCountdownAccessibilityValue(secondsLeft: 1), "Closes in 1 second")
+    }
+
+    runSuite("The recording strip tells VoiceOver who is actually being recorded") {
+        typealias B = NotchIslandDropButtons
+        assertEqual(B.meetingSidesAccessibilityLabel(callAudioNote: nil, micMuted: false), "Recording: You and others")
+        assertEqual(B.meetingSidesAccessibilityLabel(callAudioNote: nil, micMuted: true), "Recording others, mic muted")
+        for note in [NotchIslandMeetingContent.CallAudioNote.off, .onForNextMeeting] {
+            assertEqual(B.meetingSidesAccessibilityLabel(callAudioNote: note, micMuted: false), "Recording: You",
+                        "call audio not recording (\(note)) leaves only your mic")
+            assertEqual(B.meetingSidesAccessibilityLabel(callAudioNote: note, micMuted: true), "Recording no one, mic muted",
+                        "no call audio (\(note)) and a muted mic records nobody")
+        }
     }
 
     runSuite("The 15-minute cap's saved words stay: no countdown, no ring, Paste still there") {

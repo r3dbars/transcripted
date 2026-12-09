@@ -149,16 +149,25 @@ enum DictationRetainedAudioRetry {
         var afterStop: @MainActor () -> Void
     }
 
-    static func run(_ steps: Steps) async {
+    enum Outcome: Equatable {
+        case checkpointTimedOut
+        /// The take can't be retried any more; nothing was shown for it.
+        case notRetried
+        case readmitted
+    }
+
+    @discardableResult
+    static func run(_ steps: Steps) async -> Outcome {
         guard await steps.waitForCheckpoint() else {
             steps.onCheckpointTimeout()
-            return
+            return .checkpointTimedOut
         }
-        guard steps.canRetry() else { return }
+        guard steps.canRetry() else { return .notRetried }
         steps.resetStopGate()
         steps.readmit()
         steps.stopWithoutPaste()
         steps.afterStop()
+        return .readmitted
     }
 }
 

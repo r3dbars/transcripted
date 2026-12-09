@@ -172,16 +172,19 @@ func testDictationTerminationCheckpoint() async {
                 afterStop: { events.append("afterStop") }
             )
         }
-        await DictationRetainedAudioRetry.run(steps(settles: true, canRetry: true))
+        assertEqual(await DictationRetainedAudioRetry.run(steps(settles: true, canRetry: true)), .readmitted)
         assertEqual(
             events, ["wait", "canRetry", "resetGate", "readmit", "stopWithoutPaste", "afterStop"],
             "stop ownership resets only after the old checkpoint settles, then the no-paste stop runs"
         )
         events = []
-        await DictationRetainedAudioRetry.run(steps(settles: false, canRetry: true))
+        assertEqual(await DictationRetainedAudioRetry.run(steps(settles: false, canRetry: true)), .checkpointTimedOut)
         assertEqual(events, ["wait", "timeout"], "a stalled old checkpoint never readmits the take")
         events = []
-        await DictationRetainedAudioRetry.run(steps(settles: true, canRetry: false))
+        assertEqual(
+            await DictationRetainedAudioRetry.run(steps(settles: true, canRetry: false)), .notRetried,
+            "a take that can't be retried says so, so the island can close"
+        )
         assertEqual(events, ["wait", "canRetry"], "a take that can't be retried is left alone")
     }
 
