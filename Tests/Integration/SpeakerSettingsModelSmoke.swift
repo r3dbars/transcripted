@@ -536,7 +536,150 @@ import TranscriptedCore
         check(model.reviewStack.calls.isEmpty, "a skipped meeting has no card")
         check(fixture.database.getSpeaker(id: left.id)?.displayName == nil, "the unanswered voice stays unnamed for later")
         check(model.directoryProfiles.contains { $0.id == left.id }, "and is listed under Not named yet")
+        check(model.meetingReview.meetingsDone == 0, "skipping the last card means the next visit starts at Meeting 1")
         print("whoSpokeSkipSavesAnswersAndSkipsTheRest: answered voice named, the other left in the list")
+    }
+
+    /// The meetings folder the model reads, changed by a test the way a
+    /// library move changes it under an open window. Nil stands for a custom
+    /// library that went offline (the fail-closed folder reads nil then).
+    final class MeetingsFolder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var url: URL? // guarded by lock
+        init(_ url: URL?) { self.url = url }
+        var current: URL? {
+            get { lock.withLock { url } }
+            set { lock.withLock { url = newValue } }
+        }
+    }
+
+    /// Calls `start` and waits until the snapshot it causes has published.
+    @MainActor static func published(_ model: SpeakerPeopleSettingsViewModel, _ start: () -> Void) async {
+        await withCheckedContinuation { continuation in
+            var observation: AnyCancellable?
+            observation = model.$profiles.dropFirst().sink { _ in
+                // @Published emits before the setter lands; read it next turn.
+                DispatchQueue.main.async {
+                    guard observation != nil else { return }
+                    observation?.cancel()
+                    observation = nil
+                    continuation.resume()
+                }
+            }
+            start()
+        }
+    }
+
+    @MainActor static func readingThePageLeavesDontKeepDeletionsFree() async throws {
+        let fixture = try Fixture()
+        defer { try? fixture.close() }
+        let voice = try fixture.voice(name: "Rosa Diaz")
+        let model = await fixture.load()
+        check(SpeakerAnswersGeneration.isUnchanged(since: SpeakerAnswersGeneration.current),
+            "a finished Speakers read leaves no edit in flight, so Don't keep audio can still go early")
+        await published(model) { model.refresh() }
+        check(SpeakerAnswersGeneration.isUnchanged(since: SpeakerAnswersGeneration.current),
+            "a second read leaves no edit in flight either")
+        let renamed = await withCheckedContinuation { continuation in
+            model.rename(profile: voice, to: "Rosa D") { continuation.resume(returning: $0) }
+        }
+        check(renamed && SpeakerAnswersGeneration.isUnchanged(since: SpeakerAnswersGeneration.current),
+            "a finished edit ends its hold on Don't keep deletions")
+        print("readingThePageLeavesDontKeepDeletionsFree: reads and edits leave no hold behind")
+    }
+
+    @MainActor static func movedLibraryIsReadAndRewrittenWhereItIsNow() async throws {
+        let fixture = try Fixture()
+        defer { try? fixture.close() }
+        let voice = try fixture.voice()
+        let old = try fixture.meeting(voice: voice, filename: "planning")
+        let movedFolder = fixture.root.appendingPathComponent("moved-library", isDirectory: true)
+        try FileManager.default.createDirectory(at: movedFolder, withIntermediateDirectories: true)
+        let folder = MeetingsFolder(fixture.transcripts)
+        let store = SpeakerSettingsStore(speakerDatabase: fixture.database, transcriptDirectory: fixture.transcripts,
+            preferredClipsDirectory: fixture.clips, legacyClipsDirectory: fixture.clips)
+        let model = SpeakerPeopleSettingsViewModel(speakerDatabase: store, transcriptDirectoryProvider: { folder.current },
+            preferredClipsDirectory: fixture.clips, legacyClipsDirectory: fixture.clips, reviewDefaults: fixture.defaults)
+        fixture.model = model
+        if !model.hasLoadedProfiles { await published(model) {} }
+        check(model.reviewQueueItems.count == 1, "the meeting waits for a name in the library it was saved in")
+
+        let moved = movedFolder.appendingPathComponent(old.lastPathComponent)
+        try FileManager.default.moveItem(at: old, to: moved)
+        folder.current = movedFolder
+        await published(model) { model.refresh() }
+        check(model.reviewQueueItems.map { $0.transcriptURL.standardizedFileURL } == [moved.standardizedFileURL],
+            "after a library move the same window finds the meeting where it lives now")
+
+        let saved = await save(model, item: model.reviewQueueItems[0], name: "Rosa Diaz")
+        guard let saved, let named = model.profiles.first(where: { $0.id == saved.personID }) else {
+            fatalError("FAIL: naming the voice in the moved library saves")
+        }
+        let renamed = await withCheckedContinuation { continuation in
+            model.rename(profile: named, to: "Rosa Lopez") { continuation.resume(returning: $0) }
+        }
+        let contents = try String(contentsOf: moved, encoding: .utf8)
+        check(renamed && contents.contains("Rosa Lopez"),
+            "a rename after the move rewrites the past meeting in the moved library")
+        print("movedLibraryIsReadAndRewrittenWhereItIsNow: review and rename follow the library")
+    }
+
+    @MainActor static func offlineLibraryIsNeitherScannedNorRewritten() async throws {
+        let fixture = try Fixture()
+        defer { try? fixture.close() }
+        let voice = try fixture.voice()
+        // `fixture.transcripts` stands in for the default library, which still
+        // holds an older meeting with this voice; the custom library holds the
+        // current one.
+        let olderInDefault = try fixture.meeting(voice: voice, filename: "older")
+        let customFolder = fixture.root.appendingPathComponent("custom-library", isDirectory: true)
+        try FileManager.default.createDirectory(at: customFolder, withIntermediateDirectories: true)
+        let staged = try fixture.meeting(voice: voice, filename: "current")
+        let current = customFolder.appendingPathComponent(staged.lastPathComponent)
+        try FileManager.default.moveItem(at: staged, to: current)
+        let olderBefore = try Data(contentsOf: olderInDefault)
+
+        let folder = MeetingsFolder(customFolder)
+        let store = SpeakerSettingsStore(speakerDatabase: fixture.database, transcriptDirectory: fixture.transcripts,
+            preferredClipsDirectory: fixture.clips, legacyClipsDirectory: fixture.clips)
+        let model = SpeakerPeopleSettingsViewModel(speakerDatabase: store, transcriptDirectoryProvider: { folder.current },
+            preferredClipsDirectory: fixture.clips, legacyClipsDirectory: fixture.clips, reviewDefaults: fixture.defaults)
+        fixture.model = model
+        if !model.hasLoadedProfiles { await published(model) {} }
+        check(model.reviewQueueItems.map { $0.transcriptURL.standardizedFileURL } == [current.standardizedFileURL],
+            "while the custom library is there, only its meetings wait for a name")
+        let saved = await save(model, item: model.reviewQueueItems[0], name: "Rosa Diaz")
+        check(saved?.personID == voice.id, "naming the voice in the custom library saves")
+        check(try Data(contentsOf: olderInDefault) == olderBefore, "naming it leaves the default library alone")
+        let currentBefore = try Data(contentsOf: current)
+
+        folder.current = nil
+        await published(model) { model.refresh() }
+        check(model.reviewQueueItems.isEmpty,
+            "with the custom library offline, Who spoke? lists nothing, not the default library's meetings")
+        check(model.profiles.contains { $0.id == voice.id }, "saved people still show while the library is offline")
+        guard let named = model.profiles.first(where: { $0.id == voice.id }) else {
+            fatalError("FAIL: the named voice is listed")
+        }
+
+        let renamed = await withCheckedContinuation { continuation in
+            model.rename(profile: named, to: "Rosa Lopez") { continuation.resume(returning: $0) }
+        }
+        check(!renamed, "a rename while the library is offline reports failure, so the row says to try again")
+        check(try Data(contentsOf: olderInDefault) == olderBefore,
+            "and leaves the default library's older transcript untouched")
+        check(try Data(contentsOf: current) == currentBefore, "and the offline library's transcript untouched")
+        check(fixture.database.getSpeaker(id: voice.id)?.displayName == "Rosa Diaz", "and keeps the saved name")
+
+        folder.current = customFolder
+        let renamedBack = await withCheckedContinuation { continuation in
+            model.rename(profile: named, to: "Rosa Lopez") { continuation.resume(returning: $0) }
+        }
+        let currentAfter = try String(contentsOf: current, encoding: .utf8)
+        check(renamedBack && currentAfter.contains("Rosa Lopez"),
+            "once the library is back, the same rename rewrites its transcript")
+        check(try Data(contentsOf: olderInDefault) == olderBefore, "and still not the default library's")
+        print("offlineLibraryIsNeitherScannedNorRewritten: nothing read or rewritten behind an offline library")
     }
 
     @MainActor static func main() async throws {
@@ -555,6 +698,9 @@ import TranscriptedCore
         try await whoSpokeSkipSavesAnswersAndSkipsTheRest()
         try await whoSpokeTwoMeetingsNamingOneNewPersonMakeOnePerson()
         try await whoSpokeFailedSaveKeepsTheMeetingAndSaysSo()
+        try await readingThePageLeavesDontKeepDeletionsFree()
+        try await movedLibraryIsReadAndRewrittenWhereItIsNow()
+        try await offlineLibraryIsNeitherScannedNorRewritten()
         print("Speaker settings model smoke: \(assertions) assertions passed")
     }
 }

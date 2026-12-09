@@ -63,7 +63,9 @@ enum SpeakerNameSelectionPolicy {
 
     /// Directory / people-list filter. Same name matcher as `sortedLabels`
     /// (and therefore the island and the main-app typing list). An empty
-    /// query keeps everyone. A UUID substring still finds unnamed voices.
+    /// query keeps everyone. A UUID fragment (4+ hex digits) still finds
+    /// unnamed voices; a named person is found by name only, so typing "D"
+    /// doesn't match every hidden id with a d in it.
     static func matchingProfiles<Profile>(
         _ profiles: [Profile],
         query: String,
@@ -73,11 +75,12 @@ enum SpeakerNameSelectionPolicy {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return profiles }
         let needle = normalizedSearchText(trimmed)
+        let looksLikeIDFragment = needle.allSatisfy { $0.isHexDigit || $0 == "-" }
+            && needle.filter(\.isHexDigit).count >= 4
         return profiles.filter { profile in
-            if let name = displayName(profile), matches(name, query: trimmed) {
-                return true
-            }
-            return normalizedSearchText(id(profile).uuidString).contains(needle)
+            let name = displayName(profile)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !name.isEmpty { return matches(name, query: trimmed) }
+            return looksLikeIDFragment && normalizedSearchText(id(profile).uuidString).contains(needle)
         }
     }
 

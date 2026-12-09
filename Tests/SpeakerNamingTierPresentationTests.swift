@@ -36,6 +36,11 @@ func testSpeakerNamingTierPresentation() {
             P.explanation(name: "Maya Patel", confirmed: 6, required: 5, tier: .learning, isTrusted: false),
             "A recent correction paused auto-naming for Maya. Keep confirming Maya until the voice is a clear match again."
         )
+        assertEqual(
+            P.explanation(name: "Maya Patel", confirmed: 1, required: 5, tier: .new, isTrusted: false),
+            "A recent correction paused auto-naming for Maya. Keep confirming Maya until the voice is a clear match again.",
+            "a new person on probation gets the same hover as the row's Checking"
+        )
     }
 
     runSuite("Every contextual hover and review promise keeps its meeting scope") {

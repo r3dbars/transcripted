@@ -95,7 +95,12 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
     private var editsWaitingForVoiceprintMigration: [() -> Void] = []
 
     private let speakerDatabase: SpeakerSettingsStore
-    private let transcriptDirectory: URL
+    /// Read again for every snapshot and edit, on the snapshot queue, so a
+    /// library moved while the window stays open is scanned and rewritten
+    /// where it lives now, not where it was when the window was made. Nil
+    /// while the configured library is unavailable: then nothing is scanned
+    /// and no transcript is rewritten, never the default library instead.
+    private let transcriptDirectoryProvider: @Sendable () -> URL?
     private let reviewDefaults: UserDefaults
     private let preferredClipsDirectory: URL
     private let legacyClipsDirectory: URL
@@ -118,21 +123,7 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
     private let snapshotQueue = DispatchQueue(label: "Transcripted.SpeakerPeople.snapshot", qos: .userInitiated)
     private let duplicateCache = SpeakerDuplicateSnapshotCache()
 
-    private struct Snapshot {
-        let profiles: [SpeakerProfile]
-        let duplicateCandidates: [SpeakerDuplicateCandidate]
-        let duplicateProfileIDs: Set<UUID>
-        let duplicateCountsByProfileID: [UUID: Int]
-        let mergeTargetIndex: SpeakerMergeTargetIndex
-        let clipURLsByProfileID: [UUID: URL]
-        let clipQuotesByProfileID: [UUID: String]
-        let reviewQueueItems: [SpeakerPendingReviewItem]
-        let undoableMergesByTargetID: [UUID: SpeakerSettingsStore.MergeRecord]
-        let namingStandingsByProfileID: [UUID: SpeakerNamingStanding]
-        var profileSurvivors: [UUID: UUID] = [:]
-    }
-
-    init(
+    convenience init(
         speakerDatabase: SpeakerSettingsStore,
         transcriptDirectory: URL = SpeakerSettingsStore.defaultTranscriptDirectory,
         preferredClipsDirectory: URL,
@@ -140,13 +131,28 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
         voiceprintMigrationGate: SpeakerSettingsMigration? = nil,
         reviewDefaults: UserDefaults = .standard
     ) {
-        self.speakerDatabase = speakerDatabase.configured(
-            transcriptDirectory: transcriptDirectory, preferredClipsDirectory: preferredClipsDirectory,
-            legacyClipsDirectory: legacyClipsDirectory
+        self.init(
+            speakerDatabase: speakerDatabase,
+            transcriptDirectoryProvider: { transcriptDirectory },
+            preferredClipsDirectory: preferredClipsDirectory,
+            legacyClipsDirectory: legacyClipsDirectory,
+            voiceprintMigrationGate: voiceprintMigrationGate,
+            reviewDefaults: reviewDefaults
         )
+    }
+
+    init(
+        speakerDatabase: SpeakerSettingsStore,
+        transcriptDirectoryProvider: @escaping @Sendable () -> URL?,
+        preferredClipsDirectory: URL,
+        legacyClipsDirectory: URL = SpeakerSettingsStore.defaultLegacyClipsDirectory,
+        voiceprintMigrationGate: SpeakerSettingsMigration? = nil,
+        reviewDefaults: UserDefaults = .standard
+    ) {
+        self.speakerDatabase = speakerDatabase
+        self.transcriptDirectoryProvider = transcriptDirectoryProvider
         self.preferredClipsDirectory = preferredClipsDirectory
         self.legacyClipsDirectory = legacyClipsDirectory
-        self.transcriptDirectory = transcriptDirectory
         self.reviewDefaults = reviewDefaults
         self.skippedCallKeys = SpeakerReviewSkippedCalls.load(defaults: reviewDefaults)
         Self.live = self
@@ -311,17 +317,21 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
 
     private func startRefresh() {
         let revision = snapshotPublication.beginRead()
-        // From queueing until the edit has run, no "Don't keep" decision
-        // taken on the old answers is carried out.
-        SpeakerAnswersGeneration.beginEdit()
+        // A read changes no answers, but a "Don't keep" decision taken before
+        // it is decided again on what it publishes. Only edits hold deletions
+        // off (`runEditInBackground`); a read must not, or nothing would end it.
+        SpeakerAnswersGeneration.bump()
         let speakerDatabase = self.speakerDatabase
-        let transcriptDirectory = self.transcriptDirectory
+        let transcriptDirectoryProvider = self.transcriptDirectoryProvider
         let preferredClipsDirectory = self.preferredClipsDirectory
         let legacyClipsDirectory = self.legacyClipsDirectory
         let duplicateCache = self.duplicateCache
         snapshotQueue.async { [weak self] in
+            let transcriptDirectory = transcriptDirectoryProvider()
             let snapshot = Self.snapshot(
-                from: speakerDatabase,
+                from: Self.store(speakerDatabase, transcriptDirectory: transcriptDirectory,
+                                 preferredClipsDirectory: preferredClipsDirectory,
+                                 legacyClipsDirectory: legacyClipsDirectory),
                 transcriptDirectory: transcriptDirectory,
                 preferredClipsDirectory: preferredClipsDirectory,
                 legacyClipsDirectory: legacyClipsDirectory,
@@ -372,8 +382,7 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
         let speakerId = item.speakerId
         let queuedReviewItems = reviewQueueItems.filter { $0.speakerId == speakerId }
         let matchingReviewItems = queuedReviewItems.isEmpty ? [item] : queuedReviewItems
-        let speakerDatabase = self.speakerDatabase
-        runEditInBackground(completion: completion) {
+        runEditInBackground(completion: completion) { speakerDatabase in
             speakerDatabase.nameReviewedVoice(speakerId: speakerId, trimmed: trimmed, matchingReviewItems: matchingReviewItems.map(Self.reviewRow))
         }
     }
@@ -402,9 +411,8 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
         let queuedReviewItems = reviewQueueItems.filter { $0.speakerId == sourceId }
         let matchingReviewItems = queuedReviewItems.isEmpty ? [item] : queuedReviewItems
         let confirmedTranscriptIds = matchingReviewItems.compactMap(\.transcriptId)
-        let speakerDatabase = self.speakerDatabase
 
-        runEditInBackground(completion: completion) {
+        runEditInBackground(completion: completion) { speakerDatabase in
             speakerDatabase.mergeReviewedVoice(sourceId: sourceId, targetId: targetId, rows: matchingReviewItems.map(Self.reviewRow), confirmedTranscriptIds: confirmedTranscriptIds)
         }
     }
@@ -480,8 +488,7 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
         }
 
         let profileId = profile.id
-        let speakerDatabase = self.speakerDatabase
-        runEditInBackground(completion: completion) {
+        runEditInBackground(completion: completion) { speakerDatabase in
             speakerDatabase.rename(profileId: profileId, trimmed: trimmed)
         }
     }
@@ -503,9 +510,8 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
 
         let sourceId = source.id
         let targetId = target.id
-        let speakerDatabase = self.speakerDatabase
 
-        runEditInBackground(completion: completion) {
+        runEditInBackground(completion: completion) { speakerDatabase in
             speakerDatabase.merge(sourceId: sourceId, targetId: targetId)
         }
     }
@@ -522,11 +528,10 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
             self?.delete(profile: profile, completion: completion)
         }) { return }
         let profileId = profile.id
-        let speakerDatabase = self.speakerDatabase
         let preferredClipsDirectory = self.preferredClipsDirectory
         let legacyClipsDirectory = self.legacyClipsDirectory
 
-        runEditInBackground(completion: completion) {
+        runEditInBackground(rewritesTranscripts: false, completion: completion) { speakerDatabase in
             // A closed database reads as missing, so require the row first.
             guard speakerDatabase.getSpeaker(id: profileId) != nil else { return false }
             speakerDatabase.deleteSpeaker(id: profileId)
@@ -581,9 +586,8 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
             self?.unmerge(into: profile, completion: completion)
         }) { return }
         let targetId = profile.id
-        let speakerDatabase = self.speakerDatabase
 
-        runEditInBackground(completion: completion) {
+        runEditInBackground(rewritesTranscripts: false, completion: completion) { speakerDatabase in
             speakerDatabase.unmergeMostRecent(forTargetId: targetId)
         }
     }
@@ -594,15 +598,20 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
     /// main actor the whole way, so callers can pass any main-thread closure.
     /// `Task.immediate` hands the edit to the queue before this returns, so it
     /// starts right after the caller's voiceprint-migration check, not a turn later.
+    /// An edit that `rewritesTranscripts` fails without running while the
+    /// meetings folder is unavailable, so it never rewrites the default
+    /// library behind an offline custom one; the row shows its usual error.
     private func runEditInBackground(
+        rewritesTranscripts: Bool = true,
         completion: (@MainActor (Bool) -> Void)?,
-        _ edit: @escaping @Sendable () -> Bool
+        _ edit: @escaping @Sendable (SpeakerSettingsStore) -> Bool
     ) {
-        // Before the edit runs: a "Don't keep" decision taken on the old
-        // answers is dropped, not carried out.
-        SpeakerAnswersGeneration.bump()
+        // From queueing until the edit has run, no "Don't keep" decision
+        // taken on the old answers is carried out. The queued block below
+        // always runs, so its `endEdit()` always balances this.
+        SpeakerAnswersGeneration.beginEdit()
         let speakerDatabase = self.speakerDatabase
-        let transcriptDirectory = self.transcriptDirectory
+        let transcriptDirectoryProvider = self.transcriptDirectoryProvider
         let preferredClipsDirectory = self.preferredClipsDirectory
         let legacyClipsDirectory = self.legacyClipsDirectory
         let duplicateCache = self.duplicateCache
@@ -611,10 +620,14 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
         Task.immediate { @MainActor [weak self] in
             let (didSucceed, snapshot) = await withCheckedContinuation { continuation in
                 snapshotQueue.async {
-                    let didSucceed = edit()
+                    let transcriptDirectory = transcriptDirectoryProvider()
+                    let store = Self.store(speakerDatabase, transcriptDirectory: transcriptDirectory,
+                                           preferredClipsDirectory: preferredClipsDirectory,
+                                           legacyClipsDirectory: legacyClipsDirectory)
+                    let didSucceed = (transcriptDirectory != nil || !rewritesTranscripts) && edit(store)
                     SpeakerAnswersGeneration.endEdit()
                     let snapshot = Self.snapshot(
-                        from: speakerDatabase,
+                        from: store,
                         transcriptDirectory: transcriptDirectory,
                         preferredClipsDirectory: preferredClipsDirectory,
                         legacyClipsDirectory: legacyClipsDirectory,
@@ -647,110 +660,5 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
         // What still needs a name may have changed; "Don't keep" meeting
         // audio waits on it.
         NotificationCenter.default.post(name: .speakerReviewAnswersDidChange, object: nil)
-    }
-
-    nonisolated private static func snapshot(
-        from speakerDatabase: SpeakerSettingsStore,
-        transcriptDirectory: URL,
-        preferredClipsDirectory: URL,
-        legacyClipsDirectory: URL,
-        duplicateCache: SpeakerDuplicateSnapshotCache
-    ) -> Snapshot {
-        let profiles = sortedProfiles(from: speakerDatabase)
-        // Look up each visible speaker's newest still-undoable merge directly (indexed
-        // per-target query) so undo never disappears once merge history grows past a cap.
-        var undoableMergesByTargetID: [UUID: SpeakerSettingsStore.MergeRecord] = [:]
-        for profile in profiles {
-            if let record = speakerDatabase.undoableMerge(forTargetId: profile.id) {
-                undoableMergesByTargetID[profile.id] = record
-            }
-        }
-        var result = snapshot(
-            from: profiles,
-            transcriptDirectory: transcriptDirectory,
-            preferredClipsDirectory: preferredClipsDirectory,
-            legacyClipsDirectory: legacyClipsDirectory,
-            undoableMergesByTargetID: undoableMergesByTargetID,
-            namingStandingsByProfileID: speakerDatabase.namingStandings(for: profiles),
-            duplicateCache: duplicateCache
-        )
-        let current = Set(profiles.map(\.id))
-        let missing = Set(result.reviewQueueItems.flatMap { $0.meetingSpeakers.compactMap(\.profileID) }).subtracting(current)
-        result.profileSurvivors = speakerDatabase.mergeSurvivors(of: missing)
-        return result
-    }
-
-    nonisolated private static func snapshot(
-        from profiles: [SpeakerProfile],
-        transcriptDirectory: URL,
-        preferredClipsDirectory: URL,
-        legacyClipsDirectory: URL,
-        undoableMergesByTargetID: [UUID: SpeakerSettingsStore.MergeRecord],
-        namingStandingsByProfileID: [UUID: SpeakerNamingStanding],
-        duplicateCache: SpeakerDuplicateSnapshotCache
-    ) -> Snapshot {
-        let duplicateCandidates = duplicateCache.candidates(from: profiles, build: duplicateCandidates)
-        var duplicateCountsByProfileID: [UUID: Int] = [:]
-        var duplicatePeerIDsByProfileID: [UUID: Set<UUID>] = [:]
-
-        for candidate in duplicateCandidates {
-            let sourceID = candidate.source.id
-            let targetID = candidate.target.id
-            duplicateCountsByProfileID[sourceID, default: 0] += 1
-            duplicateCountsByProfileID[targetID, default: 0] += 1
-            duplicatePeerIDsByProfileID[sourceID, default: []].insert(targetID)
-            duplicatePeerIDsByProfileID[targetID, default: []].insert(sourceID)
-        }
-
-        let duplicateProfileIDs = Set(duplicateCountsByProfileID.keys)
-        let mergeTargetIndex = SpeakerMergeTargetIndex(
-            profiles: profiles,
-            duplicatePeerIDsByProfileID: duplicatePeerIDsByProfileID
-        )
-
-        var clipURLsByProfileID: [UUID: URL] = [:]
-        var clipQuotesByProfileID: [UUID: String] = [:]
-        for profile in profiles {
-            if let url = SpeakerClipLibrary.clipURL(
-                for: profile.id,
-                preferredClipsDirectory: preferredClipsDirectory,
-                legacyClipsDirectory: legacyClipsDirectory
-            ) {
-                clipURLsByProfileID[profile.id] = url
-                if let quote = SpeakerClipLibrary.sampleText(nextTo: url) {
-                    clipQuotesByProfileID[profile.id] = quote
-                }
-            }
-        }
-
-        let reviewQueueItems = SpeakerReviewQueueScanner.loadPendingItems(
-            transcriptsDirectory: transcriptDirectory,
-            profiles: profiles,
-            clipURLsByProfileID: clipURLsByProfileID,
-            clipQuotesByProfileID: clipQuotesByProfileID
-        )
-
-        return Snapshot(
-            profiles: profiles,
-            duplicateCandidates: duplicateCandidates,
-            duplicateProfileIDs: duplicateProfileIDs,
-            duplicateCountsByProfileID: duplicateCountsByProfileID,
-            mergeTargetIndex: mergeTargetIndex,
-            clipURLsByProfileID: clipURLsByProfileID,
-            clipQuotesByProfileID: clipQuotesByProfileID,
-            reviewQueueItems: reviewQueueItems,
-            undoableMergesByTargetID: undoableMergesByTargetID,
-            namingStandingsByProfileID: namingStandingsByProfileID
-        )
-    }
-
-    nonisolated private static func sortedProfiles(from speakerDatabase: SpeakerSettingsStore) -> [SpeakerProfile] {
-        speakerDatabase.allSpeakers().sorted { lhs, rhs in
-            let lhsNamed = (lhs.displayName?.isEmpty == false)
-            let rhsNamed = (rhs.displayName?.isEmpty == false)
-            if lhsNamed != rhsNamed { return lhsNamed && !rhsNamed }
-            if lhs.callCount != rhs.callCount { return lhs.callCount > rhs.callCount }
-            return lhs.lastSeen > rhs.lastSeen
-        }
     }
 }

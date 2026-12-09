@@ -123,6 +123,10 @@ func testSpeakerMergeTargets() {
         assertNil(reason(nil, nil, voice: 0.99, lhsDisputes: 1), "a disputed profile never voice-matches")
         assertNil(reason("Al", "Al Smith", voice: nil), "names under 3 letters don't count as related")
         assertNil(reason("Alice", "Bob", voice: nil))
+        assertEqual(reason("Alex", "Alexander", voice: nil), .similarName, "a name that starts another is related")
+        assertEqual(reason("Kim", "Alex Kim", voice: nil), .similarName, "a name that starts a later word is related")
+        assertNil(reason("Ian", "Brian", voice: nil), "a name inside another word is a different person")
+        assertNil(reason("Dan", "Jordan", voice: nil), "a name at the end of another word is a different person")
     }
 }
 

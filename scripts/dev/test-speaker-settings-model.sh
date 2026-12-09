@@ -49,6 +49,7 @@ swiftc -parse-as-library -target arm64-apple-macos26.0 -O \
     Sources/UI/Settings/SpeakerPeopleSettingsViewModel+Review.swift \
     Sources/UI/Settings/SpeakerPeopleSettingsViewModel+Duplicates.swift \
     Sources/UI/Settings/SpeakerPeopleSettingsViewModel+MeetingReview.swift \
+    Sources/UI/Settings/SpeakerPeopleSettingsViewModel+Snapshot.swift \
     Tests/Integration/SpeakerSettingsModelScaffold.swift \
     Tests/Integration/SpeakerSettingsModelSmoke.swift \
     -o "$OUT_DIR/model-smoke" 2>&1 | tee "$OUT_DIR/compile.log"

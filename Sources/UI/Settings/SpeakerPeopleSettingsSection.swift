@@ -99,8 +99,9 @@ struct SpeakerPeopleSettingsSection: View {
             // renamed, merged, or deleted without cycling the stack. When the
             // open card holds every voice the directory stays hidden.
             if model.profiles.isEmpty {
-                // While people are still moving in, "No speakers yet" would be wrong.
-                if !model.isMovingPeopleToNewVoiceModel {
+                // Before the first read, or while people are still moving
+                // in, "No speakers yet" would be wrong.
+                if model.hasLoadedProfiles, !model.isMovingPeopleToNewVoiceModel {
                     SpeakersEmptyStateView(onStartMeeting: onStartMeeting)
                 }
             } else if directoryCount > 0 || !model.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

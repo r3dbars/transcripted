@@ -25,7 +25,11 @@ final class TranscriptedSettingsWindowController: NSWindowController, NSWindowDe
         let speakerDatabase = appState.meetingSession.speakerStoreForSettings()
         let speakerPeopleModel = SpeakerPeopleSettingsViewModel(
             speakerDatabase: speakerDatabase,
-            transcriptDirectory: MeetingStoragePaths.transcriptsFolder,
+            // Read for each snapshot and edit, so a library moved while this
+            // window lives is still the one the Speakers page reads and rewrites.
+            // Fail-closed: an offline custom library reads as nil, never as
+            // the default library.
+            transcriptDirectoryProvider: { MeetingStoragePaths.speakerReviewTranscriptsFolder },
             preferredClipsDirectory: MeetingStoragePaths.speakerClipsFolder,
             voiceprintMigrationGate: appState.meetingSession.speakerMigrationForSettings
         )

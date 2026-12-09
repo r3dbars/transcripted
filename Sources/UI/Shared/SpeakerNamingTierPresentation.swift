@@ -36,7 +36,9 @@ enum SpeakerNamingTierPresentation {
         case .auto:
             let match = contextual ? "when the voice is a clear match and meeting context supports it" : "when the voice is a clear match"
             return "Confirmed in \(meetings(confirmed)). Transcripted names \(first) on its own \(match)."
-        case .learning where !isTrusted:
+        case .learning where !isTrusted, .new where !isTrusted:
+            // On probation the row says "Checking", whatever the tier, so the
+            // hover explains that rather than promise a count.
             return "A recent correction paused auto-naming for \(first). Keep confirming \(first) until the voice is a clear match again."
         case .learning, .new:
             let left = max(0, required - confirmed)
