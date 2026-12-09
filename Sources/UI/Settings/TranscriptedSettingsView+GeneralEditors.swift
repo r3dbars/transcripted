@@ -613,6 +613,9 @@ extension TranscriptedSettingsView {
             .task {
                 pastMeetingsModel.sheetOpened(rows: pastMeetingsRows)
             }
+            .onDisappear {
+                pastMeetingsModel.sheetClosed()
+            }
             .onChange(of: customDictionaryRows) { _, _ in
                 pastMeetingsModel.update(rows: pastMeetingsRows)
             }

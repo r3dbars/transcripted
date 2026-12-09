@@ -391,7 +391,11 @@ struct MeetingsPageClock: Equatable {
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.calendar == rhs.calendar
+        // Copies of one clock share its cache, and every field is a `let` set
+        // in the same init, so they're equal without comparing the
+        // autoupdating calendar, locale and time zone on every card.
+        if lhs.cache === rhs.cache { return true }
+        return lhs.calendar == rhs.calendar
             && lhs.locale == rhs.locale
             && lhs.timeZone == rhs.timeZone
             && lhs.now == rhs.now

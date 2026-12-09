@@ -117,15 +117,18 @@ final class SpeakerClipPlayback: ObservableObject {
             await MainActor.run { [weak self] in
                 guard let self, self.retainedPlaybackGeneration == generation, self.pendingLoadURL == url else { return }
                 self.pendingLoadURL = nil
-                self.lastLoadedPlay = LoadedPlay(wavData: wavData, quote: quote, sha256: digest)
                 guard let sound else { return }
                 sound.delegate = self.playbackDelegate
                 if sound.play() {
+                    self.lastLoadedPlay = LoadedPlay(wavData: wavData, quote: quote, sha256: digest)
                     self.activeURL = url
                     self.activeValidatedQuote = quote
                     self.activeWavSHA256 = digest
                     self.activeSound = sound
                     self.notifyStateDidChange()
+                } else {
+                    // Nothing is playing, so don't keep the clip's bytes.
+                    sound.delegate = nil
                 }
             }
         }
@@ -227,18 +230,37 @@ protocol SpeakerRetainedAudioPlayer: AnyObject {
     func unload()
 }
 
+///
+/// The `AVPlayer` is made on the first `load` and let go on `unload`, so the
+/// shared clip player (which the main window's close stops) never stands up
+/// AVFoundation playback for someone who never plays a retained sample. A
+/// player passed to `init` (tests) is kept for the object's life.
 @MainActor
 final class AVPlayerRetainedAudioPlayer: SpeakerRetainedAudioPlayer {
-    private let player: AVPlayer
+    private let injectedPlayer: AVPlayer?
+    private var lazyPlayer: AVPlayer?
     private var observers: [NSObjectProtocol] = []
     private var statusObserver: NSKeyValueObservation?
 
-    nonisolated init(player: AVPlayer = AVPlayer()) {
-        self.player = player
+    nonisolated init(player: AVPlayer? = nil) {
+        injectedPlayer = player
+    }
+
+    /// True while a player exists (for tests).
+    var hasPlayer: Bool { injectedPlayer != nil || lazyPlayer != nil }
+
+    private var currentPlayer: AVPlayer? { injectedPlayer ?? lazyPlayer }
+
+    private func playerForLoad() -> AVPlayer {
+        if let player = currentPlayer { return player }
+        let player = AVPlayer()
+        lazyPlayer = player
+        return player
     }
 
     func load(_ url: URL, endTime: Double, onEnd: @escaping @MainActor @Sendable () -> Void) {
         removeObservers()
+        let player = playerForLoad()
         let item = AVPlayerItem(url: url)
         item.forwardPlaybackEndTime = CMTime(seconds: endTime, preferredTimescale: 600)
         player.replaceCurrentItem(with: item)
@@ -258,6 +280,10 @@ final class AVPlayerRetainedAudioPlayer: SpeakerRetainedAudioPlayer {
     }
 
     func seek(to time: Double, completion: @escaping @MainActor @Sendable (Bool) -> Void) {
+        guard let player = currentPlayer else {
+            Task { @MainActor in completion(false) }
+            return
+        }
         player.seek(
             to: CMTime(seconds: time, preferredTimescale: 600),
             toleranceBefore: .zero,
@@ -268,13 +294,15 @@ final class AVPlayerRetainedAudioPlayer: SpeakerRetainedAudioPlayer {
     }
 
     func play() {
-        player.play()
+        currentPlayer?.play()
     }
 
     func unload() {
         removeObservers()
+        guard let player = currentPlayer else { return }
         player.pause()
         player.replaceCurrentItem(with: nil)
+        lazyPlayer = nil
     }
 
     private func removeObservers() {
