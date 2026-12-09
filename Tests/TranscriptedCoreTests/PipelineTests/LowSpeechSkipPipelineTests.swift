@@ -354,6 +354,26 @@ extension TranscriptionTaskManagerMetadataTests {
         [Float](repeating: 0, count: Int(seconds * 16_000))
     }
 
+    /// A call track where the other side says one 2 s thing, then is silent.
+    private func lowSpeechOneWordCall(seconds: Double) -> [Float] {
+        lowSpeechVoice(seconds: 2, level: 0.05) + silence(seconds - 2)
+    }
+
+    /// Two sounds at once, sample by sample (the shorter one sets the length).
+    private func lowSpeechMixed(_ a: [Float], _ b: [Float]) -> [Float] {
+        zip(a, b).map { $0 + $1 }
+    }
+
+    /// A steady fan: flat noise louder than the room tone (about 0.002 RMS)
+    /// but under the mic's 0.003 speech threshold. Fixed seed.
+    private func lowSpeechFan(seconds: Double) -> [Float] {
+        var state: UInt32 = 0x1234_5678
+        return (0..<Int(seconds * 16_000)).map { _ in
+            state = state &* 1_664_525 &+ 1_013_904_223
+            return (Float(state >> 8) / Float(1 << 24) - 0.5) * 0.0069
+        }
+    }
+
     /// `count` turns of `length` seconds, starting every `every` seconds.
     private func lowSpeechTurns(_ count: Int, length: Double, every: Double) -> [SpeakerSegment] {
         (0..<count).map { turn in
@@ -463,7 +483,8 @@ extension TranscriptionTaskManagerMetadataTests {
             diarizedSegments: lowSpeechTurns(1, length: 2, every: 1)
         )
         try writeLowSpeechSamples(lowSpeechRoomTone(seconds: 50), to: try XCTUnwrap(fixture.mic))
-        try writeLowSpeechSamples(lowSpeechVoice(seconds: 40, level: 0.005) + silence(10), to: try XCTUnwrap(fixture.system))
+        let call = lowSpeechMixed(lowSpeechVoice(seconds: 40, level: 0.005), lowSpeechRoomTone(seconds: 40)) + lowSpeechRoomTone(seconds: 10)
+        try writeLowSpeechSamples(call, to: try XCTUnwrap(fixture.system))
         start(fixture)
         try await waitUntil { fixture.manager.activeCount == 0 }
 
@@ -478,8 +499,10 @@ extension TranscriptionTaskManagerMetadataTests {
             speechToText: LowSpeechPartialMissSpeechToTextEngine(system: ["Okay."], mic: []),
             diarizedSegments: lowSpeechTurns(1, length: 2, every: 1)
         )
-        let mic = lowSpeechVoice(seconds: 1, level: 0.05) + silence(1) + lowSpeechVoice(seconds: 40, level: 0.005) + silence(3)
+        let talk = lowSpeechVoice(seconds: 1, level: 0.05) + silence(1) + lowSpeechVoice(seconds: 40, level: 0.005) + silence(3)
+        let mic = lowSpeechMixed(talk, lowSpeechRoomTone(seconds: 45))
         try writeLowSpeechSamples(mic, to: try XCTUnwrap(fixture.mic))
+        try writeLowSpeechSamples(lowSpeechOneWordCall(seconds: 45), to: try XCTUnwrap(fixture.system))
         start(fixture)
         try await waitUntil { fixture.manager.activeCount == 0 }
 
@@ -500,6 +523,49 @@ extension TranscriptionTaskManagerMetadataTests {
         }
         let mic = silence(5) + knock + silence(4) + lowSpeechVoice(seconds: 40, level: 0.01) + lowSpeechRoomTone(seconds: 10)
         try writeLowSpeechSamples(mic, to: try XCTUnwrap(fixture.mic))
+        try writeLowSpeechSamples(lowSpeechOneWordCall(seconds: 60), to: try XCTUnwrap(fixture.system))
+        start(fixture)
+        try await waitUntil { fixture.manager.activeCount == 0 }
+
+        assertSaved(fixture)
+    }
+
+    func testLowSpeechSkipKeepsQuietTalkFollowedByALongFan() async throws {
+        // A soft remote voice talks for 40 s in a quiet room, then their
+        // open line carries a fan for 500 s: most of the call track is fan
+        // noise, louder than the talk's peaks. The diarizer catches one 2 s
+        // turn and STT reads one word; the mic is room tone.
+        let fixture = try lowSpeechFixture(
+            duration: 540,
+            speechToText: LowSpeechPartialMissSpeechToTextEngine(system: ["Okay."], mic: []),
+            diarizedSegments: lowSpeechTurns(1, length: 2, every: 1)
+        )
+        let quietRoom = lowSpeechRoomTone(seconds: 40).map { $0 * 0.26 }
+        let call = lowSpeechMixed(lowSpeechVoice(seconds: 40, level: 0.003), quietRoom) + lowSpeechFan(seconds: 500)
+        try writeLowSpeechSamples(lowSpeechRoomTone(seconds: 540), to: try XCTUnwrap(fixture.mic))
+        try writeLowSpeechSamples(call, to: try XCTUnwrap(fixture.system))
+        start(fixture)
+        try await waitUntil { fixture.manager.activeCount == 0 }
+
+        assertSaved(fixture)
+    }
+
+    func testLowSpeechSkipKeepsContinuousCompressedCallSpeech() async throws {
+        // 40 s of compressed remote speech: its loudness only swings between
+        // 0.6 and 1, with no pauses. The diarizer catches one 2 s turn and
+        // STT reads one word; the mic is room tone.
+        let fixture = try lowSpeechFixture(
+            duration: 45,
+            speechToText: LowSpeechPartialMissSpeechToTextEngine(system: ["Okay."], mic: []),
+            diarizedSegments: lowSpeechTurns(1, length: 2, every: 1)
+        )
+        let compressed: [Float] = (0..<Int(40 * 16_000)).map { index in
+            let t = Double(index) / 16_000
+            return Float(0.02 * (0.8 + 0.2 * sin(2 * .pi * 4 * t)) * sin(2 * .pi * 180 * t))
+        }
+        let call = lowSpeechMixed(compressed, lowSpeechRoomTone(seconds: 40)) + lowSpeechRoomTone(seconds: 5)
+        try writeLowSpeechSamples(lowSpeechRoomTone(seconds: 45), to: try XCTUnwrap(fixture.mic))
+        try writeLowSpeechSamples(call, to: try XCTUnwrap(fixture.system))
         start(fixture)
         try await waitUntil { fixture.manager.activeCount == 0 }
 

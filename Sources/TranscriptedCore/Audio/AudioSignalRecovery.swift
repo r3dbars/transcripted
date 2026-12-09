@@ -338,22 +338,11 @@ enum AudioSignalRecovery {
     /// again. Speech passes, and so does some bursty noise such as typing,
     /// which is fine because the STT engine then returns no words for it.
     static func hasSpeechLikeModulation(samples: [Float], sampleRate: Double) -> Bool {
-        !speechLikeModulatedSpans(samples: samples, sampleRate: sampleRate).isEmpty
-    }
-
-    /// Where the buffer rises like speech: runs of 30 ms frames that clear
-    /// the same bar `hasSpeechLikeModulation` uses (4x the buffer's
-    /// 20th-percentile frame, and at least `minimumModulatedFrameRMS`), as
-    /// time ranges in seconds. Empty unless those frames add up to
-    /// `minimumModulatedDuration`. The bar is relative to the buffer's own
-    /// quiet floor, so quiet speech counts even under the fixed speech
-    /// thresholds, and one loud knock or one louder voice doesn't raise it.
-    static func speechLikeModulatedSpans(samples: [Float], sampleRate: Double) -> [(start: Double, end: Double)] {
-        guard AudioRecordingFormatPolicy.isUsableSampleRate(sampleRate) else { return [] }
+        guard AudioRecordingFormatPolicy.isUsableSampleRate(sampleRate) else { return false }
         let frameSize = max(1, Int(sampleRate * modulationFrameDuration))
         let frameCount = samples.count / frameSize
         let requiredLoudFrames = Int((minimumModulatedDuration / modulationFrameDuration).rounded(.up))
-        guard frameCount >= requiredLoudFrames else { return [] }
+        guard frameCount >= requiredLoudFrames else { return false }
 
         var frameRMS = [Float](repeating: 0, count: frameCount)
         var centered = [Float](repeating: 0, count: frameSize)
@@ -377,29 +366,18 @@ enum AudioSignalRecovery {
 
         // The quiet floor is the 20th-percentile frame: pauses between words
         // and sentences, or the room tone under them.
-        var sorted = frameRMS
-        sorted.withUnsafeMutableBufferPointer { buf in
+        frameRMS.withUnsafeMutableBufferPointer { buf in
             guard let base = buf.baseAddress else { return }
             vDSP_vsort(base, vDSP_Length(frameCount), 1)
         }
-        let floor = sorted[min(frameCount - 1, frameCount / 5)]
+        let floor = frameRMS[min(frameCount - 1, frameCount / 5)]
         let loudThreshold = max(minimumModulatedFrameRMS, floor * modulationLoudness)
-
-        let frameDuration = Double(frameSize) / sampleRate
-        var spans: [(start: Double, end: Double)] = []
         var loudFrames = 0
-        var runStart: Int?
-        for frame in 0...frameCount {
-            let loud = frame < frameCount && frameRMS[frame] >= loudThreshold
-            if loud {
-                loudFrames += 1
-                if runStart == nil { runStart = frame }
-            } else if let start = runStart {
-                spans.append((start: Double(start) * frameDuration, end: Double(frame) * frameDuration))
-                runStart = nil
-            }
+        for rms in frameRMS where rms >= loudThreshold {
+            loudFrames += 1
+            if loudFrames >= requiredLoudFrames { return true }
         }
-        return loudFrames >= requiredLoudFrames ? spans : []
+        return false
     }
 
     static func padForParakeet(samples: [Float]) -> [Float] {
