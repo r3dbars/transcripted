@@ -139,8 +139,15 @@ public enum CallSpeakerAttributionPolicy {
             let totalSpeech = speech.reduce(0) { $0 + ($1.end - $1.start) }
 
             var overlapByKey: [String: Double] = [:]
+            // Pieces and speech are both sorted and disjoint, so one forward
+            // pass finds each piece's overlapping spans. Spans it skips add
+            // exactly 0 in the per-span sum, so the totals are bit-identical.
+            var firstCandidate = 0
             for piece in evidence {
-                let overlap = overlapSeconds(speech, piece.start, piece.end)
+                while firstCandidate < speech.count, speech[firstCandidate].end <= piece.start {
+                    firstCandidate += 1
+                }
+                let overlap = overlapSeconds(speech, from: firstCandidate, piece.start, piece.end)
                 if overlap > 0 { overlapByKey[piece.key, default: 0] += overlap }
             }
             let evidenceTotal = overlapByKey.values.reduce(0, +)
@@ -201,29 +208,40 @@ public enum CallSpeakerAttributionPolicy {
         // One person's own overlapping intervals are one person, not two.
         let byKey = rawByKey.mapValues { mergedSpans($0) }
 
-        var boundaries: [Double] = []
-        for spans in byKey.values {
+        // Sweep the span edges in time order, keeping the set of people
+        // shown speaking, instead of testing every person's spans at every
+        // elementary interval. A person's merged spans never touch, so at
+        // any edge each person either starts or ends, not both.
+        var startsAt: [Double: [String]] = [:]
+        var endsAt: [Double: [String]] = [:]
+        for (key, spans) in byKey {
             for span in spans {
-                boundaries.append(span.start)
-                boundaries.append(span.end)
+                startsAt[span.start, default: []].append(key)
+                endsAt[span.end, default: []].append(key)
             }
         }
-        boundaries = Array(Set(boundaries)).sorted()
+        let boundaries = Array(Set(startsAt.keys).union(endsAt.keys)).sorted()
         guard boundaries.count >= 2 else { return [] }
 
+        var active = Set<String>()
+        func advance(_ keys: inout Set<String>, past edge: Double) {
+            for key in endsAt[edge] ?? [] { keys.remove(key) }
+            for key in startsAt[edge] ?? [] { keys.insert(key) }
+        }
         var pieces: [EvidencePiece] = []
         for index in 0..<(boundaries.count - 1) {
             let start = boundaries[index]
             let end = boundaries[index + 1]
+            advance(&active, past: start)
+            // Who is speaking at the interval's midpoint, as before. Strictly
+            // inside the gap that is exactly the active set. The midpoint can
+            // only miss the gap for adjacent doubles, infinities or overflow;
+            // then the old per-person test answers instead.
             let middle = (start + end) / 2
-            var activeKey: String?
-            var activeCount = 0
-            for (key, spans) in byKey where spans.contains(where: { $0.start <= middle && middle < $0.end }) {
-                activeKey = key
-                activeCount += 1
-                if activeCount > 1 { break }
-            }
-            if activeCount == 1, let activeKey {
+            let speaking = start < middle && middle < end
+                ? active
+                : Set(byKey.filter { $0.value.contains { $0.start <= middle && middle < $0.end } }.keys)
+            if speaking.count == 1, let activeKey = speaking.first {
                 pieces.append(EvidencePiece(key: activeKey, start: start, end: end))
             }
         }
@@ -275,13 +293,22 @@ public enum CallSpeakerAttributionPolicy {
         return merged
     }
 
+    /// Seconds of `spans` (sorted, disjoint) inside `start..<end`, reading
+    /// from `first`, the first span that ends after `start`. The sum runs in
+    /// span order like a full scan; the spans it skips would add exactly 0.
     private static func overlapSeconds(
         _ spans: [(start: Double, end: Double)],
+        from first: Int,
         _ start: Double,
         _ end: Double
     ) -> Double {
-        spans.reduce(0) { total, span in
-            total + max(0, min(span.end, end) - max(span.start, start))
+        var total: Double = 0
+        var index = first
+        while index < spans.count, spans[index].start < end {
+            let span = spans[index]
+            total += max(0, min(span.end, end) - max(span.start, start))
+            index += 1
         }
+        return total
     }
 }

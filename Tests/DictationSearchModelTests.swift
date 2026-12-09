@@ -198,4 +198,55 @@ func testDictationSearchModel() async {
         assertEqual(readCount, 2, "reopening coalesces the changes into one replacement read")
         assertEqual(searchTitles(model), ["new"], "only the refreshed data is published")
     }
+
+    await runSuite("Closing the window lets go of the library read but keeps the results on screen") {
+        let counter = DictationLibraryReadCounter(entries: [
+            searchFixtureEntry("retro", "retro budget follow-ups", minutesAgo: 1),
+            searchFixtureEntry("standup", "ship the budget review", minutesAgo: 10),
+        ])
+        let model = DictationSearchModel(readLibrary: { counter.read(limit: $0) })
+
+        model.update(query: "budget")
+        await settleDictationSearch(model)
+        assertTrue(model.holdsLibrary, "an active search caches its library read")
+
+        model.releaseLibraryForClosedWindow()
+        assertFalse(model.holdsLibrary, "a closed window keeps no library read")
+        assertEqual(searchTitles(model), ["retro", "standup"], "the results on screen stay for reopen")
+        assertEqual(counter.readCount, 1, "letting go reads nothing")
+
+        model.resumeIfStale()
+        await settleDictationSearch(model)
+        assertEqual(counter.readCount, 1, "reopening with nothing new reads nothing")
+        assertEqual(searchTitles(model), ["retro", "standup"], "reopening shows the same results")
+
+        model.update(query: "retro")
+        await settleDictationSearch(model)
+        assertEqual(counter.readCount, 2, "the next query reads the library again")
+        assertEqual(searchTitles(model), ["retro"], "and finds its match")
+        assertTrue(model.holdsLibrary, "an open window caches the read again")
+    }
+
+    await runSuite("A cleared Find box lets go of the library read after the idle wait") {
+        let counter = DictationLibraryReadCounter(entries: [
+            searchFixtureEntry("standup", "ship the budget review", minutesAgo: 10),
+        ])
+        let model = DictationSearchModel(idleLibraryRelease: .zero, readLibrary: { counter.read(limit: $0) })
+
+        model.update(query: "budget")
+        await settleDictationSearch(model)
+        assertTrue(model.holdsLibrary, "an active search caches its library read")
+
+        model.update(query: "")
+        for _ in 0..<200 where model.holdsLibrary {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        assertFalse(model.holdsLibrary, "a cleared search box drops the read once idle")
+        assertTrue(searchTitles(model).isEmpty, "a cleared search shows no results")
+
+        model.update(query: "budget")
+        await settleDictationSearch(model)
+        assertEqual(counter.readCount, 2, "searching again reads the library again")
+        assertEqual(searchTitles(model), ["standup"], "and finds the same match")
+    }
 }

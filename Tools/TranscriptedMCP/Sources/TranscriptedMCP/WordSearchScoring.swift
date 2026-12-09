@@ -105,6 +105,8 @@ struct EntryCandidate {
     let snippet: ContextSearchSnippet
     var terms: TermMask
     let strength: Double
+    var rowID: Int64 = 0
+    var textLength: Int? = nil
 }
 
 /// What a meeting's snippets are built from, kept until the item is known to
@@ -141,7 +143,14 @@ struct WordScoringContext {
             date: candidate.date, datetime: candidate.datetime, snippets: [candidate.snippet],
             score: SearchScoring.displayed(share), match: .words, matchedTerms: words(candidate.terms)
         )
-        return RankedSearchItem(group: group, score: share, strength: candidate.strength, terms: candidate.terms)
+        return RankedSearchItem(
+            group: group,
+            score: share,
+            strength: candidate.strength,
+            terms: candidate.terms,
+            entryRowID: candidate.rowID == 0 ? nil : candidate.rowID,
+            entryTextLength: candidate.textLength
+        )
     }
 
     /// Scores every meeting by its best matching passage: the summary, a

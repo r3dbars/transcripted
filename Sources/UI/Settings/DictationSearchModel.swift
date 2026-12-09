@@ -5,6 +5,11 @@ import SwiftUI
 /// loaded page of ten. Typing is debounced; the library is read once off the
 /// main thread and reused until the page says it changed (a save, a delete,
 /// an undo, a refresh). Matching is `DictationSearch`.
+///
+/// The cached library is every saved dictation's text, so it isn't kept
+/// longer than Find needs it: it goes when the window closes and a while after
+/// the search box is cleared. The results on screen stay either way, so
+/// reopening shows the same page; only the next query reads the library again.
 @MainActor
 final class DictationSearchModel: ObservableObject {
     @Published private(set) var sections: [HomeDaySection<SavedDictationEntry>] = []
@@ -24,11 +29,25 @@ final class DictationSearchModel: ObservableObject {
     /// Set when the library changed while the window was closed; the next
     /// `resumeIfStale()` runs the search the change would have run.
     private var needsRerun = false
+    /// False after the window closes, until the page shows again: a read
+    /// that finishes in between is used once and not kept.
+    private var keepsLibrary = true
+    private var idleRelease: Task<Void, Never>?
+    private let idleLibraryRelease: Duration
     private let readLibrary: @Sendable (Int) async -> [SavedDictationEntry]
 
-    init(readLibrary: @escaping @Sendable (Int) async -> [SavedDictationEntry] = readSavedDictationLibrary) {
+    /// `idleLibraryRelease` is how long a cleared search box keeps the
+    /// library read, so quick query edits don't read it again.
+    init(
+        idleLibraryRelease: Duration = .seconds(30),
+        readLibrary: @escaping @Sendable (Int) async -> [SavedDictationEntry] = readSavedDictationLibrary
+    ) {
+        self.idleLibraryRelease = idleLibraryRelease
         self.readLibrary = readLibrary
     }
+
+    /// True while a library read is cached (for tests).
+    var holdsLibrary: Bool { library != nil }
 
     var isActive: Bool { DictationSearch.isActive(query: query) }
 
@@ -69,8 +88,19 @@ final class DictationSearchModel: ObservableObject {
         needsRerun = isActive
     }
 
+    /// The window closed: let go of the cached library read. The results on
+    /// screen, their matches and Load more stay, so reopening is unchanged; a
+    /// search still running finishes but doesn't keep its read. No I/O.
+    func releaseLibraryForClosedWindow() {
+        keepsLibrary = false
+        idleRelease?.cancel()
+        idleRelease = nil
+        library = nil
+    }
+
     /// The page is showing again: run the search a closed-window change put off.
     func resumeIfStale() {
+        keepsLibrary = true
         guard needsRerun else { return }
         needsRerun = false
         if isActive {
@@ -81,6 +111,8 @@ final class DictationSearchModel: ObservableObject {
     func cancel() {
         task?.cancel()
         task = nil
+        idleRelease?.cancel()
+        idleRelease = nil
         query = ""
         invalidateLibrary()
         needsRerun = false
@@ -99,8 +131,11 @@ final class DictationSearchModel: ObservableObject {
             sections = []
             isSearching = false
             canLoadMore = false
+            scheduleIdleLibraryRelease()
             return
         }
+        idleRelease?.cancel()
+        idleRelease = nil
         isSearching = true
         let passQuery = query
         task = Task { [weak self] in
@@ -121,6 +156,22 @@ final class DictationSearchModel: ObservableObject {
             self.matches = found
             self.isSearching = false
             self.publish()
+        }
+    }
+
+    /// Drops the cached read once the search box has stayed empty a while.
+    private func scheduleIdleLibraryRelease() {
+        idleRelease?.cancel()
+        guard library != nil else {
+            idleRelease = nil
+            return
+        }
+        let delay = idleLibraryRelease
+        idleRelease = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self, !self.isActive else { return }
+            self.library = nil
+            self.idleRelease = nil
         }
     }
 
@@ -157,7 +208,9 @@ final class DictationSearchModel: ObservableObject {
         let entries = await read.value
         guard !Task.isCancelled, !read.isCancelled else { return nil }
         libraryRead = nil
-        library = entries
+        if keepsLibrary {
+            library = entries
+        }
         return entries
     }
 

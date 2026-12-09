@@ -92,7 +92,7 @@ extension SpeakerDatabase {
         // voice rather than the rounding residue of the subtraction.
         let normalized: [Float] = norm > 1e-6 && newCallCount > 0 ? sum.map { $0 / norm } : snapshot.embedding
 
-        let now = ISO8601DateFormatter().string(from: Date())
+        let now = Self.isoFormatter.string(from: Date())
         let update = try prepareStatement(
             "UPDATE speakers SET embedding = ?, call_count = ?, last_seen = ? WHERE id = ?;",
             operation: "prepare post-merge contribution fold"

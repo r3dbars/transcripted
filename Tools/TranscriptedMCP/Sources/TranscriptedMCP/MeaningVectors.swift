@@ -138,7 +138,9 @@ struct MeaningSnapshot {
     /// old buffer kept by the allocator, at every doubling).
     private(set) var blocks: [[Float]] = []
     private(set) var matrixRows = 0
-    static let blockRows = 4_096
+    /// 512 rows × 768 dims × 4 B = 1.5 MiB per block (down from 12 MiB at 4,096)
+    /// so small/medium libraries don't over-reserve 10+ MiB per MCP helper.
+    static let blockRows = 512
     private var rowByHash: [Data: Int32] = [:]
     /// Hashes the embedding process refused for good.
     private(set) var refused: Set<Data> = []
@@ -248,12 +250,28 @@ struct MeaningSnapshot {
         }
     }
 
-    /// One dot product per stored vector row.
+    /// One dot product per stored vector row. Writes directly into one
+    /// pre-allocated buffer instead of allocating and copying per block.
     func dots(_ query: [Float]) -> [Float] {
-        var out: [Float] = []
-        out.reserveCapacity(matrixRows)
-        for block in blocks {
-            out += VectorMath.dots(matrix: block, rows: block.count / max(1, dimensions), dimensions: dimensions, query: query)
+        guard matrixRows > 0, dimensions > 0, query.count == dimensions else { return [] }
+        var out = [Float](repeating: 0, count: matrixRows)
+        var offset = 0
+        query.withUnsafeBufferPointer { q in
+            out.withUnsafeMutableBufferPointer { o in
+                for block in blocks {
+                    let rows = block.count / dimensions
+                    guard rows > 0 else { continue }
+                    block.withUnsafeBufferPointer { m in
+                        vDSP_mmul(
+                            m.baseAddress!, 1,
+                            q.baseAddress!, 1,
+                            o.baseAddress! + offset, 1,
+                            vDSP_Length(rows), 1, vDSP_Length(dimensions)
+                        )
+                    }
+                    offset += rows
+                }
+            }
         }
         return out
     }

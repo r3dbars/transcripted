@@ -234,6 +234,18 @@ func testSpeakerClipPlayback() async {
         assertEqual(playback.activeRetainedSample, nil, "a file that cannot load must not leave the row stuck playing")
         assertEqual(player.currentItem, nil)
     }
+
+    await runSuite("The retained-audio player makes its AVPlayer only to play and lets it go on stop") {
+        let retained = AVPlayerRetainedAudioPlayer()
+        let playback = SpeakerClipPlayback(retainedAudioPlayer: retained)
+        defer { playback.stop() }
+        playback.stop()
+        assertFalse(retained.hasPlayer, "stopping with nothing played must not build an AVPlayer")
+        playback.play(SpeakerRetainedAudioSample(url: url, startTime: 0.2, duration: 0.4))
+        assertTrue(retained.hasPlayer, "playing a retained sample builds the player")
+        playback.stop()
+        assertFalse(retained.hasPlayer, "stopping lets the player go")
+    }
 }
 
 /// Stands in for AVPlayer on a virtual clock: seeks wait until the test lands

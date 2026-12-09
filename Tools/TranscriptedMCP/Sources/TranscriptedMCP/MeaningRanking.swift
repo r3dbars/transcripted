@@ -206,7 +206,9 @@ enum MeaningRanking {
         // word score.
         for word in wordItems where !ranked.contains(word.key) {
             let coverageShare = Double(word.terms.count) * invTermCount
-            let length = word.group.kind == .meeting ? MeaningPassageRules.shortCharacters : (word.group.snippets.first?.text.count ?? 0)
+            let length = word.group.kind == .meeting
+                ? MeaningPassageRules.shortCharacters
+                : (word.entryTextLength ?? word.group.snippets.first?.text.count ?? 0)
             let score = wordOnlyBase + wordOnlyShareWeight * word.score + coverageWeight * coverageShare
                 - MeaningPassageRules.shortPenalty(characters: length)
             candidates.append(Candidate(

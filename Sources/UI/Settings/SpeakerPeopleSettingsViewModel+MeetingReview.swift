@@ -12,6 +12,13 @@ extension SpeakerPeopleSettingsViewModel {
     /// renamed or removed, their progress, or which voices match whom. A card
     /// nobody has touched yet is rebuilt with the new names and guesses.
     var whoSpokeInputSignature: Int {
+        if let whoSpokeSignatureMemo { return whoSpokeSignatureMemo }
+        let signature = computeWhoSpokeInputSignature()
+        whoSpokeSignatureMemo = signature
+        return signature
+    }
+
+    private func computeWhoSpokeInputSignature() -> Int {
         var hasher = Hasher()
         for profile in profiles {
             guard let name = profile.displayName, !name.isEmpty else { continue }

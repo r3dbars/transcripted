@@ -85,8 +85,9 @@ enum ReliabilityPacketRecorder {
 
     private static let writer = ReliabilityPacketFileWriter()
     private static let decoder = JSONDecoder()
-    @MainActor private static var pendingRecordTasks: [Int: Task<Void, Never>] = [:]
-    @MainActor private static var nextRecordTaskID = 0
+    private static let encoderLock = NSLock()
+    private static let encoder = JSONEncoder()
+    private static let pendingRecordTasks = PendingReliabilityTaskTracker()
 
     static func defaultFileURL() -> URL {
         FileManager.default.transcriptedLogsDirURL.appendingPathComponent(fileName)
@@ -94,33 +95,28 @@ enum ReliabilityPacketRecorder {
 
     @MainActor
     static func record(event: ObservabilityEvent) {
-        guard let packet = packet(from: event) else { return }
-        let recordTaskID = nextRecordTaskID
-        nextRecordTaskID += 1
-        let recordTask = Task.detached(priority: .utility) {
-            await writer.append(packet)
-            await MainActor.run {
-                ReliabilityPacketRecorder.markRecordTaskFinished(recordTaskID)
+        guard taxonomy(forEngine: event.engine, event: event.event) != nil else { return }
+        let recordTaskID = pendingRecordTasks.reserveID()
+        let tracker = pendingRecordTasks
+        let recordTask = Task.detached(priority: .utility) { [event, tracker] in
+            if let packet = packet(from: event) {
+                await writer.append(packet)
             }
+            tracker.finish(id: recordTaskID)
         }
-        pendingRecordTasks[recordTaskID] = recordTask
+        pendingRecordTasks.attach(recordTask, id: recordTaskID)
     }
 
     @MainActor
     static func flushForShutdown() async {
-        while !pendingRecordTasks.isEmpty {
-            let tasks = Array(pendingRecordTasks.values)
-            pendingRecordTasks.removeAll(keepingCapacity: true)
+        while true {
+            let tasks = pendingRecordTasks.drainSnapshot()
+            if tasks.isEmpty { break }
             for task in tasks {
                 await task.value
             }
         }
         await writer.flushForShutdown()
-    }
-
-    @MainActor
-    private static func markRecordTaskFinished(_ id: Int) {
-        pendingRecordTasks[id] = nil
     }
 
     // MARK: - Shared append primitives
@@ -131,7 +127,7 @@ enum ReliabilityPacketRecorder {
     static func encodedLine(for packet: ReliabilityPacket) -> Data? {
         let data: Data
         do {
-            data = try JSONEncoder().encode(packet)
+            data = try encoderLock.withLock { try encoder.encode(packet) }
         } catch {
             fputs("⚠️ RELIABILITY | failed to encode packet '\(packet.event)': \(error.localizedDescription)\n", stderr)
             return nil
@@ -498,5 +494,52 @@ enum ReliabilityPacketRecorder {
             return 0
         }
         return intValue
+    }
+}
+
+private final class PendingReliabilityTaskTracker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tasks: [Int: Task<Void, Never>?] = [:]
+    private var nextID = 0
+
+    func reserveID() -> Int {
+        lock.withLock {
+            let id = nextID
+            nextID += 1
+            tasks[id] = .some(nil)
+            return id
+        }
+    }
+
+    func attach(_ task: Task<Void, Never>, id: Int) {
+        lock.withLock {
+            if tasks.index(forKey: id) != nil {
+                tasks[id] = .some(task)
+            }
+        }
+    }
+
+    func finish(id: Int) {
+        lock.withLock {
+            _ = tasks.removeValue(forKey: id)
+        }
+    }
+
+    func drainSnapshot() -> [Task<Void, Never>] {
+        lock.withLock {
+            var snapshot: [Task<Void, Never>] = []
+            snapshot.reserveCapacity(tasks.count)
+            var keysToRemove: [Int] = []
+            for (id, maybeTask) in tasks {
+                if let task = maybeTask {
+                    snapshot.append(task)
+                    keysToRemove.append(id)
+                }
+            }
+            for id in keysToRemove {
+                tasks.removeValue(forKey: id)
+            }
+            return snapshot
+        }
     }
 }
