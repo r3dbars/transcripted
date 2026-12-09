@@ -370,8 +370,8 @@ func testUIAutomationSurfaceContract() async {
         // SpeakerNameAutocompleteFieldTests ("Explicit non-first suggestion
         // selection commits its plain name and exact UUID").
         assertTrue(
-            contractSource("Sources/UI/Settings/TranscriptedSettingsWindowController.swift").contains("transcriptDirectoryProvider: { MeetingStoragePaths.transcriptsFolder }"),
-            "saved-person rename/merge must scan the active capture library, including relocated libraries (behavior: SpeakerSettingsModelSmoke movedLibraryIsReadAndRewrittenWhereItIsNow)"
+            contractSource("Sources/UI/Settings/TranscriptedSettingsWindowController.swift").contains("transcriptDirectoryProvider: { MeetingStoragePaths.speakerReviewTranscriptsFolder }"),
+            "saved-person rename/merge must scan the active capture library, including relocated libraries, and never the default one behind an offline library (behavior: SpeakerSettingsModelSmoke movedLibraryIsReadAndRewrittenWhereItIsNow, offlineLibraryIsNeitherScannedNorRewritten)"
         )
         // Batch speaker naming order (saved identities first, local links
         // remapped to surviving profiles) is covered by

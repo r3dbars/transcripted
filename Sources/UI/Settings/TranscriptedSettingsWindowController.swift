@@ -27,7 +27,9 @@ final class TranscriptedSettingsWindowController: NSWindowController, NSWindowDe
             speakerDatabase: speakerDatabase,
             // Read for each snapshot and edit, so a library moved while this
             // window lives is still the one the Speakers page reads and rewrites.
-            transcriptDirectoryProvider: { MeetingStoragePaths.transcriptsFolder },
+            // Fail-closed: an offline custom library reads as nil, never as
+            // the default library.
+            transcriptDirectoryProvider: { MeetingStoragePaths.speakerReviewTranscriptsFolder },
             preferredClipsDirectory: MeetingStoragePaths.speakerClipsFolder,
             voiceprintMigrationGate: appState.meetingSession.speakerMigrationForSettings
         )

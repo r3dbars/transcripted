@@ -85,8 +85,10 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
     private let speakerDatabase: SpeakerSettingsStore
     /// Read again for every snapshot and edit, on the snapshot queue, so a
     /// library moved while the window stays open is scanned and rewritten
-    /// where it lives now, not where it was when the window was made.
-    private let transcriptDirectoryProvider: @Sendable () -> URL
+    /// where it lives now, not where it was when the window was made. Nil
+    /// while the configured library is unavailable: then nothing is scanned
+    /// and no transcript is rewritten, never the default library instead.
+    private let transcriptDirectoryProvider: @Sendable () -> URL?
     private let reviewDefaults: UserDefaults
     private let preferredClipsDirectory: URL
     private let legacyClipsDirectory: URL
@@ -137,7 +139,7 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
 
     init(
         speakerDatabase: SpeakerSettingsStore,
-        transcriptDirectoryProvider: @escaping @Sendable () -> URL,
+        transcriptDirectoryProvider: @escaping @Sendable () -> URL?,
         preferredClipsDirectory: URL,
         legacyClipsDirectory: URL = SpeakerSettingsStore.defaultLegacyClipsDirectory,
         voiceprintMigrationGate: SpeakerSettingsMigration? = nil,
@@ -514,7 +516,7 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
         let preferredClipsDirectory = self.preferredClipsDirectory
         let legacyClipsDirectory = self.legacyClipsDirectory
 
-        runEditInBackground(completion: completion) { speakerDatabase in
+        runEditInBackground(rewritesTranscripts: false, completion: completion) { speakerDatabase in
             // A closed database reads as missing, so require the row first.
             guard speakerDatabase.getSpeaker(id: profileId) != nil else { return false }
             speakerDatabase.deleteSpeaker(id: profileId)
@@ -570,7 +572,7 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
         }) { return }
         let targetId = profile.id
 
-        runEditInBackground(completion: completion) { speakerDatabase in
+        runEditInBackground(rewritesTranscripts: false, completion: completion) { speakerDatabase in
             speakerDatabase.unmergeMostRecent(forTargetId: targetId)
         }
     }
@@ -581,7 +583,11 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
     /// main actor the whole way, so callers can pass any main-thread closure.
     /// `Task.immediate` hands the edit to the queue before this returns, so it
     /// starts right after the caller's voiceprint-migration check, not a turn later.
+    /// An edit that `rewritesTranscripts` fails without running while the
+    /// meetings folder is unavailable, so it never rewrites the default
+    /// library behind an offline custom one; the row shows its usual error.
     private func runEditInBackground(
+        rewritesTranscripts: Bool = true,
         completion: (@MainActor (Bool) -> Void)?,
         _ edit: @escaping @Sendable (SpeakerSettingsStore) -> Bool
     ) {
@@ -603,7 +609,7 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
                     let store = Self.store(speakerDatabase, transcriptDirectory: transcriptDirectory,
                                            preferredClipsDirectory: preferredClipsDirectory,
                                            legacyClipsDirectory: legacyClipsDirectory)
-                    let didSucceed = edit(store)
+                    let didSucceed = (transcriptDirectory != nil || !rewritesTranscripts) && edit(store)
                     SpeakerAnswersGeneration.endEdit()
                     let snapshot = Self.snapshot(
                         from: store,
@@ -642,13 +648,16 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
     }
 
     /// The store pointed at the meetings folder this snapshot or edit reads.
+    /// With no folder it is the store as given: only people-database reads and
+    /// edits that rewrite no transcript may use it.
     nonisolated private static func store(
         _ speakerDatabase: SpeakerSettingsStore,
-        transcriptDirectory: URL,
+        transcriptDirectory: URL?,
         preferredClipsDirectory: URL,
         legacyClipsDirectory: URL
     ) -> SpeakerSettingsStore {
-        speakerDatabase.configured(
+        guard let transcriptDirectory else { return speakerDatabase }
+        return speakerDatabase.configured(
             transcriptDirectory: transcriptDirectory, preferredClipsDirectory: preferredClipsDirectory,
             legacyClipsDirectory: legacyClipsDirectory
         )
@@ -656,7 +665,7 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
 
     nonisolated private static func snapshot(
         from speakerDatabase: SpeakerSettingsStore,
-        transcriptDirectory: URL,
+        transcriptDirectory: URL?,
         preferredClipsDirectory: URL,
         legacyClipsDirectory: URL,
         duplicateCache: SpeakerDuplicateSnapshotCache
@@ -687,7 +696,7 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
 
     nonisolated private static func snapshot(
         from profiles: [SpeakerProfile],
-        transcriptDirectory: URL,
+        transcriptDirectory: URL?,
         preferredClipsDirectory: URL,
         legacyClipsDirectory: URL,
         undoableMergesByTargetID: [UUID: SpeakerSettingsStore.MergeRecord],
@@ -728,12 +737,16 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
             }
         }
 
-        let reviewQueueItems = SpeakerReviewQueueScanner.loadPendingItems(
-            transcriptsDirectory: transcriptDirectory,
-            profiles: profiles,
-            clipURLsByProfileID: clipURLsByProfileID,
-            clipQuotesByProfileID: clipQuotesByProfileID
-        )
+        // An unavailable library has no meetings to review; never scan a
+        // stand-in folder for them.
+        let reviewQueueItems = transcriptDirectory.map {
+            SpeakerReviewQueueScanner.loadPendingItems(
+                transcriptsDirectory: $0,
+                profiles: profiles,
+                clipURLsByProfileID: clipURLsByProfileID,
+                clipQuotesByProfileID: clipQuotesByProfileID
+            )
+        } ?? []
 
         return Snapshot(
             profiles: profiles,

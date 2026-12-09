@@ -541,12 +541,13 @@ import TranscriptedCore
     }
 
     /// The meetings folder the model reads, changed by a test the way a
-    /// library move changes it under an open window.
+    /// library move changes it under an open window. Nil stands for a custom
+    /// library that went offline (the fail-closed folder reads nil then).
     final class MeetingsFolder: @unchecked Sendable {
         private let lock = NSLock()
-        private var url: URL // guarded by lock
-        init(_ url: URL) { self.url = url }
-        var current: URL {
+        private var url: URL? // guarded by lock
+        init(_ url: URL?) { self.url = url }
+        var current: URL? {
             get { lock.withLock { url } }
             set { lock.withLock { url = newValue } }
         }
@@ -623,6 +624,64 @@ import TranscriptedCore
         print("movedLibraryIsReadAndRewrittenWhereItIsNow: review and rename follow the library")
     }
 
+    @MainActor static func offlineLibraryIsNeitherScannedNorRewritten() async throws {
+        let fixture = try Fixture()
+        defer { try? fixture.close() }
+        let voice = try fixture.voice()
+        // `fixture.transcripts` stands in for the default library, which still
+        // holds an older meeting with this voice; the custom library holds the
+        // current one.
+        let olderInDefault = try fixture.meeting(voice: voice, filename: "older")
+        let customFolder = fixture.root.appendingPathComponent("custom-library", isDirectory: true)
+        try FileManager.default.createDirectory(at: customFolder, withIntermediateDirectories: true)
+        let staged = try fixture.meeting(voice: voice, filename: "current")
+        let current = customFolder.appendingPathComponent(staged.lastPathComponent)
+        try FileManager.default.moveItem(at: staged, to: current)
+        let olderBefore = try Data(contentsOf: olderInDefault)
+
+        let folder = MeetingsFolder(customFolder)
+        let store = SpeakerSettingsStore(speakerDatabase: fixture.database, transcriptDirectory: fixture.transcripts,
+            preferredClipsDirectory: fixture.clips, legacyClipsDirectory: fixture.clips)
+        let model = SpeakerPeopleSettingsViewModel(speakerDatabase: store, transcriptDirectoryProvider: { folder.current },
+            preferredClipsDirectory: fixture.clips, legacyClipsDirectory: fixture.clips, reviewDefaults: fixture.defaults)
+        fixture.model = model
+        if !model.hasLoadedProfiles { await published(model) {} }
+        check(model.reviewQueueItems.map { $0.transcriptURL.standardizedFileURL } == [current.standardizedFileURL],
+            "while the custom library is there, only its meetings wait for a name")
+        let saved = await save(model, item: model.reviewQueueItems[0], name: "Rosa Diaz")
+        check(saved?.personID == voice.id, "naming the voice in the custom library saves")
+        check(try Data(contentsOf: olderInDefault) == olderBefore, "naming it leaves the default library alone")
+        let currentBefore = try Data(contentsOf: current)
+
+        folder.current = nil
+        await published(model) { model.refresh() }
+        check(model.reviewQueueItems.isEmpty,
+            "with the custom library offline, Who spoke? lists nothing, not the default library's meetings")
+        check(model.profiles.contains { $0.id == voice.id }, "saved people still show while the library is offline")
+        guard let named = model.profiles.first(where: { $0.id == voice.id }) else {
+            fatalError("FAIL: the named voice is listed")
+        }
+
+        let renamed = await withCheckedContinuation { continuation in
+            model.rename(profile: named, to: "Rosa Lopez") { continuation.resume(returning: $0) }
+        }
+        check(!renamed, "a rename while the library is offline reports failure, so the row says to try again")
+        check(try Data(contentsOf: olderInDefault) == olderBefore,
+            "and leaves the default library's older transcript untouched")
+        check(try Data(contentsOf: current) == currentBefore, "and the offline library's transcript untouched")
+        check(fixture.database.getSpeaker(id: voice.id)?.displayName == "Rosa Diaz", "and keeps the saved name")
+
+        folder.current = customFolder
+        let renamedBack = await withCheckedContinuation { continuation in
+            model.rename(profile: named, to: "Rosa Lopez") { continuation.resume(returning: $0) }
+        }
+        let currentAfter = try String(contentsOf: current, encoding: .utf8)
+        check(renamedBack && currentAfter.contains("Rosa Lopez"),
+            "once the library is back, the same rename rewrites its transcript")
+        check(try Data(contentsOf: olderInDefault) == olderBefore, "and still not the default library's")
+        print("offlineLibraryIsNeitherScannedNorRewritten: nothing read or rewritten behind an offline library")
+    }
+
     @MainActor static func main() async throws {
         guard ProcessInfo.processInfo.environment["TRANSCRIPTED_DISABLE_FILE_LOGGER"] == "1" else {
             fatalError("Smoke requires file logging disabled")
@@ -641,6 +700,7 @@ import TranscriptedCore
         try await whoSpokeFailedSaveKeepsTheMeetingAndSaysSo()
         try await readingThePageLeavesDontKeepDeletionsFree()
         try await movedLibraryIsReadAndRewrittenWhereItIsNow()
+        try await offlineLibraryIsNeitherScannedNorRewritten()
         print("Speaker settings model smoke: \(assertions) assertions passed")
     }
 }
