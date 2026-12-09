@@ -131,7 +131,8 @@ extension TranscriptionTaskManager {
         recordingDate: Date? = nil,
         sourceFailedTranscriptionId: UUID? = nil,
         removeSourceAudioAfterArchive: Bool = true,
-        languageSelection: TranscriptionLanguageSelection = .automatic
+        languageSelection: TranscriptionLanguageSelection = .automatic,
+        minimumSpeechSeconds: TimeInterval? = nil
     ) async throws -> URL {
 
         guard let systemURL else {
@@ -149,7 +150,8 @@ extension TranscriptionTaskManager {
                 sourceFailedTranscriptionId: sourceFailedTranscriptionId,
                 removeSourceAudioAfterArchive: removeSourceAudioAfterArchive,
                 splitLocalSpeakers: splitLocalSpeakers && micExists,
-                languageSelection: languageSelection
+                languageSelection: languageSelection,
+                minimumSpeechSeconds: minimumSpeechSeconds
             )
         }
 
@@ -164,7 +166,8 @@ extension TranscriptionTaskManager {
             recordingDate: recordingDate,
             sourceFailedTranscriptionId: sourceFailedTranscriptionId,
             removeSourceAudioAfterArchive: removeSourceAudioAfterArchive,
-            languageSelection: languageSelection
+            languageSelection: languageSelection,
+            minimumSpeechSeconds: minimumSpeechSeconds
         )
     }
 
@@ -178,7 +181,8 @@ extension TranscriptionTaskManager {
         sourceFailedTranscriptionId: UUID? = nil,
         removeSourceAudioAfterArchive: Bool = true,
         splitLocalSpeakers: Bool = false,
-        languageSelection: TranscriptionLanguageSelection = .automatic
+        languageSelection: TranscriptionLanguageSelection = .automatic,
+        minimumSpeechSeconds: TimeInterval? = nil
     ) async throws -> URL {
         let transcription = await MainActor.run { self.transcription }
         try await transcription.ensureModelsReadyForPipeline()
@@ -210,6 +214,9 @@ extension TranscriptionTaskManager {
             micURL: micURL,
             splitLocalSpeakers: splitLocalSpeakers,
             languageSelection: languageSelection,
+            lowSpeechCheck: LowSpeechSkipCheck(
+                minimumSeconds: minimumSpeechSeconds, healthInfo: healthInfo, micURL: micURL, systemURL: nil
+            ),
             onProgress: TranscribingProgressGate.onProgress { [weak self] progress in
                 self?.displayStatus = .transcribing(progress: progress)
             }
@@ -217,7 +224,6 @@ extension TranscriptionTaskManager {
         if let observer = await MainActor.run(body: { self.pipelineResultObserver }) {
             observer(result)
         }
-        try await enforceLowSpeechGate(result: result, taskId: taskId)
 
         // Classify local speakers when local-speaker split ran, mirroring
         // `transcribeMultichannelPipeline`'s Phase 1.6. When `splitLocalSpeakers` is false,

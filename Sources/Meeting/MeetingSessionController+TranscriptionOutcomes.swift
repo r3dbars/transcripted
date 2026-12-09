@@ -420,8 +420,9 @@ extension MeetingSessionController {
     /// the `failure_kind` category `skipped_low_speech`, nothing about the content.
     private func handleLowSpeechSkipped() {
         lastTerminalTranscriptionOutcome = .discarded
-        let minimumSeconds = MeetingLowSpeechPreferences.minimumSeconds()
-        lastLowSpeechSkipSeconds = minimumSeconds
+        // The minimum Core enforced (snapshotted at Stop), not today's setting.
+        lastLowSpeechSkipSeconds = taskManager.lastLowSpeechSkipMinimumSeconds
+            ?? MeetingLowSpeechPreferences.minimumSeconds()
         if let completedJobID = activeQueuedTranscriptionJobID {
             _ = stoppedAudioRecoveryRetryRegistry.remove(for: completedJobID)
         }

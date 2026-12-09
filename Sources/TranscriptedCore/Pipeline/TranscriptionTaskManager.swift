@@ -146,10 +146,9 @@ public class TranscriptionTaskManager: ObservableObject {
     private var savedTranscriptTaskIdsByTranscriptId: [UUID: UUID] = [:]
     private var savedTranscriptTaskIdsByURL: [URL: UUID] = [:]
     var activeTasks: [UUID: Task<Void, Never>] = [:]
-    /// Live meetings that opted into skipping low-speech recordings, with the
-    /// seconds of speech they need. Set by `startTranscription`; imports and
-    /// retries never appear here, so they are never skipped.
-    var lowSpeechMinimumByTask: [UUID: TimeInterval] = [:]
+    /// The minimum, in whole seconds, that the last `.skippedLowSpeech`
+    /// meeting fell under: the value Core used, not the setting's current one.
+    public internal(set) var lastLowSpeechSkipMinimumSeconds: Int?
     /// Single source of truth for everything the old `activeTaskAudio` /
     /// `preservedTaskIdsForShutdown` / `intentionallyCancelledTaskIds` /
     /// `committedTranscriptTaskIds` collections tracked. See
@@ -382,7 +381,6 @@ public class TranscriptionTaskManager: ObservableObject {
 
     func handleTaskCompletion(taskId: UUID) {
         activeTasks.removeValue(forKey: taskId)
-        lowSpeechMinimumByTask.removeValue(forKey: taskId)
         tasks.removeValue(forKey: taskId)
         activeCount = max(0, activeCount - 1)
         backgroundTaskCount = max(0, backgroundTaskCount - 1)

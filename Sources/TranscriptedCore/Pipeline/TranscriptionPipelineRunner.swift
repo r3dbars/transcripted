@@ -25,7 +25,8 @@ extension TranscriptionTaskManager {
         stableTranscriptId: UUID? = nil,
         languageSelection: TranscriptionLanguageSelection = .automatic,
         importedAt: Date? = nil,
-        inputSnapshot: RetainedAudioInputSnapshot? = nil
+        inputSnapshot: RetainedAudioInputSnapshot? = nil,
+        minimumSpeechSeconds: TimeInterval? = nil
     ) async throws -> URL {
 
         let transcription = await MainActor.run { self.transcription }
@@ -73,6 +74,9 @@ extension TranscriptionTaskManager {
             splitLocalSpeakers: splitLocalSpeakers,
             languageSelection: languageSelection,
             speakerSeparation: speakerSeparation,
+            lowSpeechCheck: LowSpeechSkipCheck(
+                minimumSeconds: minimumSpeechSeconds, healthInfo: healthInfo, micURL: micURL, systemURL: systemURL
+            ),
             onProgress: TranscribingProgressGate.onProgress { [weak self] progress in
                 self?.displayStatus = .transcribing(progress: progress)
             }
@@ -82,7 +86,6 @@ extension TranscriptionTaskManager {
         if let observer = await MainActor.run(body: { self.pipelineResultObserver }) {
             observer(result)
         }
-        try await enforceLowSpeechGate(result: result, taskId: taskId)
 
         // Phase 1.5: Identify speakers from DB knowledge
         var speakerMappings: [String: SpeakerMapping] = [:]

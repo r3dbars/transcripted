@@ -55,6 +55,8 @@ final class TranscriptionQueueCoordinator {
         /// uses it so short files from a long meeting whose capture broke are
         /// never mistaken for an accidental start. Nil for imports.
         var sessionLength: TimeInterval?
+        /// "Skip meetings with no real talk" as it stood at Stop; nil = keep.
+        var minimumSpeechSeconds: TimeInterval?
 
         /// Snapshot of People-in-the-room at enqueue for recorded jobs.
         /// Imports stay `false` (system-channel).
@@ -183,7 +185,8 @@ final class TranscriptionQueueCoordinator {
             promptTelemetryProperties: promptTelemetryProperties,
             promptRecordingStartedAt: promptRecordingStartedAt,
             importedRecoverySession: nil,
-            sessionLength: sessionLength
+            sessionLength: sessionLength,
+            minimumSpeechSeconds: MeetingLowSpeechPreferences.activeMinimumSeconds()
         )
 
         return enqueue(job)
@@ -424,8 +427,7 @@ final class TranscriptionQueueCoordinator {
                 recordingDate: recordingDate,
                 languageSelection: job.languageSelection,
                 sessionLength: job.sessionLength,
-                // Live meetings only; nil (the default) keeps every meeting.
-                minimumSpeechSeconds: MeetingLowSpeechPreferences.activeMinimumSeconds()
+                minimumSpeechSeconds: job.minimumSpeechSeconds
             )
         case .imported(let audioURL, let suggestedTitle, let recordingDate):
             controller.taskManager.startImportedTranscription(
