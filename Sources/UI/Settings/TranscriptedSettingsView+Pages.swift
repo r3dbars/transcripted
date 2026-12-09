@@ -142,14 +142,23 @@ extension TranscriptedSettingsView {
         .padding(.bottom, 8)
         .onChange(of: sparkleUpdater.updateStatus) { old, status in
             // Let "Up to date" linger briefly, then settle back to the
-            // plain version number. Any other end of the check settles now.
+            // plain version number. A found update keeps answering in place;
+            // a check that ends with nothing settles now.
             if footerVersionCheck.statusChanged(
-                wasChecking: old.state == .checking,
-                isChecking: status.state == .checking,
-                isUpToDate: status.state == .noUpdateAvailable
+                from: footerUpdaterStep(old.state),
+                to: footerUpdaterStep(status.state)
             ) {
                 lingerFooterVersionCheck()
             }
+        }
+    }
+
+    private func footerUpdaterStep(_ state: SparkleUpdaterController.UpdateStatus.State) -> SettingsFooterVersionCheck.UpdaterStep {
+        switch state {
+        case .unknown, .readyToCheck: return .idle
+        case .checking: return .checking
+        case .noUpdateAvailable: return .upToDate
+        case .updateAvailable, .downloading, .readyToInstall: return .update
         }
     }
 

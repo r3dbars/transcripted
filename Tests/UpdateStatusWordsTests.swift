@@ -38,32 +38,36 @@ func testUpdateStatusWords() {
 
     runSuite("The footer's own check ends with the check, and a re-check isn't cut short") {
         var check = SettingsFooterVersionCheck()
-        assertFalse(check.statusChanged(wasChecking: false, isChecking: true, isUpToDate: false), "a background probe needs no linger")
+        assertFalse(check.statusChanged(from: .idle, to: .checking), "a background probe needs no linger")
         assertFalse(check.isActive, "a background probe never turns the footer check on")
 
         check.start()
-        _ = check.statusChanged(wasChecking: false, isChecking: true, isUpToDate: false)
+        _ = check.statusChanged(from: .idle, to: .checking)
         assertTrue(check.isActive, "a check the person started stays on while it runs")
-        assertFalse(check.statusChanged(wasChecking: true, isChecking: false, isUpToDate: false), "a failed check doesn't linger")
+        assertFalse(check.statusChanged(from: .checking, to: .idle), "a failed check doesn't linger")
         assertFalse(check.isActive, "a check that failed offline settles the footer")
-        _ = check.statusChanged(wasChecking: false, isChecking: true, isUpToDate: false)
+        _ = check.statusChanged(from: .idle, to: .checking)
         assertFalse(check.isActive, "a later background probe doesn't echo in the footer")
 
         check.start()
-        _ = check.statusChanged(wasChecking: false, isChecking: true, isUpToDate: false)
-        assertTrue(check.statusChanged(wasChecking: true, isChecking: false, isUpToDate: true), "Up to date lingers")
+        _ = check.statusChanged(from: .idle, to: .checking)
+        assertTrue(check.statusChanged(from: .checking, to: .upToDate), "Up to date lingers")
         let firstLinger = Task<Void, Never> {}
         check.linger(firstLinger)
-        assertFalse(check.statusChanged(wasChecking: false, isChecking: false, isUpToDate: true), "a repeat Up to date doesn't stretch the linger")
+        assertFalse(check.statusChanged(from: .upToDate, to: .upToDate), "a repeat Up to date doesn't stretch the linger")
         check.start()
         assertTrue(firstLinger.isCancelled, "a re-check cancels the old linger so it can't cut the new check short")
         assertTrue(check.isActive, "the re-check is on")
-        _ = check.statusChanged(wasChecking: false, isChecking: true, isUpToDate: false)
-        assertTrue(check.statusChanged(wasChecking: true, isChecking: false, isUpToDate: true), "the re-check gets its own linger")
+        _ = check.statusChanged(from: .upToDate, to: .checking)
+        assertTrue(check.statusChanged(from: .checking, to: .upToDate), "the re-check gets its own linger")
 
         check.start()
-        _ = check.statusChanged(wasChecking: false, isChecking: true, isUpToDate: false)
-        _ = check.statusChanged(wasChecking: true, isChecking: false, isUpToDate: false)
-        assertFalse(check.isActive, "a check that found an update settles the version note")
+        _ = check.statusChanged(from: .idle, to: .checking)
+        assertFalse(check.statusChanged(from: .checking, to: .update), "a found update doesn't linger")
+        assertTrue(check.isActive, "a check that found an update keeps answering in the version note")
+        _ = check.statusChanged(from: .update, to: .update)
+        assertTrue(check.isActive, "the note follows the update while it downloads")
+        _ = check.statusChanged(from: .update, to: .idle)
+        assertFalse(check.isActive, "once the update goes away the version note settles")
     }
 }
