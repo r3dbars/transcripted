@@ -153,7 +153,7 @@ struct StatsHeatmapCard: View {
                 if !label.isEmpty {
                     let rect = layout.rect(column: 0, row: row)
                     Text(label)
-                        .textRole(.small)
+                        .font(DesignTokens.HeatmapAxis.weekday)
                         .foregroundStyle(LibraryTokens.ink3)
                         .lineLimit(1)
                         .fixedSize()
@@ -170,7 +170,7 @@ struct StatsHeatmapCard: View {
         ZStack(alignment: .topLeading) {
             ForEach(heatmap.monthLabels, id: \.column) { label in
                 Text(label.title)
-                    .textRole(.small)
+                    .font(DesignTokens.HeatmapAxis.month)
                     .foregroundStyle(LibraryTokens.ink3)
                     .fixedSize()
                     .offset(x: layout.rect(column: label.column, row: 0).minX)

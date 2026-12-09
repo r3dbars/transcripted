@@ -10,7 +10,7 @@ struct HomeScanWarningCard: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(DesignTokens.IconSize.large.font(weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(LibraryTokens.attention)
                     .frame(width: 34, height: 34)
                     .background(LibraryTokens.attention.opacity(0.12), in: RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous))
@@ -29,7 +29,7 @@ struct HomeScanWarningCard: View {
 
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
-                        .font(DesignTokens.IconSize.chevron.font(weight: .bold))
+                        .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(LibraryTokens.ink3)
                         .frame(width: 40, height: 40)
                         .contentShape(Rectangle())

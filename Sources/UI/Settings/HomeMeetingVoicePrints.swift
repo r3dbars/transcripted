@@ -245,7 +245,7 @@ private struct HomeMeetingPeopleStack: View {
                 .foregroundStyle(isFanned ? LibraryTokens.ink : LibraryTokens.ink2)
                 .lineLimit(1)
             Image(systemName: "chevron.down")
-                .font(DesignTokens.IconSize.chevron.font(weight: .semibold))
+                .font(.system(size: 8, weight: .semibold))
                 .foregroundStyle(LibraryTokens.ink3)
                 .rotationEffect(.degrees(isShowingPeople ? 180 : 0))
                 .opacity(isFanned ? 0.85 : 0)

@@ -176,7 +176,7 @@ private struct SpeakerWhoSpokeDoneBanner: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(SpeakerReviewCardProgress.doneLine(callTitle: finished.title, namedCount: finished.names.count))
-                    .textRole(.heading)
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 Text(SpeakerMeetingReviewPolicy.doneDetail(names: finished.names))
