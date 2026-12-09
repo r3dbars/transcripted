@@ -1,8 +1,7 @@
 import Foundation
 
-/// The messages exchanged between Transcripted and its capture keyboard over
-/// the owner-only unix socket. Typing events stay strictly on this Mac and are
-/// written only to local Markdown day files after secret scrubbing.
+/// The capture batch exchanged over local Mach IPC. Typing events stay on
+/// this Mac and reach local Markdown day files after scrubbing.
 public struct GhostBrainRequest: Codable, Equatable, Sendable {
     public static let version = 1
     public static let maximumWireBytes = 16_384

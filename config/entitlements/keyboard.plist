@@ -6,7 +6,7 @@
 
     Deliberately empty. The keyboard is a Developer ID IMKit input method outside the
     App Sandbox: macOS launches it from ~/Library/Input Methods, it reaches the app
-    over a Unix-domain socket, and it links only system frameworks. None of that needs
+    over authenticated local Mach messages, and it links only system frameworks. None of that needs
     an entitlement. It never records audio, uses JIT, or loads other teams' libraries,
     so it gets none of the app's audio, JIT, or library-validation exceptions.
 

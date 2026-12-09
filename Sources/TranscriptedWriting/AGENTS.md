@@ -4,8 +4,8 @@
 
 Core and runtime logic for opt-in **"Save my writing"** (capture-only local Markdown day files). Two layers:
 
-- `Core/` — policy and value types: the capture-only socket wire format (`GhostBrainRequest` / `GhostBrainResponse` in `GhostBrainWire.swift`), `PersonalHistoryEvent`, `PersonalHistoryCapturePolicy`, `PersonalHistoryDeletionTracker`, `PersonalHistoryCaretContinuity`, `WritingAppScope`, `DefaultExcludedApps`, `SecretRules`, `WritingSecretScrubber`, `WritingKeyboardSetupState`, `WritingKeyboardActivationFlow`, `TildeProductProfile`, `ProcessPeerIdentityCache`, and `DiagnosticsMetadataRedactor`. No AppKit, IMKit, processes, or socket I/O.
-- `Runtime/` — the owner-only unix socket and peer auth (`GhostBrainServerHost`), Save my writing (`SaveMyWriting/`: `WritingEntryComposer`, `WritingDayFileFormatter`, `WritingDayFileStore`, `WritingDayFileRecorder`, `WritingDayFileRescrubber`, `WritingHistoryIngest`, `WritingPendingEntryJournal`), keyboard installer and Input Sources (`KeyboardInstaller`, `GhostKeyboardInstallerHost`, `WritingKeyboardInputSource`), settings (`TildeSettings`, `WritingPreferences`), and `DiagnosticsLog`.
+- `Core/` — policy and value types: the capture-only message format (`GhostBrainRequest` and `GhostBrainResponse` in `GhostBrainWire.swift`), `PersonalHistoryEvent`, `PersonalHistoryCapturePolicy`, `PersonalHistoryDeletionTracker`, `PersonalHistoryCaretContinuity`, `WritingAppScope`, `DefaultExcludedApps`, `SecretRules`, `WritingSecretScrubber`, `WritingKeyboardSetupState`, `WritingKeyboardActivationFlow`, `TildeProductProfile`, and `DiagnosticsMetadataRedactor`. The shared Mach transport (`GhostBrainMachTransport.swift`) is the OS-facing exception. Keep the rest of Core independent of AppKit, IMKit, processes and IPC.
+- `Runtime/` — the local Mach service and peer auth (`GhostBrainServerHost`), Save my writing (`SaveMyWriting/`: `WritingEntryComposer`, `WritingDayFileFormatter`, `WritingDayFileStore`, `WritingDayFileRecorder`, `WritingDayFileRescrubber`, `WritingHistoryIngest`, `WritingPendingEntryJournal`), keyboard installer and Input Sources (`KeyboardInstaller`, `GhostKeyboardInstallerHost`, `WritingKeyboardInputSource`), settings (`TildeSettings`, `WritingPreferences`), and `DiagnosticsLog`.
 
 ## Modules
 
@@ -24,7 +24,7 @@ Two modules in `.agents/modules.json`, both covered by this page:
 
 - **Library boundary.** The app reaches the runtime only through `Sources/Writing/`. Paths, preferences, and analytics are injected by that bridge; nothing here reads app types or Transcripted's storage helpers.
 - **Text stays local and scrubbed.** Password managers are always excluded (`DefaultExcludedApps`), and `WritingAppScope` gates capture on both the keyboard and app sides. Saved writing reaches disk only after `WritingSecretScrubber`: closed entries first get an owner-only recovery journal (`SecureLocalStorage`: 0700 folders, 0600 files), then their day file. `DiagnosticsMetadataRedactor` keeps text out of `writing-diagnostics.log`.
-- **Peer auth.** Release builds answer only the signed keyboard from the same Team ID. `TRANSCRIPTED_WRITING_ALLOW_UNSIGNED_LOCAL_PEER=1` works in DEBUG builds only.
+- **Peer auth.** Each side verifies the other process's signing identifier and team using the kernel's audit token on each message in release builds. The app hands the keyboard a fresh in-memory secret when it opens a connection. Each batch requires the current secret. `TRANSCRIPTED_WRITING_ALLOW_UNSIGNED_LOCAL_PEER=1` relaxes signing only in DEBUG builds.
 - **Tests never touch real Input Sources or user state.** `WritingKeyboardInputSource` takes a fake in tests; `DiagnosticsLog` honors `TRANSCRIPTED_DISABLE_FILE_LOGGER=1`.
 
 `Core/Text/WritingScrubberTokenIdentity.swift` marks pre-existing redaction tokens while the scrubber runs and restores them before returning, keeping `Result.kinds` limited to new redactions in text order.
