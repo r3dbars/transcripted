@@ -455,12 +455,22 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
                 Button {
                     play(from: start)
                 } label: {
-                    Text(isHovering ? "\u{25B6}\u{FE0E} \(clock)" : clock)
-                        .font(TextRole.small.font())
-                        .monospacedDigit()
-                        .foregroundStyle(isActive ? LibraryTokens.ink : (isHovering ? LibraryTokens.ink2 : LibraryTokens.ink3))
-                        .frame(width: Self.timeSlotWidth, alignment: .trailing)
-                        .contentShape(Rectangle())
+                    // The play glyph has its own slot and only fades in on
+                    // hover, so the clock text never changes width and an
+                    // hour-long time ("1:02:15") is never squeezed or clipped.
+                    HStack(spacing: 3) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 7, weight: .semibold))
+                            .opacity(isHovering ? 1 : 0)
+                        Text(clock)
+                            .font(TextRole.small.font())
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .foregroundStyle(isActive ? LibraryTokens.ink : (isHovering ? LibraryTokens.ink2 : LibraryTokens.ink3))
+                    .frame(minWidth: Self.timeSlotWidth, alignment: .trailing)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .padding(.top, 2)
