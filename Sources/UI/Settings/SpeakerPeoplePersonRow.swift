@@ -189,7 +189,7 @@ struct SpeakerPersonRow: View {
             Button("Cancel", role: .cancel) {}
                 .keyboardShortcut(.defaultAction)
         } message: {
-            Text("Removes their voice and its sample. Transcripts keep the name.")
+            Text(deleteConfirmationMessage)
         }
         .alert(
             mergeConfirmationTitle,
@@ -214,8 +214,10 @@ struct SpeakerPersonRow: View {
         }
         .alert(unmergeConfirmationTitle, isPresented: $showUnmergeConfirmation) {
             Button("Undo merge") {
+                actionErrorMessage = nil
                 model.unmerge(into: profile) { didUnmerge in
                     if didUnmerge { SpeakerLibraryEditTelemetry.track(.unmergePeople, surface: .speakersPage, wasAutoLabeled: nil) }
+                    actionErrorMessage = didUnmerge ? nil : "Couldn't undo the merge. Try again."
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -447,6 +449,14 @@ struct SpeakerPersonRow: View {
     private var deleteConfirmationTitle: String {
         guard let name = profile.displayName, !name.isEmpty else { return "Delete this voice?" }
         return "Delete \(name)?"
+    }
+
+    /// An unnamed voice never had a name for transcripts to keep.
+    private var deleteConfirmationMessage: String {
+        guard let name = profile.displayName, !name.isEmpty else {
+            return "Removes this voice and its sample. Transcripts keep their speaker labels."
+        }
+        return "Removes their voice and its sample. Transcripts keep the name."
     }
 
     private var badge: String? {

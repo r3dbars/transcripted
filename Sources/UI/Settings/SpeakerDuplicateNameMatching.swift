@@ -92,11 +92,24 @@ enum SpeakerDuplicateMatchPolicy {
             return false
         }
         if lhs.characterCount >= 3 && rhs.characterCount >= 3
-            && (lhsName.contains(rhsName) || rhsName.contains(lhsName)) {
+            && (startsAWord(rhsName, in: lhsName) || startsAWord(lhsName, in: rhsName)) {
             return true
         }
 
         guard !lhs.tokens.isEmpty, !rhs.tokens.isEmpty else { return false }
         return lhs.tokens.isSubset(of: rhs.tokens) || rhs.tokens.isSubset(of: lhs.tokens)
+    }
+
+    /// True when `part` appears in `name` starting at a word: "Alex" in
+    /// "Alex Kim" or "Alexander", "Kim" in "Alex Kim". Not "Ian" in "Brian".
+    private static func startsAWord(_ part: String, in name: String) -> Bool {
+        var searchRange = name.startIndex..<name.endIndex
+        while let found = name.range(of: part, range: searchRange) {
+            guard found.lowerBound > name.startIndex else { return true }
+            let before = name[name.index(before: found.lowerBound)]
+            if !before.isLetter && !before.isNumber { return true }
+            searchRange = name.index(after: found.lowerBound)..<name.endIndex
+        }
+        return false
     }
 }

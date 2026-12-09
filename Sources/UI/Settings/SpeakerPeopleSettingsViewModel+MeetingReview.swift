@@ -134,6 +134,7 @@ extension SpeakerPeopleSettingsViewModel {
                 } else {
                     self.skipCall(call)
                     self.meetingReview.saved(callKey: call.id)
+                    self.meetingReview.resetProgressIfIdle(meetingsLeft: self.reviewStack.calls.count)
                     onSaved?()
                 }
             }

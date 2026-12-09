@@ -129,6 +129,18 @@ func testSpeakerNameSelectionPolicy() {
         )
         assertEqual(byID.map(\.id), [unnamed.id], "a UUID fragment still finds an unnamed voice")
 
+        let dana = Person(id: UUID(uuidString: "D0D0D0D0-DDDD-4DDD-8DDD-DDDDDDDDDDDD")!, name: "Dana")
+        let rosa = Person(id: UUID(uuidString: "DDDDDDDD-DDDD-4DDD-8DDD-DDDDDDDDDDDD")!, name: "Rosa")
+        let hidden = Person(id: UUID(uuidString: "DDDDDDDD-0000-4000-8000-000000000000")!, name: nil)
+        let typedD = SpeakerNameSelectionPolicy.matchingProfiles(
+            [dana, rosa, hidden], query: "D", id: { $0.id }, displayName: { $0.name }
+        )
+        assertEqual(typedD.map(\.id), [dana.id], "one letter finds names, not every hidden id containing it")
+        let byNamedID = SpeakerNameSelectionPolicy.matchingProfiles(
+            [rosa], query: "dddd", id: { $0.id }, displayName: { $0.name }
+        )
+        assertTrue(byNamedID.isEmpty, "a named person is found by name, not by their hidden id")
+
         assertEqual(
             SpeakerNameSelectionPolicy.matchingProfiles(
                 people, query: "   ", id: { $0.id }, displayName: { $0.name }
