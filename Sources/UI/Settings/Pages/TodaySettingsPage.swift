@@ -48,9 +48,8 @@ struct TodaySettingsPage: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            header
-
+        // The Dictation | Meetings switch rides in the header's actions slot.
+        PageScaffold(title: "Stats", actions: { streamSwitch }) {
             if isLoading {
                 loading
             } else if isFirstDay {
@@ -99,16 +98,10 @@ struct TodaySettingsPage: View {
             .foregroundStyle(LibraryTokens.ink3)
     }
 
-    private var header: some View {
-        HStack(alignment: .center, spacing: 16) {
-            Text("Stats")
-                .font(LibraryTokens.title)
-                .foregroundStyle(LibraryTokens.ink)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            if showsStreams {
-                StatsStreamControl(selection: Binding(get: { stream }, set: { streamSelection.chosen = $0 }))
-            }
+    @ViewBuilder
+    private var streamSwitch: some View {
+        if showsStreams {
+            StatsStreamControl(selection: Binding(get: { stream }, set: { streamSelection.chosen = $0 }))
         }
     }
 }

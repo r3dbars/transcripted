@@ -44,11 +44,34 @@ struct DictationsSettingsPage: View {
     @State private var clock = MeetingsPageClock.current()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            // No day count here: Today owns that number.
-            header
-
+        // No status line: the library's totals aren't loaded on this page
+        // (Home reads a recent slice and today's count), and Stats owns them.
+        PageScaffold(
+            title: "Dictations",
+            search: {
+                HeaderSearchControl(
+                    query: $searchQuery,
+                    placeholder: "Search dictations",
+                    helpText: "Search dictations (\u{2318}F)",
+                    clearAccessibilityLabel: "Clear dictation filter",
+                    toggleAutomationIdentifier: "transcripted.dictations.find.toggle",
+                    fieldAutomationIdentifier: "transcripted.dictations.search.field",
+                    focusRequestToken: findFieldFocusToken
+                )
+            }
+        ) {
             homeDictationsListSection
+        }
+        // ⌘F expands and focuses the header search while this page is showing
+        // (the window handles it before the menu's Find Meetings).
+        .background {
+            Button("Search dictations") {
+                findFieldFocusToken += 1
+            }
+            .keyboardShortcut("f", modifiers: .command)
+            .opacity(0)
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
         }
         .background {
             CaptureUndoToastOverlay(
@@ -119,35 +142,6 @@ struct DictationsSettingsPage: View {
         }
     }
 
-    /// Same title and inline folding search as the Meetings header, so the
-    /// two pages read as one family. ⌘F expands and focuses the field while
-    /// this page is showing (the window handles it before the menu's Find Meetings).
-    private var header: some View {
-        HStack(alignment: .center, spacing: 8) {
-            Text("Dictations")
-                .font(LibraryTokens.title)
-            Spacer()
-            HeaderSearchControl(
-                query: $searchQuery,
-                placeholder: "Search dictations",
-                helpText: "Search dictations (\u{2318}F)",
-                clearAccessibilityLabel: "Clear dictation filter",
-                toggleAutomationIdentifier: "transcripted.dictations.find.toggle",
-                fieldAutomationIdentifier: "transcripted.dictations.search.field",
-                focusRequestToken: findFieldFocusToken
-            )
-        }
-        .background {
-            Button("Search dictations") {
-                findFieldFocusToken += 1
-            }
-            .keyboardShortcut("f", modifiers: .command)
-            .opacity(0)
-            .frame(width: 0, height: 0)
-            .accessibilityHidden(true)
-        }
-    }
-
     private var isSearching: Bool {
         DictationSearch.isActive(query: searchQuery)
     }
@@ -173,13 +167,15 @@ struct DictationsSettingsPage: View {
             emptyMessage: isSearching
                 ? DictationSearch.emptyMessage(isSearchPassRunning: search.isSearching)
                 : HomeCaptureListCopy.emptyDictations,
-            emptyState: isSearching ? nil : HomeListEmptyState(
+            emptyState: isSearching ? nil : EmptyState(
                 symbolName: "mic",
                 title: "No dictations yet",
                 message: keyHint.dictationsEmptyMessage,
-                actionTitle: "Start a dictation",
-                automationIdentifier: "transcripted.home.dictations.empty.start",
-                action: onStartDictation
+                primary: EmptyState.Action(
+                    title: "Start a dictation",
+                    automationIdentifier: "transcripted.home.dictations.empty.start",
+                    perform: onStartDictation
+                )
             ),
             // A background refresh of the recent slice shouldn't hide
             // search results behind a spinner.

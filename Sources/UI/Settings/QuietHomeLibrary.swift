@@ -6,67 +6,56 @@ import TranscriptedCore
 //
 // The Meetings page is for finding a meeting: one title, then day-grouped
 // cards (`HomeMeetingCard.swift`). Each card opens in place; there is no
-// sheet and no separate meeting page. The header carries only three quiet
-// controls: a search that sits folded as a magnifier until clicked or ⌘F,
-// Import (a drop anywhere on the page also transcribes), and one ink Record
-// button. Today owns the day's counts, so the header doesn't repeat them.
+// sheet and no separate meeting page. The title row is the shared
+// `PageScaffold`; Meetings fills its slots with three quiet controls: a
+// search that sits folded as a magnifier until clicked or ⌘F, Import (a drop
+// anywhere on the page also transcribes), and one ink Record button. The
+// status line holds only what needs the person, as a link to where the work
+// lives; all-time totals aren't loaded here (Stats owns them).
 
 // MARK: - Header
 
-/// Page title, the folded search, Import, Record, and at most one attention
-/// clause rendered as a link to the place where the work lives.
-struct QuietHomeHeader: View {
-    let attentionTitle: String?
-    let onAttention: () -> Void
+/// Meetings' folded search for the page header's search slot.
+struct QuietHomeHeaderSearch: View {
     @Binding var searchQuery: String
     /// Bump to move keyboard focus into search (⌘F, the Find menu command).
     var searchFocusToken: Int = 0
     /// Search gained or lost keyboard focus (Esc goes to search while it has it).
     var onSearchFocusChange: (Bool) -> Void = { _ in }
+
+    var body: some View {
+        HeaderSearchControl(
+            query: $searchQuery,
+            placeholder: "Search meetings",
+            helpText: "Search meetings (\u{2318}F)",
+            clearAccessibilityLabel: "Clear meeting filter",
+            toggleAutomationIdentifier: "transcripted.home.find.toggle",
+            fieldAutomationIdentifier: "transcripted.home.meeting-search.field",
+            focusRequestToken: searchFocusToken,
+            onFocusChange: onSearchFocusChange
+        )
+    }
+}
+
+/// Import and Record for the page header's actions slot.
+struct QuietHomeHeaderActions: View {
     let onStartMeeting: () -> Void
     let onImportAudioFile: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 8) {
-                // Same title treatment as SettingsPageIntro so Meetings,
-                // Dictations, and Speakers read as siblings.
-                Text("Meetings")
-                    .font(LibraryTokens.title)
-                Spacer()
-                HeaderSearchControl(
-                    query: $searchQuery,
-                    placeholder: "Search meetings",
-                    helpText: "Search meetings (\u{2318}F)",
-                    clearAccessibilityLabel: "Clear meeting filter",
-                    toggleAutomationIdentifier: "transcripted.home.find.toggle",
-                    fieldAutomationIdentifier: "transcripted.home.meeting-search.field",
-                    focusRequestToken: searchFocusToken,
-                    onFocusChange: onSearchFocusChange
-                )
-                Button(HomeCaptureListCopy.TranscribeFileAction.headerButtonTitle, action: onImportAudioFile)
-                    .buttonStyle(.transcriptedSecondary)
-                    .controlSize(.small)
-                    .help(HomeCaptureListCopy.TranscribeFileAction.help)
-                    .accessibilityLabel(Text(HomeCaptureListCopy.TranscribeFileAction.headerAccessibilityLabel))
-                    .accessibilityIdentifier(HomeCaptureListCopy.TranscribeFileAction.automationIdentifier)
-                Button("Record", action: onStartMeeting)
-                    .buttonStyle(.transcriptedPrimary)
-                    .controlSize(.small)
-                    .help("Record a meeting")
-                    .accessibilityLabel(Text("Record a meeting"))
-                    .accessibilityIdentifier("transcripted.home.new.record-meeting")
-            }
-
-            if let attentionTitle {
-                Button(action: onAttention) {
-                    Text(attentionTitle)
-                        .font(LibraryTokens.meta)
-                        .foregroundStyle(LibraryTokens.attention)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("transcripted.home.attention.link")
-            }
+        HStack(spacing: PageScaffoldLayout.controlSpacing) {
+            Button(HomeCaptureListCopy.TranscribeFileAction.headerButtonTitle, action: onImportAudioFile)
+                .buttonStyle(.transcriptedSecondary)
+                .controlSize(.small)
+                .help(HomeCaptureListCopy.TranscribeFileAction.help)
+                .accessibilityLabel(Text(HomeCaptureListCopy.TranscribeFileAction.headerAccessibilityLabel))
+                .accessibilityIdentifier(HomeCaptureListCopy.TranscribeFileAction.automationIdentifier)
+            Button("Record", action: onStartMeeting)
+                .buttonStyle(.transcriptedPrimary)
+                .controlSize(.small)
+                .help("Record a meeting")
+                .accessibilityLabel(Text("Record a meeting"))
+                .accessibilityIdentifier("transcripted.home.new.record-meeting")
         }
     }
 }

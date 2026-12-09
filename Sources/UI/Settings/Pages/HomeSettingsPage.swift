@@ -167,20 +167,29 @@ struct HomeSettingsPage: View {
     }
 
     private var pageContent: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            VStack(alignment: .leading, spacing: 10) {
-                QuietHomeHeader(
-                    attentionTitle: attentionTitle,
-                    onAttention: onAttention,
+        // Header slots: the folded search, then Import and Record. The status
+        // line is only the attention link (when something needs the person);
+        // all-time totals aren't loaded on this page.
+        PageScaffold(
+            title: "Meetings",
+            status: PageStatus.make(attention: attentionTitle),
+            onAttention: onAttention,
+            attentionAutomationIdentifier: "transcripted.home.attention.link",
+            search: {
+                QuietHomeHeaderSearch(
                     searchQuery: $homeMeetingSearchQuery,
                     searchFocusToken: homeFindFieldFocusToken,
-                    onSearchFocusChange: { isSearchFocused = $0 },
+                    onSearchFocusChange: { isSearchFocused = $0 }
+                )
+            },
+            actions: {
+                QuietHomeHeaderActions(
                     onStartMeeting: onStartMeeting,
                     onImportAudioFile: onImportAudioFile
                 )
-
-                MeetingTitlesOptInLineView(hasMeetings: !meetingDaySections.isEmpty || isSearchingMeetings)
             }
+        ) {
+            MeetingTitlesOptInLineView(hasMeetings: !meetingDaySections.isEmpty || isSearchingMeetings)
 
             if let warning = homeViewModel.scanWarning {
                 HomeScanWarningCard(
@@ -265,17 +274,22 @@ struct HomeSettingsPage: View {
         HomeCaptureListSection(
             sections: sections,
             emptyMessage: meetingsEmptyMessage,
-            emptyState: hidesEmptyMeetingsWelcome ? nil : HomeListEmptyState(
+            emptyState: hidesEmptyMeetingsWelcome ? nil : EmptyState(
                 symbolName: "waveform",
                 title: "No meetings yet",
                 message: "Record a call, or drop in a recording to transcribe it. Transcripts land here, with each speaker labeled.",
-                actionTitle: "Record a meeting",
-                automationIdentifier: "transcripted.home.meetings.empty.start",
-                action: onStartMeeting,
-                secondaryActionTitle: HomeCaptureListCopy.EmptyMeetingsImportAction.title,
-                secondaryAutomationIdentifier: HomeCaptureListCopy.EmptyMeetingsImportAction.automationIdentifier,
-                secondaryAction: onImportAudioFile,
-                keyHint: keyHint
+                primary: EmptyState.Action(
+                    title: "Record a meeting",
+                    automationIdentifier: "transcripted.home.meetings.empty.start",
+                    perform: onStartMeeting
+                ),
+                secondary: EmptyState.Action(
+                    title: HomeCaptureListCopy.EmptyMeetingsImportAction.title,
+                    automationIdentifier: HomeCaptureListCopy.EmptyMeetingsImportAction.automationIdentifier,
+                    perform: onImportAudioFile
+                ),
+                keyHint: keyHint,
+                keyHintAutomationIdentifier: "transcripted.home.meetings.empty.key-hint"
             ),
             // A background refresh of the recent slice shouldn't hide search
             // results behind a spinner.

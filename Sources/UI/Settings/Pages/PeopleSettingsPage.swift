@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// The Settings > Speakers page: the title with inline folding search and
-/// local-only line, then the "Who spoke?" card and the people Transcripted
-/// knows. Extracted from `TranscriptedSettingsView` (codebase audit
-/// 2026-07-08 wave 2, spec W2-A).
+/// The Settings > Speakers page: the shared page header (title, local-only
+/// status line, inline folding search), then the "Who spoke?" card and the
+/// people Transcripted knows. Extracted from `TranscriptedSettingsView`
+/// (codebase audit 2026-07-08 wave 2, spec W2-A).
 struct PeopleSettingsPage: View {
     @ObservedObject var speakerPeopleModel: SpeakerPeopleSettingsViewModel
     let onStartMeeting: () -> Void
@@ -14,43 +14,36 @@ struct PeopleSettingsPage: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .center, spacing: 8) {
-                    Text("Speakers")
-                        .font(LibraryTokens.title)
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    if showsSearch {
-                        SpeakerPeopleHeaderSearchControl(model: speakerPeopleModel)
-                    }
-                }
-
-                Text(SpeakerPrintDirectory.headerLine)
-                    .font(LibraryTokens.meta)
-                    .foregroundStyle(LibraryTokens.ink2)
-            }
-            .background {
+        // The title keeps "Speakers" with the local-only line as its status.
+        PageScaffold(
+            title: "Speakers",
+            status: PageStatus.make(plain: SpeakerPrintDirectory.headerLine),
+            search: {
                 if showsSearch {
-                    // ⌘F expands and focuses the inline search while Speakers
-                    // is showing (before the menu's Find Meetings); ⇧⌘F from
-                    // anywhere routes through `requestSearchFocus()` too.
-                    Button("Search speakers") {
-                        speakerPeopleModel.requestSearchFocus()
-                    }
-                    .keyboardShortcut("f", modifiers: .command)
-                    .opacity(0)
-                    .frame(width: 0, height: 0)
-                    .accessibilityHidden(true)
+                    SpeakerPeopleHeaderSearchControl(model: speakerPeopleModel)
                 }
             }
-
+        ) {
             SpeakerPeopleSettingsSection(
                 model: speakerPeopleModel,
                 onStartMeeting: onStartMeeting
             )
 
             CallSpeakerNamesToggleRow()
+        }
+        .background {
+            if showsSearch {
+                // ⌘F expands and focuses the inline search while Speakers
+                // is showing (before the menu's Find Meetings); ⇧⌘F from
+                // anywhere routes through `requestSearchFocus()` too.
+                Button("Search speakers") {
+                    speakerPeopleModel.requestSearchFocus()
+                }
+                .keyboardShortcut("f", modifiers: .command)
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("transcripted.settings.page.people")

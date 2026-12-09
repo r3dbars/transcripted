@@ -939,6 +939,7 @@ APP_SOURCES=(
     "Sources/UI/Settings/MainWindowFramePolicy.swift"
     "Sources/UI/Settings/TodayWritingDayFileCache.swift"
     "Sources/UI/Settings/TodayFirstDay.swift"
+    "Sources/UI/Settings/PageScaffoldPresentation.swift"
     "Sources/UI/Settings/TodayLiveAndReveal.swift"
     "Sources/UI/Settings/HomeSearchMatching.swift"
     "Sources/UI/Settings/HomeMeetingSearchIndex.swift"

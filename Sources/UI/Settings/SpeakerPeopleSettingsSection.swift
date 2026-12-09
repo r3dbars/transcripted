@@ -102,7 +102,18 @@ struct SpeakerPeopleSettingsSection: View {
                 // Before the first read, or while people are still moving
                 // in, "No speakers yet" would be wrong.
                 if model.hasLoadedProfiles, !model.isMovingPeopleToNewVoiceModel {
-                    SpeakersEmptyStateView(onStartMeeting: onStartMeeting)
+                    EmptyState(
+                        symbolName: SpeakerPeopleEmptyState.symbolName,
+                        title: SpeakerPeopleEmptyState.title,
+                        message: SpeakerPeopleEmptyState.message,
+                        primary: onStartMeeting.map { start in
+                            EmptyState.Action(
+                                title: SpeakerPeopleEmptyState.actionTitle,
+                                automationIdentifier: SpeakerPeopleEmptyState.actionAutomationIdentifier,
+                                perform: start
+                            )
+                        }
+                    )
                 }
             } else if directoryCount > 0 || !model.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 // Everyone else, by voice print: "Named automatically",
@@ -131,48 +142,6 @@ struct SpeakerPeopleSettingsSection: View {
             // A card finished just before leaving saves now, not in a moment.
             model.saveFinishedMeetingNow()
         }
-    }
-}
-
-// MARK: - Empty state teaching view
-
-/// First-run teaching empty state for the all-speakers list: it explains what
-/// the screen will fill with and offers the one action that fills it.
-private struct SpeakersEmptyStateView: View {
-    var onStartMeeting: (() -> Void)?
-
-    var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: SpeakerPeopleEmptyState.symbolName)
-                .font(.system(size: 30, weight: .light))
-                .foregroundStyle(.tertiary)
-
-            VStack(spacing: 5) {
-                Text(SpeakerPeopleEmptyState.title)
-                    .font(TextRole.body.font(weight: .semibold))
-                    .foregroundStyle(LibraryTokens.ink)
-
-                Text(SpeakerPeopleEmptyState.message)
-                    .font(LibraryTokens.meta)
-                    .foregroundStyle(LibraryTokens.ink2)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 360)
-            }
-
-            if let onStartMeeting {
-                Button(action: onStartMeeting) {
-                    Text(SpeakerPeopleEmptyState.actionTitle)
-                }
-                .buttonStyle(.transcriptedPrimary)
-                .controlSize(.large)
-                .accessibilityIdentifier(SpeakerPeopleEmptyState.actionAutomationIdentifier)
-                .padding(.top, 2)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 40)
-        .padding(.horizontal, 16)
     }
 }
 

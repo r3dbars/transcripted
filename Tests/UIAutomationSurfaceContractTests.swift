@@ -492,8 +492,8 @@ func testUIAutomationSurfaceContract() async {
             "the empty state's action should keep a stable automation identifier"
         )
         assertTrue(
-            speakers.contains("struct SpeakersEmptyStateView"),
-            "the Speakers surface should render the teaching empty state view"
+            speakers.contains("symbolName: SpeakerPeopleEmptyState.symbolName"),
+            "the Speakers surface should draw its teaching empty state through the shared EmptyState"
         )
         assertFalse(
             speakers.contains("No speakers yet. After your next meeting, the people in it will appear here."),
