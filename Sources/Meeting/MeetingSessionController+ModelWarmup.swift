@@ -89,11 +89,8 @@ extension MeetingSessionController {
         switch result {
         case .success:
             shouldSurfaceMeetingWarmupFailure = false
-            switch state {
-            case .recording, .transcribing, .startingRecording, .stoppingRecording:
-                break
-            default:
-                transition(to: .ready, reason: "model_preparation_succeeded")
+            if let next = MeetingSessionStateMachine.stateAfterModelPreparationSucceeded(state) {
+                transition(to: next, reason: "model_preparation_succeeded")
             }
         case .failure(let error):
             shouldSurfaceMeetingWarmupFailure = showLoadingUI

@@ -300,6 +300,15 @@ struct TimedOutStopCompletionRegistry {
         return .unowned
     }
 
+    /// True once a stop for this generation timed out: its late completion
+    /// already has an owner, so a later stop call must not wait on it again.
+    func hasTimedOut(generation: UInt64) -> Bool {
+        if pending[generation] != nil { return true }
+        if tombstones.contains(where: { $0.generation == generation }) { return true }
+        if let latestExpiredGeneration, generation <= latestExpiredGeneration { return true }
+        return false
+    }
+
     @discardableResult
     mutating func expire(generation: UInt64) -> Bool {
         guard let completion = pending.removeValue(forKey: generation) else { return false }
@@ -450,6 +459,38 @@ enum MeetingCaptureCompletionPolicy {
         }
 
         return .stale
+    }
+}
+
+enum MeetingCaptureStopRequestAction: Equatable {
+    /// Nothing is recording or finalizing: hand back the files as they are.
+    case returnCurrentFiles
+    /// Core is already stopping this capture itself (disk full, a write
+    /// failure). Wait for that stop's completion instead of stopping again.
+    case joinCoreStop(generation: UInt64)
+    /// A live recording: stop it and wait for its completion.
+    case stopCapture
+
+    var joinedCoreStopGeneration: UInt64? {
+        if case .joinCoreStop(let generation) = self { return generation }
+        return nil
+    }
+}
+
+enum MeetingCaptureStopRequestPolicy {
+    /// Core flips `isRecording` false on main long before its own stop has
+    /// closed and merged the WAV files, so an in-flight Core stop is checked
+    /// first. A Core stop whose earlier wait already timed out has a late
+    /// owner, so it is not joined again.
+    static func action(
+        isRecording: Bool,
+        inFlightStopGeneration: UInt64?,
+        inFlightStopAlreadyTimedOut: Bool
+    ) -> MeetingCaptureStopRequestAction {
+        if let inFlightStopGeneration, !inFlightStopAlreadyTimedOut {
+            return .joinCoreStop(generation: inFlightStopGeneration)
+        }
+        return isRecording ? .stopCapture : .returnCurrentFiles
     }
 }
 

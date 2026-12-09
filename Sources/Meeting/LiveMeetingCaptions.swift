@@ -108,9 +108,13 @@ final class LiveMeetingCaptions: ObservableObject {
         generation += 1
         let generation = generation
         // Turning the setting off and on again mid-meeting keeps what was said.
+        // The new tracks never replace the old ones' unfinished words, so
+        // drop those drafts instead of leaving them below newer lines.
         if sessionID != lastLogSessionID {
             log = LiveMeetingCaptionLog()
             lastLogSessionID = sessionID
+        } else if !log.tentative.isEmpty {
+            log.clearTentative()
         }
         status = .preparing
         let tracks = LiveMeetingCaptionTracks(capturesSystemAudio: capturesSystemAudio) {

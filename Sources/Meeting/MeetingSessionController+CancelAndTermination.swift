@@ -149,12 +149,12 @@ extension MeetingSessionController {
             return
         }
 
-        switch lastTerminalTranscriptionOutcome {
-        case .failed(let message):
-            transition(to: .error(message), reason: "cancel_completed_prior_failure")
-        case .transcriptSaved, .discarded, .none:
-            transition(to: .ready, reason: "cancel_completed")
-        }
+        // Only a failure the user hasn't seen comes back; a dismissed one
+        // from an earlier meeting stays dismissed.
+        let next = cancelFailureRestore.stateAfterRecordingEndedWithoutNewWork(
+            lastOutcome: lastTerminalTranscriptionOutcome
+        )
+        transition(to: next.state, reason: next.reason)
     }
 
     func prepareForTermination() async {

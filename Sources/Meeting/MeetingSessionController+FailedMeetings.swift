@@ -38,9 +38,10 @@ extension MeetingSessionController {
             stillOwnsCompletion: { meetingActionIdentity == archiveActionIdentity },
             finish: { preserved in
                 transition(
-                    to: preserved
-                        ? .error("Recording stopped early. Open the Meetings page to retry the saved audio.")
-                        : .error("Recording stopped early and no meeting audio was saved."),
+                    to: .error(MeetingFailureCopy.unexpectedStopMessage(
+                        preserved: preserved,
+                        failureKind: MeetingFailureKind.classify(message: failureMessage)
+                    )),
                     reason: "unexpected_capture_stop"
                 )
             }

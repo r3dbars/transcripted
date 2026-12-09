@@ -155,7 +155,9 @@ func testFailedMeetingPresentation() {
         )
 
         let whileTranscribing = MeetingSessionStateMachine.skippedTranscript(
+            displayMessage: "Transcription failed",
             diagnosticMessage: message,
+            failureKind: .noSpeechDetected,
             while: .transcribing
         )
         assertEqual(whileTranscribing.terminalOutcome, .failed(message), "a skipped transcript ends as a failure, not a save or a discard")
@@ -167,7 +169,9 @@ func testFailedMeetingPresentation() {
         )
 
         let duringAnotherMeeting = MeetingSessionStateMachine.skippedTranscript(
+            displayMessage: "Transcription failed",
             diagnosticMessage: message,
+            failureKind: .noSpeechDetected,
             while: .recording
         )
         assertEqual(duringAnotherMeeting.terminalOutcome, .failed(message))
@@ -180,6 +184,45 @@ func testFailedMeetingPresentation() {
             MeetingSessionStateMachine.settledTransition(after: duringAnotherMeeting.terminalOutcome, current: .transcribing)?.state,
             .error(message),
             "once that capture ends the skip still surfaces as an error"
+        )
+    }
+
+    runSuite("A skipped transcript shows its specific display copy, not the diagnostic") {
+        let stoppedEarly = "Recording too short because audio capture stopped early"
+        let capture = MeetingSessionStateMachine.skippedTranscript(
+            displayMessage: stoppedEarly,
+            diagnosticMessage: "Recording too short",
+            failureKind: .recordingTooShort,
+            while: .transcribing
+        )
+        assertEqual(capture.visibleState, .error(stoppedEarly), "a long meeting whose capture died must not be blamed on a short recording")
+        assertEqual(capture.terminalOutcome, .failed(stoppedEarly), "settling the queue later shows the same copy")
+        assertTrue(
+            MeetingFailureCopy.make(forMessage: stoppedEarly, shortErrorMessage: stoppedEarly, isRetryable: false)
+                .detail.contains("stopped early")
+        )
+
+        let imported = PipelineFailureDisplayCopy.message(for: .noSpeechDetected, flow: .importedAudio)
+        let importSkip = MeetingSessionStateMachine.skippedTranscript(
+            displayMessage: imported,
+            diagnosticMessage: "No speech detected",
+            failureKind: .noSpeechDetected,
+            while: .ready
+        )
+        assertEqual(importSkip.visibleState, .error(imported), "an import keeps its own copy, since it has no Meetings row to retry")
+
+        let importTooShort = PipelineFailureDisplayCopy.message(for: .recordingTooShort, flow: .importedAudio)
+        let tooShortSkip = MeetingSessionStateMachine.skippedTranscript(
+            displayMessage: importTooShort,
+            diagnosticMessage: "Recording too short",
+            failureKind: .recordingTooShort,
+            while: .ready
+        )
+        assertEqual(tooShortSkip.visibleState, .error(importTooShort))
+        assertEqual(
+            MeetingFailureCopy.make(forMessage: importTooShort, shortErrorMessage: importTooShort, isRetryable: false).detail,
+            importTooShort,
+            "a too-short import must not say to record longer"
         )
     }
 

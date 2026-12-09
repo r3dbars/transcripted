@@ -33,6 +33,9 @@ enum MeetingFailureKind: String {
     case pipelineFailed = "pipeline_failed"
     case savedBeforeQuit = "saved_before_quit"
     case stopTimeout = "stop_timeout"
+    /// Capture stopped itself because audio couldn't be written: the disk
+    /// was nearly full, or a write to the save location failed.
+    case audioSaveFailed = "audio_save_failed"
     case unexpectedError = "unexpected_error"
 
     /// `retry_outcome_kind` on a failed-meeting retry's terminal telemetry:
@@ -154,6 +157,16 @@ enum MeetingFailureKind: String {
             "recording stop timed out",
         ]) {
             return .stopTimeout
+        }
+
+        // Core's own stops when audio can't be written (Audio+RecordingTimer's
+        // disk check, the mic and system write-failure paths), and the
+        // island message built from them.
+        if normalized.contains(anyOf: [
+            "disk space critically low",
+            "couldn't save audio to disk",
+        ]) {
+            return .audioSaveFailed
         }
 
         if normalized.contains(anyOf: [

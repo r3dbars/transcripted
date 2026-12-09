@@ -156,4 +156,63 @@ func testMeetingSessionStateMachine() {
         assertTrue(MeetingSessionStateMachine.mayReportUnrelatedFailureAsError(while: .ready))
         assertTrue(MeetingSessionStateMachine.mayReportUnrelatedFailureAsError(while: .transcribing))
     }
+
+    runSuite("A finished model warmup leaves a visible error and its recovery button alone") {
+        assertNil(
+            MeetingSessionStateMachine.stateAfterModelPreparationSucceeded(.error("Allow System Audio Recording")),
+            "a background warmup must not replace a start failure with ready"
+        )
+        assertEqual(MeetingSessionStateMachine.stateAfterModelPreparationSucceeded(.idle), .ready)
+        assertEqual(MeetingSessionStateMachine.stateAfterModelPreparationSucceeded(.loadingModels), .ready)
+        assertEqual(MeetingSessionStateMachine.stateAfterModelPreparationSucceeded(.ready), .ready)
+    }
+
+    runSuite("A finished model warmup never moves live capture or transcription") {
+        for state: MeetingSessionState in [.startingRecording, .recording, .stoppingRecording, .transcribing] {
+            assertNil(
+                MeetingSessionStateMachine.stateAfterModelPreparationSucceeded(state),
+                "\(state.diagnosticName) must stay put when models finish loading"
+            )
+        }
+    }
+
+    runSuite("Discarding a new recording does not bring back a failure the user dismissed") {
+        var restore = MeetingCancelFailureRestore()
+        restore.terminalOutcomeChanged()          // an earlier meeting failed
+        restore.errorShown()
+        restore.errorAcknowledged()               // the user dismissed its pill
+        restore.recordingStarting(from: .error("Transcription failed"))
+        let next = restore.stateAfterRecordingEndedWithoutNewWork(lastOutcome: .failed("Transcription failed"))
+        assertEqual(next.state, .ready, "a dismissed failure stays dismissed after Discard")
+    }
+
+    runSuite("Discarding a new recording brings back a failure still showing when it started") {
+        var restore = MeetingCancelFailureRestore()
+        restore.terminalOutcomeChanged()
+        restore.errorShown()
+        restore.recordingStarting(from: .error("Transcription failed"))
+        let next = restore.stateAfterRecordingEndedWithoutNewWork(lastOutcome: .failed("Transcription failed"))
+        assertEqual(next.state, .error("Transcription failed"), "an unread failure is still waiting for the user")
+    }
+
+    runSuite("Discarding a recording shows a failure that arrived while it ran") {
+        var restore = MeetingCancelFailureRestore()
+        restore.recordingStarting(from: .transcribing)
+        restore.terminalOutcomeChanged()          // a queued meeting failed during capture
+        let next = restore.stateAfterRecordingEndedWithoutNewWork(lastOutcome: .failed("No speech detected"))
+        assertEqual(next.state, .error("No speech detected"), "the error waited for capture to end and must not be lost")
+    }
+
+    runSuite("Discarding a recording after a ready session lands on ready") {
+        var restore = MeetingCancelFailureRestore()
+        restore.terminalOutcomeChanged()
+        restore.recordingStarting(from: .ready)
+        assertEqual(
+            restore.stateAfterRecordingEndedWithoutNewWork(lastOutcome: .failed("Transcription failed")).state,
+            .ready,
+            "an old failure the session had already moved past stays put"
+        )
+        assertEqual(restore.stateAfterRecordingEndedWithoutNewWork(lastOutcome: .transcriptSaved).state, .ready)
+        assertEqual(restore.stateAfterRecordingEndedWithoutNewWork(lastOutcome: nil).state, .ready)
+    }
 }

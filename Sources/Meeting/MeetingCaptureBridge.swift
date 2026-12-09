@@ -367,18 +367,24 @@ final class MeetingCaptureBridge: ObservableObject {
                 return
             }
 
-            guard audio.isRecording else {
+            // Core may already be stopping this capture itself (disk full, a
+            // write failure); its isRecording reset lands long before the WAVs
+            // are closed and merged. Wait for that stop instead of stopping again.
+            let inFlightStopGeneration = audio.inFlightStopGeneration
+            let action = MeetingCaptureStopRequestPolicy.action(
+                isRecording: audio.isRecording,
+                inFlightStopGeneration: inFlightStopGeneration,
+                inFlightStopAlreadyTimedOut: inFlightStopGeneration.map(timedOutStopCompletions.hasTimedOut) ?? false
+            )
+            guard action != .returnCurrentFiles else {
                 continuation.resume(returning: currentStopResult())
                 return
             }
+            let coreStopGeneration = action.joinedCoreStopGeneration
 
             let stopTimeout = TranscriptedConstants.meetingStopTimeout(
                 forRecordingDuration: max(recordingDuration, audio.recordingDuration)
             )
-            // Core may already be stopping this capture itself (disk full, a
-            // write failure) with its isRecording reset still queued on main.
-            // Wait for that stop's completion instead of stopping again.
-            let coreStopGeneration = audio.inFlightStopGeneration
             // Ask the epoch for the next session's generation instead of
             // hand-predicting with `current &+ 1`, which the SupersessionEpoch
             // docs call out as racy against a concurrent begin().
