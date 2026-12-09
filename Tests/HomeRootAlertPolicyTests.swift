@@ -71,7 +71,7 @@ func testHomeRootAlertPolicy() {
     runSuite("A rename that can't work yet says why instead of pointing at the capture folder") {
         assertEqual(
             HomeActionFailureCopy.renameFailureMessage(for: HomeMeetingRenameError.retranscriptionInProgress),
-            "That meeting is being re-transcribed. Try again when it finishes.",
+            "That meeting is being transcribed again. Try again when it finishes.",
             "renaming during Transcribe again should say to wait, not to check the folder"
         )
         assertEqual(
