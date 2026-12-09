@@ -11,7 +11,8 @@ func handleSearch(
     dictationDirs: [URL] = [],
     writingDirs: [URL] = [],
     time: MCPTimeContext = .live(),
-    enabledKinds: Set<ContextKind> = [.meeting, .dictation, .writing]
+    enabledKinds: Set<ContextKind> = [.meeting, .dictation, .writing],
+    turnedOff: (String) -> CallTool.Result = { emptyOrMissingAgentCaptureQueryResult($0) }
 ) throws -> CallTool.Result {
     let args: SearchArguments
     do { args = try SearchArguments(params, time: time) } catch { return invalidInputResult(error) }
@@ -24,10 +25,10 @@ func handleSearch(
     let mode = args.mode
 
     if kind != .all && !enabledKinds.contains(kind) {
-        return emptyOrMissingAgentCaptureQueryResult("\(disabledSourceLabel(for: kind)) turned off in Transcripted › Agent.")
+        return turnedOff("\(disabledSourceLabel(for: kind)) turned off in Transcripted › Agent.")
     }
     if enabledKinds.isEmpty {
-        return emptyOrMissingAgentCaptureQueryResult("All search sources are turned off in Transcripted › Agent.")
+        return turnedOff("All search sources are turned off in Transcripted › Agent.")
     }
 
     var results = try index.searchContext(
@@ -81,7 +82,8 @@ func handleRecentContext(
     dictationDirs: [URL],
     writingDirs: [URL] = [],
     time: MCPTimeContext = .live(),
-    enabledKinds: Set<ContextKind> = [.meeting, .dictation, .writing]
+    enabledKinds: Set<ContextKind> = [.meeting, .dictation, .writing],
+    turnedOff: (String) -> CallTool.Result = { emptyOrMissingAgentCaptureQueryResult($0) }
 ) throws -> CallTool.Result {
     let kind: ContextKind
     let list: ListArguments
@@ -94,10 +96,10 @@ func handleRecentContext(
     }
 
     if kind != .all && !enabledKinds.contains(kind) {
-        return emptyOrMissingAgentCaptureQueryResult("\(disabledSourceLabel(for: kind)) turned off in Transcripted › Agent.")
+        return turnedOff("\(disabledSourceLabel(for: kind)) turned off in Transcripted › Agent.")
     }
     if enabledKinds.isEmpty {
-        return emptyOrMissingAgentCaptureQueryResult("All search sources are turned off in Transcripted › Agent.")
+        return turnedOff("All search sources are turned off in Transcripted › Agent.")
     }
 
     var result = try index.listRecentContext(

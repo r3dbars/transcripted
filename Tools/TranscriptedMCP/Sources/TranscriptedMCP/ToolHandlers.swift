@@ -111,7 +111,8 @@ func dispatchToolCall(
                     dictationDirs: directories.dictationDirs,
                     writingDirs: directories.writingDirs,
                     time: time,
-                    enabledKinds: sources.enabledKinds
+                    enabledKinds: sources.enabledKinds,
+                    turnedOff: turnedOff
                 )
             case "recent_context":
                 return try handleRecentContext(
@@ -121,7 +122,8 @@ func dispatchToolCall(
                     dictationDirs: directories.dictationDirs,
                     writingDirs: directories.writingDirs,
                     time: time,
-                    enabledKinds: sources.enabledKinds
+                    enabledKinds: sources.enabledKinds,
+                    turnedOff: turnedOff
                 )
             case "who_is":
                 guard sources.meetings else {
