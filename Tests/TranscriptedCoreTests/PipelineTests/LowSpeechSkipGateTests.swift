@@ -192,20 +192,41 @@ final class LowSpeechSkipGateTests: XCTestCase {
         LowSpeechSkipCheck(minimumSeconds: 30, healthInfo: health, micURL: mic, systemURL: system)!
     }
 
+    /// A stand-in waveform scan: one-minute tracks with the given spans.
+    private func scans(
+        duration: TimeInterval = 60,
+        _ spans: @escaping (URL) -> [LowSpeechSkipGate.Span]?
+    ) -> (URL) -> SpeechLikeTrackScanner.Scan? {
+        { url in spans(url).map { SpeechLikeTrackScanner.Scan(duration: duration, spans: $0) } }
+    }
+
+    func testLowSpeechSkipNeverDropsARecordingOverTwentyMinutes() {
+        // A forgotten recording: 20 min and 1 s of nothing on either track.
+        XCTAssertNoThrow(try check().enforce(evidence(), scanTrack: scans(duration: 20 * 60 + 1) { _ in [] }))
+        // One track over the limit is enough to keep it.
+        XCTAssertNoThrow(try check().enforce(evidence(), scanTrack: { url in
+            SpeechLikeTrackScanner.Scan(duration: url.lastPathComponent == "system.wav" ? 3_600 : 60, spans: [])
+        }))
+    }
+
+    func testLowSpeechSkipStillDropsAnEmptyRecordingOfExactlyTwentyMinutes() {
+        XCTAssertThrowsError(try check().enforce(evidence(), scanTrack: scans(duration: 20 * 60) { _ in [] }))
+    }
+
     func testNoMinimumBuildsNoCheck() {
         XCTAssertNil(LowSpeechSkipCheck(minimumSeconds: nil, healthInfo: nil, micURL: nil, systemURL: nil))
         XCTAssertNil(LowSpeechSkipCheck(minimumSeconds: 0, healthInfo: nil, micURL: nil, systemURL: nil))
     }
 
     func testCleanShortMeetingThrowsTheSkipWithTheMinimumUsed() {
-        XCTAssertThrowsError(try check().enforce(evidence(), speechLikeSpans: { _ in [] })) { error in
+        XCTAssertThrowsError(try check().enforce(evidence(), scanTrack: scans { _ in [] })) { error in
             XCTAssertEqual((error as? LowSpeechSkip)?.minimumSeconds, 30)
         }
     }
 
     func testEnoughSpeechNeverThrows() {
         XCTAssertNoThrow(try check().enforce(
-            evidence(systemSpeech: [(start: 0, end: 31)]), speechLikeSpans: { _ in [] }
+            evidence(systemSpeech: [(start: 0, end: 31)]), scanTrack: scans { _ in [] }
         ))
     }
 
@@ -214,7 +235,7 @@ final class LowSpeechSkipGateTests: XCTestCase {
         // the minimum, though either track alone is under it.
         let both = evidence(micSpeech: [(start: 0, end: 16)], systemSpeech: [(start: 0, end: 16)])
         XCTAssertEqual(both.speechSeconds, 32, accuracy: 0.0001)
-        XCTAssertNoThrow(try check().enforce(both, speechLikeSpans: { _ in [] }))
+        XCTAssertNoThrow(try check().enforce(both, scanTrack: scans { _ in [] }))
     }
 
     func testLowSpeechSkipCountsDetectedSpeechEvenWithNoWordsAnywhere() throws {
@@ -237,18 +258,18 @@ final class LowSpeechSkipGateTests: XCTestCase {
     }
 
     func testUnhealthyShortMeetingIsKept() {
-        XCTAssertNoThrow(try check().enforce(evidence(mic: .unusable), speechLikeSpans: { _ in [] }))
+        XCTAssertNoThrow(try check().enforce(evidence(mic: .unusable), scanTrack: scans { _ in [] }))
     }
 
     func testATrackWithNoDetectedSpeechThatSoundsLikeSpeechKeepsTheMeeting() {
-        XCTAssertNoThrow(try check().enforce(evidence(systemSpeech: []), speechLikeSpans: { url in
+        XCTAssertNoThrow(try check().enforce(evidence(systemSpeech: []), scanTrack: scans { url in
             url.lastPathComponent == "system.wav" ? [(start: 4, end: 4.5)] : []
         }))
     }
 
     func testLowSpeechSkipScansEveryTrackBeforeSkipping() {
         var scanned: [String] = []
-        XCTAssertThrowsError(try check().enforce(evidence(), speechLikeSpans: { url in
+        XCTAssertThrowsError(try check().enforce(evidence(), scanTrack: scans { url in
             scanned.append(url.lastPathComponent)
             return []
         }))
@@ -261,14 +282,14 @@ final class LowSpeechSkipGateTests: XCTestCase {
         let syllables = (0..<80).map { beat -> LowSpeechSkipGate.Span in
             (start: Double(beat) * 0.5, end: Double(beat) * 0.5 + 0.12)
         }
-        XCTAssertNoThrow(try check().enforce(evidence(), speechLikeSpans: { url in
+        XCTAssertNoThrow(try check().enforce(evidence(), scanTrack: scans { url in
             url.lastPathComponent == "system.wav" ? syllables : []
         }))
     }
 
     func testLowSpeechSkipStillSkipsWhenTheScanFindsOnlyAShortStretch() {
         // 10 s of talk on the mic, then nothing: under 30 s either way.
-        XCTAssertThrowsError(try check().enforce(evidence(), speechLikeSpans: { url in
+        XCTAssertThrowsError(try check().enforce(evidence(), scanTrack: scans { url in
             url.lastPathComponent == "mic.wav" ? [(start: 0, end: 10)] : []
         })) { error in
             XCTAssertEqual((error as? LowSpeechSkip)?.speechSeconds ?? 0, 13, accuracy: 0.0001)
@@ -276,7 +297,7 @@ final class LowSpeechSkipGateTests: XCTestCase {
     }
 
     func testLowSpeechSkipKeepsAMeetingWhoseTrackCannotBeScanned() {
-        XCTAssertNoThrow(try check().enforce(evidence(), speechLikeSpans: { url in
+        XCTAssertNoThrow(try check().enforce(evidence(), scanTrack: scans { url in
             url.lastPathComponent == "system.wav" ? nil : []
         }))
     }
