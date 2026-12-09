@@ -43,6 +43,7 @@ swiftc -parse-as-library -target arm64-apple-macos26.0 -O \
     Sources/UI/Settings/SpeakerMergeTargets.swift \
     Sources/UI/Settings/SpeakerReviewCardProgress.swift \
     Sources/UI/Settings/SpeakerReviewStack.swift \
+    Sources/UI/Settings/SpeakerPeopleQuietList.swift \
     Sources/UI/Settings/SpeakerMeetingReviewPolicy.swift \
     Sources/UI/Settings/SettingsFocusRequestLatch.swift \
     Sources/UI/Settings/SpeakerPeopleSettingsViewModel.swift \

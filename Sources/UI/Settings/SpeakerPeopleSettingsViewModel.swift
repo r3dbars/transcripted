@@ -43,6 +43,9 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
     /// Whether the "Who spoke?" cards are open on this visit (Start, Close).
     /// The list leaves the top card's voices out only while it's drawn.
     @Published var reviewCards = SpeakerPeopleQuietList.ReviewCards()
+    /// Mirrors whether a transcript card (a meeting asked for from Meetings)
+    /// is up; the page keeps it in step. That card replaces the queue's.
+    @Published var showsTranscriptCard = false
     /// Bumped to ask the "Search speakers" field to take focus (⌘F).
     @Published private(set) var searchFocusRequestToken = 0
     private var searchFocusLatch = SettingsFocusRequestLatch()
@@ -283,7 +286,7 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
 
     /// Whether the queue's top card is drawn above the list right now.
     var hidesTopCardVoices: Bool {
-        let hasTranscriptCard = SpeakerTranscriptWhoSpokeRequests.shared.card != nil
+        let hasTranscriptCard = showsTranscriptCard
         return SpeakerPeopleQuietList.hidesTopCardVoices(
             cardsShown: SpeakerPeopleQuietList.showsReviewCards(
                 isReviewing: reviewCards.isOpen,

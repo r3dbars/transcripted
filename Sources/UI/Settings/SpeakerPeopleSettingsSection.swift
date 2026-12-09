@@ -121,6 +121,7 @@ struct SpeakerPeopleSettingsSection: View {
             .id(ScrollTarget.reviewQueue)
             .accessibilityIdentifier("transcripted.speakers.inbox")
             .onAppear {
+                if model.showsTranscriptCard != hasTranscriptCard { model.showsTranscriptCard = hasTranscriptCard }
                 model.reviewCards.pageAppeared(openRequested: model.takeReviewOpenRequest(), meetingsWaiting: meetingsToName)
             }
             .onChange(of: model.reviewOpenRequested) { _, requested in
@@ -135,6 +136,7 @@ struct SpeakerPeopleSettingsSection: View {
                 model.reviewCards.stackChanged(meetingsLeft: model.reviewStack.calls.count, hasFinishedCard: finished)
             }
             .onChange(of: hasTranscriptCard) { _, open in
+                model.showsTranscriptCard = open
                 // A meeting asked for from Meetings closed: back to the line,
                 // never on into the rest of the queue.
                 if !open, !model.reviewOpenRequested { model.reviewCards.transcriptCardClosed() }
