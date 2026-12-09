@@ -19,10 +19,25 @@ struct CallSpeakerActivityStore: Sendable {
     static let matchTolerance: TimeInterval = 0.5
 
     struct Entry: Sendable {
+        let id: UUID
         let recordingStartedAt: Date
-        let activity: CallSpeakerActivity?
-        let observation: CallSpeakerObservedActivity?
+        var activity: CallSpeakerActivity?
+        var observation: CallSpeakerObservedActivity?
         var timeline: RecordedSystemAudioTimeline?
+
+        init(
+            id: UUID = UUID(),
+            recordingStartedAt: Date,
+            activity: CallSpeakerActivity?,
+            observation: CallSpeakerObservedActivity?,
+            timeline: RecordedSystemAudioTimeline? = nil
+        ) {
+            self.id = id
+            self.recordingStartedAt = recordingStartedAt
+            self.activity = activity
+            self.observation = observation
+            self.timeline = timeline
+        }
 
         func alignedActivity() -> CallSpeakerActivity? {
             observation?.aligned(to: timeline) ?? activity
@@ -69,6 +84,23 @@ struct CallSpeakerActivityStore: Sendable {
         }
     }
 
+    func entry(for recordingStartedAt: Date?) -> Entry? {
+        guard let index = index(for: recordingStartedAt) else { return nil }
+        return entries[index]
+    }
+
+    /// Replaces an entry's raw `(observation, timeline)` with its pre-aligned
+    /// `CallSpeakerActivity` so the up-to-40 MiB `RecordedSystemAudioTimeline`
+    /// is released immediately instead of staying resident while queued/failed.
+    mutating func storeAligned(_ aligned: CallSpeakerActivity, forEntryID entryID: UUID) {
+        guard let index = entries.lastIndex(where: { $0.id == entryID }),
+              entries[index].observation != nil,
+              entries[index].timeline != nil else { return }
+        entries[index].activity = aligned
+        entries[index].observation = nil
+        entries[index].timeline = nil
+    }
+
     mutating func takeEntry(recordingStartedAt: Date?) -> Entry? {
         guard let index = index(for: recordingStartedAt) else { return nil }
         return entries.remove(at: index)
@@ -92,6 +124,10 @@ struct CallSpeakerActivityStore: Sendable {
         while let index = index(for: recordingStartedAt) {
             entries.remove(at: index)
         }
+    }
+
+    mutating func clear() {
+        entries.removeAll()
     }
 
     private func index(for date: Date?) -> Int? {
