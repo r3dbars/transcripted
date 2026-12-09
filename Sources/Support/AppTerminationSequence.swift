@@ -10,7 +10,8 @@ import Foundation
 /// library fills the bounded journal), so it asks instead of refusing every
 /// Quit, logout and update forever: Quit goes on only when
 /// `confirmQuitWithoutSavingWriting` says so. Otherwise the meeting is
-/// prepared, names just given on Speakers finish saving, app state shuts
+/// prepared, names just given on Speakers finish saving, deletes still in
+/// their Undo window become permanent (their kept audio removed), app state shuts
 /// down, the persistent dictation input is restored, and buffered local
 /// events are flushed, all before AppKit hears `true`.
 ///
@@ -27,6 +28,8 @@ enum AppTerminationSequence {
         var prepareMeetingForTermination: @MainActor () async -> Void
         /// Names given on Speakers' "Who spoke?" cards that are still saving.
         var finishSpeakerReviewSaves: @MainActor () async -> Void = {}
+        /// Meetings and dictations deleted moments ago, still offering Undo.
+        var finishPendingDeletes: @MainActor () async -> Void = {}
         var shutDownAppState: @MainActor () -> Void
         var stopAndRestorePersistentInput: @MainActor () async -> Void
         var flushLocalEvents: @MainActor () async -> Void
@@ -54,6 +57,7 @@ enum AppTerminationSequence {
         }
         await steps.prepareMeetingForTermination()
         await steps.finishSpeakerReviewSaves()
+        await steps.finishPendingDeletes()
         steps.shutDownAppState()
         await steps.stopAndRestorePersistentInput()
         await steps.flushLocalEvents()

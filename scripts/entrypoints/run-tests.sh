@@ -900,6 +900,7 @@ APP_SOURCES=(
     "Sources/UI/Overlay/DictationStartActivation.swift"
     "Sources/UI/Overlay/DictationSessionPipeline.swift"
     "Sources/UI/Shared/MeetingAudioPlayback.swift"
+    "Sources/UI/Shared/MeetingAudioPlaybackLoadingPolicy.swift"
     "Sources/UI/Shared/MeetingAudioPlaybackClock.swift"
     "Sources/UI/Shared/MeetingAudioSourceMenu.swift"
     "Sources/UI/Shared/HomeCaptureRefreshObserver.swift"

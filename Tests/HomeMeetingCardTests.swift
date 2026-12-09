@@ -584,6 +584,17 @@ func testHomeMeetingCard() async {
         assertEqual(MeetingAudioSourceTitle.title(sourceStem: "system_audio", fallback: "System"), "Others")
         assertEqual(MeetingAudioSourceTitle.title(sourceStem: "playback", fallback: "Mix"), "Mix")
     }
+    runSuite("The audio source picker's tooltip offers only the tracks its menu lists") {
+        assertEqual(
+            MeetingAudioSourceTitle.help(sourceStems: ["system_audio", "microphone"]),
+            "Play just you or just the others",
+            "no kept mix, so the tooltip can't offer one"
+        )
+        assertEqual(
+            MeetingAudioSourceTitle.help(sourceStems: ["playback", "system_audio", "microphone"]),
+            "Play the mix, just you, or just the others"
+        )
+    }
     runSuite("Following along finds the spoken line the same way on any length of meeting") {
         func transcript(_ clocks: [String]) -> String {
             "## Transcript\n\n" + clocks.enumerated().map { "**\($1)**  [System/Maya Chen]\nLine \($0).\n" }.joined(separator: "\n")

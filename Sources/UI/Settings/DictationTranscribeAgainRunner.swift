@@ -14,15 +14,15 @@ final class DictationTranscribeAgainRunner: ObservableObject {
 
     /// Starts Transcribe again for `entry` unless one is already running.
     /// `transcribe` gets 16 kHz mono samples decoded from the kept file;
-    /// `onFailure` gets a plain-words message. Returns false when it didn't
-    /// start.
+    /// `onFailure` gets a plain-words message and whether trying again could
+    /// help. Returns false when it didn't start.
     @discardableResult
     func start(
         entry: SavedDictationEntry,
         audioURL: URL,
         cleanupEnabled: Bool = DictationCleanupPreferences.isEnabled(),
         transcribe: @escaping ([Float]) async throws -> String,
-        onFailure: @escaping (String) -> Void
+        onFailure: @escaping (DictationTranscribeAgainPolicy.Failure) -> Void
     ) -> Bool {
         guard runningEntryID == nil else { return false }
         runningEntryID = entry.id
@@ -35,12 +35,8 @@ final class DictationTranscribeAgainRunner: ObservableObject {
                     cleanupEnabled: cleanupEnabled,
                     transcribe: transcribe
                 )
-            } catch let failure as DictationRetranscription.Failure {
-                onFailure(failure.message)
-            } catch DictationEntryTextRewrite.RewriteError.entryNotFound {
-                onFailure("This dictation changed or was deleted while it was being transcribed again, so nothing was saved.")
             } catch {
-                onFailure("Transcripted couldn't transcribe this dictation again. The original text was kept.")
+                onFailure(DictationTranscribeAgainPolicy.failure(for: error))
             }
         }
         return true

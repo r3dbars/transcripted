@@ -16,6 +16,23 @@ func testTodayFirstDay() {
         assertTrue(off.text.contains("menu bar"), "with shortcuts off it points at the menu bar")
     }
 
+    runSuite("The empty Dictations list says to hold or tap the key the way it's set up") {
+        assertEqual(
+            TodayKeyHint.make(keyDisplay: "Right ⌥", behavior: .holdOrTap).dictationsEmptyMessage,
+            "Hold your dictation key and talk in any app. Transcripted types it and keeps a copy here."
+        )
+        assertEqual(
+            TodayKeyHint.make(keyDisplay: "Fn", behavior: .tapToToggle).dictationsEmptyMessage,
+            "Tap your dictation key and talk in any app. Transcripted types it and keeps a copy here.",
+            "a Tap to toggle user is never told to hold"
+        )
+        assertEqual(
+            TodayKeyHint.make(keyDisplay: nil, behavior: .holdOrTap).dictationsEmptyMessage,
+            "Start dictation from the menu bar and talk in any app. Transcripted types it and keeps a copy here.",
+            "with shortcuts off there is no key to press"
+        )
+    }
+
     runSuite("The setup checklist shows what's left and hides once done or dismissed") {
         var state = TodaySetupChecklistState(
             calendarConnected: false, calendarBlocked: false, agentConnected: nil,

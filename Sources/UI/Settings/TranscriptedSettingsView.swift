@@ -752,13 +752,11 @@ struct TranscriptedSettingsView: View {
                             refreshRecentCaptures(isLibraryChange: true)
                         }
                     },
-                    finalize: {
-                        refreshRecentCaptures(isLibraryChange: true)
-                        // A deleted meeting must not live on as a dictionary-fix backup.
-                        let deletedTranscripts = payload.plan.transcriptURLs
-                        Task.detached(priority: .utility) {
-                            DictionaryPastMeetingBackupStore.default().removeBackups(forMeetingsAt: deletedTranscripts)
-                        }
+                    finalize: { refreshRecentCaptures(isLibraryChange: true) },
+                    // A deleted meeting must not live on as a dictionary-fix
+                    // backup, even when the app quits inside the Undo window.
+                    makePermanent: { [deletedTranscripts = payload.plan.transcriptURLs] in
+                        DictionaryPastMeetingBackupStore.default().removeBackups(forMeetingsAt: deletedTranscripts)
                     }
                 )
                 trackSettingsAction("delete_meeting_confirm", page: .home)

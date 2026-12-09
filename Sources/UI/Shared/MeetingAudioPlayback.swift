@@ -262,9 +262,19 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
         rejectsStartPastEnd: Bool
     ) {
         let loadedDuration = loadedPlayers.map(\.duration).max() ?? 0
-        if loadedDuration > 0 {
-            probedDurations[attachment.id] = max(probedDurations[attachment.id] ?? 0, loadedDuration)
+        // A header-only file opens but holds no audio, so it could never
+        // play. Mark it unavailable, as a file that fails to open is, instead
+        // of leaving a silent paused player behind.
+        guard loadedDuration > 0 else {
+            loadedPlayers.forEach { $0.stop() }
+            if !rejectsStartPastEnd || (players.isEmpty && activeAttachmentID != nil) {
+                stop()
+            }
+            unavailablePlaybackID = playbackID(for: attachment, choice: choice)
+            NSSound.beep()
+            return
         }
+        probedDurations[attachment.id] = max(probedDurations[attachment.id] ?? 0, loadedDuration)
         // A transcript time can sit past the end of a shorter source (Mic vs
         // System). Starting there would finish instantly and reset the player,
         // so leave whatever is playing alone and just beep.
@@ -721,6 +731,9 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
     }
 
     private func updatePlaybackTime() {
+        // A track that just ended reads 0:00 until its finish callback lands;
+        // publishing that would snap the followed transcript back to the top.
+        guard players.contains(where: \.isPlaying) else { return }
         setCurrentTime(livePlayerTime() ?? 0)
     }
 
@@ -746,50 +759,4 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
 private final class LoadedPlayers: @unchecked Sendable {
     let players: [AVAudioPlayer]
     init(players: [AVAudioPlayer]) { self.players = players }
-}
-
-enum MeetingAudioPlaybackLoadingPolicy {
-    /// Resolve stem-rematched audio files after WAV→M4A recompression or moves.
-    static func playableURL(for url: URL) -> URL {
-        OwnFileResolver.resolveExistingFile(candidateURLs: [url]) ?? url
-    }
-
-    /// Compression can publish the M4A and remove the WAV between resolution and open.
-    static func openRetainedFile<T>(for url: URL, using open: (URL) throws -> T) -> T? {
-        let playable = playableURL(for: url)
-        guard !Task.isCancelled else { return nil }
-        if let file = try? open(playable) { return file }
-        guard !Task.isCancelled, playable.pathExtension.lowercased() == "wav" else { return nil }
-        let promoted = playable.deletingPathExtension().appendingPathExtension("m4a")
-        guard !FileManager.default.fileExists(atPath: playable.path),
-              (try? promoted.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
-              !Task.isCancelled else { return nil }
-        return try? open(promoted)
-    }
-
-    /// Choice ids are "<file stem>:<path>"; the stem names the source.
-    static func sourceStem(ofChoiceID id: String) -> String { String(id.prefix { $0 != ":" }) }
-
-    static func choice(in attachment: MeetingAudioAttachment, sourceStem: String) -> MeetingAudioPlaybackChoice? {
-        attachment.playbackChoices.first { Self.sourceStem(ofChoiceID: $0.id) == sourceStem }
-    }
-
-    /// Source for a transcript-row click with no user pick.
-    static func rowChoice(in attachment: MeetingAudioAttachment, rowSourceStem: String?) -> MeetingAudioPlaybackChoice? {
-        let fallback = attachment.defaultPlaybackChoice
-        guard let rowSourceStem, let fallback,
-              !["playback", "recording"].contains(Self.sourceStem(ofChoiceID: fallback.id)) else {
-            return fallback
-        }
-        return choice(in: attachment, sourceStem: rowSourceStem) ?? fallback
-    }
-
-    static func choices(for attachment: MeetingAudioAttachment, preferredChoice: MeetingAudioPlaybackChoice?) -> [MeetingAudioPlaybackChoice] {
-        let choices = attachment.playbackChoices
-        guard let preferredChoice, choices.contains(where: { $0.id == preferredChoice.id }) else {
-            return choices.first.map { [$0] } ?? []
-        }
-        // Source-aware controls should not silently switch from System to Mic.
-        return [preferredChoice]
-    }
 }

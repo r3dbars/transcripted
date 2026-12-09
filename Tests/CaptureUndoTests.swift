@@ -212,6 +212,57 @@ func testCaptureUndo() async {
         }
     }
 
+    await runSuite("CaptureUndoManager — quitting inside the Undo window still removes the delete's kept audio") { @MainActor in
+        let fm = FileManager.default
+        let root = temporaryCaptureUndoTestRoot()
+        try? fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let keptAudio = root.appendingPathComponent("dictation.m4a")
+        try? Data([1, 2, 3]).write(to: keptAudio)
+        let manager = CaptureUndoManager(graceWindow: 600)
+        var didUndo = false
+        manager.stage(
+            id: "dictation-1",
+            message: CaptureUndoMessage.deleted("Grocery list"),
+            undoAction: { didUndo = true },
+            makePermanent: { try? FileManager.default.removeItem(at: keptAudio) }
+        )
+        assertTrue(fm.fileExists(atPath: keptAudio.path), "the audio stays while Undo is offered")
+
+        await manager.finishPendingForTermination()
+
+        assertFalse(fm.fileExists(atPath: keptAudio.path), "Quit should wait for the delete to remove its audio")
+        assertFalse(manager.isPending("dictation-1"), "nothing is left to undo after Quit")
+        assertFalse(didUndo, "Quit keeps the delete; it never undoes it")
+    }
+
+    await runSuite("CaptureUndoManager — Quit waits for a delete whose window already closed") { @MainActor in
+        let fm = FileManager.default
+        let root = temporaryCaptureUndoTestRoot()
+        try? fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let keptAudio = root.appendingPathComponent("dictation.m4a")
+        try? Data([1, 2, 3]).write(to: keptAudio)
+        let manager = CaptureUndoManager(graceWindow: 600)
+        manager.stage(
+            id: "dictation-2",
+            message: CaptureUndoMessage.deleted("Standup notes"),
+            undoAction: {},
+            makePermanent: {
+                // Slow storage: the removal is still running when Quit asks.
+                Thread.sleep(forTimeInterval: 0.2)
+                try? FileManager.default.removeItem(at: keptAudio)
+            }
+        )
+        manager.finalize("dictation-2")
+
+        await manager.finishPendingForTermination()
+
+        assertFalse(fm.fileExists(atPath: keptAudio.path), "Quit should not return before the audio is gone")
+    }
+
     await runSuite("CaptureUndoManager — a second delete for the same id finalizes the stale offer first") {
         let fm = FileManager.default
         let root = temporaryCaptureUndoTestRoot()

@@ -96,6 +96,25 @@ func testDictationCardPresentation() {
         assertEqual(Policy.menuTitle(for: recording), "Transcribe again (after this recording)", "a recording meeting blocks it")
     }
 
+    runSuite("A Transcribe again failure offers Try again only when another run could work") {
+        typealias Policy = DictationTranscribeAgainPolicy
+        assertFalse(Policy.missingAudio.canRetry, "audio that aged out won't come back")
+        assertFalse(Policy.failure(for: DictationRetranscription.Failure.unreadableAudio).canRetry, "unreadable audio stays unreadable")
+        assertFalse(Policy.failure(for: DictationRetranscription.Failure.missingEntryID).canRetry, "an old entry never gets an ID")
+        assertFalse(
+            Policy.failure(for: DictationEntryTextRewrite.RewriteError.entryNotFound).canRetry,
+            "a deleted entry can't be rewritten"
+        )
+        assertEqual(
+            Policy.failure(for: DictationEntryTextRewrite.RewriteError.entryNotFound).message,
+            "This dictation changed or was deleted while it was being transcribed again, so nothing was saved."
+        )
+        assertTrue(Policy.failure(for: DictationRetranscription.Failure.noWords).canRetry, "the model may hear words next time")
+        let other = Policy.failure(for: CocoaError(.fileReadUnknown))
+        assertTrue(other.canRetry, "an unexpected failure may pass")
+        assertEqual(other.message, "Transcripted couldn't transcribe this dictation again. The original text was kept.")
+    }
+
     runSuite("Transcribe again runs one dictation at a time") {
         typealias Policy = DictationTranscribeAgainPolicy
         let this = Policy.availability(entryID: "a", hasAudio: true, runningEntryID: "a", globalUnavailableReason: nil)
@@ -138,5 +157,48 @@ func testDictationCardPresentation() {
                     "doesn't claim none while looking")
         assertEqual(DictationSearch.emptyMessage(isSearchPassRunning: false), "No dictations match your search.",
                     "says none once it has looked")
+    }
+
+    runSuite("Dictations day headers show the year for older days and move on at midnight") {
+        let pacific = TimeZone(identifier: "America/Los_Angeles")!
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = pacific
+        func at(_ year: Int, _ month: Int, _ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+            calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
+        }
+        func entry(_ text: String, _ date: Date) -> SavedDictationEntry {
+            SavedDictationEntry(
+                url: URL(fileURLWithPath: "/nonexistent/Dictations_fixture.md"),
+                entryID: text,
+                title: "Dictation",
+                text: text,
+                createdAt: date,
+                delivery: .pasted,
+                sourceAppName: "Notes",
+                sourceAppBundleID: nil
+            )
+        }
+        func clock(_ now: Date) -> MeetingsPageClock {
+            MeetingsPageClock(now: now, locale: Locale(identifier: "en_US"), timeZone: pacific)
+        }
+        let entries = [
+            entry("Book the venue", at(2026, 12, 9, 9)),
+            entry("Reply to the landlord", at(2026, 12, 8, 17)),
+            entry("Draft the agenda", at(2026, 11, 16, 10)),
+            entry("Send the invoice", at(2024, 12, 9, 11)),
+            entry("Order the cake", at(2019, 12, 9, 15)),
+        ]
+
+        let evening = DictationsPageSections.sections(entries, clock: clock(at(2026, 12, 9, 22)))
+        assertEqual(
+            evening.map(\.label),
+            ["Today", "Yesterday", "Monday, Nov 16", "Monday, Dec 9, 2024", "Monday, Dec 9, 2019"],
+            "two Dec 9s from different years never read the same"
+        )
+        assertEqual(evening.map { $0.items.map(\.text) }.flatMap { $0 }, entries.map(\.text), "order kept")
+
+        let pastMidnight = DictationsPageSections.sections(entries, clock: clock(at(2026, 12, 10, 0, 5)))
+        assertEqual(Array(pastMidnight.map(\.label).prefix(2)), ["Yesterday", "Tuesday, Dec 8"],
+                    "a clock refreshed after midnight moves Today on")
     }
 }

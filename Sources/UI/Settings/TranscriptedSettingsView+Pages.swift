@@ -509,6 +509,7 @@ extension TranscriptedSettingsView {
                 trackSettingsAction("empty_start_dictation", page: .dictations)
                 actions.startDictation()
             },
+            keyHint: todayKeyHint,
             onLoadMoreDictations: {
                 trackSettingsAction("load_more_dictations", page: navigation.selectedPage)
                 homeViewModel.loadMoreDictations()
@@ -525,7 +526,9 @@ extension TranscriptedSettingsView {
                 presentHomeActionFailure(
                     title: "Could not transcribe dictation again",
                     message: message,
-                    retry: retry
+                    // Trying again can't bring back missing audio or a deleted entry.
+                    retryTitle: retry == nil ? "OK" : HomeActionFailureCopy.retryTitle,
+                    retry: retry ?? {}
                 )
             },
             windowIsOpen: { [navigation] in navigation.isWindowOpen }
@@ -592,15 +595,10 @@ extension TranscriptedSettingsView {
                             refreshRecentCaptures(isLibraryChange: true)
                         }
                     },
-                    finalize: {
-                        // The delete is permanent now, so its kept audio goes too.
-                        Task { @MainActor in
-                            await Task.detached(priority: .utility) {
-                                _ = DictationAudioArchive.deleteKeptAudio(for: entry)
-                            }.value
-                            refreshRecentCaptures(isLibraryChange: true)
-                        }
-                    }
+                    finalize: { refreshRecentCaptures(isLibraryChange: true) },
+                    // The delete is permanent now, so its kept audio goes too,
+                    // even when the app quits inside the Undo window.
+                    makePermanent: { Self.deleteKeptAudioOffMain(for: entry) }
                 )
             } catch {
                 presentHomeDeleteFailure(
@@ -610,6 +608,11 @@ extension TranscriptedSettingsView {
                 )
             }
         }
+    }
+
+    /// Runs inside `CaptureUndoManager`'s detached `makePermanent` task.
+    nonisolated private static func deleteKeptAudioOffMain(for entry: SavedDictationEntry) {
+        _ = DictationAudioArchive.deleteKeptAudio(for: entry)
     }
 
     private func reviewHomeAttentionIssue(_ issue: HomeAttentionIssue) {

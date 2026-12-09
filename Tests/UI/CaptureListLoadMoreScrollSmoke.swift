@@ -349,6 +349,7 @@ import TranscriptedCore
                 homeViewModel: viewModel,
                 homeCopiedRowID: nil,
                 onStartDictation: {},
+                keyHint: TodayKeyHint.make(keyDisplay: "Right Option", behavior: .holdOrTap),
                 onLoadMoreDictations: { viewModel.loadMoreDictations() },
                 onCopyDictation: { _ in },
                 dictationRowMenuItems: { _ in [] }

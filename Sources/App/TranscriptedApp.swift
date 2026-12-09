@@ -644,6 +644,7 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
                     }
                 },
                 finishSpeakerReviewSaves: { await SpeakerPeopleSettingsViewModel.finishMeetingSavesForTermination() },
+                finishPendingDeletes: { await CaptureUndoManager.shared.finishPendingForTermination() },
                 shutDownAppState: { self.appState.shutdown() },
                 stopAndRestorePersistentInput: { await self.persistentDictationInputController.stopAndRestore() },
                 flushLocalEvents: { await EventReporter.shared.flushLocalEventsForShutdown() },
