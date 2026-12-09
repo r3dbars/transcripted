@@ -374,8 +374,10 @@ public enum WritingSecretScrubber {
                 continue
             }
             // `wifi password` with no colon: the next line has to look less
-            // like a word.
+            // like a word, and not like a link, a path or a smiley.
             if previousNamesPassword, !trimmed.contains(where: \.isWhitespace), isLikelySecretValue(trimmed),
+               trimmed.count >= 6, trimmed.contains(where: { $0.isLetter || $0.isNumber }),
+               !trimmed.contains("://"), !trimmed.lowercased().hasPrefix("www."), !isPathLike(trimmed),
                trimmed.contains(where: { !$0.isLetter }) || hasInnerUppercase(trimmed) {
                 mark(.password)
                 previousNamesPassword = false

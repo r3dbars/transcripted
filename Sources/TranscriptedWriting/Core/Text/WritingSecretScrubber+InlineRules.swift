@@ -700,8 +700,11 @@ extension WritingSecretScrubber {
 
     /// `docker login -u me -p X`, `mongosh -u admin -p X`: a short `-p`
     /// that takes the password as its own word. Not `docker run -p 80:80`.
+    /// The mongo tools count only as the command itself (line start, after
+    /// `;`, `&`, `|`, `(`, a `$` prompt or `sudo`), so a container named
+    /// `mongo` or `mongo-express -p 8081` keeps its port.
     private static let loginPasswordFlagPattern = regex(
-        #"\b(?:(?:docker|podman|nerdctl|buildah|skopeo)[^\S\n]+login|helm[^\S\n]+registry[^\S\n]+login|mongo|mongosh|mongodump|mongorestore|mongoexport|mongoimport)\b[^\n;&|]*?[^\S\n]-p(?:[^\S\n]+|=)([^\s-]\S*)"#
+        #"(?:\b(?:(?:docker|podman|nerdctl|buildah|skopeo)[^\S\n]+login|helm[^\S\n]+registry[^\S\n]+login)\b|(?:(?<![^\n])|[;&|($])[^\S\n]*(?:sudo[^\S\n]+)?(?:mongo|mongosh|mongodump|mongorestore|mongoexport|mongoimport)(?=[^\S\n]))[^\n;&|]*?[^\S\n]-p(?:[^\S\n]+|=)([^\s-]\S*)"#
     )
 
     /// `redis-cli … -a X`.
