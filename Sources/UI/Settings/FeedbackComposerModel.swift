@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import ImageIO
 import UniformTypeIdentifiers
 
 /// Keeps a report alive when the popover closes or a delivery fails. It never
@@ -20,7 +21,17 @@ final class FeedbackComposerModel: ObservableObject {
             }
         }
     }
-    @Published private(set) var attachments: [FeedbackAttachment] = []
+    @Published private(set) var attachments: [FeedbackAttachment] = [] {
+        didSet {
+            let ids = Set(attachments.map(\.id))
+            previewImages = previewImages.filter { ids.contains($0.key) }
+        }
+    }
+    /// Small decoded previews per attachment, so typing in the message (which
+    /// re-renders the form) never decodes the full images again.
+    private var previewImages: [UUID: NSImage] = [:]
+    /// Longest side of a preview, in pixels: 3x the largest preview frame.
+    private static let previewMaxPixelSize = 336
     @Published private(set) var step: Step = .compose
     @Published private(set) var isSending = false
     @Published private(set) var isLoadingAttachments = false
@@ -176,6 +187,28 @@ final class FeedbackComposerModel: ObservableObject {
         }
     }
 
+    /// A small preview of `attachment`, decoded once and reused.
+    func previewImage(for attachment: FeedbackAttachment) -> NSImage? {
+        if let cached = previewImages[attachment.id] { return cached }
+        guard let image = Self.makePreviewImage(attachment.data) else { return nil }
+        previewImages[attachment.id] = image
+        return image
+    }
+
+    private static func makePreviewImage(_ data: Data) -> NSImage? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: previewMaxPixelSize,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        if let source = CGImageSourceCreateWithData(data as CFData, nil),
+           let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+            return NSImage(cgImage: thumbnail, size: NSSize(width: thumbnail.width, height: thumbnail.height))
+        }
+        return NSImage(data: data)
+    }
+
     func removeScreenshot(_ id: UUID) {
         guard !isSending, step == .compose else { return }
         attachments.removeAll { $0.id == id }
@@ -191,6 +224,10 @@ final class FeedbackComposerModel: ObservableObject {
             let receipt = try await sender(report)
             receiptID = receipt.id
             step = .sent
+            // The success screen shows neither, so the sent images and the
+            // reviewed copy aren't kept until the next report.
+            attachments = []
+            lastReviewedDraft = nil
         } catch {
             // The same report ID is kept for a safe retry after a timeout.
             errorMessage = error.localizedDescription

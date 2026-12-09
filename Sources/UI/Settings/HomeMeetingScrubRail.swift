@@ -108,9 +108,7 @@ struct HomeMeetingScrubRail: View {
         }
         .accessibilityElement()
         .accessibilityLabel(Text("Playback position"))
-        .accessibilityValue(Text(
-            "\(MeetingAudioPlayback.clockText(time)) of \(MeetingAudioPlayback.clockText(total))"
-        ))
+        .accessibilityValue(Text(HomeMeetingScrubRailAccessibility.positionText(time: time, total: total)))
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment: onSkip(15)
@@ -155,5 +153,30 @@ struct HomeMeetingScrubRail: View {
         .fixedSize()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// "14:25 of 52:10" for VoiceOver. The rail redraws 30 times a second while
+/// playing, but the text only changes when a whole second does, so it's built
+/// once per second (the clock text floors to whole seconds) instead of twice
+/// per frame.
+@MainActor
+enum HomeMeetingScrubRailAccessibility {
+    private static var last: (second: Int, total: Int, text: String)?
+
+    static func positionText(time: TimeInterval, total: TimeInterval) -> String {
+        guard time.isFinite, total.isFinite else { return format(time: time, total: total) }
+        let second = max(0, Int(time.rounded(.down)))
+        let totalSecond = max(0, Int(total.rounded(.down)))
+        if let last, last.second == second, last.total == totalSecond {
+            return last.text
+        }
+        let text = format(time: time, total: total)
+        last = (second, totalSecond, text)
+        return text
+    }
+
+    private static func format(time: TimeInterval, total: TimeInterval) -> String {
+        "\(MeetingAudioPlayback.clockText(time)) of \(MeetingAudioPlayback.clockText(total))"
     }
 }
