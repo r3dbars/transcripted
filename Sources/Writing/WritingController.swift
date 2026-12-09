@@ -22,8 +22,8 @@ extension Notification.Name {
     static let writingRuntimeStateDidChange = Notification.Name("Transcripted.WritingRuntimeStateDidChange")
 }
 
-/// Hosts opt-in writing capture inside Transcripted: the owner-only unix
-/// socket the lightweight keyboard sends typed text over, the secret-scrubbed
+/// Hosts opt-in writing capture inside Transcripted: the local Mach service
+/// the lightweight keyboard sends typed text over, the secret-scrubbed
 /// Markdown day-file writer (`captures/writing/`), and the keyboard installer.
 ///
 /// Off by default. Starts only when the user opts into "Save my writing" (or
@@ -155,7 +155,7 @@ final class WritingController {
 
         // If `Transcripted Keyboard.app` is already installed from an older
         // build, update it to the silent pass-through keyboard even while
-        // capture is off so an outdated keyboard doesn't hammer the socket.
+        // capture is off so an outdated keyboard stops trying the retired endpoint.
         if !isRunning, Self.keyboardIsInstalled {
             Task { @MainActor [weak self] in
                 guard let self, !Task.isCancelled, self.keyboardActionAdmission != nil else { return }
@@ -205,16 +205,29 @@ final class WritingController {
             appScope: { Self.preferences().appScope }
         )
         let server = GhostBrainServerHost(personalHistory: ingest)
-        guard server.start() else {
+        ghostBrainServerHost = server
+        Task { @MainActor [weak self] in
+            guard self?.ghostBrainServerHost === server else { return }
+            let started = await server.start()
+            guard let self, self.ghostBrainServerHost === server else {
+                server.stop()
+                return
+            }
+            self.finishStarting(started, dayFiles: dayFiles)
+        }
+    }
+
+    private func finishStarting(_ started: Bool, dayFiles: WritingDayFileWriter) {
+        guard started else {
             DiagnosticsLog.shared.record("duplicate-instance", metadata: [:])
-            log("WRITING | socket server did not start (runtime lock held); capture stays off")
+            log("WRITING | writing capture service did not start; capture stays off")
             hasStarted = false
             startFailed = true
+            ghostBrainServerHost = nil
             self.dayFiles = nil
             NotificationCenter.default.post(name: .writingRuntimeStateDidChange, object: nil)
             return
         }
-        ghostBrainServerHost = server
         startFailed = false
         isRunning = true
         dayFiles.start()

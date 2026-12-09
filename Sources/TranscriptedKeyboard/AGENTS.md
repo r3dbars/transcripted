@@ -1,6 +1,6 @@
 # Transcripted Keyboard
 
-Lightweight capture-only IMKit input method for opt-in **"Save my writing"**. It never renders marked text, never intercepts or alters keystrokes (always returns `false` from `handle(_:client:)` so the host app handles every key natively), and forwards typed text and tracked Backspaces to Transcripted over the owner-only unix socket when the user has opted in.
+Lightweight capture-only IMKit input method for opt-in **"Save my writing"**. It never renders marked text, never intercepts or alters keystrokes (always returns `false` from `handle(_:client:)` so the host app handles every key natively), and forwards typed text and tracked Backspaces to Transcripted over authenticated local Mach messages when the user has opted in.
 
 It is its own process and bundle: `Transcripted Keyboard.app`, named "Transcripted" in Input Sources. The app side is `Sources/Writing/AGENTS.md`; the shared library is `Sources/TranscriptedWriting/AGENTS.md`.
 
@@ -12,7 +12,7 @@ It is its own process and bundle: `Transcripted Keyboard.app`, named "Transcript
 
 - **The keyboard never writes user text to disk.** The app owns every disk write.
 - **Capture-only pass-through.** Never draws marked text, never consumes keys, stops immediately under Secure Event Input, password managers (`DefaultExcludedApps`), modifier shortcuts, or pause.
-- **Key callbacks stay cheap.** `PersonalHistoryCapture` only snapshots consent/scope and enqueues; socket delivery runs on a utility queue.
+- **Key callbacks stay cheap.** `PersonalHistoryCapture` only snapshots consent/scope and enqueues; message delivery runs asynchronously.
 - **A segment chain survives a host's stale caret.** Save my writing's chain breaks on a caret jump, judged by `PersonalHistoryCaretContinuity` (Core).
 - **Core imports stay behind `#if canImport(TranscriptedWritingCore)`**, because the bundle script compiles Core into the same module as these files.
 
@@ -20,7 +20,7 @@ It is its own process and bundle: `Transcripted Keyboard.app`, named "Transcript
 
 - `main.swift` starts the `IMKServer`. Its connection name comes from `TildeProductProfile` and must match `InputMethodConnectionName` in `Info.plist`.
 - `GhostInputController.swift` is the capture-only IMKit controller (`@objc(GhostInputController)`).
-- `GhostBrainClient.swift` sends capture batches over the app's owner-only unix socket.
+- `GhostBrainClient.swift` sends capture batches over the app's authenticated local service.
 - `PersonalHistoryCapture.swift` batches typing events in memory (Backspace inside its own text included) and sends them to the app on a utility queue.
 - `WritingAppScopeReader.swift` reads the app scope (`All apps` vs `Picked apps`) from the keyboard's defaults suite on every key.
 - `Info.plist`: the build stamps both version keys from the root `Info.plist`.

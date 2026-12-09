@@ -8,8 +8,7 @@ import Security
 /// hashed ~770 MB, models included, on the main thread at launch before the
 /// hotkeys registered: about 0.2 s wall and 0.35 s CPU on an M5 Max.
 ///
-/// This asks the running code instead (`SecCodeCopySelf`), the same identity
-/// path `GhostBrainServerHost` uses for the socket peers: the kernel already
+/// This asks the running code instead (`SecCodeCopySelf`). The kernel already
 /// enforces the page signatures of a running process, and reading the
 /// signing information does no resource hashing (~2 ms). Ad-hoc and unsigned
 /// builds still have no Team ID, so callers fail closed exactly as before.

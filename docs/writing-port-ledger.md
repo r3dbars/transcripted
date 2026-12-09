@@ -65,7 +65,7 @@ python3 ~/tilde-port/parity-diff.py --ledger docs/writing-port-ledger.md --repo 
 | `Sources/TildeCore/Policy/SuggestionRevealDelayPolicy.swift` | `Sources/TranscriptedWriting/Core/Policy/SuggestionRevealDelayPolicy.swift` | ported | 1 |  |
 | `Sources/TildeCore/Policy/TextFreeOnlineEvent.swift` | `Sources/TranscriptedWriting/Core/Policy/TextFreeOnlineEvent.swift` | ported | 1 |  |
 | `Sources/TildeCore/Runtime/PreviewModelChoice.swift` | `—` | not-ported | 1 | Preview builds only. Strip call sites. |
-| `Sources/TildeCore/Runtime/ProcessPeerIdentityCache.swift` | `Sources/TranscriptedWriting/Core/Runtime/ProcessPeerIdentityCache.swift` | ported | 1 |  |
+| `Sources/TildeCore/Runtime/ProcessPeerIdentityCache.swift` | — | retired | 1 | The app and keyboard now verify signed peers using kernel audit tokens attached to Mach messages. |
 | `Sources/TildeCore/Runtime/TildeConfiguration.swift` | `Sources/TranscriptedWriting/Core/Runtime/TildeConfiguration.swift` | ported | 1 | Rename Tilde-branded types only if the plan's rename table says so. |
 | `Sources/TildeCore/Runtime/TildeModelChoice.swift` | `Sources/TranscriptedWriting/Core/Runtime/TildeModelChoice.swift` | ported | 1 |  |
 | `Sources/TildeCore/Runtime/TildeProductProfile.swift` | `Sources/TranscriptedWriting/Core/Runtime/TildeProductProfile.swift` | ported | 1 | Keeps `.production` and `.preview9B`, drops 26B and Model Preview. `.preview9B` stays because the Qwen model choice uses its completion behavior; its bundle IDs are Tilde preview identities no Transcripted build uses. Collapse it into a Qwen completion profile once the runtime no longer reads it (phase 2 cleanup). |
@@ -206,7 +206,7 @@ python3 ~/tilde-port/parity-diff.py --ledger docs/writing-port-ledger.md --repo 
 | `Tests/TildeCoreTests/PersonalVocabularyShadowTests.swift` | `Tests/TranscriptedWritingTests/Core/PersonalVocabularyShadowTests.swift` | ported | 1 | |
 | `Tests/TildeCoreTests/PreparedCompletionContextGoldens.swift` | `Tests/TranscriptedWritingTests/Core/PreparedCompletionContextGoldens.swift` | ported | 1 | |
 | `Tests/TildeCoreTests/PreparedCompletionContextTests.swift` | `Tests/TranscriptedWritingTests/Core/PreparedCompletionContextTests.swift` | ported | 1 | |
-| `Tests/TildeCoreTests/ProcessPeerIdentityCacheTests.swift` | `Tests/TranscriptedWritingTests/Core/ProcessPeerIdentityCacheTests.swift` | ported | 1 | |
+| `Tests/TildeCoreTests/ProcessPeerIdentityCacheTests.swift` | — | retired | 1 | Replaced by Writing capture authentication tests. |
 | `Tests/TildeCoreTests/PsychicReplayTests.swift` | — | not-ported | 1 | Tests a dev-only path. |
 | `Tests/TildeCoreTests/RawContinuationPromptTests.swift` | `Tests/TranscriptedWritingTests/Core/RawContinuationPromptTests.swift` | ported | 1 | |
 | `Tests/TildeCoreTests/ReplayEvalTests.swift` | — | not-ported | 1 | Tests a dev-only path. |

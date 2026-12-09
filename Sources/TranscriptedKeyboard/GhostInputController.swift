@@ -8,7 +8,7 @@ import InputMethodKit
 /// Never draws marked text, never intercepts or alters keystrokes (always
 /// returns `false` so the host app handles every key natively), and forwards
 /// typed text + tracked Backspaces to Transcripted's local Markdown day-file
-/// writer over the authenticated unix socket when the user has opted in.
+/// writer using authenticated local Mach messages when the user has opted in.
 @objc(GhostInputController)
 final class GhostInputController: IMKInputController {
     private struct InsertionObservation {
