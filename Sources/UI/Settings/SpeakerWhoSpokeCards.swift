@@ -149,8 +149,8 @@ enum SpeakerWhoSpokeLayout {
     static let cardPadding: CGFloat = 20
     static let cardWidth = contentWidth + 2 * cardPadding
     static let cornerRadius: CGFloat = 16
-    static let cardFill = Color(red: 0.043, green: 0.043, blue: 0.047)
-    static let edgeFill = Color(red: 0.07, green: 0.07, blue: 0.075)
+    static let cardFill = DesignTokens.darkCardSurface
+    static let edgeFill = DesignTokens.darkCardEdge
     static let cardStroke = Color.white.opacity(0.16)
 }
 
@@ -176,7 +176,7 @@ private struct SpeakerWhoSpokeDoneBanner: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(SpeakerReviewCardProgress.doneLine(callTitle: finished.title, namedCount: finished.names.count))
-                    .font(.system(size: 14, weight: .semibold))
+                    .textRole(.heading)
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 Text(SpeakerMeetingReviewPolicy.doneDetail(names: finished.names))
