@@ -267,25 +267,35 @@ final class MeetingPromptDetector {
         }
     }
 
+    isolated deinit {
+        stop()
+    }
+
     func start() {
         guard pollingTask == nil else { return }
         installWorkspaceObservers()
         installCalendarStoreObserver()
         installPermissionsObserver()
 
+        let interval = pollInterval
+        let tolerance = pollTolerance
         evaluationsInFlight += 1
-        pollingTask = Task { [weak self] in
-            guard let self else { return }
-
-            await evaluate(forceCalendarRefresh: true)
-            finishEvaluation()
+        pollingTask = Task { @MainActor [weak self] in
+            if let self {
+                await self.evaluate(forceCalendarRefresh: true)
+                self.finishEvaluation()
+            } else {
+                return
+            }
 
             // Later poll passes aren't counted as in flight: they are the
             // slow safety net, not something a caller is waiting on.
+            // Re-acquire `self` after each sleep so the task never strongly
+            // retains the detector while idle.
             while !Task.isCancelled {
-                try? await Task.sleep(for: pollInterval, tolerance: pollTolerance, clock: .suspending)
-                guard !Task.isCancelled else { return }
-                await evaluate()
+                try? await Task.sleep(for: interval, tolerance: tolerance, clock: .suspending)
+                guard !Task.isCancelled, let self else { return }
+                await self.evaluate()
             }
         }
     }
@@ -302,6 +312,7 @@ final class MeetingPromptDetector {
         recordedCallQuietEndAt = nil
         endedNativeDeclines.removeAll()
         quietRecheckDeadlines.removeAll()
+        recordStartUndo.removeAll()
         endBrowserMicSession()
         for observer in workspaceObservers {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
@@ -498,6 +509,12 @@ final class MeetingPromptDetector {
         }
         promptExpiryHistory = promptExpiryHistory.filter {
             now.timeIntervalSince($0.value.lastExpiredAt) <= MeetingPromptHeuristics.promptExpiryStreakResetInterval
+        }
+        recordStartUndo = recordStartUndo.filter { entry in
+            cooldownReasons[entry.key] == "record_selected"
+        }
+        endedNativeDeclines = endedNativeDeclines.filter {
+            $0.value.graceEndsAt > now && $0.value.decline.quietUntil > now
         }
     }
 

@@ -100,28 +100,30 @@ struct AVFoundationMeetingAudioPlaybackMixer: MeetingAudioPlaybackMixing {
             }
 
             while !microphoneDone || !systemDone {
-                let microphoneBuffer = try microphoneReader.read(maximumFrames: Self.chunkFrames)
-                let systemBuffer = try systemReader.read(maximumFrames: Self.chunkFrames)
+                try autoreleasepool {
+                    let microphoneBuffer = try microphoneReader.read(maximumFrames: Self.chunkFrames)
+                    let systemBuffer = try systemReader.read(maximumFrames: Self.chunkFrames)
 
-                microphoneDone = microphoneBuffer == nil
-                systemDone = systemBuffer == nil
+                    microphoneDone = microphoneBuffer == nil
+                    systemDone = systemBuffer == nil
 
-                let frameCount = max(
-                    Int(microphoneBuffer?.frameLength ?? 0),
-                    Int(systemBuffer?.frameLength ?? 0)
-                )
-                guard frameCount > 0 else { continue }
+                    let frameCount = max(
+                        Int(microphoneBuffer?.frameLength ?? 0),
+                        Int(systemBuffer?.frameLength ?? 0)
+                    )
+                    guard frameCount > 0 else { return }
 
-                outputBuffer.frameLength = AVAudioFrameCount(frameCount)
+                    outputBuffer.frameLength = AVAudioFrameCount(frameCount)
 
-                mix(
-                    microphoneBuffer: microphoneBuffer,
-                    systemBuffer: systemBuffer,
-                    outputBuffer: outputBuffer,
-                    frameCount: frameCount,
-                    outputChannelCount: outputChannelCount
-                )
-                try outputFile.write(from: outputBuffer)
+                    mix(
+                        microphoneBuffer: microphoneBuffer,
+                        systemBuffer: systemBuffer,
+                        outputBuffer: outputBuffer,
+                        frameCount: frameCount,
+                        outputChannelCount: outputChannelCount
+                    )
+                    try outputFile.write(from: outputBuffer)
+                }
             }
 
             fileManager.restrictFileToOwnerOnly(at: destinationURL)
@@ -279,6 +281,7 @@ struct AVFoundationMeetingAudioPlaybackMixer: MeetingAudioPlaybackMixing {
         private var directReadBuffer: AVAudioPCMBuffer?
         private var convertedOutputBuffer: AVAudioPCMBuffer?
         private var sourceBuffer: AVAudioPCMBuffer?
+        private var reusableConverterInput: ConverterInput?
         private var didReachInputEnd = false
         private var didReachOutputEnd = false
 
@@ -356,7 +359,15 @@ struct AVFoundationMeetingAudioPlaybackMixer: MeetingAudioPlaybackMixing {
             outputBuffer.frameLength = 0
 
             var conversionError: NSError?
-            let input = ConverterInput(reader: self)
+            let input: ConverterInput
+            if let existing = reusableConverterInput {
+                existing.sourceReadError = nil
+                input = existing
+            } else {
+                let created = ConverterInput(reader: self)
+                reusableConverterInput = created
+                input = created
+            }
             let status = converter.convert(to: outputBuffer, error: &conversionError) { packetCount, outStatus in
                 let reader = input.reader
                 if reader.didReachInputEnd {
@@ -407,7 +418,7 @@ struct AVFoundationMeetingAudioPlaybackMixer: MeetingAudioPlaybackMixing {
         /// `@unchecked Sendable` because the macOS 26 SDK types the block as
         /// sendable (the macOS 27 SDK marks it non-sendable and non-escaping).
         private final class ConverterInput: @unchecked Sendable {
-            let reader: MixInputReader
+            unowned let reader: MixInputReader
             var sourceReadError: NSError?
 
             init(reader: MixInputReader) {

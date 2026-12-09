@@ -120,4 +120,32 @@ func testBrowserShortcutLookupCache() async {
         assertEqual(miss, .resolved(.teams))
         assertEqual(reread, 1, "stop removes completed misses too")
     }
+
+    await runSuite("Synchronous fast path resolves completed entries and skips pending or uncached ones") {
+        let cache = BrowserShortcutLookupCache()
+        let gate = ShortcutResolverGate()
+        assertNil(cache.resolveIfCached("browser.call"), "uncached bundle must fall back to async lookup")
+        let pending = cache.request("browser.call", resolver: gate.resolve)
+        await gate.waitForStart()
+        assertNil(cache.resolveIfCached("browser.call"), "in-flight lookup must not resolve synchronously")
+        gate.release(.googleMeet)
+        _ = await pending.value
+
+        let activationTime = Date(timeIntervalSince1970: 500)
+        assertEqual(
+            cache.resolveIfCached("browser.call", activatedAt: activationTime),
+            .resolved(.googleMeet),
+            "completed hit resolves synchronously"
+        )
+        assertEqual(cache.recentActivation?.bundleID, "browser.call")
+        assertEqual(cache.recentActivation?.at, activationTime)
+
+        _ = await cache.request("browser.miss", resolver: { _ in nil }).value
+        assertEqual(
+            cache.resolveIfCached("browser.miss", activatedAt: activationTime.addingTimeInterval(10)),
+            .resolved(nil),
+            "completed miss resolves synchronously without overwriting recent activation"
+        )
+        assertEqual(cache.recentActivation?.bundleID, "browser.call")
+    }
 }

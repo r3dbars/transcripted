@@ -1,21 +1,24 @@
 import SwiftUI
 
-/// Uninstall for Cohere Nano's on-demand download, shown under the Voice
-/// model picker while another model is selected. Picking Nano again in the
+/// Uninstall for an on-demand Cohere model download, shown under the Voice
+/// model picker while another model is selected. Picking it again in the
 /// picker downloads it again.
 struct CohereNanoDownloadRow: View {
     @ObservedObject var router: STTRouter
+    let variant: CohereModelVariant
     @State private var isRemoving = false
     @State private var confirmsRemoval = false
     @State private var failure: String?
+
+    private var title: String { variant.modelChoice.title }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Cohere Nano download")
+                    Text("\(title) download")
                         .font(LibraryTokens.rowTitle)
-                    Text("\(ModelCacheInventory.formattedByteCount(router.cohereNanoBytesOnDisk)) on this Mac. Not in use.")
+                    Text("\(ModelCacheInventory.formattedByteCount(router.cohereBytesOnDisk(for: variant))) on this Mac. Not in use.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -27,7 +30,7 @@ struct CohereNanoDownloadRow: View {
                         .controlSize(.small)
                 } else {
                     Button("Remove Download") { confirmsRemoval = true }
-                        .accessibilityIdentifier("transcripted.settings.general.cohere-nano.remove")
+                        .accessibilityIdentifier("transcripted.settings.general.\(variant.rawValue).remove")
                 }
             }
 
@@ -41,10 +44,10 @@ struct CohereNanoDownloadRow: View {
         .padding(.vertical, 8)
         .frame(minHeight: 44)
         .overlay(alignment: .top) { SettingsRowHairline() }
-        .confirmationDialog("Remove the Cohere Nano download?", isPresented: $confirmsRemoval) {
+        .confirmationDialog("Remove the \(title) download?", isPresented: $confirmsRemoval) {
             Button("Remove Download", role: .destructive) { remove() }
         } message: {
-            Text("Picking Cohere Nano as the Voice model downloads it again.")
+            Text("Picking \(title) as the Voice model downloads it again.")
         }
     }
 
@@ -54,9 +57,9 @@ struct CohereNanoDownloadRow: View {
         Task { @MainActor in
             defer { isRemoving = false }
             do {
-                try await router.removeCohereNanoDownload()
+                try await router.removeCohereDownload(for: variant)
             } catch {
-                failure = "Couldn’t remove the Cohere Nano download. Try again when nothing is being transcribed."
+                failure = "Couldn’t remove the \(title) download. Try again when nothing is being transcribed."
             }
         }
     }

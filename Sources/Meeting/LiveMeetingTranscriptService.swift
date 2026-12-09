@@ -59,7 +59,7 @@ final class LiveMeetingTranscriptService {
         // background UserDefaults write wait for the main thread, and a writer
         // holding a lock that main is waiting on then hangs the app for good.
         settingsObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: nil, queue: nil
+            forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: nil
         ) { [weak self] _ in
             DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated {
@@ -192,6 +192,7 @@ final class LiveMeetingTranscriptService {
         setDelivery(false)
         LiveMeetingCaptions.shared.stop(sessionID: sessionID)
         captionsYieldWatch = nil
+        captionsYield = nil
         state = "finished"
         finishedElapsed = max(0, CACurrentMediaTime() - origin)
         inbox.finish()

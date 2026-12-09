@@ -39,9 +39,9 @@ final class NotchIslandFrameClock: NSObject {
     func start(on view: NSView) {
         guard link == nil else { return }
         let link = view.displayLink(target: self, selector: #selector(frame(_:)))
-        // 60 or 120 a second: a whole number of frames per 50 ms bar, so
-        // the bars keep an even pace.
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 60)
+        link.preferredFrameRateRange = Self.frameRateRange(
+            screenMaximumFramesPerSecond: view.window?.screen?.maximumFramesPerSecond ?? 0
+        )
         link.add(to: .main, forMode: .common)
         self.link = link
     }
@@ -49,6 +49,21 @@ final class NotchIslandFrameClock: NSObject {
     func stop() {
         link?.invalidate()
         link = nil
+    }
+
+    /// The bars step once per `NotchIslandLevelScroller.stepInterval` (20 a
+    /// second). When the screen's rate is a whole multiple of that (60, 120),
+    /// the link ticks only on step frames: the same 50 ms steps on the same
+    /// vsyncs, with a third (or a sixth) of the main-thread wakeups. Any other
+    /// screen keeps 60 or 120 a second, a whole number of frames per bar where
+    /// it can, so the bars keep an even pace.
+    static func frameRateRange(screenMaximumFramesPerSecond: Int) -> CAFrameRateRange {
+        let stepRate = Int((1 / NotchIslandLevelScroller.stepInterval).rounded())
+        if stepRate > 0, screenMaximumFramesPerSecond > 0, screenMaximumFramesPerSecond % stepRate == 0 {
+            let rate = Float(stepRate)
+            return CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
+        }
+        return CAFrameRateRange(minimum: 60, maximum: 120, preferred: 60)
     }
 
     @objc private func frame(_ link: CADisplayLink) {

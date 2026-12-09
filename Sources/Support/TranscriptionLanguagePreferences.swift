@@ -126,7 +126,7 @@ enum TranscriptionLanguagePreferences {
     }
 
     /// The picker's languages for `model`: all of them for Whisper, the
-    /// pinned subset for Cohere Nano, none for Parakeet.
+    /// pinned subset for Cohere models, none for Parakeet.
     static func languages(for model: TranscriptionModelChoice) -> [TranscriptionLanguageChoice] {
         guard let codes = model.supportedLanguageCodes else { return [] }
         return supportedLanguages.filter { codes.contains($0.code) }
@@ -137,9 +137,9 @@ enum TranscriptionLanguagePreferences {
     }
 
     /// What to pick when the current Voice model can't transcribe in `code`:
-    /// names Cohere Nano too when it supports that language.
+    /// names Cohere too when the Cohere models support that language.
     static func modelGuidance(forLanguage code: String) -> String {
-        let models = TranscriptionModelChoice.cohereNano.supportsLanguage(code) ? "Whisper or Cohere Nano" : "Whisper"
+        let models = TranscriptionModelChoice.cohereNano.supportsLanguage(code) ? "Whisper or Cohere" : "Whisper"
         return "Choose \(models) in Settings to transcribe in \(displayName(for: code))."
     }
 

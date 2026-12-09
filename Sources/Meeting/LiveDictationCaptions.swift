@@ -142,11 +142,11 @@ final class LiveDictationCaptions: ObservableObject {
 
     /// Waits for `isIdle` by waking on the router's state changes instead of
     /// polling. `@Published` emits before the value lands, so each wake
-    /// re-checks on a later main-actor turn. A slow backstop re-check covers
-    /// the parts of `isRecordingModelLoaded` that aren't published (the
-    /// recording lease and foreground warmup) and a router that went away.
+    /// re-checks on a later main-actor turn. A short bounded backstop covers
+    /// any unpublished transition during startup/warmup, then yields purely to
+    /// the Combine publishers so an unloaded model never polls forever.
     private func waitUntilIdle() async {
-        guard !isIdle, !Task.isCancelled else { return }
+        guard router != nil, !isIdle, !Task.isCancelled else { return }
         let (wakes, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         var watch: AnyCancellable?
         if let router {
@@ -159,9 +159,12 @@ final class LiveDictationCaptions: ObservableObject {
             ])
             .sink { wake.yield() }
         }
-        let backstop = Task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
+        let backstop = Task.detached(priority: .utility) {
+            let delays: [Duration] = [.seconds(2), .seconds(5), .seconds(15), .seconds(60)]
+            for delay in delays {
+                guard !Task.isCancelled else { return }
+                try? await Task.sleep(for: delay, tolerance: .seconds(1), clock: .suspending)
+                guard !Task.isCancelled else { return }
                 wake.yield()
             }
         }
@@ -170,8 +173,8 @@ final class LiveDictationCaptions: ObservableObject {
             backstop.cancel()
             wake.finish()
         }
-        // Ends on cancellation too: an `AsyncStream` iterator returns nil then.
-        for await _ in wakes where isIdle || Task.isCancelled {
+        // Ends on cancellation or when the router goes away too.
+        for await _ in wakes where router == nil || isIdle || Task.isCancelled {
             return
         }
     }
@@ -179,7 +182,7 @@ final class LiveDictationCaptions: ObservableObject {
     private func load() async {
         // The dictation model loads first, and never alongside a dictation.
         await waitUntilIdle()
-        guard status == .off else { return }
+        guard status == .off, router != nil, !Task.isCancelled else { return }
         status = .preparing
         let result = await track.load(beforeWarmup: { [weak self] in
             await self?.waitUntilIdle()

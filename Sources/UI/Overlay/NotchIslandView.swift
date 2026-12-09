@@ -455,10 +455,12 @@ final class NotchIslandView: NSView {
         }
     }
     func prewarmBlur() { Self.prewarmBlur(on: itemsView) } // NotchIslandView+Blur.swift
-    /// Drops any blur left from the last hide.
+    /// Drops any blur left from the last hide, and the Core Image rendering
+    /// the filter needed, so a hidden or sharp island holds neither.
     func resetBlur() {
         itemsView.layer?.removeAnimation(forKey: "islandBlur")
         itemsView.contentFilters = []
+        itemsView.layerUsesCoreImageFilters = false
     }
 
     private static func blur(_ view: NSView, from start: CGFloat, to end: CGFloat, duration: Double) {
@@ -480,6 +482,7 @@ final class NotchIslandView: NSView {
             Task { @MainActor [weak view] in
                 guard let view, end == 0, view.layer?.animation(forKey: "islandBlur") == nil else { return }
                 view.contentFilters = []
+                view.layerUsesCoreImageFilters = false
             }
         }
         layer.add(animation, forKey: "islandBlur")

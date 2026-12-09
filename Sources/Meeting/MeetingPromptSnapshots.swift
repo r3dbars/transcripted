@@ -1,15 +1,12 @@
 import Foundation
 
 @available(macOS 14.0, *)
-struct MeetingPromptCalendarEventSnapshot: Equatable {
+struct MeetingPromptCalendarEventSnapshot: Equatable, Sendable {
     let id: String
     let title: String?
     let startDate: Date
     let endDate: Date
     let isAllDay: Bool
-    let url: URL?
-    let location: String?
-    let notes: String?
     let meetingURL: URL?
     let provider: MeetingPromptProvider?
 
@@ -28,9 +25,6 @@ struct MeetingPromptCalendarEventSnapshot: Equatable {
         self.startDate = startDate
         self.endDate = endDate
         self.isAllDay = isAllDay
-        self.url = url
-        self.location = location
-        self.notes = notes
 
         let meetingURL = Self.extractMeetingURL(url: url, location: location, notes: notes)
         self.meetingURL = meetingURL

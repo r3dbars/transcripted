@@ -230,4 +230,28 @@ func testTranscriptionModelWarmupOwnership() {
         )
         assertTrue(warmup.releaseForegroundUse(of: replacementClaim.model))
     }
+
+    runSuite("Cohere Nano and Cohere Transcribe 2B share the Cohere runtime lease") {
+        var ownership = TranscriptionModelWarmupOwnership()
+
+        let warmupLease = ownership.beginBackgroundWarmup(for: .cohereNano)
+        assertNotNil(warmupLease)
+
+        // Switching to 2B in foreground evicts Nano's idle background warmup.
+        let claim = ownership.claimForegroundUse(of: .cohereTranscribe2B)
+        assertEqual(claim.model, .cohereTranscribe2B)
+        assertEqual(claim.obsoleteBackgroundModel, .cohereNano)
+
+        // While 2B is in foreground use, Nano background warmup is deferred and
+        // a concurrent foreground claim resolves onto active 2B.
+        assertNil(ownership.beginBackgroundWarmup(for: .cohereNano))
+        let secondClaim = ownership.claimForegroundUse(of: .cohereNano)
+        assertEqual(secondClaim.model, .cohereTranscribe2B)
+        assertTrue(ownership.hasForegroundUse(of: .cohereTranscribe2B))
+        assertFalse(ownership.hasForegroundUse(of: .cohereNano))
+
+        assertFalse(ownership.releaseForegroundUse(of: .cohereTranscribe2B))
+        assertTrue(ownership.releaseForegroundUse(of: .cohereTranscribe2B))
+        assertNotNil(ownership.beginBackgroundWarmup(for: .cohereNano))
+    }
 }
