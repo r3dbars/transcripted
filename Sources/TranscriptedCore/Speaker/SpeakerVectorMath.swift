@@ -2,18 +2,38 @@ import Accelerate
 import Foundation
 
 public enum SpeakerVectorMath {
+    /// A vector with its root norm (`sqrt(dot(v, v))`) computed once. Comparing
+    /// one vector against many (a candidate against every profile, every
+    /// segment against every profile, every profile pair) then costs one dot
+    /// product per pair instead of three. The arithmetic is the same
+    /// operations on the same values as `cosineSimilarity(_:_:)`, so results
+    /// are bit-identical (pinned by `SpeakerVectorMathTests`).
+    struct CosineOperand {
+        let values: [Float]
+        let rootNorm: Float
+
+        init(_ values: [Float]) {
+            self.values = values
+            var norm: Float = 0
+            if !values.isEmpty {
+                vDSP_dotpr(values, 1, values, 1, &norm, vDSP_Length(values.count))
+            }
+            rootNorm = sqrt(norm)
+        }
+    }
+
     public static func cosineSimilarity(_ lhs: [Float], _ rhs: [Float]) -> Double {
         guard lhs.count == rhs.count, !lhs.isEmpty else { return 0 }
+        return cosineSimilarity(CosineOperand(lhs), CosineOperand(rhs))
+    }
+
+    static func cosineSimilarity(_ lhs: CosineOperand, _ rhs: CosineOperand) -> Double {
+        guard lhs.values.count == rhs.values.count, !lhs.values.isEmpty else { return 0 }
 
         var dotProduct: Float = 0
-        var lhsNorm: Float = 0
-        var rhsNorm: Float = 0
+        vDSP_dotpr(lhs.values, 1, rhs.values, 1, &dotProduct, vDSP_Length(lhs.values.count))
 
-        vDSP_dotpr(lhs, 1, rhs, 1, &dotProduct, vDSP_Length(lhs.count))
-        vDSP_dotpr(lhs, 1, lhs, 1, &lhsNorm, vDSP_Length(lhs.count))
-        vDSP_dotpr(rhs, 1, rhs, 1, &rhsNorm, vDSP_Length(rhs.count))
-
-        let denominator = sqrt(lhsNorm) * sqrt(rhsNorm)
+        let denominator = lhs.rootNorm * rhs.rootNorm
         guard denominator > 0 else { return 0 }
 
         return Double(dotProduct / denominator)
@@ -29,11 +49,23 @@ public enum SpeakerVectorMath {
     /// blended-across-conditions centroid. Because it only ever *adds* candidate vectors, the score
     /// is monotonically non-decreasing versus the single-average path.
     public static func bestSimilarity(candidate: [Float], average: [Float], exemplars: [[Float]]) -> Double {
-        var best = candidate.count == average.count ? cosineSimilarity(candidate, average) : -1
-        for exemplar in exemplars where exemplar.count == candidate.count {
-            best = max(best, cosineSimilarity(candidate, exemplar))
+        bestAndAverageSimilarity(candidate: CosineOperand(candidate), average: average, exemplars: exemplars).best
+    }
+
+    /// `bestSimilarity` plus the average-only cosine it starts from (-1 when
+    /// the dimensions differ), with the candidate's norm computed once.
+    static func bestAndAverageSimilarity(
+        candidate: CosineOperand,
+        average: [Float],
+        exemplars: [[Float]]
+    ) -> (best: Double, average: Double) {
+        let averageSimilarity = candidate.values.count == average.count
+            ? cosineSimilarity(candidate, CosineOperand(average)) : -1
+        var best = averageSimilarity
+        for exemplar in exemplars where exemplar.count == candidate.values.count {
+            best = max(best, cosineSimilarity(candidate, CosineOperand(exemplar)))
         }
-        return best
+        return (best, averageSimilarity)
     }
 
     public static func l2Normalize(_ values: [Float]) -> [Float] {

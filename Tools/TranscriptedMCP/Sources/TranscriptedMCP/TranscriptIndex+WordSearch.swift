@@ -259,19 +259,85 @@ extension TranscriptIndex {
                 let context = WordScoringContext(query: query, profile: profile, snippetsPerItem: snippetsPerItem)
                 let meetings = context.meetingItems(turns: turns, summaries: summaries, labels: labels)
 
-                // Snippets only for items that can be returned; the order and
-                // the counts come from the whole pool.
+                // Two-phase hydration: Phase 1 scored all candidates without
+                // reading full text payloads (`u.text`, `e.text`, summary body
+                // columns). Hydrate full text only for the prefix that can be
+                // shown, inside this same deferred read transaction.
                 var sorted = SearchOrdering.sorted(meetings.items + entries.compactMap(context.entryItem), timeZone: timeZone)
-                for position in sorted.indices.prefix(max(0, snippetItems ?? sorted.count)) where sorted[position].group.kind == .meeting {
+                let hydrateLimit = max(0, snippetItems ?? sorted.count)
+                let hydrateSlice = sorted.indices.prefix(hydrateLimit)
+
+                var dictationByRowID: [Int64: Int] = [:]
+                var writingByRowID: [Int64: Int] = [:]
+                var turnRowIDsToHydrate: [Int64] = []
+                var summaryRowIDsToHydrate: [Int64] = []
+                for position in hydrateSlice {
+                    switch sorted[position].group.kind {
+                    case .dictation:
+                        if let rowID = sorted[position].entryRowID { dictationByRowID[rowID] = position }
+                    case .writing:
+                        if let rowID = sorted[position].entryRowID { writingByRowID[rowID] = position }
+                    case .meeting:
+                        let filename = sorted[position].group.filename
+                        if let plan = meetings.plans[filename] {
+                            turnRowIDsToHydrate.append(contentsOf: plan.turns.map(\.position))
+                            if plan.summary != nil, let summaryRowID = summaryRowIDByFile[filename] {
+                                summaryRowIDsToHydrate.append(summaryRowID)
+                            }
+                        }
+                    case .all:
+                        break
+                    }
+                }
+
+                try hydrateEntryTexts(table: "dictation_entries", positionsByRowID: dictationByRowID, sorted: &sorted)
+                try hydrateEntryTexts(table: "writing_entries", positionsByRowID: writingByRowID, sorted: &sorted)
+                let utteranceTexts = try fetchRowTexts(table: "utterances", rowIDs: turnRowIDsToHydrate)
+                let summaryColumnsByRowID = try fetchSummaryColumns(rowIDs: summaryRowIDsToHydrate)
+
+                for position in hydrateSlice where sorted[position].group.kind == .meeting {
                     let filename = sorted[position].group.filename
                     guard let plan = meetings.plans[filename] else { continue }
-                    let speakerTurns = plan.labelSpeakers.isEmpty
+                    let hydratedTurns = plan.turns.map { turn in
+                        MeetingTurnCandidates.Turn(
+                            position: turn.position,
+                            terms: turn.terms,
+                            strength: turn.strength,
+                            speaker: turn.speaker,
+                            start: turn.start,
+                            text: utteranceTexts[turn.position] ?? turn.text
+                        )
+                    }
+                    let hydratedSummary: SummaryCandidate? = plan.summary.map { summary in
+                        if let rowID = summaryRowIDByFile[filename], let cols = summaryColumnsByRowID[rowID] {
+                            return SummaryCandidate(
+                                terms: summary.terms,
+                                strength: summary.strength,
+                                title: cols.title,
+                                attendees: cols.attendees,
+                                decisions: cols.decisions,
+                                actionItems: cols.actionItems,
+                                openQuestions: cols.openQuestions,
+                                date: summary.date,
+                                datetime: summary.datetime
+                            )
+                        }
+                        return summary
+                    }
+                    let hydratedPlan = MeetingSnippetPlan(
+                        turns: hydratedTurns,
+                        passagePositions: plan.passagePositions,
+                        summary: hydratedSummary,
+                        summaryLeads: plan.summaryLeads,
+                        labelSpeakers: plan.labelSpeakers
+                    )
+                    let speakerTurns = hydratedPlan.labelSpeakers.isEmpty
                         ? []
-                        : try firstTurns(of: plan.labelSpeakers, in: filename, limit: max(1, snippetsPerItem))
+                        : try firstTurns(of: hydratedPlan.labelSpeakers, in: filename, limit: max(1, snippetsPerItem))
                     // Speaker rows come from this transaction even when the
                     // caller formats them after reading the live file stamps.
                     let snippets = context.meetingSnippetRenderer(
-                        plan, speakerTurns: speakerTurns, summarySnippets: Self.summarySearchSnippets
+                        hydratedPlan, speakerTurns: speakerTurns, summarySnippets: Self.summarySearchSnippets
                     )
                     if snippetItems == nil {
                         sorted[position].deferredMeetingSnippets = snippets
@@ -359,7 +425,7 @@ extension TranscriptIndex {
     ) throws -> (meetings: [String: MeetingTurnCandidates], masks: RowTermMasks) {
         guard let match = query.matchExpression(columns: Self.utteranceTable.columns) else { return ([:], RowTermMasks()) }
         var sql = """
-            SELECT u.rowid, u.filename, u.speaker_name, u.utterance_start, u.text,
+            SELECT u.rowid, u.filename, u.speaker_name, u.utterance_start,
                    m.date, m.datetime, bm25(utterances_fts)
             FROM utterances_fts
             JOIN utterances u ON u.rowid = utterances_fts.rowid
@@ -389,13 +455,13 @@ extension TranscriptIndex {
             let turn = MeetingTurnCandidates.Turn(
                 position: rowID,
                 terms: .empty,
-                strength: -sqlite3_column_double(stmt, 7),
+                strength: -sqlite3_column_double(stmt, 6),
                 speaker: colText(stmt, 2),
                 start: sqlite3_column_double(stmt, 3),
-                text: colText(stmt, 4)
+                text: ""
             )
             if meetings[filename] == nil {
-                meetings[filename] = MeetingTurnCandidates(date: colText(stmt, 5), datetime: colText(stmt, 6), turns: [])
+                meetings[filename] = MeetingTurnCandidates(date: colText(stmt, 4), datetime: colText(stmt, 5), turns: [])
             }
             meetings[filename]?.turns.append(turn)
         }
@@ -410,7 +476,8 @@ extension TranscriptIndex {
     ) throws -> (summaries: [String: SummaryCandidate], rowIDByFile: [String: Int64], masks: RowTermMasks) {
         guard let match = query.matchExpression(columns: Self.summaryTable.columns) else { return ([:], [:], RowTermMasks()) }
         var sql = """
-            SELECT d.rowid, d.filename, d.title, d.attendees, d.decisions, d.action_items, d.open_questions,
+            SELECT d.rowid, d.filename,
+                   CASE WHEN instr(d.title, char(10)) > 0 THEN substr(d.title, 1, instr(d.title, char(10)) - 1) ELSE d.title END,
                    m.date, m.datetime, bm25(meeting_summary_documents_fts, 8.0, 4.0, 6.0, 6.0, 6.0)
             FROM meeting_summary_documents_fts
             JOIN meeting_summary_documents d ON d.rowid = meeting_summary_documents_fts.rowid
@@ -433,14 +500,14 @@ extension TranscriptIndex {
             rowIDByFile[filename] = rowID
             summaries[filename] = SummaryCandidate(
                 terms: .empty,
-                strength: -sqlite3_column_double(stmt, 9),
+                strength: -sqlite3_column_double(stmt, 5),
                 title: colText(stmt, 2),
-                attendees: colText(stmt, 3),
-                decisions: colText(stmt, 4),
-                actionItems: colText(stmt, 5),
-                openQuestions: colText(stmt, 6),
-                date: colText(stmt, 7),
-                datetime: colText(stmt, 8)
+                attendees: "",
+                decisions: "",
+                actionItems: "",
+                openQuestions: "",
+                date: colText(stmt, 3),
+                datetime: colText(stmt, 4)
             )
         }
         return (summaries, rowIDByFile, RowTermMasks(rowIDs: rowIDs))
@@ -458,7 +525,7 @@ extension TranscriptIndex {
         let days = kind == .writing ? "writing_days" : "dictation_days"
         let delivery = kind == .writing ? "NULL" : "e.delivery"
         var sql = """
-            SELECT e.rowid, e.filename, e.entry_id, e.title, e.created_at, e.text, e.source_app_name, \(delivery),
+            SELECT e.rowid, e.filename, e.entry_id, e.title, e.created_at, length(e.text), e.source_app_name, \(delivery),
                    d.date, bm25(\(table.fts))
             FROM \(table.fts)
             JOIN \(table.content) e ON e.rowid = \(table.fts).rowid
@@ -484,7 +551,7 @@ extension TranscriptIndex {
                 date: colText(stmt, 8),
                 datetime: colText(stmt, 4),
                 snippet: ContextSearchSnippet(
-                    text: colText(stmt, 5),
+                    text: "",
                     speaker: nil,
                     speakerId: nil,
                     timestamp: nil,
@@ -492,10 +559,82 @@ extension TranscriptIndex {
                     delivery: colTextOptional(stmt, 7)
                 ),
                 terms: .empty,
-                strength: -sqlite3_column_double(stmt, 9)
+                strength: -sqlite3_column_double(stmt, 9),
+                rowID: rowID,
+                textLength: Int(sqlite3_column_int64(stmt, 5))
             ))
         }
         return (entries, rowIDs, RowTermMasks(rowIDs: rowIDs))
+    }
+
+    private static let hydrationBatchSize = 500
+
+    private func hydrateEntryTexts(
+        table: String,
+        positionsByRowID: [Int64: Int],
+        sorted: inout [RankedSearchItem]
+    ) throws {
+        guard !positionsByRowID.isEmpty else { return }
+        let texts = try fetchRowTexts(table: table, rowIDs: Array(positionsByRowID.keys))
+        for (rowID, position) in positionsByRowID {
+            guard let text = texts[rowID], !sorted[position].group.snippets.isEmpty else { continue }
+            sorted[position].group.snippets[0].text = text
+        }
+    }
+
+    private func fetchRowTexts(table: String, rowIDs: [Int64]) throws -> [Int64: String] {
+        guard !rowIDs.isEmpty else { return [:] }
+        var result: [Int64: String] = [:]
+        result.reserveCapacity(rowIDs.count)
+        var offset = 0
+        while offset < rowIDs.count {
+            let end = min(offset + Self.hydrationBatchSize, rowIDs.count)
+            let chunk = rowIDs[offset..<end]
+            offset = end
+            let placeholders = chunk.map { _ in "?" }.joined(separator: ", ")
+            let sql = "SELECT rowid, text FROM \(table) WHERE rowid IN (\(placeholders))"
+            let bindings = chunk.map { SQLBinding.int(Int($0)) }
+            try wordSearchRows(sql, bindings: bindings) { stmt in
+                result[sqlite3_column_int64(stmt, 0)] = colText(stmt, 1)
+            }
+        }
+        return result
+    }
+
+    private struct HydratedSummaryColumns {
+        let title: String
+        let attendees: String
+        let decisions: String
+        let actionItems: String
+        let openQuestions: String
+    }
+
+    private func fetchSummaryColumns(rowIDs: [Int64]) throws -> [Int64: HydratedSummaryColumns] {
+        guard !rowIDs.isEmpty else { return [:] }
+        var result: [Int64: HydratedSummaryColumns] = [:]
+        result.reserveCapacity(rowIDs.count)
+        var offset = 0
+        while offset < rowIDs.count {
+            let end = min(offset + Self.hydrationBatchSize, rowIDs.count)
+            let chunk = rowIDs[offset..<end]
+            offset = end
+            let placeholders = chunk.map { _ in "?" }.joined(separator: ", ")
+            let sql = """
+                SELECT rowid, title, attendees, decisions, action_items, open_questions
+                FROM meeting_summary_documents WHERE rowid IN (\(placeholders))
+            """
+            let bindings = chunk.map { SQLBinding.int(Int($0)) }
+            try wordSearchRows(sql, bindings: bindings) { stmt in
+                result[sqlite3_column_int64(stmt, 0)] = HydratedSummaryColumns(
+                    title: colText(stmt, 1),
+                    attendees: colText(stmt, 2),
+                    decisions: colText(stmt, 3),
+                    actionItems: colText(stmt, 4),
+                    openQuestions: colText(stmt, 5)
+                )
+            }
+        }
+        return result
     }
 
     /// Meetings with a named speaker whose label matches, library-wide.

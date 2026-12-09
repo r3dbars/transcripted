@@ -557,6 +557,9 @@ extension SpeakerDatabase {
         guard speakers.count > 1 else { return }
 
         let normalizedNames = speakers.map(normalizedProfileName)
+        // Each profile's norm once, not once per pair: P*(P-1)/2 pairs then
+        // cost one dot product each. Same arithmetic, same similarities.
+        let operands = speakers.map { SpeakerVectorMath.CosineOperand($0.embedding) }
         var mergedIds: Set<UUID> = []
         var mergeCount = 0
 
@@ -574,7 +577,7 @@ extension SpeakerDatabase {
                 guard !protectedIds.contains(speakers[j].id) else { continue }
                 if let lhsName, let rhsName = normalizedNames[j], lhsName != rhsName { continue }
 
-                let similarity = SpeakerVectorMath.cosineSimilarity(speakers[i].embedding, speakers[j].embedding)
+                let similarity = SpeakerVectorMath.cosineSimilarity(operands[i], operands[j])
                 guard similarity >= threshold else { continue }
 
                 // Determine which profile to keep (more calls = better data)

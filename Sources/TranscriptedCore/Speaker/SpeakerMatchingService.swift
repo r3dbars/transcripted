@@ -121,6 +121,8 @@ extension Transcription {
         // separate from `bestSimilarity` (best-of-exemplars) so the recall win from exemplar
         // scoring is untouched while the margin is computed against the blended average.
         var averageSimilarityByProfile: [UUID: Double] = [:]
+        // The candidate's norm is the same for every profile: compute it once.
+        let candidate = SpeakerVectorMath.CosineOperand(embedding)
 
         for profile in profiles {
             // A disputed profile was explicitly rejected by the user; don't
@@ -131,8 +133,9 @@ extension Transcription {
             // multi-exemplar voiceprint (empty for legacy profiles ⇒ identical to the old single
             // cosine). All downstream semantics — maturity bonus, separation, second-best margin —
             // operate on this per-profile best.
-            let similarity = SpeakerVectorMath.bestSimilarity(
-                candidate: embedding, average: profile.embedding, exemplars: profile.exemplars)
+            let scores = SpeakerVectorMath.bestAndAverageSimilarity(
+                candidate: candidate, average: profile.embedding, exemplars: profile.exemplars)
+            let similarity = scores.best
             // Negative-exemplar veto: if this embedding looks at least as much like a previously
             // rejected sample for this profile as it does like the profile itself, exclude the
             // profile entirely (best AND runner-up) — the user already said "not this person".
@@ -154,7 +157,9 @@ extension Transcription {
             // Record the average-only cosine for the margin computation (all non-vetoed candidates,
             // not just floor-clearers, so the runner-up on the average representation is captured
             // even when it didn't clear the exemplar floor).
-            averageSimilarityByProfile[profile.id] = SpeakerVectorMath.cosineSimilarity(embedding, profile.embedding)
+            // Same value `bestAndAverageSimilarity` already computed (the
+            // dimensions match, checked above).
+            averageSimilarityByProfile[profile.id] = scores.average
             if similarity >= threshold {
                 if similarity > bestSimilarity {
                     secondBestSimilarity = bestSimilarity

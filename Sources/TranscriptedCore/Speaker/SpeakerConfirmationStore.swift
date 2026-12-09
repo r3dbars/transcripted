@@ -98,6 +98,9 @@ extension SpeakerDatabase {
         );
         """)
         executeSQL("CREATE INDEX IF NOT EXISTS idx_speaker_confirmation_moves_event ON speaker_confirmation_moves(merge_event_id);")
+        // Delete and prune match moves by target profile; without this each
+        // one scanned the whole moves table.
+        executeSQL("CREATE INDEX IF NOT EXISTS idx_speaker_confirmation_moves_target ON speaker_confirmation_moves(target_profile_id);")
 
         // Imported transcripts whose confirmations count toward a content-based
         // meeting id (SpeakerConfirmationMeetingID), so re-imports and later

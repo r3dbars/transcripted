@@ -98,6 +98,7 @@ public enum SpeakerNegativeExemplarPolicy {
         let shifts = conditionShifts(average: profileAverage, positiveExemplars: positiveExemplars)
         guard !shifts.isEmpty else { return best }
 
+        let candidate = SpeakerVectorMath.CosineOperand(embedding)
         for exemplar in negativeExemplars where exemplar.count == embedding.count {
             let base = SpeakerVectorMath.l2Normalize(exemplar)
             for shift in shifts where shift.count == base.count {
@@ -105,7 +106,7 @@ public enum SpeakerNegativeExemplarPolicy {
                 for i in 0..<transported.count {
                     transported[i] += Float(crossConditionTransportScale) * shift[i]
                 }
-                best = max(best, SpeakerVectorMath.cosineSimilarity(embedding, transported))
+                best = max(best, SpeakerVectorMath.cosineSimilarity(candidate, SpeakerVectorMath.CosineOperand(transported)))
             }
         }
         return best
