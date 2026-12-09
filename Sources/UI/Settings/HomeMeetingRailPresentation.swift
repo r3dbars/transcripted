@@ -239,6 +239,13 @@ struct HomeMeetingTimedLines: Equatable {
         return low == 0 ? nil : sortedIndices[low - 1]
     }
 
+    /// The line a scrub drag previews at `time`. Before the first timed line
+    /// (leading silence) it is that first line, never nil, so a drag there
+    /// still reads as a scrub and doesn't snap back to the playing line.
+    func scrubPreviewIndex(at time: TimeInterval) -> Int? {
+        activeIndex(at: time) ?? sortedIndices.first
+    }
+
     /// Who is speaking at `time` (see `speakingLineIndex(starts:at:)`).
     func speakingIndex(at time: TimeInterval) -> Int? {
         guard let index = activeIndex(at: time), let start = starts[index] else { return nil }

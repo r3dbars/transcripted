@@ -179,6 +179,13 @@ struct HomeMeetingTranscriptReveal: View {
                 let starts = timed.starts
                 // Computed ONCE per render before ForEach (never inside the loop).
                 let active = activeLineIndex
+                // Scrubbing previews a line without playing it, so no row
+                // shows the playing state (or runs its level timeline) then.
+                let playsActiveLine = isPlayingHere && scrubActiveLineIndex == nil
+                let timeColumnWidth = P.timeColumnWidth(
+                    longestClock: (timed.lastTimestamp ?? all.lazy.compactMap(\.startSeconds).max())
+                        .map(MeetingAudioPlayback.clockText)
+                )
                 let cap = isShown ? Self.expandedMaxHeight : Self.compactMaxHeight
                 let estimatedHeight = CGFloat(all.count) * 30
                 let effectiveContentHeight = measuredContentHeight > 0 ? measuredContentHeight : estimatedHeight
@@ -198,6 +205,8 @@ struct HomeMeetingTranscriptReveal: View {
                                     audio: item.audio,
                                     startSeconds: lineStart,
                                     isActive: index == active,
+                                    isPlaying: index == active && playsActiveLine,
+                                    timeColumnWidth: timeColumnWidth,
                                     isSavedPerson: line.identity.persistentSpeakerID.map(savedSpeakerIDs.contains) ?? false,
                                     knownPeople: knownPeople,
                                     knownPeopleVersion: knownPeopleVersion,
@@ -388,6 +397,12 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
     let audio: MeetingAudioAttachment?
     let startSeconds: TimeInterval?
     let isActive: Bool
+    /// True only on the active row while audio plays, so a play/pause flip
+    /// re-renders that one row, never the rest of the list.
+    let isPlaying: Bool
+    /// One width for every time pill in this transcript (nil: no line has a
+    /// time), so hover and playback never shift a row's text.
+    let timeColumnWidth: CGFloat?
     let isSavedPerson: Bool
     let knownPeople: [SpeakerNameChoice]
     let knownPeopleVersion: UInt64?
@@ -397,11 +412,13 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
     @State private var isHovering = false
 
     static let nameColumnWidth: CGFloat = 68
-    static let timeSlotWidth: CGFloat = 52
+    static let glyphSlotSize: CGFloat = 9
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         guard lhs.index == rhs.index
             && lhs.isActive == rhs.isActive
+            && lhs.isPlaying == rhs.isPlaying
+            && lhs.timeColumnWidth == rhs.timeColumnWidth
             && lhs.isSavedPerson == rhs.isSavedPerson
             && lhs.startSeconds == rhs.startSeconds
             && lhs.meetingID == rhs.meetingID
@@ -423,7 +440,6 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
 
     var body: some View {
         let playableStart = audio != nil ? startSeconds : nil
-        let clock = playableStart.map(MeetingAudioPlayback.clockText)
         let accentColor = HomeMeetingRailInk.accent(for: line)
 
         HStack(alignment: .top, spacing: 8) {
@@ -432,6 +448,19 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
                 .frame(width: 2, height: 15)
                 .padding(.top, 2)
                 .opacity(isActive ? 1 : 0)
+
+            if let timeColumnWidth {
+                if let startSeconds {
+                    timeControl(
+                        playableStart: playableStart,
+                        clock: MeetingAudioPlayback.clockText(startSeconds),
+                        width: timeColumnWidth
+                    )
+                } else {
+                    // Untimed line in a timed transcript keeps the column.
+                    Color.clear.frame(width: timeColumnWidth, height: 1)
+                }
+            }
 
             if !line.speaker.isEmpty {
                 QuietMeetingSpeakerLabel(
@@ -451,40 +480,71 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
-
-            if let clock, let start = playableStart {
-                Button {
-                    play(from: start)
-                } label: {
-                    Text(isHovering ? "\u{25B6}\u{FE0E} \(clock)" : clock)
-                        .font(TextRole.small.font())
-                        .monospacedDigit()
-                        .foregroundStyle(isActive ? LibraryTokens.ink : (isHovering ? LibraryTokens.ink2 : LibraryTokens.ink3))
-                        .frame(width: Self.timeSlotWidth, alignment: .trailing)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.top, 2)
-                .help("Play from \(clock)")
-                .accessibilityHidden(true)
-                .accessibilityIdentifier("transcripted.home.expansion.timestamp.\(index)")
-            }
         }
         .padding(.vertical, 4)
         .padding(.horizontal, 6)
         .background(
             RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
-                .fill(
-                    isActive
-                        ? DesignTokens.fillStrong
-                        : (isHovering && playableStart != nil ? DesignTokens.fill : Color.clear)
-                )
+                .fill(isActive ? DesignTokens.fillStrong : Color.clear)
         )
-        .contentShape(Rectangle())
-        .onHover { isHovering = $0 }
-        .modifier(LinePlayAccessibilityAction(clock: clock) {
-            if let start = playableStart { play(from: start) }
-        })
+    }
+
+    /// The timestamp is the play control. Without retained audio it is plain
+    /// text; with audio it is a pill (play glyph on hover, solid with a level
+    /// indicator on the playing line). Clicking the text does nothing. The
+    /// pill is one fixed width per transcript and always lays out its glyph
+    /// slot, so hover and playback never move the digits or the line's text.
+    /// Only the pill tracks hover, so pointing at the text changes nothing.
+    @ViewBuilder
+    private func timeControl(playableStart: TimeInterval?, clock: String, width: CGFloat) -> some View {
+        if let start = playableStart {
+            Button {
+                play(from: start)
+            } label: {
+                HStack(spacing: 4) {
+                    ZStack {
+                        if isActive && isPlaying {
+                            HomeMeetingLevelIndicator(color: LibraryTokens.ink)
+                        } else {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 7, weight: .bold))
+                                .opacity(isHovering || isActive ? 1 : 0)
+                        }
+                    }
+                    .frame(width: Self.glyphSlotSize, height: Self.glyphSlotSize)
+                    Text(clock).monospacedDigit().lineLimit(1)
+                }
+                .font(TextRole.small.font())
+                .foregroundStyle(isActive ? LibraryTokens.ink : (isHovering ? LibraryTokens.ink2 : LibraryTokens.ink3))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .frame(width: width, alignment: .leading)
+                .background(
+                    Capsule()
+                        .fill(isActive ? DesignTokens.fillStrong : (isHovering ? DesignTokens.fill : Color.clear))
+                )
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .onHover { isHovering = $0 }
+            .help(HomeMeetingCardPresentation.playFromLabel(clock))
+            .accessibilityLabel(Text(HomeMeetingCardPresentation.playFromLabel(clock)))
+            .accessibilityValue(Text(HomeMeetingCardPresentation.lineTimeAccessibilityValue(
+                isActive: isActive,
+                isPlaying: isPlaying
+            )))
+            .accessibilityAddTraits(isActive ? .isSelected : [])
+            .accessibilityIdentifier("transcripted.home.expansion.timestamp.\(index)")
+        } else {
+            Text(clock)
+                .font(TextRole.small.font())
+                .monospacedDigit()
+                .lineLimit(1)
+                .foregroundStyle(LibraryTokens.ink3)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .frame(width: width, alignment: .leading)
+        }
     }
 
     private func play(from start: TimeInterval) {
@@ -505,15 +565,91 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
     }
 }
 
-private struct LinePlayAccessibilityAction: ViewModifier {
-    let clock: String?
-    let action: () -> Void
+/// Three small bars that bounce while the line plays. Lives only in the
+/// playing row, so its timeline never touches the other rows. The timeline
+/// pauses whenever nobody can see it: Reduce Motion, the row scrolled out of
+/// the transcript, or the window hidden, minimized or fully covered.
+private struct HomeMeetingLevelIndicator: View {
+    let color: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isOnScreen = false
+    @State private var isInViewport = true
+    @State private var isWindowVisible = true
 
-    func body(content: Content) -> some View {
-        if let clock {
-            content.accessibilityAction(named: Text("Play from \(clock)"), action)
-        } else {
-            content
+    var body: some View {
+        let paused = reduceMotion || !isOnScreen || !isInViewport || !isWindowVisible
+        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: paused)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            HStack(alignment: .bottom, spacing: 1.5) {
+                ForEach(0..<3, id: \.self) { bar in
+                    let phase = reduceMotion ? 0.6 : (sin(t * 6 + Double(bar) * 1.7) + 1) / 2
+                    RoundedRectangle(cornerRadius: 0.75)
+                        .fill(color)
+                        .frame(width: 2, height: 3 + 6 * phase)
+                }
+            }
+            .frame(width: 9, height: 9, alignment: .bottom)
+        }
+        .onAppear { isOnScreen = true }
+        .onDisappear { isOnScreen = false }
+        .onScrollVisibilityChange(threshold: 0.01) { visible in
+            if isInViewport != visible { isInViewport = visible }
+        }
+        .background(HomeMeetingWindowVisibilityReader(isVisible: $isWindowVisible))
+        .accessibilityHidden(true)
+    }
+}
+
+/// Reports whether the hosting window is actually on screen (not ordered
+/// out, minimized or fully covered), from AppKit's occlusion state.
+private struct HomeMeetingWindowVisibilityReader: NSViewRepresentable {
+    @Binding var isVisible: Bool
+
+    func makeNSView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        view.onChange = { visible in
+            if isVisible != visible { isVisible = visible }
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: ProbeView, context: Context) {
+        nsView.onChange = { visible in
+            if isVisible != visible { isVisible = visible }
+        }
+    }
+
+    /// Selector-based observing: AppKit drops it when the view goes away,
+    /// so there's no deinit bookkeeping.
+    final class ProbeView: NSView {
+        var onChange: ((Bool) -> Void)?
+        private weak var observedWindow: NSWindow?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            if let observedWindow {
+                center.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: observedWindow)
+            }
+            observedWindow = window
+            guard let window else { return }
+            center.addObserver(
+                self,
+                selector: #selector(occlusionChanged),
+                name: NSWindow.didChangeOcclusionStateNotification,
+                object: window
+            )
+            // Not inside SwiftUI's update pass, which this may run during.
+            DispatchQueue.main.async { [weak self] in self?.report() }
+        }
+
+        @objc private func occlusionChanged(_ note: Notification) {
+            report()
+        }
+
+        private func report() {
+            guard let window else { return }
+            onChange?(window.occlusionState.contains(.visible) && !window.isMiniaturized)
         }
     }
 }

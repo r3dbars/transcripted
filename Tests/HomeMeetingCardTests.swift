@@ -5,6 +5,7 @@
 // people stack, voices to name and the player's speed, clock and mini
 // transcript (HomeMeetingRailPresentation). Fictional names only.
 
+import AppKit
 import Foundation
 
 @MainActor
@@ -473,6 +474,48 @@ func testHomeMeetingCard() async {
         assertEqual(MeetingAudioPlayback.clockText(19), "0:19")
         assertEqual(MeetingAudioPlayback.clockText(32 * 60 + 10), "32:10")
         assertEqual(MeetingAudioPlayback.clockText(3723), "1:02:03")
+    }
+
+    runSuite("A line's time button says where it plays from") {
+        assertEqual(P.playFromLabel(MeetingAudioPlayback.clockText(42)), "Play from 0:42")
+        assertEqual(P.playFromLabel(MeetingAudioPlayback.clockText(3723)), "Play from 1:02:03")
+    }
+
+    runSuite("VoiceOver hears which line is playing and which is current") {
+        assertEqual(P.lineTimeAccessibilityValue(isActive: true, isPlaying: true), "Playing")
+        assertEqual(P.lineTimeAccessibilityValue(isActive: true, isPlaying: false), "Current line")
+        assertEqual(P.lineTimeAccessibilityValue(isActive: false, isPlaying: false), "")
+    }
+
+    runSuite("A transcript's time pills share one width that fits its longest time") {
+        assertTrue(P.timeColumnWidth(longestClock: nil) == nil, "no timed lines, no time column")
+        let short = P.timeColumnWidth(longestClock: MeetingAudioPlayback.clockText(42)) ?? 0
+        let underHour = P.timeColumnWidth(longestClock: MeetingAudioPlayback.clockText(3599)) ?? 0
+        let overHour = P.timeColumnWidth(longestClock: MeetingAudioPlayback.clockText(3723)) ?? 0
+        let tenHours = P.timeColumnWidth(longestClock: MeetingAudioPlayback.clockText(36_123)) ?? 0
+        assertEqual(short, underHour, "short meetings keep the standard pill")
+        assertTrue(underHour >= P.minimumTimeColumnWidth, "never narrower than the standard pill")
+        assertTrue(overHour > underHour, "an hour-long meeting widens every pill, not just hovered ones")
+        assertTrue(tenHours > overHour, "a ten-hour clock widens it again")
+        // Measured with the real 11 pt monospaced-digit font at semibold (what
+        // Bold Text draws), plus 6 pt padding each side, the 9 pt glyph slot
+        // and 4 pt spacing.
+        let boldDigits = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
+        for clock in ["0:42", "59:59", "1:02:03", "10:02:03", "100:00:00"] {
+            let needed = 12 + 9 + 4 + (clock as NSString).size(withAttributes: [.font: boldDigits]).width
+            let width = P.timeColumnWidth(longestClock: clock) ?? 0
+            assertTrue(width >= needed + 1, "\"\(clock)\" fits its pill with Bold Text on (\(width) vs \(needed))")
+        }
+    }
+
+    runSuite("Scrubbing into the silence before the first line still previews a line") {
+        let lines = HomeMeetingPreviewContent.make(
+            from: "## Transcript\n\n**00:05**  [System/Maya Chen]\nHello.\n\n**00:45**  [System/Maya Chen]\nHi there.\n"
+        ).transcriptLines
+        let timed = HomeMeetingTimedLines(lines)
+        assertEqual(timed.scrubPreviewIndex(at: 2), 0, "leading silence previews the first line, not nothing")
+        assertEqual(timed.scrubPreviewIndex(at: 50), 1, "past a line's start previews that line")
+        assertNil(HomeMeetingTimedLines.empty.scrubPreviewIndex(at: 2), "no timed lines, nothing to preview")
     }
 
     runSuite("Unnamed voices are spotted so subtitles don't list them as people") {
