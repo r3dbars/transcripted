@@ -20,6 +20,8 @@ public struct TranscriptFormatOptions: Sendable, Equatable {
     /// replacement save sets it from the file it replaces, so "Transcribe
     /// again" never loses the mark that a person chose the title.
     public var titleSetByUser: Bool
+    /// Original flat timestamp fields for an in-place replacement.
+    var recordingTimeLines: [String: String] = [:]
 
     public init(
         audioSources: [TranscriptAudioSource] = [.microphone, .systemAudio],
@@ -38,13 +40,9 @@ public struct TranscriptFormatOptions: Sendable, Equatable {
     public static let `default` = TranscriptFormatOptions()
 
     public func withAudioSources(_ sources: [TranscriptAudioSource]) -> TranscriptFormatOptions {
-        TranscriptFormatOptions(
-            audioSources: sources,
-            includeObsidianMetadata: includeObsidianMetadata,
-            importedAt: importedAt,
-            starred: starred,
-            titleSetByUser: titleSetByUser
-        )
+        var options = self
+        options.audioSources = Self.normalizedAudioSources(sources)
+        return options
     }
 
     var includesMicrophone: Bool {
