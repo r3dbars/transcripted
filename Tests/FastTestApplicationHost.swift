@@ -9,6 +9,9 @@ enum FastTestApplicationHost {
     static func run(_ tests: @escaping @MainActor () async -> Void) -> Never {
         let application = NSApplication.shared
         application.setActivationPolicy(.accessory)
+        // Shortcut labels use the fixed US key names here, whatever layout
+        // the Mac running the tests has selected.
+        KeyboardLayoutKeyLabels.followsCurrentLayout = false
         Task { @MainActor in
             await tests()
             exit(0)

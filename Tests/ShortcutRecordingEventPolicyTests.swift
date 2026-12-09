@@ -1,6 +1,14 @@
 import Foundation
 
 func testShortcutRecordingEventPolicy() {
+    runSuite("Live shortcuts step aside only while a row records in the key Settings window") {
+        assertTrue(ShortcutRecordingEventPolicy.pausesLiveShortcuts(isRecording: true, ownerIsKey: true))
+        assertFalse(ShortcutRecordingEventPolicy.pausesLiveShortcuts(isRecording: true, ownerIsKey: false),
+                    "switching to another app keeps the dictation and meeting keys working")
+        assertFalse(ShortcutRecordingEventPolicy.pausesLiveShortcuts(isRecording: false, ownerIsKey: true),
+                    "an idle Settings window never blocks them")
+    }
+
     let tokens = [NSObject(), NSObject()]
     withExtendedLifetime(tokens) {
         let owner = ObjectIdentifier(tokens[0])

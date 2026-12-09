@@ -44,8 +44,12 @@ enum DictationShortcutUpgrade {
         return version.compare(oneKeyReleaseVersion, options: .numeric) == .orderedAscending
     }
 
+    /// Only while the dictation key is still Right Option: once the user
+    /// picks another key the note would contradict the row above it.
     static func showsMovedToRightOptionNotice(userDefaults: UserDefaults = .standard) -> Bool {
         userDefaults.bool(forKey: movedToRightOptionNoticeKey)
+            && PhysicalDictationTriggerPreferences.pushToTalkBinding(userDefaults: userDefaults)
+                == PhysicalDictationTriggerPreferences.defaultPushToTalkBinding
     }
 
     static func dismissMovedToRightOptionNotice(userDefaults: UserDefaults = .standard) {

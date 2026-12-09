@@ -222,6 +222,19 @@ func testDictationShortcutUpgrade() {
             "migrate runs once, so a later launch does not re-arm the notice"
         )
 
+        let (picker, pickerSuite) = makeDictationShortcutUpgradeDefaults()
+        defer { picker.removePersistentDomain(forName: pickerSuite) }
+        seedReal1169Identity(in: picker)
+        PhysicalDictationTriggerPreferences.migrateToOneDictationKeyIfNeeded(userDefaults: picker)
+        PhysicalDictationTriggerPreferences.savePushToTalk(
+            PhysicalDictationTriggerBinding(keyCode: UInt32(kVK_F5)),
+            userDefaults: picker
+        )
+        assertFalse(
+            DictationShortcutUpgrade.showsMovedToRightOptionNotice(userDefaults: picker),
+            "an upgrader who picks F5 no longer sees 'moved to Right Option' under it"
+        )
+
         let (fresh, freshSuite) = makeDictationShortcutUpgradeDefaults()
         defer { fresh.removePersistentDomain(forName: freshSuite) }
         PhysicalDictationTriggerPreferences.migrateToOneDictationKeyIfNeeded(userDefaults: fresh)

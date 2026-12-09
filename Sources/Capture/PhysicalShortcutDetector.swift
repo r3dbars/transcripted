@@ -56,6 +56,9 @@ final class PhysicalShortcutDetector: @unchecked Sendable { // tap thread + main
     /// Event name, message, context. The engine hops this onto the main
     /// actor before `EventReporter` — the tap thread never logs directly.
     var onLog: ((String, String, [String: String]) -> Void)?
+    /// Whether turning the tap back on after macOS disabled it worked. Called
+    /// on the recovery queue; the engine hops to the main actor.
+    var onTapRecovery: ((Bool) -> Void)?
 
     private let stateLock = NSRecursiveLock()
     private struct InstalledTap {
@@ -94,10 +97,15 @@ final class PhysicalShortcutDetector: @unchecked Sendable { // tap thread + main
     /// actor, so a hands-free press that would stop a dictation waits for
     /// release.
     private var isDictating = false
+    /// A Settings row is recording a shortcut: presses pass through to it
+    /// unconsumed, while releases still end a take that already started.
+    private var pressesPaused = false
 
     private struct PendingModifierShortcut {
         let press: DelayedModifierShortcutPress
         let workItem: DispatchWorkItem?
+        /// When the key went down, read on the tap thread.
+        let pressUptime: TimeInterval
     }
 
     /// Hill-climb knob `dictation.hotkey.chord_delay_s`.
@@ -127,6 +135,13 @@ final class PhysicalShortcutDetector: @unchecked Sendable { // tap thread + main
     func updateDictationActive(_ isDictating: Bool) {
         stateLock.lock()
         self.isDictating = isDictating
+        stateLock.unlock()
+    }
+
+    func updatePressesPaused(_ paused: Bool) {
+        stateLock.lock()
+        pressesPaused = paused
+        if paused { cancelPendingModifierShortcut() }
         stateLock.unlock()
     }
 
@@ -365,6 +380,7 @@ final class PhysicalShortcutDetector: @unchecked Sendable { // tap thread + main
                 keyCode: keyCode,
                 isRepeat: isRepeat,
                 matched: matched,
+                pressesPaused: pressesPaused,
                 state: &sequenceState
             )
             consumedKeyCodes = sequenceState.consumedKeyCodes
@@ -436,25 +452,32 @@ final class PhysicalShortcutDetector: @unchecked Sendable { // tap thread + main
                ) {
                 cancelPendingModifierShortcut()
                 if pending.press.action == .dictationPushToTalk {
-                    // Let go inside the chord delay with no other key: a tap.
+                    // Let go before the delayed press ran, with no other key:
+                    // a tap if it was quick. A busy main thread can run that
+                    // press late, so a longer hold is still a hold.
                     onShortcut?(.dictationPushToTalk, .press)
-                    onShortcut?(.dictationPushToTalk, .tapRelease)
+                    onShortcut?(.dictationPushToTalk, PhysicalShortcutMatcher.pendingPushToTalkReleasePhase(
+                        pressedAt: pending.pressUptime,
+                        releasedAt: Self.monotonicUptime()
+                    ))
                 } else {
                     onShortcut?(pending.press.action, .press)
                 }
                 return nil
             }
 
-            if activePushToTalkKeyCode == keyCode,
-               PhysicalShortcutMatcher.matchesRelease(
-                for: .dictationPushToTalk, in: shortcutBindings, keyCode: keyCode, modifiers: modifiers
-               ) {
+            if PhysicalShortcutMatcher.isPushToTalkRelease(
+                activeKeyCode: activePushToTalkKeyCode,
+                keyCode: keyCode,
+                modifiers: modifiers,
+                in: shortcutBindings
+            ) {
                 activePushToTalkKeyCode = nil
                 onShortcut?(.dictationPushToTalk, pushToTalkReleasePhase())
                 return nil
             }
 
-            guard let shortcut = PhysicalShortcutMatcher.matchingFlagsChangedPressShortcut(
+            guard !pressesPaused, let shortcut = PhysicalShortcutMatcher.matchingFlagsChangedPressShortcut(
                 shortcutBindings, keyCode: keyCode, modifiers: modifiers
             ) else {
                 return Unmanaged.passUnretained(event)
@@ -463,7 +486,7 @@ final class PhysicalShortcutDetector: @unchecked Sendable { // tap thread + main
             switch shortcut.action {
             case .dictationPushToTalk:
                 guard activePushToTalkKeyCode == nil else { return nil }
-                let sharesModifier = PhysicalShortcutMatcher.hasChordUsingModifier(
+                let sharesModifier = PhysicalShortcutMatcher.dictationModifierFormsCombos(
                     keyCode, in: shortcutBindings, excluding: shortcut.action
                 )
                 let now = sharesModifier ? Self.monotonicUptime() : 0
@@ -493,7 +516,7 @@ final class PhysicalShortcutDetector: @unchecked Sendable { // tap thread + main
                 // A modifier other shortcuts share used to wait for release,
                 // which added the whole hold to every start. It now fires on
                 // press unless a key was just typed.
-                let sharesModifier = PhysicalShortcutMatcher.hasChordUsingModifier(
+                let sharesModifier = PhysicalShortcutMatcher.dictationModifierFormsCombos(
                     keyCode, in: shortcutBindings, excluding: shortcut.action
                 )
                 if sharesModifier, !PhysicalShortcutMatcher.firesSharedModifierOnPress(
@@ -511,13 +534,14 @@ final class PhysicalShortcutDetector: @unchecked Sendable { // tap thread + main
                     onShortcut?(.dictationHandsFree, .press)
                 }
             case .meeting:
-                if PhysicalShortcutMatcher.hasChordUsingModifier(
-                    keyCode, in: shortcutBindings, excluding: shortcut.action
-                ) {
-                    schedulePendingModifierShortcut(keyCode: keyCode, action: .meeting)
-                } else {
+                // A bare-modifier Meetings key fires on a clean release, so
+                // Option+arrow or Fn+arrow typed with it can't toggle a
+                // meeting. A keyDown in between cancels it.
+                if PhysicalShortcutMatcher.meetingModifierFiresOnPress(keyCode: keyCode) {
                     cancelPendingModifierShortcut()
                     onShortcut?(.meeting, .press)
+                } else {
+                    schedulePendingModifierShortcut(keyCode: keyCode, action: .meeting)
                 }
             }
             return nil
@@ -565,6 +589,7 @@ final class PhysicalShortcutDetector: @unchecked Sendable { // tap thread + main
             context: PhysicalShortcutTapPolicy.tapDisabledContext(reason: reason, reenabled: reenabled),
             rateLimited: false
         )
+        onTapRecovery?(reenabled)
     }
 
     private func logModifierMismatchIfNeeded(
@@ -612,11 +637,11 @@ final class PhysicalShortcutDetector: @unchecked Sendable { // tap thread + main
             action: action
         )
 
+        // Read on this thread now: the work item runs on main, which can be
+        // late, and a late stamp would make a hold look like a tap.
+        let pressUptime = Self.monotonicUptime()
         let workItem: DispatchWorkItem?
         if action == .dictationPushToTalk {
-            // Read on this thread now: the work item runs on main, which can
-            // be late, and a late stamp would make a hold look like a tap.
-            let pressUptime = Self.monotonicUptime()
             let delayedWorkItem = DispatchWorkItem { [weak self] in
                 guard let self else { return }
 
@@ -650,7 +675,8 @@ final class PhysicalShortcutDetector: @unchecked Sendable { // tap thread + main
 
         pendingModifierShortcut = PendingModifierShortcut(
             press: press,
-            workItem: workItem
+            workItem: workItem,
+            pressUptime: pressUptime
         )
     }
 
@@ -660,11 +686,7 @@ final class PhysicalShortcutDetector: @unchecked Sendable { // tap thread + main
     }
 
     private func pushToTalkReleasePhase() -> PhysicalShortcutPhase {
-        switch pushToTalkTap.release(at: Self.monotonicUptime()) {
-        case .tap: return .tapRelease
-        case .hold: return .release
-        case .chord: return .chordRelease
-        }
+        PhysicalShortcutMatcher.pushToTalkReleasePhase(pushToTalkTap.release(at: Self.monotonicUptime()))
     }
 
     private static func monotonicUptime() -> TimeInterval {

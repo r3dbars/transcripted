@@ -43,7 +43,10 @@ enum ShortcutRecordingTarget: CaseIterable {
 
     func save(_ binding: PhysicalDictationTriggerBinding) {
         switch self {
-        case .dictation: PhysicalDictationTriggerPreferences.savePushToTalk(binding)
+        case .dictation:
+            // A key the user picked replaces the "moved to Right Option" note.
+            if binding != defaultBinding { DictationShortcutUpgrade.dismissMovedToRightOptionNotice() }
+            PhysicalDictationTriggerPreferences.savePushToTalk(binding)
         case .meeting: PhysicalDictationTriggerPreferences.saveMeeting(binding)
         }
     }
@@ -64,6 +67,7 @@ final class ShortcutRecorderModel: ObservableObject {
     private var keyMonitor: Any?
     private var flagsMonitor: Any?
     private var windowCloseObserver: NSObjectProtocol?
+    private var windowKeyObservers: [NSObjectProtocol] = []
     private var pendingModifier: PhysicalDictationTriggerBinding?
     private var pendingModifierKeyCode: UInt32?
 
@@ -115,6 +119,9 @@ final class ShortcutRecorderModel: ObservableObject {
     func stopRecording() {
         if let windowCloseObserver { NotificationCenter.default.removeObserver(windowCloseObserver) }
         windowCloseObserver = nil
+        windowKeyObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        windowKeyObservers = []
+        ShortcutRecorderActivity.setCapturingKeys(false)
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         if let flagsMonitor { NSEvent.removeMonitor(flagsMonitor) }
         keyMonitor = nil
@@ -134,6 +141,16 @@ final class ShortcutRecorderModel: ObservableObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.stopRecording() }
         }
+        // The live dictation and meeting keys would act before this window
+        // sees them, so they step aside while this window is key.
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            windowKeyObservers.append(NotificationCenter.default.addObserver(
+                forName: name, object: window, queue: .main
+            ) { [weak self, weak window] _ in
+                MainActor.assumeIsolated { self?.updateLiveShortcutPause(window: window) }
+            })
+        }
+        updateLiveShortcutPause(window: window)
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak window] event in
             guard let self, self.accepts(event, from: window) else { return event }
@@ -152,7 +169,7 @@ final class ShortcutRecorderModel: ObservableObject {
             // system-wide by the event tap (a ⌘V paste-last binding turns every
             // paste on the Mac into Transcripted's popup). Refuse it, say why,
             // and keep listening for an acceptable chord.
-            if let reason = PhysicalDictationTriggerPreferences.rejectionReason(for: candidate) {
+            if let reason = PhysicalDictationTriggerPreferences.recordingRejectionReason(for: candidate) {
                 NSSound.beep()
                 self.rejectionHint = reason
                 return nil
@@ -188,6 +205,13 @@ final class ShortcutRecorderModel: ObservableObject {
 
             return event
         }
+    }
+
+    private func updateLiveShortcutPause(window: NSWindow?) {
+        ShortcutRecorderActivity.setCapturingKeys(ShortcutRecordingEventPolicy.pausesLiveShortcuts(
+            isRecording: recordingTarget != nil,
+            ownerIsKey: window?.isKeyWindow == true
+        ))
     }
 
     private func accepts(_ event: NSEvent, from window: NSWindow?) -> Bool {
@@ -262,7 +286,7 @@ struct ShortcutKeyRow<Footer: View>: View {
                     .buttonStyle(.borderless)
                     .foregroundStyle(.secondary)
                     .help("Reset to \(PhysicalDictationTriggerPreferences.displayString(for: target.defaultBinding))")
-                    .accessibilityLabel(Text("Reset \(target.name)"))
+                    .accessibilityLabel(Text("Reset \(target.rowTitle)"))
                 }
 
                 Button {
