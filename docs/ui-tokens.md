@@ -42,6 +42,8 @@ and strengthens secondary and tertiary ink, dividers, and button borders.
 
 SwiftUI: `Text("Today").textRole(.label)` applies font, tracking and case; `TextRole.heading.font()` gives just the font. AppKit: `TextRole.meta.nsFont(weight: .semibold)`. Timers use monospaced digits at a role's size, formatted `5:07` (`MeetingDurationFormatter.formatDuration`, `NotchIslandPresentation.timerText`).
 
+SF Symbols aren't text, so they don't take a role. Pick a size from `DesignTokens.IconSize` (`chevron` 9, `glyph` 11, `control` 12, `large` 14): `Image(systemName: "xmark").font(DesignTokens.IconSize.chevron.font(weight: .bold))`. Don't write `.font(.system(size:))` or `Color(red:)` in `Sources/UI`; the `ui-raw-font-or-color` lint rule fails on both. Snap an odd size (11.5, 12.5, 13.5) to the nearest role. `DesignTokens.darkCardSurface` and `darkCardEdge` are the always-dark review card (Speakers "Who spoke?").
+
 All six roles use the system font (SF Pro); the app bundles no third-party fonts (serif page titles were turned down 2026-11-19 and JetBrains Mono labels were removed 2026-12-03).
 
 ## Buttons (`Sources/UI/Shared/DesignButtonStyles.swift`)
