@@ -108,8 +108,7 @@ extension TranscriptedAppDelegate {
     }
 
     func activeMeetingTerminationDecision() -> ActiveMeetingQuitDecision {
-        guard #available(macOS 14.0, *) else { return .saveAudioAndQuit }
-        let activeCapture = appState.meetingSession.shouldConfirmQuitForActiveCapture
+        let activeCapture = appState.meetingSession.isCaptureSessionActive
         let backgroundWork = appState.meetingSession.shouldConfirmQuitForBackgroundTranscription
         guard ActiveMeetingQuitConfirmationPolicy.shouldConfirmQuit(
             activeMeetingCapture: activeCapture,

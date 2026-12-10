@@ -160,8 +160,6 @@ enum EmbeddingEnvironment {
     /// Overrides the idle stop (1...600 s). Supported for power users, tests,
     /// and live checks.
     static let idleSeconds = "TRANSCRIPTED_EMBEDDING_IDLE_SECONDS"
-    /// Debug builds only: a stand-in model pin as "bytes:sha256".
-    static let testModelPin = "TRANSCRIPTED_EMBEDDING_TEST_MODEL_PIN"
 
     /// Passed through from a helper to the supervisor it starts.
     static let passThrough = ["HOME", "TMPDIR", "TRANSCRIPTED_DISABLE_FILE_LOGGER"]
@@ -175,41 +173,12 @@ enum EmbeddingEnvironment {
         }
         return min(max(seconds, 1), EmbeddingTimings.maxIdle)
     }
-
-    /// The model pin a supervisor should check. Release builds always use
-    /// the production pin; debug builds accept a stand-in for tests.
-    static func modelPin(from environment: [String: String]) -> EmbeddingModelPin {
-        #if DEBUG
-        if let raw = environment[testModelPin] {
-            let parts = raw.split(separator: ":", maxSplits: 1).map(String.init)
-            if parts.count == 2, let bytes = Int64(parts[0]), bytes > 0,
-               parts[1].count == 64, parts[1].allSatisfy(\.isHexDigit) {
-                return EmbeddingModelPin(fileName: EmbeddingModelPin.embeddingGemma2.fileName, bytes: bytes, sha256: parts[1].lowercased())
-            }
-        }
-        #endif
-        return .embeddingGemma2
-    }
-
-    static func encodedTestPin(_ pin: EmbeddingModelPin) -> String? {
-        #if DEBUG
-        guard pin != .embeddingGemma2 else { return nil }
-        return "\(pin.bytes):\(pin.sha256)"
-        #else
-        return nil
-        #endif
-    }
 }
 
-/// What the client and the supervisor read the time from. Tests inject one.
-protocol EmbeddingClock: Sendable {
+/// What the client and the supervisor read the time from.
+enum EmbeddingClock {
     /// Wall clock, comparable with file times other processes wrote.
-    func now() -> Date
+    static func now() -> Date { Date() }
     /// Monotonic seconds, for this process's own intervals.
-    func uptime() -> TimeInterval
-}
-
-struct EmbeddingSystemClock: EmbeddingClock {
-    func now() -> Date { Date() }
-    func uptime() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
+    static func uptime() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
 }

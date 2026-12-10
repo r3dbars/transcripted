@@ -10,40 +10,16 @@ extension ModelCacheSnapshot {
 
     /// Cohere downloads that can go: every variant but the selected Voice
     /// model's. The removal itself still refuses one a job is using.
-    func reclaimableCohereVariants(selected: CohereModelVariant?) -> [CohereModelVariant] {
-        reclaimableCohereVariants(selected: selected.map { [$0] } ?? [])
-    }
-
     func reclaimableCohereVariants(selected: Set<CohereModelVariant>) -> [CohereModelVariant] {
         CohereModelVariant.allCases.filter { !selected.contains($0) && cohereBytes(for: $0) > 0 }
     }
 
     /// The Storage breakdown line for `variant`, or nil when nothing's on disk.
-    func cohereStorageLine(for variant: CohereModelVariant, selected: CohereModelVariant?) -> String? {
-        cohereStorageLine(for: variant, selected: selected.map { [$0] } ?? [])
-    }
-
     func cohereStorageLine(for variant: CohereModelVariant, selected: Set<CohereModelVariant>) -> String? {
         let bytes = cohereBytes(for: variant)
         guard bytes > 0 else { return nil }
         let size = ModelCacheInventory.formattedByteCount(bytes)
         return selected.contains(variant) ? "\(size), in use" : "\(size), can go"
-    }
-}
-
-extension ModelCacheSnapshot {
-    func formattedReclaimableSize(
-        includeWhisper: Bool,
-        includeMeetingTitles: Bool = false,
-        includeAgentSearch: Bool = false
-    ) -> String {
-        ModelCacheInventory.formattedByteCount(
-            reclaimableBytes(
-                includeWhisper: includeWhisper,
-                includeMeetingTitles: includeMeetingTitles,
-                includeAgentSearch: includeAgentSearch
-            )
-        )
     }
 }
 

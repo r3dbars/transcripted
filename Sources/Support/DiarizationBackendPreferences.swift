@@ -5,8 +5,7 @@
 // against 0% for pyannote (FluidAudio's offline pipeline), with no people
 // blended together (Tools/SpeakerEvalHarness/YODAS_LAB_RESULTS.md). pyannote
 // stays one switch away, and DiarizationService falls back to it on its own
-// when Nemotron can't load. There is no Settings UI on purpose. Mirrors `SpeakerEmbedderPreferences`,
-// and stays free of TranscriptedCore so the fast-test runner can compile it
+// when Nemotron can't load. There is no Settings UI on purpose. It stays free of TranscriptedCore so the fast-test runner can compile it
 // directly; MeetingSessionController maps the choice onto Core's
 // `DiarizationBackend`.
 //

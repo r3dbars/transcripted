@@ -20,11 +20,9 @@ enum LibraryFolderWatcher {
 
     /// One value per settled burst of changes. Ends when the consumer stops
     /// iterating; the descriptors close with it.
-    static func changes(
-        in folders: [URL], within root: URL, settleInterval: TimeInterval = settleInterval
-    ) -> AsyncStream<Void> {
+    static func changes(in folders: [URL], within root: URL) -> AsyncStream<Void> {
         AsyncStream(Void.self, bufferingPolicy: .bufferingNewest(1)) { continuation in
-            let watch = Watch(folders: folders, root: root, settleInterval: settleInterval) { continuation.yield(()) }
+            let watch = Watch(folders: folders, root: root) { continuation.yield(()) }
             watch.arm()
             continuation.onTermination = { _ in watch.stop() }
         }
@@ -33,7 +31,6 @@ enum LibraryFolderWatcher {
     private final class Watch: @unchecked Sendable {
         private let folders: [URL]
         private let root: URL
-        private let settleInterval: TimeInterval
         private let onChange: @Sendable () -> Void
         private let queue = DispatchQueue(label: "app.transcripted.library-folder-watch", qos: .utility)
         // All state below is touched only on `queue`.
@@ -43,10 +40,9 @@ enum LibraryFolderWatcher {
         /// Whether the last arm found the library root on disk.
         private var rootPresent = true
 
-        init(folders: [URL], root: URL, settleInterval: TimeInterval, onChange: @escaping @Sendable () -> Void) {
+        init(folders: [URL], root: URL, onChange: @escaping @Sendable () -> Void) {
             self.folders = folders
             self.root = root.standardizedFileURL
-            self.settleInterval = settleInterval
             self.onChange = onChange
         }
 
@@ -159,7 +155,7 @@ enum LibraryFolderWatcher {
                 self?.rearmAndReport()
             }
             pending = item
-            queue.asyncAfter(deadline: .now() + settleInterval, execute: item)
+            queue.asyncAfter(deadline: .now() + LibraryFolderWatcher.settleInterval, execute: item)
         }
 
         /// The volume under the watch is going away (an eject or unmount).
@@ -180,7 +176,7 @@ enum LibraryFolderWatcher {
                 }
             }
             pending = item
-            queue.asyncAfter(deadline: .now() + settleInterval, execute: item)
+            queue.asyncAfter(deadline: .now() + LibraryFolderWatcher.settleInterval, execute: item)
         }
 
         private func rearmAndReport() {

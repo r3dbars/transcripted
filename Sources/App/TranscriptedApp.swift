@@ -27,7 +27,7 @@ struct TranscriptedApp: App {
         // tabbing is how AppKit first builds the Window menu's Sidecar items,
         // whose device cache then hangs the main thread on XPC
         // (Sentry APPLE-MACOS-3K).
-        AppLaunchWindowPolicy.disableAutomaticWindowTabbing()
+        NSWindow.allowsAutomaticWindowTabbing = false
     }
 
     var body: some Scene {
@@ -55,7 +55,6 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
     let menuPopoverPresentation = MenuBarPopoverPresentation()
     var lastExternalApplication: NSRunningApplication?
     var hasPresentedInitialOnboarding = false
-    let statusItemUpdateBadge = NSView(frame: .zero)
     var statusItemSubscriptions: Set<AnyCancellable> = []
     var statusItemMeetingRecording = false
     var statusItemDictationRecording = false
@@ -108,17 +107,11 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
     let sessionController = DictationSessionController()
     /// Second non-activating panel for meeting mode (Lane C). Distinct from
     /// the dictation overlay so regressions to one can't break the other.
-    @available(macOS 14.0, *)
     lazy var meetingOverlayController = MeetingOverlayController()
-    @available(macOS 14.0, *)
     lazy var capturePillController = CapturePillController()
-    @available(macOS 14.0, *)
     lazy var meetingPromptDetector = MeetingPromptDetector(learnedBackoffDefaults: .standard)
-    @available(macOS 14.0, *)
     lazy var micActivityMonitor = MicActivityMonitor()
-    @available(macOS 14.0, *)
     lazy var cameraActivityMonitor = CameraActivityMonitor()
-    @available(macOS 14.0, *)
     private var meetingPromptRecordAction: MeetingPromptRecordAction?
     private var meetingPromptRecordInFlight = false
     var meetingPromptSubscriptions: Set<AnyCancellable> = []
@@ -141,16 +134,12 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
             self?.sessionController.isDictating == true
         },
         isMeetingCaptureActive: { [weak self] in
-            guard #available(macOS 14.0, *), let self else { return false }
+            guard let self else { return false }
             return self.appState.meetingSession.isCaptureSessionActive
         }
     )
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if DictationStopBenchmarkRunner.runFromEnvironmentIfRequested() {
-            return
-        }
-
         guard acquireSingleInstanceLock() else { return }
         _ = appState
         // Read before anything else runs: the launch Apple event is only
@@ -183,9 +172,7 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
             DictionaryRequestCenter.shared.startForThisApp()
         }
 
-        let activationController = ActivationPolicyController(
-            actualPolicy: { NSApp.activationPolicy() }
-        )
+        let activationController = ActivationPolicyController()
         activationPolicyController = activationController
         wireActivationPolicy(controller: activationController)
         DispatchQueue.main.async { [weak activationController] in
@@ -209,279 +196,250 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
         notchIsland.onPasteLastDictation = { [weak self] text in
             self?.pasteRecentDictation(text)
         }
-        // Creating (and especially orderFront-ing) the island NSPanel at
-        // launch registers AppKit's Sidecar device cache, which then hangs
-        // the main thread on Sidecar XPC (Sentry APPLE-MACOS-3K). The panel
-        // is created on first show instead.
-        if AppLaunchWindowPolicy.prewarmsIslandPanel {
-            notchIsland.prewarm()
-        }
         AppLaunchSteps.runAfterOverlaySetup(dictation: sessionController)
 
         // Meeting overlay + hotkey + speaker naming — Lane C wiring.
-        if #available(macOS 14.0, *) {
-            let meetingSession = appState.meetingSession
-            meetingSession.recordingStartAllowed = { [weak self] in self?.terminationCleanupStarted == false }
-            meetingSession.calendarSuggestedTitleProvider = { [weak self] in self?.meetingPromptDetector.currentSuggestedTranscriptTitle(for: $0) }
-            meetingPromptDetector.shouldSkipPromptEvaluation = { [weak self] in
+        let meetingSession = appState.meetingSession
+        meetingSession.recordingStartAllowed = { [weak self] in self?.terminationCleanupStarted == false }
+        meetingSession.calendarSuggestedTitleProvider = { [weak self] in self?.meetingPromptDetector.currentSuggestedTranscriptTitle(for: $0) }
+        meetingPromptDetector.shouldSkipPromptEvaluation = { [weak self] in
+            guard let self else { return false }
+            return self.terminationCleanupStarted || !MeetingPromptSessionPromptState(
+                self.appState.meetingSession.state
+            ).allowsDetectedMeetingPrompt
+        }
+        meetingOverlayController.setup(meetingSession: meetingSession)
+        // Meeting audio set to "Don't keep" goes once a meeting is done.
+        meetingSession.installDontKeepAudioSweeper()
+        meetingOverlayController.island = notchIsland
+        capturePillController.island = notchIsland
+        meetingSession.onAutoStartedRecordingWillEnd = { [weak self] in
+            self?.meetingPromptDetector.declineRestOfDetectedCall()
+        }
+        let promptRecordAction = MeetingPromptRecordAction(
+            onStartRequested: { [weak self] in
+                self?.meetingPromptRecordInFlight = true
+                self?.meetingOverlayController.showDetectedMeetingStartInProgress()
+            },
+            startRecording: { [weak self] candidate, promptTelemetryProperties, autoStarted in
                 guard let self else { return false }
-                return self.terminationCleanupStarted || !MeetingPromptSessionPromptState(
-                    self.appState.meetingSession.state
-                ).allowsDetectedMeetingPrompt
-            }
-            meetingOverlayController.setup(meetingSession: meetingSession)
-            // Meeting audio set to "Don't keep" goes once a meeting is done.
-            meetingSession.installDontKeepAudioSweeper()
-            meetingOverlayController.island = notchIsland
-            capturePillController.island = notchIsland
-            // With the Notch island, macOS's own allow box comes up at once the
-            // first time. After a denial the meeting starts on the mic and the
-            // island asks about call audio while it records, every meeting:
-            // recording both sides is the point, so mic only is never
-            // remembered as a choice.
-            meetingSession.systemAudioAccessAsksWhileRecording = { true }
-            // The session raises the island's ask from the start's outcome
-            // (so a first-time macOS Don't Allow asks too); the prompter only
-            // answers the question.
-            meetingSession.systemAudioAccessPrompter = { copy in
-                if copy == .notYetAllowed { return .turnOn }
-                return .askWhileRecording
-            }
-            meetingSession.onAutoStartedRecordingWillEnd = { [weak self] in
-                self?.meetingPromptDetector.declineRestOfDetectedCall()
-            }
-            let promptRecordAction = MeetingPromptRecordAction(
-                onStartRequested: { [weak self] in
-                    self?.meetingPromptRecordInFlight = true
-                    self?.meetingOverlayController.showDetectedMeetingStartInProgress()
-                },
-                startRecording: { [weak self] candidate, promptTelemetryProperties, autoStarted in
-                    guard let self else { return false }
-                    return await self.appState.meetingSession.startRecording(
-                        trigger: .detectedPrompt,
-                        suggestedTitle: candidate.suggestedTranscriptTitle,
-                        promptTelemetryProperties: promptTelemetryProperties,
-                        detectedCallCandidate: candidate,
-                        autoStarted: autoStarted
-                    )
-                },
-                onCompleted: { [weak self] candidate, started, autoStarted in
-                    self?.meetingPromptRecordInFlight = false
-                    // Accepted when start began; undo only if capture never started.
-                    guard !started else { return }
-                    if autoStarted { self?.meetingPromptDetector.recoverFailedAutoStart(candidate: candidate) }
-                    else { self?.meetingPromptDetector.markRecordStartFailed(candidate: candidate) }
-                    self?.meetingOverlayController.endDetectedMeetingStartInProgress()
-                }
-            )
-            meetingPromptRecordAction = promptRecordAction
-            let recordPrompt: (MeetingPromptDetector.Candidate, Bool) -> Bool = { [weak self] candidate, autoStarted in
-                guard let self, !self.terminationCleanupStarted else { return false }
-                // startRecording returns true early, without publishing a state
-                // transition, when a meeting is already recording/starting/stopping.
-                // Without this gate the overlay enters .preparing and never leaves
-                // ("Starting meeting…", no timer, no stop button), the candidate is
-                // marked accepted so it is never recorded, and both choice events
-                // report a selection that could not start anything. Same gate the
-                // detector already applies in shouldSkipPromptEvaluation above.
-                guard MeetingPromptSessionPromptState(
-                    self.appState.meetingSession.state
-                ).allowsDetectedMeetingPrompt else { return false }
-                let readiness = self.meetingPromptTelemetryReadiness()
-                let elapsedSeconds = self.consumeMeetingPromptShownElapsedSeconds(candidateID: candidate.id)
-                let promptFunnelProperties = MeetingPromptTelemetry.funnelProperties(
-                    for: candidate,
-                    readiness: readiness
-                )
-                guard promptRecordAction.record(
-                    candidate: candidate,
-                    promptTelemetryProperties: promptFunnelProperties,
+                return await self.appState.meetingSession.startRecording(
+                    trigger: .detectedPrompt,
+                    suggestedTitle: candidate.suggestedTranscriptTitle,
+                    promptTelemetryProperties: promptTelemetryProperties,
+                    detectedCallCandidate: candidate,
                     autoStarted: autoStarted
-                ) else { return false }
-                // Mark accepted when start begins, not only after
-                // startRecording returns. evaluate() can run while models
-                // load / .startingRecording, and would otherwise close the
-                // detected-call session as unrecorded.
-                self.meetingPromptDetector.markAccepted(candidate: candidate)
-                let signals = self.meetingPromptDetector.currentSignalSnapshot()
-                MeetingPromptTelemetry.emit(
-                    autoStarted
-                        ? .autoStart(candidate, signals: signals)
-                        : .record(candidate, elapsedSeconds: elapsedSeconds, signals: signals),
-                    readiness: readiness
                 )
-                return true
+            },
+            onCompleted: { [weak self] candidate, started, autoStarted in
+                self?.meetingPromptRecordInFlight = false
+                // Accepted when start began; undo only if capture never started.
+                guard !started else { return }
+                if autoStarted { self?.meetingPromptDetector.recoverFailedAutoStart(candidate: candidate) }
+                else { self?.meetingPromptDetector.markRecordStartFailed(candidate: candidate) }
+                self?.meetingOverlayController.endDetectedMeetingStartInProgress()
             }
-            let dismissPrompt: (MeetingPromptDetector.Candidate) -> Void = { [weak self] candidate in
-                guard let self else { return }
-                let readiness = self.meetingPromptTelemetryReadiness()
-                let elapsedSeconds = self.consumeMeetingPromptShownElapsedSeconds(candidateID: candidate.id)
-                let backoffDecision = self.meetingPromptDetector.dismiss(candidate: candidate)
-                MeetingPromptTelemetry.emit(
-                    .dismiss(
-                        candidate,
-                        elapsedSeconds: elapsedSeconds,
-                        backoffKind: backoffDecision.kind,
-                        signals: self.meetingPromptDetector.currentSignalSnapshot(),
-                        dismissStreak: self.meetingPromptDetector.dismissStreak(for: candidate.provider)
-                    ),
-                    readiness: readiness
-                )
-            }
-            let expirePrompt: (MeetingPromptDetector.Candidate) -> Void = { [weak self] candidate in
-                guard let self else { return }
-                let readiness = self.meetingPromptTelemetryReadiness()
-                let elapsedSeconds = self.consumeMeetingPromptShownElapsedSeconds(candidateID: candidate.id)
-                MeetingPromptTelemetry.emit(.expire(candidate, elapsedSeconds: elapsedSeconds), readiness: readiness)
-                _ = self.meetingPromptDetector.expire(candidate: candidate)
-            }
-            let remindPrompt: (MeetingPromptDetector.Candidate) -> Void = { [weak self] candidate in
-                guard let self else { return }
-                let readiness = self.meetingPromptTelemetryReadiness()
-                let elapsedSeconds = self.consumeMeetingPromptShownElapsedSeconds(candidateID: candidate.id)
-                MeetingPromptTelemetry.emit(.remindLater(candidate, elapsedSeconds: elapsedSeconds), readiness: readiness)
-                _ = self.meetingPromptDetector.remindSoon(candidate: candidate)
-            }
-            // One event per suppression (see MeetingPromptTelemetry.PromptAction).
-            meetingPromptDetector.onPromptSuppressed = { [weak self] suppression in
-                guard let self else { return }
-                MeetingPromptTelemetry.emit(
-                    .suppress(suppression, signals: self.meetingPromptDetector.currentSignalSnapshot()),
-                    readiness: self.meetingPromptTelemetryReadiness()
-                )
-            }
-            DetectedMeetingPromptWiring(
-                onboardingCompleted: { PermissionsOnboardingPreferences.hasCompleted() },
-                detailOverride: {
-                    // Say it before Record: after a remembered Don't Allow, the
-                    // meeting records only this person's mic without asking.
-                    guard MeetingMicOnlyChoicePreference.isRemembered() else { return nil }
-                    let callAudioOff = MeetingMicOnlyNoticePolicy.detectedCallPromptSaysMicOnly(
-                        status: TranscriptedPermissionAccess.refreshSystemAudioRecordingStatusFromSystem(),
-                        micOnlyRemembered: true
-                    )
-                    return callAudioOff ? MeetingMicOnlyNoticeCopy.detectedCallPromptDetail : nil
-                },
-                onShown: { [weak self] candidate in
-                    guard let self else { return }
-                    self.meetingPromptShownAtByCandidateID[candidate.id] = Date()
-                    MeetingPromptTelemetry.emit(
-                        .shown(candidate, signals: self.meetingPromptDetector.currentSignalSnapshot()),
-                        readiness: self.meetingPromptTelemetryReadiness()
-                    )
-                },
-                onRecord: { _ = recordPrompt($0, false) },
-                onDismiss: dismissPrompt,
-                onExpired: expirePrompt,
-                onRemind: remindPrompt,
-                meetingStates: meetingSession.$state.eraseToAnyPublisher(),
-                decisionForCandidate: { [weak self] candidate in
-                    DetectedMeetingPromptWiring.autoRecordDecision(
-                        for: candidate,
-                        otherCaptureActive: self?.meetingPromptDetector.isOwnCaptureActive?() ?? false
-                    )
-                },
-                onAutoStart: { recordPrompt($0, true) }
-            ).install(on: meetingPromptDetector, pill: capturePillController)
-            // Capture-funnel denominator: one event per detected call at its
-            // end, recorded or not, so capture rate is measured against calls
-            // that actually happened instead of prompts that fired.
-            meetingPromptDetector.onDetectedCallEnded = { summary in
-                AnalyticsReporter.track(
-                    "meeting_detected_call_ended",
-                    properties: MeetingPromptTelemetry.properties(for: summary)
-                )
-            }
-            // Post-call awareness nudge: a long detected call ended with no
-            // recording (and no explicit decline). Policy gates live in the
-            // detector; the preference gate and opt-out live here.
-            meetingPromptDetector.onUnrecordedCallEnded = { [weak self] call in
-                guard let self else { return }
-                guard MissedCallNudgePreferences.isEnabled() else { return }
-                let presented = self.meetingOverlayController.presentMissedCallNudge(call)
-                if presented {
-                    AnalyticsReporter.track(
-                        "meeting_missed_call_nudge",
-                        properties: [
-                            "action": "shown",
-                            "duration_bucket": MissedCallNudgePolicy.durationBucket(for: call.duration),
-                            "provider": call.provider.rawValue,
-                        ]
-                    )
-                }
-            }
-            meetingOverlayController.onOpenMeetings = { [weak self] transcriptURL in
-                self?.settingsWindowController.revealMeeting(
-                    transcriptURL: transcriptURL,
-                    source: "meeting_overlay"
-                )
-            }
-            meetingOverlayController.onMissedCallNudgeResolved = { outcome in
-                if outcome == .disabled {
-                    MissedCallNudgePreferences.setEnabled(false)
-                }
-                AnalyticsReporter.track(
-                    "meeting_missed_call_nudge",
-                    properties: ["action": outcome.rawValue]
-                )
-            }
-            // Ad-hoc call detection: never prompt while we already hold the mic
-            // (meeting recording or dictation), and feed mic-activity into the
-            // same prompt pipeline. See docs/auto-call-detection-spec.md.
-            meetingPromptDetector.isOwnCaptureActive = { [weak self] in
-                guard let self else { return false }
-                return self.appState.meetingSession.isCaptureSessionActive
-                    || self.meetingPromptRecordInFlight
-                    || self.appState.sttRouter.isRecording
-            }
-            meetingPromptDetector.ownCaptureActivity = { [weak self] in
-                guard let self else { return .none }
-                if self.appState.meetingSession.isCaptureSessionActive
-                    || self.meetingPromptRecordInFlight {
-                    return .meetingRecording
-                }
-                if self.appState.sttRouter.isRecording {
-                    return .dictation
-                }
-                return .none
-            }
-            meetingPromptDetector.isMicInputPromptEnabled = {
-                AutoCallDetectionPreferences.isEnabled()
-            }
-            configureCallActivityMonitors()
-            meetingPromptDetector.start()
-            applyAutoCallDetectionPreference()
-            observeAutoCallDetectionPreference()
-            // A call that starts during dictation is gated by own-capture.
-            // When dictation ends, re-evaluate immediately so the prompt
-            // is not stuck waiting for the 120s poll.
-            appState.sttRouter.$isRecording
-                .removeDuplicates()
-                .dropFirst()
-                .filter { !$0 }
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in
-                    self?.meetingPromptDetector.requestEvaluation()
-                }
-                .store(in: &meetingPromptSubscriptions)
-            appState.contextCapture.onMeetingToggle = { [weak self] in
-                // No new meeting while Quit is under way.
-                guard self?.terminationCleanupStarted == false else { return }
-                self?.meetingOverlayController.toggleFromHotkey()
-            }
-            SpeakerNamingSheet.shared.island = notchIsland
-            // Only the island lists voices named on their own ("who was on
-            // the call"), so only then does a meeting with nobody to ask get
-            // a review; the window has nothing to show for it.
-            meetingSession.taskManager.reviewListsRecognizedVoicesProvider = { true }
-            configureSpeakerReviewActions(meetingSession: meetingSession)
-            SpeakerNamingSheet.shared.observe(
-                requests: meetingSession.speakerNamingRequests,
-                meetingCaptureActive: meetingSession.$state
-                    .map { MeetingSessionStateMachine.isCaptureSessionActive($0) }
-                    .eraseToAnyPublisher()
+        )
+        meetingPromptRecordAction = promptRecordAction
+        let recordPrompt: (MeetingPromptDetector.Candidate, Bool) -> Bool = { [weak self] candidate, autoStarted in
+            guard let self, !self.terminationCleanupStarted else { return false }
+            // startRecording returns true early, without publishing a state
+            // transition, when a meeting is already recording/starting/stopping.
+            // Without this gate the overlay enters .preparing and never leaves
+            // ("Starting meeting…", no timer, no stop button), the candidate is
+            // marked accepted so it is never recorded, and both choice events
+            // report a selection that could not start anything. Same gate the
+            // detector already applies in shouldSkipPromptEvaluation above.
+            guard MeetingPromptSessionPromptState(
+                self.appState.meetingSession.state
+            ).allowsDetectedMeetingPrompt else { return false }
+            let readiness = self.meetingPromptTelemetryReadiness()
+            let elapsedSeconds = self.consumeMeetingPromptShownElapsedSeconds(candidateID: candidate.id)
+            let promptFunnelProperties = MeetingPromptTelemetry.funnelProperties(
+                for: candidate,
+                readiness: readiness
+            )
+            guard promptRecordAction.record(
+                candidate: candidate,
+                promptTelemetryProperties: promptFunnelProperties,
+                autoStarted: autoStarted
+            ) else { return false }
+            // Mark accepted when start begins, not only after
+            // startRecording returns. evaluate() can run while models
+            // load / .startingRecording, and would otherwise close the
+            // detected-call session as unrecorded.
+            self.meetingPromptDetector.markAccepted(candidate: candidate)
+            let signals = self.meetingPromptDetector.currentSignalSnapshot()
+            MeetingPromptTelemetry.emit(
+                autoStarted
+                    ? .autoStart(candidate, signals: signals)
+                    : .record(candidate, elapsedSeconds: elapsedSeconds, signals: signals),
+                readiness: readiness
+            )
+            return true
+        }
+        let dismissPrompt: (MeetingPromptDetector.Candidate) -> Void = { [weak self] candidate in
+            guard let self else { return }
+            let readiness = self.meetingPromptTelemetryReadiness()
+            let elapsedSeconds = self.consumeMeetingPromptShownElapsedSeconds(candidateID: candidate.id)
+            let backoffDecision = self.meetingPromptDetector.dismiss(candidate: candidate)
+            MeetingPromptTelemetry.emit(
+                .dismiss(
+                    candidate,
+                    elapsedSeconds: elapsedSeconds,
+                    backoffKind: backoffDecision.kind,
+                    signals: self.meetingPromptDetector.currentSignalSnapshot(),
+                    dismissStreak: self.meetingPromptDetector.dismissStreak(for: candidate.provider)
+                ),
+                readiness: readiness
             )
         }
+        let expirePrompt: (MeetingPromptDetector.Candidate) -> Void = { [weak self] candidate in
+            guard let self else { return }
+            let readiness = self.meetingPromptTelemetryReadiness()
+            let elapsedSeconds = self.consumeMeetingPromptShownElapsedSeconds(candidateID: candidate.id)
+            MeetingPromptTelemetry.emit(.expire(candidate, elapsedSeconds: elapsedSeconds), readiness: readiness)
+            _ = self.meetingPromptDetector.expire(candidate: candidate)
+        }
+        let remindPrompt: (MeetingPromptDetector.Candidate) -> Void = { [weak self] candidate in
+            guard let self else { return }
+            let readiness = self.meetingPromptTelemetryReadiness()
+            let elapsedSeconds = self.consumeMeetingPromptShownElapsedSeconds(candidateID: candidate.id)
+            MeetingPromptTelemetry.emit(.remindLater(candidate, elapsedSeconds: elapsedSeconds), readiness: readiness)
+            _ = self.meetingPromptDetector.remindSoon(candidate: candidate)
+        }
+        // One event per suppression (see MeetingPromptTelemetry.PromptAction).
+        meetingPromptDetector.onPromptSuppressed = { [weak self] suppression in
+            guard let self else { return }
+            MeetingPromptTelemetry.emit(
+                .suppress(suppression, signals: self.meetingPromptDetector.currentSignalSnapshot()),
+                readiness: self.meetingPromptTelemetryReadiness()
+            )
+        }
+        DetectedMeetingPromptWiring(
+            onboardingCompleted: { PermissionsOnboardingPreferences.hasCompleted() },
+            detailOverride: {
+                // Say it before Record: after a remembered Don't Allow, the
+                // meeting records only this person's mic without asking.
+                guard MeetingMicOnlyChoicePreference.isRemembered() else { return nil }
+                let callAudioOff = TranscriptedPermissionAccess.refreshSystemAudioRecordingStatusFromSystem() == .denied
+                return callAudioOff ? MeetingMicOnlyNoticeCopy.detectedCallPromptDetail : nil
+            },
+            onShown: { [weak self] candidate in
+                guard let self else { return }
+                self.meetingPromptShownAtByCandidateID[candidate.id] = Date()
+                MeetingPromptTelemetry.emit(
+                    .shown(candidate, signals: self.meetingPromptDetector.currentSignalSnapshot()),
+                    readiness: self.meetingPromptTelemetryReadiness()
+                )
+            },
+            onRecord: { _ = recordPrompt($0, false) },
+            onDismiss: dismissPrompt,
+            onExpired: expirePrompt,
+            onRemind: remindPrompt,
+            meetingStates: meetingSession.$state.eraseToAnyPublisher(),
+            decisionForCandidate: { [weak self] candidate in
+                DetectedMeetingPromptWiring.autoRecordDecision(
+                    for: candidate,
+                    otherCaptureActive: self?.meetingPromptDetector.isOwnCaptureActive?() ?? false
+                )
+            },
+            onAutoStart: { recordPrompt($0, true) }
+        ).install(on: meetingPromptDetector, pill: capturePillController)
+        // Capture-funnel denominator: one event per detected call at its
+        // end, recorded or not, so capture rate is measured against calls
+        // that actually happened instead of prompts that fired.
+        meetingPromptDetector.onDetectedCallEnded = { summary in
+            AnalyticsReporter.track(
+                "meeting_detected_call_ended",
+                properties: MeetingPromptTelemetry.properties(for: summary)
+            )
+        }
+        // Post-call awareness nudge: a long detected call ended with no
+        // recording (and no explicit decline). Policy gates live in the
+        // detector; the preference gate and opt-out live here.
+        meetingPromptDetector.onUnrecordedCallEnded = { [weak self] call in
+            guard let self else { return }
+            guard MissedCallNudgePreferences.isEnabled() else { return }
+            let presented = self.meetingOverlayController.presentMissedCallNudge(call)
+            if presented {
+                AnalyticsReporter.track(
+                    "meeting_missed_call_nudge",
+                    properties: [
+                        "action": "shown",
+                        "duration_bucket": MissedCallNudgePolicy.durationBucket(for: call.duration),
+                        "provider": call.provider.rawValue,
+                    ]
+                )
+            }
+        }
+        meetingOverlayController.onOpenMeetings = { [weak self] transcriptURL in
+            self?.settingsWindowController.revealMeeting(
+                transcriptURL: transcriptURL,
+                source: "meeting_overlay"
+            )
+        }
+        meetingOverlayController.onMissedCallNudgeResolved = { outcome in
+            if outcome == .disabled {
+                MissedCallNudgePreferences.setEnabled(false)
+            }
+            AnalyticsReporter.track(
+                "meeting_missed_call_nudge",
+                properties: ["action": outcome.rawValue]
+            )
+        }
+        // Ad-hoc call detection: never prompt while we already hold the mic
+        // (meeting recording or dictation), and feed mic-activity into the
+        // same prompt pipeline. See docs/auto-call-detection-spec.md.
+        meetingPromptDetector.isOwnCaptureActive = { [weak self] in
+            guard let self else { return false }
+            return self.appState.meetingSession.isCaptureSessionActive
+                || self.meetingPromptRecordInFlight
+                || self.appState.sttRouter.isRecording
+        }
+        meetingPromptDetector.ownCaptureActivity = { [weak self] in
+            guard let self else { return .none }
+            if self.appState.meetingSession.isCaptureSessionActive
+                || self.meetingPromptRecordInFlight {
+                return .meetingRecording
+            }
+            if self.appState.sttRouter.isRecording {
+                return .dictation
+            }
+            return .none
+        }
+        meetingPromptDetector.isMicInputPromptEnabled = {
+            AutoCallDetectionPreferences.isEnabled()
+        }
+        configureCallActivityMonitors()
+        meetingPromptDetector.start()
+        applyAutoCallDetectionPreference()
+        observeAutoCallDetectionPreference()
+        // A call that starts during dictation is gated by own-capture.
+        // When dictation ends, re-evaluate immediately so the prompt
+        // is not stuck waiting for the 120s poll.
+        appState.sttRouter.$isRecording
+            .removeDuplicates()
+            .dropFirst()
+            .filter { !$0 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.meetingPromptDetector.scheduleEvaluation()
+            }
+            .store(in: &meetingPromptSubscriptions)
+        appState.contextCapture.onMeetingToggle = { [weak self] in
+            // No new meeting while Quit is under way.
+            guard self?.terminationCleanupStarted == false else { return }
+            self?.meetingOverlayController.toggleFromHotkey()
+        }
+        SpeakerNamingSheet.shared.island = notchIsland
+        configureSpeakerReviewActions(meetingSession: meetingSession)
+        SpeakerNamingSheet.shared.observe(
+            requests: meetingSession.speakerNamingRequests,
+            meetingCaptureActive: meetingSession.$state
+                .map { MeetingSessionStateMachine.isCaptureSessionActive($0) }
+                .eraseToAnyPublisher()
+        )
 
         // Set up menubar status item
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -536,14 +494,6 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
             await appState.initialize()
             await writeFirstRunReliabilityReportIfRequested()
         }
-        #if TRANSCRIPTED_LAB_CONTROL
-        // Lab builds only (`build.sh --lab`); see docs/lab-control-channel.md.
-        LabControlChannel.startIfRequested(appDelegate: self)
-        #endif
-        #if TRANSCRIPTED_DEBUG_CONTROL
-        // Debug builds only (`build.sh`); see docs/debug-control-surface.md.
-        DebugControlChannel.startIfRequested(appDelegate: self)
-        #endif
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -588,11 +538,9 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
             NotificationCenter.default.removeObserver(observer)
             micPreferenceObserver = nil
         }
-        if #available(macOS 14.0, *) {
-            meetingPromptDetector.stop()
-            micActivityMonitor.stop()
-            cameraActivityMonitor.stop()
-        }
+        meetingPromptDetector.stop()
+        micActivityMonitor.stop()
+        cameraActivityMonitor.stop()
         appState.shutdown()
         CrashReporter.endSession()
         singleInstanceGuard.release()
@@ -617,15 +565,13 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
         case .stopAndTranscribe:
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if #available(macOS 14.0, *) {
-                    // stopRecording() alone only accepts .recording — if the
-                    // meeting is still engaging the mic (.startingRecording)
-                    // when this explicit "Stop Recording" choice lands,
-                    // a bare stopRecording() call would silently no-op and
-                    // the pending start would go on to leave the meeting
-                    // recording, contradicting what the user just chose.
-                    await self.appState.meetingSession.stopRecordingJoiningPendingStart(reason: .quitConfirmation)
-                }
+                // stopRecording() alone only accepts .recording — if the
+                // meeting is still engaging the mic (.startingRecording)
+                // when this explicit "Stop Recording" choice lands,
+                // a bare stopRecording() call would silently no-op and
+                // the pending start would go on to leave the meeting
+                // recording, contradicting what the user just chose.
+                await self.appState.meetingSession.stopRecordingJoiningPendingStart(reason: .quitConfirmation)
             }
             return .terminateCancel
         case .saveAudioAndQuit:
@@ -659,9 +605,7 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
                 },
                 prepareMeetingForTermination: {
                     self.cancelPendingAudioImports()
-                    if #available(macOS 14.0, *) {
-                        await self.appState.meetingSession.prepareForTermination()
-                    }
+                    await self.appState.meetingSession.prepareForTermination()
                 },
                 finishSpeakerReviewSaves: { await SpeakerPeopleSettingsViewModel.finishMeetingSavesForTermination() },
                 finishPendingDeletes: { await CaptureUndoManager.shared.finishPendingForTermination() },
@@ -711,8 +655,6 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
         button.identifier = NSUserInterfaceItemIdentifier(MenuBarAutomationID.statusItemButton.rawValue)
         button.setAccessibilityIdentifier(MenuBarAutomationID.statusItemButton.rawValue)
         MenuBarPopoverPresentation.installToggleAction(on: button, target: self, action: #selector(togglePopover))
-
-        installStatusItemUpdateBadge(on: button)
     }
 
     /// The status item's glyph, tint, tooltip, and label for the current
@@ -724,36 +666,10 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
 
     // MARK: - Menu Bar Commands
 
-    /// `TranscriptedMenuCommandHost`: thin entry points that
-    /// `TranscriptedMenuCommandCatalog.perform` routes each menu action to,
-    /// reusing the action helpers in the `TranscriptedAppDelegate+*`
-    /// extensions. Each one mirrors a path users already have via the popover,
-    /// the sidebar, or a recordable trigger — nothing here remaps those triggers.
-
-    func closeMenuBarPopover() {
-        closePopover()
-    }
-
-    func openSettingsWindow(page: TranscriptedSettingsPage, source: String) {
-        showSettingsWindow(page: page, source: source)
-    }
-
-    func startDictationFromMenu() {
-        startDictationFromSettings()
-    }
-
     func toggleMeetingRecordingFromMenu() {
-        guard #available(macOS 14.0, *) else {
-            NSSound.beep()
-            return
-        }
         // Same start/stop toggle the meeting trigger uses, so ⌘R behaves like
         // the recordable meeting shortcut.
         meetingOverlayController.toggleFromHotkey()
-    }
-
-    func importAudioFromMenu() {
-        importAudioFileFromSettings()
     }
 
     func focusHomeFindFromMenu(source: String) {
@@ -773,7 +689,5 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
         }
     }
 }
-
-extension TranscriptedAppDelegate: TranscriptedMenuCommandHost {}
 
 extension DictationSessionController: AppLaunchDictationHost {}

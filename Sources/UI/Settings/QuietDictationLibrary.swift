@@ -1,16 +1,6 @@
 import AppKit
 import SwiftUI
 
-// Dictations page cards (2026-11 unified matte editorial pass).
-//
-// The daily `Dictations_YYYY-MM-DD.md` file stays the storage shape (see
-// `Sources/Dictation/AGENTS.md`); the page shows one borderless matte card per
-// entry, sharing `HomeMeetingCardSurface` and `HomeMeetingRowLayout` with
-// Meetings. The dictated words sit on top in clean upright ink (clamped to four
-// lines with Show more); the quiet metadata, Copy / ⋯ (on hover), and neutral
-// play button sit below, expanding a recessed milled mini rail while playing
-// (`DictationPlaybackBar.swift`).
-
 /// Stable `CaptureUndoManager` ids for dictation entries. The prefix keeps
 /// dictation offers distinguishable from meeting offers so each page shows
 /// only its own Undo toasts.

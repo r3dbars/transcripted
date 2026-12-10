@@ -4,31 +4,18 @@ import Foundation
 
 extension TranscriptionTaskManager {
 
-    /// Snapshot eligibility for both asked rows and saved-person suggestions.
-    /// Imports supply their content identity before the transcript alias commits.
-    nonisolated static func confirmationEligibility(profiles: [SpeakerProfile], store: any SpeakerStore, transcriptId: UUID, meetingId: UUID?) throws -> [UUID: Bool] {
-        var result: [UUID: Bool] = [:]
-        for profile in profiles {
-            result[profile.id] = try store.confirmationWouldIncreaseCount(profileId: profile.id, transcriptId: transcriptId, meetingId: meetingId)
-        }
-        return result
-    }
-
     /// Eligibility for a review queued after the transcript is saved. It only
     /// feeds the review's progress dial, so a speaker-store read error is
     /// logged and nobody earns a confirmation from this review, instead of
     /// failing a meeting that is already on disk.
     nonisolated static func confirmationEligibilityAfterSave(profiles: [SpeakerProfile], store: any SpeakerStore, transcriptId: UUID, meetingId: UUID?) -> [UUID: Bool] {
         do {
-            if let database = store as? SpeakerDatabase {
-                // One indexed lookup instead of a query per profile.
-                let confirmedIds = try database.confirmedProfileIds(forTranscriptId: transcriptId, meetingId: meetingId)
-                return Dictionary(
-                    profiles.map { ($0.id, !confirmedIds.contains($0.id)) },
-                    uniquingKeysWith: { first, _ in first }
-                )
-            }
-            return try confirmationEligibility(profiles: profiles, store: store, transcriptId: transcriptId, meetingId: meetingId)
+            guard let database = store as? SpeakerDatabase else { return [:] }
+            let confirmedIds = try database.confirmedProfileIds(forTranscriptId: transcriptId, meetingId: meetingId)
+            return Dictionary(
+                profiles.map { ($0.id, !confirmedIds.contains($0.id)) },
+                uniquingKeysWith: { first, _ in first }
+            )
         } catch {
             AppLogger.pipeline.warning("Speaker confirmation read failed after save; review rows earn no confirmation", [
                 "error_type": String(describing: type(of: error))

@@ -28,26 +28,19 @@ extension DictationSessionController {
         }
     }
 
-    /// The button on a message about a long take's saved recording. The
-    /// messages used to point at Capture → Transcribe Audio File, a menu that
-    /// only shows while Transcripted is frontmost. Transcribe It runs that
-    /// same import on the saved file, and the meeting importer cleans the
-    /// recording up once its transcript is saved.
+    /// The button on a long take's saved-recording message: Transcribe It imports the file; the importer removes it once its transcript is saved.
     func savedDictationAudioAction(for url: URL) -> (title: String, action: () -> Void) {
         guard let onTranscribeSavedAudio else {
             return ("Show in Finder", { [weak self] in
-                self?.overlayController?.hideWithConfirmAnimation()
+                self?.overlayController?.hide()
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             })
         }
         return (DictationSavedAudioActionCopy.transcribeTitle, { [weak self] in
-            self?.overlayController?.hideWithConfirmAnimation()
+            self?.overlayController?.hide()
             onTranscribeSavedAudio(url)
         })
     }
-
-    // finishDictationForTermination (Quit) lives in
-    // DictationSessionPipeline.swift, where tests run it on a fake controller.
 
     var currentStoppedAudioRecoveryWAVExists: Bool {
         guard let stoppedAudioRecovery,

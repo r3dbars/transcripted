@@ -39,7 +39,24 @@ final class CrashReporter: @unchecked Sendable {
 
         var options = Options()
         options.dsn = dsn
-        SentrySDKOptionsBuilder.apply(to: &options)
+        // Release, dist and environment match what the release scripts register, so
+        // Release Health sessions group with crash events per build. Auto session
+        // tracking stays off; `SentrySessionRotator` owns session start/end.
+        let environment = ProcessInfo.processInfo.environment
+        let infoDictionary = Bundle.main.infoDictionary
+        options.environment = SentryRuntimeConfiguration.environment(
+            environment: environment,
+            infoDictionary: infoDictionary
+        )
+        options.releaseName = SentryRuntimeConfiguration.releaseName(
+            environment: environment,
+            infoDictionary: infoDictionary
+        )
+        options.dist = SentryRuntimeConfiguration.dist(
+            environment: environment,
+            infoDictionary: infoDictionary
+        )
+        CrashReporterPrivacyOptions.apply(to: &options)
         options.enableCrashHandler = true
         options.enableUncaughtNSExceptionReporting = true
         options.enableAppHangTracking = SentryRuntimeConfiguration.appHangTrackingEnabled()
@@ -268,10 +285,7 @@ final class CrashReporter: @unchecked Sendable {
     private static func isPopupAppHang(_ event: Event) -> Bool {
         let mechanismType = event.exceptions?.first?.mechanism?.type
         guard AppHangReportPolicy.isAppHang(mechanismType: mechanismType) else { return false }
-        return AppHangReportPolicy.shouldDrop(
-            mechanismType: mechanismType,
-            popupLikely: PopupPresenceTracker.shared.isPopupLikely()
-        )
+        return PopupPresenceTracker.shared.isPopupLikely()
     }
 
     private func sanitize(event: Event) -> Event {
@@ -384,7 +398,7 @@ private func transcriptedUnrecognizedSelectorHandler(_ exception: NSException) {
     CrashReporter.forwardUncaughtException(exception)
 }
 
-extension Options: SentrySDKOptionsSettable {}
+extension Options: SentryPrivacyOptionsSettable {}
 
 /// Forwards `SentrySessionRotator`'s calls to the SDK. Sentry's session calls
 /// are thread-safe, and the rotator makes them off the main thread.

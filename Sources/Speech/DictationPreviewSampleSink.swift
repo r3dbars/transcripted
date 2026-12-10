@@ -17,17 +17,13 @@ final class DictationPreviewSampleSink: @unchecked Sendable {
     /// Past this much unread audio everything unread is dropped; the preview
     /// is far behind anyway and the final transcription has every sample.
     /// Dropping it all keeps the capture queue's work constant.
-    let capacitySeconds: Double
+    private let capacitySeconds = 30.0
     /// Only `take()` touches the converter, from one pump task at a time.
     private var converter: (sampleRate: Double, converter: AVAudioConverter)?
 
     private static let outputFormat = AVAudioFormat(
         commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false
     )
-
-    init(capacitySeconds: Double = 30) {
-        self.capacitySeconds = max(1, capacitySeconds)
-    }
 
     /// Called on a capture queue with the take's mono samples.
     func append(_ samples: [Float], sampleRate: Double) {

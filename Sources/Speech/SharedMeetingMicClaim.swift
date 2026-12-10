@@ -1,20 +1,3 @@
-// SharedMeetingMicClaim.swift
-// Pure claim/staleness types for the meeting-mic sharing handshake between
-// MeetingSessionController (mints claims) and ParakeetEngine (holds and
-// consults them). Split out, Foundation-only, so run-tests.sh can cover the
-// staleness decision without ParakeetEngine's AVAudioEngine/MainActor graph
-// — mirrors the ParakeetSystemWakePolicy.swift split (pure decision next to
-// the side-effecting executor that consults it).
-//
-// 2026-08 handshake audit: replaces ParakeetEngine.sharedMeetingMicRecording,
-// a bare `var Bool` flipped from 8+ MainActor call sites with no versioning
-// and no tie to the meeting side's own session identity. That flag had no
-// expiry — if the meeting session that set it died without its own clear
-// path running (capture-stack crash, error teardown ordering), dictation's
-// device-recovery guards stayed suppressed forever. `SharedMeetingMicClaim`
-// fixes that by carrying a liveness probe into the meeting session that
-// minted it, so a claim can be told apart from a *stale* claim.
-
 import Foundation
 
 /// A claim on the meeting-owned microphone stream, minted by

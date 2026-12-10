@@ -29,8 +29,6 @@ enum SpeakerLibraryEditTelemetry {
         case reassignVoice = "reassign_voice"
         /// A voice in a past meeting moved to You.
         case markAsMe = "mark_as_me"
-        /// Reserved: no surface outside a review offers "Not a person" today.
-        case notAPerson = "not_a_person"
     }
 
     enum Surface: String, Sendable {

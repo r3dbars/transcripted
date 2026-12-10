@@ -77,32 +77,6 @@ public struct SpeakerVoiceprintMigrationSources: Sendable, Equatable {
     }
 }
 
-public struct SpeakerVoiceprintMigrationOptions: Sendable, Equatable {
-    /// Most meetings re-embedded per person: meetings where the user confirmed
-    /// them first, then the most recent.
-    public var maxMeetingsPerPerson: Int
-    /// How transcript rows become audio ranges, and the speech budget per meeting.
-    public var ranges: SpeakerVoiceprintMigrationPolicy.RangeLimits
-    /// Also use meetings where the old model named the person silently
-    /// (`source: db`), not only ones the user named or confirmed.
-    public var includeAutoRecognizedMeetings: Bool
-    /// Lowest cosine two sessions of one person must reach under the new model;
-    /// nil uses the new model's `matchManySegments`.
-    public var agreementBar: Double?
-
-    public init(
-        maxMeetingsPerPerson: Int = 8,
-        ranges: SpeakerVoiceprintMigrationPolicy.RangeLimits = .init(),
-        includeAutoRecognizedMeetings: Bool = true,
-        agreementBar: Double? = nil
-    ) {
-        self.maxMeetingsPerPerson = maxMeetingsPerPerson
-        self.ranges = ranges
-        self.includeAutoRecognizedMeetings = includeAutoRecognizedMeetings
-        self.agreementBar = agreementBar
-    }
-}
-
 public struct SpeakerVoiceprintMigrationProgress: Sendable, Equatable {
     public let completedPeople: Int
     public let totalPeople: Int
@@ -135,38 +109,6 @@ public struct SpeakerVoiceprintMigrationReport: Sendable, Equatable {
     }
 }
 
-/// What audio exists for each named person, without embedding anything.
-public struct SpeakerVoiceprintAudioInventory: Sendable, Equatable {
-    public struct Person: Sendable, Equatable {
-        public let profileId: UUID
-        /// Saved review clips (the person's and any merged into them).
-        public let clipSeconds: Double
-        /// Saved meetings that name them.
-        public let meetingsNamingThem: Int
-        /// Of those, meetings where the user named or confirmed them.
-        public let confirmedMeetings: Int
-        /// Of those, meetings whose track for them is still on disk.
-        public let meetingsWithAudio: Int
-        /// Their speech in those meetings, from the transcript rows (no budget).
-        public let meetingSpeechSeconds: Double
-        /// Exemplar voiceprints in the old model, and the sessions that built them.
-        /// These have no audio behind them; they show how much evidence the old
-        /// voiceprint had.
-        public let exemplars: Int
-        public let exemplarSessions: Int
-        public let confirmations: Int
-        public let hasUsableAudio: Bool
-
-        public var usableSeconds: Double { clipSeconds + meetingSpeechSeconds }
-    }
-
-    public let people: [Person]
-
-    public var fractionWithUsableAudio: Double {
-        people.isEmpty ? 0 : Double(people.filter(\.hasUsableAudio).count) / Double(people.count)
-    }
-}
-
 public enum SpeakerVoiceprintMigrationError: Error, Equatable {
     case sourceDatabaseMissing
     case sourceDatabaseUnreadable
@@ -186,8 +128,12 @@ public actor SpeakerVoiceprintMigration {
     private let target: SpeakerDatabase
     private let embedder: any SpeakerSegmentEmbedder
     private let sources: SpeakerVoiceprintMigrationSources
-    private let options: SpeakerVoiceprintMigrationOptions
     private var isRunning = false
+    /// Most meetings re-embedded per person: meetings where the user confirmed
+    /// them first, then the most recent.
+    private static let maxMeetingsPerPerson = 8
+    /// How transcript rows become audio ranges, and the speech budget per meeting.
+    private let rangeLimits = SpeakerVoiceprintMigrationPolicy.RangeLimits()
 
     /// Migrate into a target database the host already has open (it must have
     /// been opened with `embedder.thresholds`).
@@ -195,8 +141,7 @@ public actor SpeakerVoiceprintMigration {
         sourceDatabaseURL: URL,
         targetDatabase: SpeakerDatabase,
         embedder: any SpeakerSegmentEmbedder,
-        sources: SpeakerVoiceprintMigrationSources,
-        options: SpeakerVoiceprintMigrationOptions = .init()
+        sources: SpeakerVoiceprintMigrationSources
     ) throws {
         guard !Self.isSameFile(sourceDatabaseURL, targetDatabase.dbPath) else {
             throw SpeakerVoiceprintMigrationError.targetIsSource
@@ -208,77 +153,6 @@ public actor SpeakerVoiceprintMigration {
         self.target = targetDatabase
         self.embedder = embedder
         self.sources = sources
-        self.options = options
-    }
-
-    /// Migrate into the database file at `targetDatabaseURL` (created if missing),
-    /// opened with `embedder.thresholds`.
-    public init(
-        sourceDatabaseURL: URL,
-        targetDatabaseURL: URL,
-        embedder: any SpeakerSegmentEmbedder,
-        sources: SpeakerVoiceprintMigrationSources,
-        options: SpeakerVoiceprintMigrationOptions = .init()
-    ) throws {
-        guard !Self.isSameFile(sourceDatabaseURL, targetDatabaseURL) else {
-            throw SpeakerVoiceprintMigrationError.targetIsSource
-        }
-        try self.init(
-            sourceDatabaseURL: sourceDatabaseURL,
-            targetDatabase: SpeakerDatabase(path: targetDatabaseURL.path, thresholds: embedder.thresholds),
-            embedder: embedder,
-            sources: sources,
-            options: options
-        )
-    }
-
-    // MARK: - Inventory
-
-    /// What audio exists for each user-named person in the source.
-    public func inventory() throws -> SpeakerVoiceprintAudioInventory {
-        let snapshot = try loadSnapshot()
-        let meetings = scanMeetings(for: Set(snapshot.people.map(\.id)), snapshot: snapshot)
-        var unlimited = options.ranges
-        unlimited.maxTotalSeconds = .greatestFiniteMagnitude
-
-        let people = snapshot.people.map { person -> SpeakerVoiceprintAudioInventory.Person in
-            let clipSeconds = clipURLs(for: person.id, snapshot: snapshot).reduce(0.0) { total, url in
-                total + (SpeakerVoiceprintAudioReader.open(url).map(SpeakerVoiceprintAudioReader.duration(of:)) ?? 0)
-            }
-            let mine = meetings[person.id] ?? []
-            var withAudio = 0
-            var speech = 0.0
-            for meeting in mine where !meeting.usableLabels.isEmpty {
-                withAudio += 1
-                guard let markdown = try? String(contentsOf: meeting.transcriptURL, encoding: .utf8) else { continue }
-                let rows = SpeakerVoiceprintTranscriptScan.transcriptRows(
-                    in: markdown,
-                    knownLabels: meeting.labels.map(\.name)
-                )
-                for (channel, names) in Self.labelsByChannel(meeting.usableLabels) {
-                    guard let url = meeting.tracks[channel],
-                          let file = SpeakerVoiceprintAudioReader.open(url) else { continue }
-                    let length = SpeakerVoiceprintAudioReader.duration(of: file)
-                    speech += SpeakerVoiceprintMigrationPolicy
-                        .ranges(forLabels: names, on: channel, rows: rows, limits: unlimited)
-                        .reduce(0.0) { $0 + max(0, min($1.end, length) - $1.start) }
-                }
-            }
-            let stats = snapshot.exemplarStats[person.id]
-            return SpeakerVoiceprintAudioInventory.Person(
-                profileId: person.id,
-                clipSeconds: clipSeconds,
-                meetingsNamingThem: mine.count,
-                confirmedMeetings: mine.filter(\.confirmed).count,
-                meetingsWithAudio: withAudio,
-                meetingSpeechSeconds: speech,
-                exemplars: stats?.count ?? 0,
-                exemplarSessions: stats?.sessions ?? 0,
-                confirmations: snapshot.confirmations[person.id]?.count ?? 0,
-                hasUsableAudio: clipSeconds + speech >= options.ranges.minSeconds
-            )
-        }
-        return SpeakerVoiceprintAudioInventory(people: people)
     }
 
     // MARK: - Run
@@ -371,7 +245,7 @@ public actor SpeakerVoiceprintMigration {
     ) -> [Session]? {
         var sessions: [Session] = []
         let chosen = meetings
-            .filter { !$0.usableLabels.isEmpty && (options.includeAutoRecognizedMeetings || $0.confirmed) }
+            .filter { !$0.usableLabels.isEmpty }
             .sorted { lhs, rhs in
                 if lhs.confirmed != rhs.confirmed { return lhs.confirmed }
                 let lhsDate = lhs.recordedAt ?? .distantPast
@@ -379,7 +253,7 @@ public actor SpeakerVoiceprintMigration {
                 if lhsDate != rhsDate { return lhsDate > rhsDate }
                 return lhs.transcriptURL.path < rhs.transcriptURL.path
             }
-            .prefix(max(0, options.maxMeetingsPerPerson))
+            .prefix(Self.maxMeetingsPerPerson)
             .sorted { ($0.recordedAt ?? .distantPast) < ($1.recordedAt ?? .distantPast) }
 
         for meeting in chosen {
@@ -391,7 +265,7 @@ public actor SpeakerVoiceprintMigration {
             var pieces: [SpeakerVoiceprintMigrationPolicy.Piece] = []
             for (channel, names) in Self.labelsByChannel(meeting.usableLabels) {
                 let ranges = SpeakerVoiceprintMigrationPolicy.ranges(
-                    forLabels: names, on: channel, rows: rows, limits: options.ranges
+                    forLabels: names, on: channel, rows: rows, limits: rangeLimits
                 )
                 guard !ranges.isEmpty,
                       let url = meeting.tracks[channel],
@@ -403,7 +277,7 @@ public actor SpeakerVoiceprintMigration {
                     // the whole migration ends.
                     let piece: SpeakerVoiceprintMigrationPolicy.Piece? = autoreleasepool {
                         guard let samples = SpeakerVoiceprintAudioReader.samples(from: file, range: range),
-                              let vector = embed(samples) else { return nil }
+                              let vector = SpeakerTranscriptVoiceprintEnrollment.embed(samples, with: embedder) else { return nil }
                         return .init(
                             embedding: vector,
                             seconds: Double(samples.count) / Double(SpeakerVoiceprintAudioReader.sampleRate)
@@ -422,9 +296,9 @@ public actor SpeakerVoiceprintMigration {
                 let whole = SpeakerVoiceprintMigrationPolicy.TimeRange(
                     start: 0, end: SpeakerVoiceprintAudioReader.duration(of: file)
                 )
-                guard whole.seconds >= options.ranges.minSeconds,
+                guard whole.seconds >= rangeLimits.minSeconds,
                       let samples = SpeakerVoiceprintAudioReader.samples(from: file, range: whole),
-                      let vector = embed(samples) else { return nil }
+                      let vector = SpeakerTranscriptVoiceprintEnrollment.embed(samples, with: embedder) else { return nil }
                 return Session(pieces: [.init(
                     embedding: vector,
                     seconds: Double(samples.count) / Double(SpeakerVoiceprintAudioReader.sampleRate)
@@ -440,7 +314,7 @@ public actor SpeakerVoiceprintMigration {
         sessions: [Session],
         snapshot: SpeakerVoiceprintSourceSnapshot
     ) -> SpeakerVoiceprintMigrationWrite {
-        let bar = options.agreementBar ?? embedder.thresholds.matchManySegments
+        let bar = embedder.thresholds.matchManySegments
         let assessment = SpeakerVoiceprintMigrationPolicy.assess(sessions: sessions.map(\.pieces), agreementBar: bar)
         let speech = sessions.flatMap(\.pieces).reduce(0.0) { $0 + $1.seconds }
         let status: SpeakerVoiceprintMigrationStatus
@@ -465,14 +339,6 @@ public actor SpeakerVoiceprintMigration {
             speechSeconds: speech,
             selfSimilarity: assessment?.selfSimilarity
         )
-    }
-
-    private func embed(_ samples: [Float]) -> [Float]? {
-        guard let vector = embedder.embed(samples: samples, sampleRate: SpeakerVoiceprintAudioReader.sampleRate),
-              vector.count == embedder.dimension,
-              vector.allSatisfy(\.isFinite),
-              vector.contains(where: { $0 != 0 }) else { return nil }
-        return SpeakerVectorMath.l2Normalize(vector)
     }
 
     // MARK: - Helpers

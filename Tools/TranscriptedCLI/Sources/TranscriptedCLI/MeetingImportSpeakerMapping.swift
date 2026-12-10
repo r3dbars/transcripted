@@ -17,11 +17,6 @@ enum MeetingImportSpeakerMapping {
         var reasons: [String: String] = [:]
     }
 
-    /// Suffix on a likely name (`--name-likely-speakers`), so a reader can tell it
-    /// from a silent name. The frontmatter source stays `db_pending` (not `db`), so
-    /// tools and the voiceprint migration never treat it as a confirmed identity.
-    static let likelyNameSuffix = SpeakerMapping.likelyNameSuffix
-
     static func resolve(
         result: TranscriptionResult,
         originalProfiles: [SpeakerProfile],
@@ -138,7 +133,7 @@ enum MeetingImportSpeakerMapping {
                SpeakerNamingPolicy.shouldNameAsLikely(blockers: blockers, thresholds: thresholds) {
                 resolution.mappings[key] = SpeakerMapping(
                     speakerId: speakerID,
-                    identifiedName: name + likelyNameSuffix,
+                    identifiedName: name + SpeakerMapping.likelyNameSuffix,
                     confidence: .medium,
                     isConfirmedIdentity: false
                 )

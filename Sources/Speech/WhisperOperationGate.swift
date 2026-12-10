@@ -9,8 +9,6 @@ final class WhisperOperationGate {
     private var busy = false
     private let waiters = ASRInferenceWaiterQueue()
 
-    var waiterCount: Int { waiters.count }
-
     func run<Value>(_ operation: @MainActor () async throws -> Value) async throws -> Value {
         try Task.checkCancellation()
         if busy {

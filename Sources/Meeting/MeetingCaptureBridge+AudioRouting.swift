@@ -1,7 +1,6 @@
 import AVFoundation
 import TranscriptedCore
 
-@available(macOS 14.0, *)
 extension MeetingCaptureBridge {
     func setLivePCMDeliveryEnabled(_ enabled: Bool, previewEpoch: UInt64) {
         audio.setLivePCMDeliveryEnabled(enabled, previewEpoch: previewEpoch)

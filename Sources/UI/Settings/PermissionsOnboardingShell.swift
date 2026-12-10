@@ -54,16 +54,7 @@ struct OnboardingWindowShell<Content: View>: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
 
-            NavBar(
-                canGoBack: canGoBack,
-                primaryTitle: primaryTitle,
-                primaryDisabled: primaryDisabled,
-                returnAdvances: returnAdvances,
-                secondaryTitle: secondaryTitle,
-                onBack: onBack,
-                onNext: onNext,
-                onSecondary: onSecondary
-            )
+            navBar
         }
         .background(LibraryTokens.contentBackground)
         .transcriptedRootTint()
@@ -81,19 +72,8 @@ struct OnboardingWindowShell<Content: View>: View {
             removal: .opacity.combined(with: .offset(x: removalOffset))
         )
     }
-}
 
-private struct NavBar: View {
-    let canGoBack: Bool
-    let primaryTitle: String
-    let primaryDisabled: Bool
-    let returnAdvances: Bool
-    let secondaryTitle: String?
-    let onBack: () -> Void
-    let onNext: () -> Void
-    let onSecondary: () -> Void
-
-    var body: some View {
+    private var navBar: some View {
         HStack(spacing: 8) {
             Button("Back", action: onBack)
                 .buttonStyle(.transcriptedQuiet)

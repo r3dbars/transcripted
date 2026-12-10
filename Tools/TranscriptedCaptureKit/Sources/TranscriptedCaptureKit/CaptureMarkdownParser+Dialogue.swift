@@ -47,31 +47,11 @@ extension CaptureMarkdownParser {
             return slice[s..<e]
         }
 
-        // Fast path: single-line chunk (almost every v2 utterance has no inner newline).
-        let header: Substring
-        var extraLines: [Substring] = []
-        if let firstNewline = chunk.firstIndex(of: "\n") {
-            var foundHeader: Substring?
-            var cursor = chunk.startIndex
-            while cursor < chunk.endIndex {
-                let lineEnd = chunk[cursor...].firstIndex(of: "\n") ?? chunk.endIndex
-                let trimmed = trimSpaces(chunk[cursor..<lineEnd])
-                cursor = lineEnd < chunk.endIndex ? chunk.index(after: lineEnd) : chunk.endIndex
-                guard !trimmed.isEmpty else { continue }
-                if foundHeader == nil {
-                    foundHeader = trimmed
-                } else {
-                    extraLines.append(trimmed)
-                }
-            }
-            guard let h = foundHeader else { return nil }
-            header = h
-            _ = firstNewline
-        } else {
-            let trimmed = trimSpaces(chunk)
-            guard !trimmed.isEmpty else { return nil }
-            header = trimmed
-        }
+        let lines = chunk.split(separator: "\n", omittingEmptySubsequences: false)
+            .map(trimSpaces)
+            .filter { !$0.isEmpty }
+        guard let header = lines.first else { return nil }
+        let extraLines = lines.dropFirst()
 
         guard header.first == "[",
               let close = header.firstIndex(of: "]") else { return nil }

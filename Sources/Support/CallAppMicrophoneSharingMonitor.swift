@@ -25,10 +25,6 @@ enum MicrophoneSharingPolicy {
         "com.apple.FaceTime",
     ]
 
-    static func requiresSharedMicrophone(runningApplicationBundleIDs: [String]) -> Bool {
-        runningApplicationBundleIDs.contains(where: callAppBundleIDs.contains)
-    }
-
     static func runningCallApps(runningApplicationBundleIDs: [String]) -> Set<String> {
         Set(runningApplicationBundleIDs.filter(callAppBundleIDs.contains))
     }
@@ -59,22 +55,13 @@ enum MicrophoneSharingPolicy {
 /// opened here.
 @MainActor
 final class CallAppMicrophoneSharingMonitor: ObservableObject {
-    static let shared = CallAppMicrophoneSharingMonitor(
-        backgroundRunningApplicationBundleIDs: {
-            Array(await RunningApplicationsReader.bundleIdentifiers())
-        }
-    )
+    static let shared = CallAppMicrophoneSharingMonitor()
 
     @Published private(set) var isCallAppRunning = false
     /// Which listed call apps are open. Lets owners notice a second call app
     /// launching while the first is already open.
     @Published private(set) var runningCallAppBundleIDs: Set<String> = []
-    private let notificationCenter: NotificationCenter
-    private let runningApplicationBundleIDs: () -> [String]
-    /// Read used for app launch/quit notifications. Off the main thread,
-    /// because a just-launched app's first bundle ID read can block on
-    /// LaunchServices. Nil (tests) refreshes synchronously instead.
-    private let backgroundRunningApplicationBundleIDs: (() async -> [String])?
+    private let notificationCenter = NSWorkspace.shared.notificationCenter
     /// Bumped by every refresh, so a background read that finishes after a
     /// newer one (or after a synchronous pre-capture refresh) is dropped.
     private var refreshGeneration = 0
@@ -82,16 +69,7 @@ final class CallAppMicrophoneSharingMonitor: ObservableObject {
     private var hasRead = false
     private var observers: [NSObjectProtocol] = []
 
-    init(
-        notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
-        runningApplicationBundleIDs: @escaping () -> [String] = {
-            NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
-        },
-        backgroundRunningApplicationBundleIDs: (() async -> [String])? = nil
-    ) {
-        self.notificationCenter = notificationCenter
-        self.runningApplicationBundleIDs = runningApplicationBundleIDs
-        self.backgroundRunningApplicationBundleIDs = backgroundRunningApplicationBundleIDs
+    private init() {
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
             observers.append(notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refreshAfterApplicationChange() }
@@ -101,11 +79,7 @@ final class CallAppMicrophoneSharingMonitor: ObservableObject {
         // where a synchronous read can block on LaunchServices, so its first
         // read is the background one. Readers that can't wait use
         // `callAppRunning()`.
-        if backgroundRunningApplicationBundleIDs == nil {
-            refresh()
-        } else {
-            refreshAfterApplicationChange()
-        }
+        refreshAfterApplicationChange()
     }
 
     /// `isCallAppRunning` for a capture start that doesn't `refresh()` first.
@@ -121,18 +95,17 @@ final class CallAppMicrophoneSharingMonitor: ObservableObject {
     /// cached, so this read is usually instant.
     func refresh() {
         refreshGeneration += 1
-        apply(runningApplicationBundleIDs: runningApplicationBundleIDs())
+        apply(runningApplicationBundleIDs: NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
     }
 
+    /// Read used for app launch/quit notifications. Off the main thread,
+    /// because a just-launched app's first bundle ID read can block on
+    /// LaunchServices.
     private func refreshAfterApplicationChange() {
-        guard let backgroundRunningApplicationBundleIDs else {
-            refresh()
-            return
-        }
         refreshGeneration += 1
         let generation = refreshGeneration
         Task { @MainActor [weak self] in
-            let bundleIDs = await backgroundRunningApplicationBundleIDs()
+            let bundleIDs = Array(await RunningApplicationsReader.bundleIdentifiers())
             guard let self, generation == self.refreshGeneration else { return }
             self.apply(runningApplicationBundleIDs: bundleIDs)
         }

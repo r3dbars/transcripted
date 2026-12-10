@@ -12,39 +12,22 @@ enum GhostBrainClient {
         attributes: .concurrent
     )
 
-    static func recordPersonalHistory(
-        _ events: [PersonalHistoryEvent],
-        service: String = GhostBrainMachTransport.service,
-        authorize: @escaping @Sendable (Data) -> Bool = { GhostBrainClient.authorizeApp($0) }
-    ) async -> GhostBrainResponse {
-        guard let payload = encodePersonalHistoryBatch(events) else { return .invalidRequest }
-        return await sendEncodedPersonalHistory(payload, service: service, authorize: authorize)
-    }
-
     static func encodePersonalHistoryBatch(_ events: [PersonalHistoryEvent]) -> Data? {
         encoded(events)
     }
 
-    static func sendEncodedPersonalHistory(
-        _ payload: Data,
-        service: String = GhostBrainMachTransport.service,
-        authorize: @escaping @Sendable (Data) -> Bool = { GhostBrainClient.authorizeApp($0) }
-    ) async -> GhostBrainResponse {
+    static func sendEncodedPersonalHistory(_ payload: Data) async -> GhostBrainResponse {
         let delivery = Delivery()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 worker.async {
-                    let response = delivery.send(payload, to: service, authorize: authorize)
+                    let response = delivery.send(payload)
                     continuation.resume(returning: response)
                 }
             }
         } onCancel: {
             delivery.cancel()
         }
-    }
-
-    static func personalHistoryPayloadFits(_ events: [PersonalHistoryEvent]) -> Bool {
-        encoded(events) != nil
     }
 
     private static func encoded(_ events: [PersonalHistoryEvent]) -> Data? {
@@ -55,11 +38,6 @@ enum GhostBrainClient {
     }
 
     private static func authorizeApp(_ sender: Data) -> Bool {
-#if DEBUG
-        if ProcessInfo.processInfo.environment["TRANSCRIPTED_WRITING_ALLOW_UNSIGNED_LOCAL_PEER"] == "1" {
-            return true
-        }
-#endif
         return appIdentity?.matches(sender) == true
     }
 
@@ -75,21 +53,22 @@ enum GhostBrainClient {
             lock.withLock { cancelled = true }
         }
 
-        func send(_ payload: Data, to service: String, authorize: @Sendable (Data) -> Bool) -> GhostBrainResponse {
+        func send(_ payload: Data) -> GhostBrainResponse {
             guard !lock.withLock({ cancelled }),
-                  let port = GhostBrainMachTransport.connect(service: service) else { return .unavailable }
+                  let port = GhostBrainMachTransport.connect(service: GhostBrainMachTransport.service)
+            else { return .unavailable }
             defer { GhostBrainMachTransport.releaseSend(port) }
 
             let deadline = DispatchTime.now() + GhostBrainClient.timeout
             guard let opened = GhostBrainMachTransport.exchange(Data(), id: .open, with: port, deadline: deadline)
             else { return .unavailable }
-            guard authorize(opened.sender), opened.body.count == GhostBrainMachTransport.secretByteCount,
+            guard GhostBrainClient.authorizeApp(opened.sender), opened.body.count == GhostBrainMachTransport.secretByteCount,
                   !lock.withLock({ cancelled }), DispatchTime.now() < deadline else { return .unavailable }
 
             guard let recorded = GhostBrainMachTransport.exchange(
                 opened.body + payload, id: .record, with: port, deadline: deadline
             ) else { return DispatchTime.now() >= deadline ? .timeout : .unavailable }
-            guard authorize(recorded.sender) else { return .unavailable }
+            guard GhostBrainClient.authorizeApp(recorded.sender) else { return .unavailable }
             return GhostBrainResponse.decode(recorded.body)
         }
     }

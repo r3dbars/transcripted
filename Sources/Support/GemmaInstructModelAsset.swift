@@ -19,44 +19,16 @@ extension PinnedModelStore {
     /// Meeting Titles and Hybrid Smart Dictation Cleanup share one in-process
     /// SHA-256 verification cache instead of hashing the 3.1 GB file twice per
     /// app session.
-    static let sharedMeetingTitles = PinnedModelStore(asset: .meetingTitles)
-
-    /// `models/meeting-titles` under Application Support; the model-cache
-    /// inventory measures and removes the same folder.
-    static var meetingTitlesRootDirectory: URL {
-        ModelCacheInventory.defaultMeetingTitlesModelsDirectory()
-    }
-
-    /// The shared Gemma instruct layout: `<root>/<identifier>/model.gguf`.
-    /// The asset is always named by the caller (`.meetingTitles` in the app).
-    convenience init(
-        asset: PinnedModelAsset,
-        rootDirectory: URL = PinnedModelStore.meetingTitlesRootDirectory,
-        fetcher: any PinnedModelFetching = URLSessionPinnedModelFetcher(),
-        availableDiskSpace: @escaping @Sendable (URL) -> Int64? = PinnedModelStore.defaultDiskSpace,
-        retryDelays: [Duration] = [.seconds(2), .seconds(8), .seconds(30)]
-    ) {
-        self.init(
-            asset: asset,
-            rootDirectory: rootDirectory,
-            modelDirectory: rootDirectory.appendingPathComponent(asset.identifier, isDirectory: true),
+    /// Layout: `<models/meeting-titles>/<identifier>/model.gguf`. The partial
+    /// keeps the old `model.gguf.partial` name so a half-done download resumes.
+    static let sharedMeetingTitles: PinnedModelStore = {
+        let root = ModelCacheInventory.defaultMeetingTitlesModelsDirectory()
+        return PinnedModelStore(
+            asset: .meetingTitles,
+            rootDirectory: root,
+            modelDirectory: root.appendingPathComponent(PinnedModelAsset.meetingTitles.identifier, isDirectory: true),
             modelFileName: "model.gguf",
-            partialFileName: Self.meetingTitlesPartialFileName(for: asset),
-            fetcher: fetcher,
-            availableDiskSpace: availableDiskSpace,
-            retryDelays: retryDelays
+            partialFileName: "model.gguf.partial"
         )
-    }
-
-    /// The pin every titles download so far used, when partials were all
-    /// called `model.gguf.partial`. That pin keeps the old name, so a
-    /// half-finished 3 GB download still resumes after an update; any later
-    /// pin gets a pin-named partial like agent search's.
-    static let meetingTitlesUnnamedPartialSHA256 = "740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8"
-
-    static func meetingTitlesPartialFileName(for asset: PinnedModelAsset) -> String {
-        asset.sha256.lowercased() == meetingTitlesUnnamedPartialSHA256
-            ? "model.gguf.partial"
-            : pinnedPartialFileName(modelFileName: "model.gguf", asset: asset)
-    }
+    }()
 }

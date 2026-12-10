@@ -1,11 +1,5 @@
 // Meeting/MissedCallNudgePreferences.swift
-// Preference flag for the post-call "that call wasn't recorded" nudge.
-//
-// When auto call detection notices a long call end without a Transcripted
-// recording, the meeting overlay can show a one-line awareness nudge (see
-// MissedCallNudgePolicy in Sources/Meeting/MeetingPromptHeuristics.swift for
-// the rate limits). Default ON; the nudge itself carries a "Don't show again"
-// action that writes this preference.
+// Preference flag (default on) for the post-call "that call wasn't recorded" nudge.
 
 import Foundation
 

@@ -22,7 +22,6 @@ class TranscriptedAppState: ObservableObject {
 
     /// Meeting-mode pipeline (Lane B). Lazily instantiated so unit tests that
     /// don't exercise the meeting feature don't pay the construction cost.
-    @available(macOS 14.0, *)
     lazy var meetingSession: MeetingSessionController = MeetingSessionController(
         sttRouter: sttRouter
     )
@@ -32,17 +31,9 @@ class TranscriptedAppState: ObservableObject {
     private var hasReportedLaunchWarmup = false
     private var modelSelectionWarmupCancellable: AnyCancellable?
     private var smartCleanupRecordingCancellable: AnyCancellable?
-    private var existingInstallModelPrefetchTask: Task<Void, Never>?
     private var audioStorageMaintenanceTask: Task<Void, Never>?
     private var isInitialized = false
     private var isShutDown = false
-    // Dictation and meetings should be ready the moment the app opens, so the
-    // selected speech model and the meeting speaker models load quietly in the
-    // background at launch instead of on first use. Developers can opt back
-    // into first-use loading for idle-memory measurements.
-    private let eagerModelWarmupEnabled = ExistingInstallModelPrefetchPolicy.launchWarmupEnabled(
-        environment: ProcessInfo.processInfo.environment
-    )
     private lazy var wakeRecoveryCoordinator = WakeRecoveryCoordinator(
         hotkeyRetryAttempts: Self.wakeHotkeyRetryAttempts,
         hotkeyRetryDelay: Self.wakeHotkeyRetryDelay,
@@ -97,14 +88,11 @@ class TranscriptedAppState: ObservableObject {
             // download (and Sparkle's unpacking after it) must not start while
             // a call records or while dictation, transcription or an import
             // is using the Mac.
-            sparkleUpdater.setBackgroundUpdateCheckDeferral { [weak self] in
+            sparkleUpdater.shouldDeferBackgroundUpdateCheck = { [weak self] in
                 guard let self else { return false }
-                var busy = self.sttRouter.isRecording || self.sttRouter.isTranscribing
-                if #available(macOS 14.0, *) {
-                    // Meeting capture plus queued/in-flight transcription and imports.
-                    busy = busy || self.meetingSession.hasRuntimeDiagnosticsWork
-                }
-                return busy
+                // Meeting capture plus queued/in-flight transcription and imports.
+                return self.sttRouter.isRecording || self.sttRouter.isTranscribing
+                    || self.meetingSession.hasRuntimeDiagnosticsWork
             }
             sparkleUpdater.performStartupUpdateCheckIfNeeded()
         }
@@ -130,7 +118,7 @@ class TranscriptedAppState: ObservableObject {
                     }
                 }
         }
-        if !Self.isLaunchSmokeMode, #available(macOS 14.0, *) {
+        if !Self.isLaunchSmokeMode {
             // On-device meeting titles never start a job while a
             // meeting records or transcribes, or while dictation runs.
             let meetingTitles = MeetingTitlesController.shared
@@ -182,11 +170,9 @@ class TranscriptedAppState: ObservableObject {
         }
         AppSoundPlayer.shared.preload()
 
-        if eagerModelWarmupEnabled && !Self.isLaunchSmokeMode {
+        if !Self.isLaunchSmokeMode {
             startRuntimeReadinessIfNeeded()
             rewarmWhenModelSelectionChanges()
-        } else {
-            startExistingInstallModelPrefetchIfNeeded()
         }
         startAudioStorageMaintenanceIfNeeded()
         if !Self.isLaunchSmokeMode {
@@ -209,16 +195,11 @@ class TranscriptedAppState: ObservableObject {
         AnalyticsReporter.track("app_launched")
         runtimeDiagnostics.setActiveWorkProvider { [weak self] in
             guard let self else { return false }
-            var workActive = self.sttRouter.isRecording || self.sttRouter.isTranscribing
-            if #available(macOS 14.0, *) {
-                workActive = workActive || self.meetingSession.hasRuntimeDiagnosticsWork
-            }
-            return workActive
+            return self.sttRouter.isRecording || self.sttRouter.isTranscribing
+                || self.meetingSession.hasRuntimeDiagnosticsWork
         }
         runtimeDiagnostics.start()
-        if #available(macOS 14.0, *) {
-            MeetingSessionController.runtimeDiagnosticsRecorder = runtimeDiagnostics
-        }
+        MeetingSessionController.runtimeDiagnosticsRecorder = runtimeDiagnostics
 
         // Wire EventReporter with live engine state for context enrichment
         EventReporter.shared.setEngineStateSummary { [weak self] in
@@ -255,7 +236,6 @@ class TranscriptedAppState: ObservableObject {
     /// (file descriptors, audio hardware, Metal contexts, Carbon hotkeys) must be checked
     /// and restored here. ParakeetEngine handles its own wake via NSWorkspace observer.
     func handleSystemWake() async {
-        writingController.handleSystemWake()
         let result = await wakeRecoveryCoordinator.handleSystemWake {
             self.logger.log("WAKE | system wake detected — running recovery checks")
         }
@@ -297,8 +277,6 @@ class TranscriptedAppState: ObservableObject {
         smartCleanupRecordingCancellable = nil
         runtimeReadinessTask?.cancel()
         runtimeReadinessTask = nil
-        existingInstallModelPrefetchTask?.cancel()
-        existingInstallModelPrefetchTask = nil
         audioStorageMaintenanceTask?.cancel()
         audioStorageMaintenanceTask = nil
         LiveDictationCaptions.shared.detach()
@@ -307,13 +285,11 @@ class TranscriptedAppState: ObservableObject {
         if !Self.isLaunchSmokeMode {
             DictationSmartCleanupService.shared.stopNow()
         }
-        if !Self.isLaunchSmokeMode, #available(macOS 14.0, *) {
+        if !Self.isLaunchSmokeMode {
             MeetingTitlesController.shared.shutDownNow()
         }
         contextCapture.unregisterHotkey()
-        if #available(macOS 14.0, *) {
-            MeetingSessionController.runtimeDiagnosticsRecorder = nil
-        }
+        MeetingSessionController.runtimeDiagnosticsRecorder = nil
         runtimeDiagnostics.setActiveWorkProvider(nil)
         runtimeDiagnostics.markCleanShutdown()
     }
@@ -394,7 +370,7 @@ class TranscriptedAppState: ObservableObject {
                     dictationWarmupMs = Self.elapsedMilliseconds(from: warmupStartedAt, to: dictationWarmedAt)
                 }
                 guard !Task.isCancelled, !self.isShutDown else { return }
-                if #available(macOS 14.0, *), !self.meetingSession.areMeetingModelsWarm {
+                if !self.meetingSession.areMeetingModelsWarm {
                     await self.meetingSession.prepareModels(showLoadingUI: false)
                 }
                 if meetingWarmupMs == nil {
@@ -419,12 +395,7 @@ class TranscriptedAppState: ObservableObject {
     ) {
         guard !hasReportedLaunchWarmup else { return }
         hasReportedLaunchWarmup = true
-        let meetingReady: Bool
-        if #available(macOS 14.0, *) {
-            meetingReady = meetingSession.areMeetingModelsWarm
-        } else {
-            meetingReady = false
-        }
+        let meetingReady = meetingSession.areMeetingModelsWarm
         let elapsedMs = Self.elapsedMilliseconds(from: startedAt, to: CFAbsoluteTimeGetCurrent())
         var properties = LaunchTimingTelemetry.properties(
             marks: LaunchTimingTelemetry.marks,
@@ -458,93 +429,6 @@ class TranscriptedAppState: ObservableObject {
                     self.startRuntimeReadinessIfNeeded()
                 }
             }
-    }
-
-    private func startExistingInstallModelPrefetchIfNeeded() {
-        guard existingInstallModelPrefetchTask == nil else { return }
-        guard ExistingInstallModelPrefetchPolicy.shouldPrefetch(existingInstallPrefetchContext()) else { return }
-
-        existingInstallModelPrefetchTask = Task(priority: .utility) { @MainActor [weak self] in
-            guard let self else { return }
-            defer { self.existingInstallModelPrefetchTask = nil }
-
-            do {
-                try await Task.sleep(nanoseconds: ExistingInstallModelPrefetchPolicy.startupDelayNanoseconds)
-            } catch {
-                return
-            }
-
-            guard !Task.isCancelled else { return }
-            let context = self.existingInstallPrefetchContext()
-            guard ExistingInstallModelPrefetchPolicy.shouldPrefetch(context) else { return }
-
-            EventReporter.shared.capture(
-                level: .info,
-                engine: "app",
-                event: "existing_install_model_prefetch_started",
-                message: "Caching local dictation model files in the background for an existing install",
-                context: [
-                    "model": context.selectedModel.rawValue,
-                    "delay_s": "12",
-                ]
-            )
-
-            await self.sttRouter.prefetchSelectedModelFilesForExistingInstall()
-
-            let failed = self.prefetchModelStateFailed(self.sttRouter.modelDownloadState)
-            EventReporter.shared.capture(
-                level: failed ? .warning : .info,
-                engine: "app",
-                event: failed
-                    ? "existing_install_model_prefetch_unavailable"
-                    : "existing_install_model_prefetch_completed",
-                message: failed
-                    ? "Existing-install model prefetch did not finish"
-                    : "Existing-install model files are cached for first use",
-                context: [
-                    "model": self.sttRouter.selectedModel.rawValue,
-                    "model_state": self.sttRouter.modelDownloadState.diagnosticName,
-                ]
-            )
-        }
-    }
-
-    private func existingInstallPrefetchContext() -> ExistingInstallModelPrefetchContext {
-        ExistingInstallModelPrefetchContext(
-            isExistingInstall: hasExistingInstallSignals(),
-            selectedModel: sttRouter.selectedModel,
-            isModelLoaded: sttRouter.isModelLoaded,
-            isModelWorkInFlight: sttRouter.modelDownloadState.isExistingInstallPrefetchWorkInFlight,
-            eagerModelWarmupEnabled: eagerModelWarmupEnabled
-        )
-    }
-
-    private func hasExistingInstallSignals() -> Bool {
-        ExistingInstallModelPrefetchPolicy.hasExistingInstallSignals(
-            onboardingCompleted: PermissionsOnboardingPreferences.hasCompleted(),
-            hasCaptureLibraryContent: hasExistingCaptureLibraryContent(),
-            hasExplicitLaunchAtLoginChoice: LaunchAtLoginPreferences.hasExplicitChoice()
-        )
-    }
-
-    private func hasExistingCaptureLibraryContent() -> Bool {
-        let fileManager = FileManager.default
-        return ExistingInstallModelPrefetchPolicy.captureLibraryCandidateURLs(
-            customPath: UserDefaults.standard.string(forKey: TranscriptedStoragePreferences.captureLibraryLocationKey),
-            appSupportRoot: fileManager.transcriptedAppSupportRootURL
-        ).contains { captureLibraryURL in
-            ExistingInstallModelPrefetchPolicy.captureLibraryHasContent(
-                at: captureLibraryURL,
-                fileManager: fileManager
-            )
-        }
-    }
-
-    private func prefetchModelStateFailed(_ state: ParakeetModelState) -> Bool {
-        if case .failed = state {
-            return true
-        }
-        return false
     }
 
     private func startAudioStorageMaintenanceIfNeeded() {
@@ -593,11 +477,6 @@ class TranscriptedAppState: ObservableObject {
     }
 
     private func waitForRuntimeReadiness() async {
-        guard eagerModelWarmupEnabled || sttRouter.isModelLoaded else {
-            logger.log("WAKE | skipping voice-model readiness wait until first use")
-            return
-        }
-
         startRuntimeReadinessIfNeeded()
         guard let runtimeReadinessTask else { return }
 
@@ -626,29 +505,14 @@ class TranscriptedAppState: ObservableObject {
     }
 
     private var meetingStateSummary: String {
-        if #available(macOS 14.0, *) {
-            return meetingSession.state.legacyEventName
-        }
-        return "unavailable"
-    }
-}
-
-private extension ParakeetModelState {
-    var isExistingInstallPrefetchWorkInFlight: Bool {
-        switch self {
-        case .downloading, .loading:
-            return true
-        case .notLoaded, .cached, .ready, .failed:
-            return false
-        }
+        meetingSession.state.legacyEventName
     }
 }
 
 // Speech reads current meeting state through this narrow composition bridge.
 extension TranscriptedAppState: DictationSessionHost {
-    var canShareMeetingMicWithDictation: Bool { meetingSession.canShareMicWithDictation }
-    var shouldBlockDictationForActiveMeetingCapture: Bool { meetingSession.shouldBlockDictationForActiveMeetingCapture }
-    var isSpeakerReviewPending: Bool { meetingSession.isSpeakerReviewPending }
+    var canShareMeetingMicWithDictation: Bool { meetingSession.isRecording }
+    var shouldBlockDictationForActiveMeetingCapture: Bool { meetingSession.isCaptureSessionActive }
     func startDictationFromActiveMeetingMic() -> Bool { meetingSession.startDictationFromActiveMeetingMic() }
     func recordDictationStartedAfterWait() {
         runtimeDiagnostics.recordSession(kind: "dictation", stage: "recording_after_wait")

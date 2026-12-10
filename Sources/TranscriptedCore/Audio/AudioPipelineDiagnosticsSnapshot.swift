@@ -50,16 +50,7 @@ struct AudioRouteVolumeSnapshot: Equatable, Sendable {
         ]
     }
 
-    /// Read-only input volume scalar for a specific captured device. Meetings
-    /// can capture from a device other than the default input (the input
-    /// policy overrides a Bluetooth headset to the built-in mic), so issue #500
-    /// scalar-drop detection has to look at the device we actually record from,
-    /// not just the system default. Never writes or adjusts volume.
-    static func inputVolumeString(for deviceID: AudioDeviceID?) -> String {
-        volumeString(for: deviceID, scope: kAudioDevicePropertyScopeInput)
-    }
-
-    private static func volumeString(
+    static func volumeString(
         for deviceID: AudioDeviceID?,
         scope: AudioObjectPropertyScope
     ) -> String {
@@ -119,7 +110,7 @@ public struct AudioPipelineDiagnosticsSnapshot: Equatable, Sendable {
     public let capturedInputVolumeDuring: String
     // The last Core Audio tap step that refused and its OSStatus code
     // (`SystemAudioTapFailure`). "none" when nothing failed or the backend
-    // is not the process tap. Defaulted so existing fixtures keep compiling.
+    // is not the process tap.
     public var systemTapFailedStep: String = "none"
     public var systemTapFailedStatus: String = "none"
     // What the tap did to keep call audio alive this recording. Raw counts
@@ -131,13 +122,12 @@ public struct AudioPipelineDiagnosticsSnapshot: Equatable, Sendable {
     // Code of the mic write failure that hit the consecutive-write cap
     // (`MicWriteFailureStatus`, e.g. `posix_5`, "none" when no streak did) and
     // how many times the write path reopened the mic on a new segment this
-    // recording (`MicWriteFailureCapPolicy`). Defaulted so existing fixtures
-    // keep compiling.
+    // recording (`MicWriteFailureCapPolicy`).
     public var micWriteStatus: String = MicWriteFailureStatus.none
     public var micWriteReopenCount: Int = 0
     /// Which recorder captures the meeting mic: `pinnedMicBackend` while
     /// `PinnedMicrophoneCapture` owns it, `engineMicBackend` otherwise. Always
-    /// one of those two strings. Defaulted so existing fixtures keep compiling.
+    /// one of those two strings.
     public var micBackend: String = AudioPipelineDiagnosticsSnapshot.engineMicBackend
     /// The pinned recorder's own health counts. Nil on the `AVAudioEngine`
     /// path. Plain counters: no device identity rides along.
@@ -330,7 +320,7 @@ extension Audio {
             defaultOutputVolumeDuring: routeVolumeDuring.defaultOutputVolume,
             defaultSystemOutputVolumeDuring: routeVolumeDuring.defaultSystemOutputVolume,
             capturedInputVolumeBefore: recordingStartCapturedInputVolume(matching: currentCapturedInputDevice),
-            capturedInputVolumeDuring: AudioRouteVolumeSnapshot.inputVolumeString(for: currentCapturedInputDevice),
+            capturedInputVolumeDuring: AudioRouteVolumeSnapshot.volumeString(for: currentCapturedInputDevice, scope: kAudioDevicePropertyScopeInput),
             systemTapFailedStep: tapFailure.step,
             systemTapFailedStatus: tapFailure.status,
             systemTap: tapDiagnostics,

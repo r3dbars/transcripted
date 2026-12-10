@@ -1,16 +1,6 @@
-// Support/LocalSpeakerPreferences.swift
-// Preference flag for local (mic-channel) speaker diarization.
-//
-// When enabled, the meeting pipeline runs PyAnnote offline diarization on
-// the mic track and surfaces multiple local speakers in the post-meeting
-// speaker review. When disabled (default) the mic track is tagged as
-// a single "You" speaker exactly as before.
-//
-// Shipped default-off so the feature rolls out behind a settings toggle.
-// Flip the default once real-world DER on room recordings is validated.
-
 import Foundation
 
+/// Split the local mic into multiple speakers (off by default: one "You" track).
 enum LocalSpeakerPreferences {
 
     private static let enabledKey = "local-speaker-split-enabled"

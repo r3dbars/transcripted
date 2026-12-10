@@ -71,7 +71,6 @@ enum PhysicalDictationTriggerPreferences {
         keyCode: UInt32(kVK_ANSI_M),
         modifiers: PhysicalDictationTriggerModifiers.option
     )
-    static let defaultBinding = defaultPushToTalkBinding
 
     private static let keyCodeKey = "dictationTrigger-keyCode"
     private static let modifiersKey = "dictationTrigger-modifiers"
@@ -449,7 +448,6 @@ enum PhysicalDictationTriggerPreferences {
         case kVK_RightControl: return "Right ⌃"
         case kVK_Function: return "Fn"
         case kVK_CapsLock: return "Caps Lock"
-        case kVK_ANSI_KeypadEnter: return "Keypad Enter"
         case kVK_ANSI_Keypad0: return "Keypad 0"
         case kVK_ANSI_Keypad1: return "Keypad 1"
         case kVK_ANSI_Keypad2: return "Keypad 2"
@@ -654,8 +652,8 @@ enum PhysicalDictationTriggerPreferences {
             return defaultPushToTalkBinding
         }
 
-        if userDefaults.object(forKey: keyCodeKey) != nil {
-            return legacyDictationBinding(userDefaults: userDefaults)
+        if let legacy = storedBinding(keyCodeKey: keyCodeKey, modifiersKey: modifiersKey, userDefaults: userDefaults) {
+            return legacy
         }
 
         return HotkeyPreferences.rightOptionDictationEnabled(userDefaults: userDefaults)
@@ -672,19 +670,6 @@ enum PhysicalDictationTriggerPreferences {
         return PhysicalDictationTriggerBinding(
             keyCode: oldBinding.keyCode,
             modifiers: modifiers(fromCarbon: oldBinding.modifiers)
-        )
-    }
-
-    private static func legacyDictationBinding(userDefaults: UserDefaults) -> PhysicalDictationTriggerBinding {
-        guard userDefaults.object(forKey: keyCodeKey) != nil else {
-            return HotkeyPreferences.rightOptionDictationEnabled(userDefaults: userDefaults)
-                ? defaultPushToTalkBinding
-                : legacyCarbonDictationBinding(userDefaults: userDefaults)
-        }
-
-        return PhysicalDictationTriggerBinding(
-            keyCode: UInt32(userDefaults.integer(forKey: keyCodeKey)),
-            modifiers: UInt32(userDefaults.integer(forKey: modifiersKey)) & PhysicalDictationTriggerModifiers.all
         )
     }
 

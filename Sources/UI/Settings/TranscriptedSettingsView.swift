@@ -138,9 +138,6 @@ struct TranscriptedSettingsView: View {
     @AppStorage(PermissionsOnboardingPreferences.finishedWithTodayChecklistKey) var todaySetupOffered = false
     /// Nil until the off-main check of the agents' configs answers.
     @State var todayAgentConnected: Bool?
-    @State var dictationRevealConsumedToken = 0
-    /// A dictation a Today click asked Dictations to scroll to.
-    @State var dictationPendingReveal: DictationPendingReveal?
 
     init(
         appState: TranscriptedAppState,
@@ -235,7 +232,7 @@ struct TranscriptedSettingsView: View {
         }
         .onChange(of: meetingSession.lastSavedTranscriptURL) { _, newURL in
             refreshRecentCaptures(isLibraryChange: true)
-            if SettingsSpeakerQueueRefreshPolicy.shouldRefreshAfterMeetingTranscriptSave(newURL) {
+            if newURL != nil {
                 speakerPeopleModel.refresh()
             }
         }
@@ -530,11 +527,6 @@ struct TranscriptedSettingsView: View {
         }.value
     }
 
-    private func submitHomeFeedback() {
-        feedbackComposer.open(area: "meetings")
-        feedbackIsPresented = true
-    }
-
     private func flashCopied(rowID: String) {
         homeCopiedRowID = rowID
         Task { @MainActor in
@@ -589,7 +581,7 @@ struct TranscriptedSettingsView: View {
                         result: didReveal ? .success : .failed
                     )
                 }
-            case .renameMeeting, .starMeeting, .unstarMeeting, .reportIssue, .showTranscript, .reviewSpeakers, .boostMic, .retranscribe, .retranscribeInLanguage, .showAudio, .deleteMeeting:
+            case .renameMeeting, .starMeeting, .unstarMeeting, .showTranscript, .reviewSpeakers, .boostMic, .retranscribe, .retranscribeInLanguage, .showAudio, .deleteMeeting:
                 return nil
             }
         }
@@ -630,11 +622,6 @@ struct TranscriptedSettingsView: View {
                     toolTip: menuEntry.toolTip
                 ) {
                     toggleMeetingStar(item)
-                }
-            case .reportIssue:
-                return HomeRowMenuItem(title: title, symbolName: symbolName) {
-                    trackSettingsAction("flag_meeting", page: .home)
-                    submitHomeFeedback()
                 }
             case .showTranscript:
                 return HomeRowMenuItem(title: title, symbolName: symbolName) {
@@ -684,9 +671,7 @@ struct TranscriptedSettingsView: View {
                         globalUnavailableReason: savedMeetingRetranscriptionUnavailableReason
                     ),
                     symbolName: symbolName,
-                    isEnabled: RecentMeetingRetranscriptionMenuActionPolicy.isEnabled(
-                        globalUnavailableReason: savedMeetingRetranscriptionUnavailableReason
-                    )
+                    isEnabled: savedMeetingRetranscriptionUnavailableReason == nil
                 ) {
                     handleRetranscribeMeeting(item)
                 }
@@ -786,9 +771,6 @@ struct TranscriptedSettingsView: View {
     }
 }
 
-// User-facing copy for the "we can't find this artifact on disk" failures that
-// several Settings actions surface. Centralized so the identical strings are
-// not re-typed at each call site and can't drift apart.
 enum SettingsArtifactMessage {
     static let meetingTranscriptNotFound =
         "Transcripted couldn't find this meeting's transcript on disk. It may have been moved, renamed, or deleted outside the app."

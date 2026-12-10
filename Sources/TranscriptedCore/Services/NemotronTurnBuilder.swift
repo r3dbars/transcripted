@@ -238,8 +238,8 @@ public enum NemotronTurnBuilder {
 
     /// Join adjacent same-speaker runs whose gap is at most `maxGapFrames`.
     /// Runs are ordered and non-overlapping. `blockedBy` is the set of dropped
-    /// runs in a gap. A dropped different speaker blocks the join only when
-    /// `blocksRebridge` says the gap is a real interruption, not flicker.
+    /// runs in a gap. A dropped different speaker blocks the join only when it
+    /// outlasts flicker and both sides clear the STT floor.
     static func bridge(
         _ runs: [Run],
         maxGapFrames: Int,
@@ -284,30 +284,5 @@ public enum NemotronTurnBuilder {
             out.append(run)
         }
         return out
-    }
-
-    /// True only for a dropped other-speaker run that is longer than flicker
-    /// and sits between two turns that the pipeline would actually transcribe.
-    /// Shorter drops are slot flicker; a short tail is rejoined so it is not
-    /// lost under the 1 s STT floor.
-    static func blocksRebridge(
-        left: Run,
-        right: Run,
-        blockedBy: [Run],
-        flickerFrames: Int,
-        transcriptionFloorFrames: Int
-    ) -> Bool {
-        guard !blockedBy.isEmpty else { return false }
-        if left.end - left.start < transcriptionFloorFrames { return false }
-        if right.end - right.start < transcriptionFloorFrames { return false }
-        for dropped in blockedBy {
-            if dropped.speaker != left.speaker,
-               dropped.start < right.start,
-               dropped.end > left.end,
-               dropped.end - dropped.start > flickerFrames {
-                return true
-            }
-        }
-        return false
     }
 }

@@ -119,10 +119,9 @@ struct SpeakerWhoSpokeSection: View {
 }
 
 /// The black card around a "Who spoke?" review, like the island.
-private struct SpeakerWhoSpokeCardChrome: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+private extension View {
+    func speakerWhoSpokeCardChrome() -> some View {
+        frame(maxWidth: .infinity, alignment: .topLeading)
             .padding(.horizontal, SpeakerWhoSpokeLayout.cardPadding)
             .padding(.vertical, 18)
             .background(
@@ -134,12 +133,6 @@ private struct SpeakerWhoSpokeCardChrome: ViewModifier {
                     .stroke(SpeakerWhoSpokeLayout.cardStroke, lineWidth: 1)
             )
             .environment(\.colorScheme, .dark)
-    }
-}
-
-private extension View {
-    func speakerWhoSpokeCardChrome() -> some View {
-        modifier(SpeakerWhoSpokeCardChrome())
     }
 }
 

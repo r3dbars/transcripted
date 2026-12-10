@@ -139,18 +139,24 @@ struct PermissionsOnboardingView: View {
         }
     }
 
-    private func handleLifecycle(_ event: OnboardingPermissionLifecyclePolicy.Event) {
-        let effects = OnboardingPermissionLifecyclePolicy.effects(for: event)
-        if effects.contains(.clearSystemSettingsHandoff) {
+    private enum LifecycleEvent {
+        case appBecameActive, permissionsChanged, appWillTerminate, windowDisappeared
+    }
+
+    /// Permission state refreshes on bounded events, never by polling, and no
+    /// event here starts a live system-audio check.
+    private func handleLifecycle(_ event: LifecycleEvent) {
+        switch event {
+        case .appBecameActive:
+            // Back from System Settings, so leaving now isn't a handoff.
             pendingSystemSettingsHandoff = false
-        }
-        if effects.contains(.cancelSystemAudioCheck) {
-            stopPermissionRevalidation()
-        }
-        if effects.contains(.refreshPermissions) {
             checkAllPermissions(trackChanges: true)
-        }
-        if effects.contains(.trackAbandonment) {
+        case .permissionsChanged:
+            checkAllPermissions(trackChanges: true)
+        case .appWillTerminate:
+            trackAbandonmentIfNeeded()
+        case .windowDisappeared:
+            stopPermissionRevalidation()
             trackAbandonmentIfNeeded()
         }
     }
@@ -298,7 +304,7 @@ struct PermissionsOnboardingView: View {
 
     private func performPrimaryAction() {
         guard !navigation.primaryDisabled, footerActionAllowed else { return }
-        trackPrimaryCTAClicked()
+        trackCTAClicked(primaryCTAAnalyticsID, type: "primary")
         switch navigation.primaryAction {
         case .advance:
             goNext()
@@ -319,14 +325,14 @@ struct PermissionsOnboardingView: View {
         case .skipMicrophone:
             skipMicrophone()
         case .skip:
-            trackSecondaryCTAClicked("skip")
+            trackCTAClicked("skip", type: "secondary")
             goNext()
         }
     }
 
     private func skipMicrophone() {
         guard navigation.canSkipMicrophone else { return }
-        trackSecondaryCTAClicked("skip_microphone")
+        trackCTAClicked("skip_microphone", type: "secondary")
         skippedMicrophone = true
         move(to: .done)
     }
@@ -405,12 +411,10 @@ struct PermissionsOnboardingView: View {
         AnalyticsReporter.track(
             "onboarding_completed",
             properties: FirstRunExperience.onboardingCompletionAnalyticsProperties(
-                completionPath: .meetings,
                 microphoneGranted: micGranted,
                 microphoneSkipped: skippedMicrophone,
                 systemAudioGranted: systemAudioGranted,
                 calendarGranted: calendarGranted,
-                meetingPromptsEnabled: true,
                 firstDictationSaved: PermissionsOnboardingPreferences.hasTrackedFirstDictationSaved(),
                 anonymousUsageEnabled: AnalyticsPreferences.isEnabled(),
                 crashReportingEnabled: CrashReportingPreferences.isEnabled(),
@@ -426,9 +430,7 @@ struct PermissionsOnboardingView: View {
         ActivationTelemetry.trackWorkflowAbandoned(
             workflowKind: .onboarding,
             stage: currentStep.analyticsID,
-            reasonKind: OnboardingAbandonmentReasonPolicy.reason(
-                pendingSystemSettingsHandoff: pendingSystemSettingsHandoff
-            ),
+            reasonKind: pendingSystemSettingsHandoff ? .backgrounded : .windowClosed,
             surface: .onboarding,
             elapsedBucket: flowElapsedBucket(now: now),
             priorReadyState: hasRequiredPermissions ? "ready" : "not_ready"
@@ -450,13 +452,11 @@ struct PermissionsOnboardingView: View {
         if kind == .systemAudioRecording {
             systemAudioRequestTask = Task { @MainActor in
                 let decision = await TranscriptedPermissionAccess.systemAudioRecordingAccessDecision(forceRefresh: true)
-                guard let result = OnboardingPermissionLifecyclePolicy.systemAudioCheckResult(
-                    decision,
-                    checkWasCancelled: Task.isCancelled
-                ) else { return }
-                systemAudioProbeResult = result.probeResult
-                systemAudioState = result.state
-                systemAudioGranted = result.isGranted
+                // A cancelled check (onboarding was left) must not touch the screen.
+                guard !Task.isCancelled else { return }
+                systemAudioProbeResult = decision.probeResult
+                systemAudioState = decision.state
+                systemAudioGranted = decision.state.isGranted
                 systemAudioRequestTask = nil
             }
             return
@@ -486,27 +486,13 @@ struct PermissionsOnboardingView: View {
         )
     }
 
-    private func trackPrimaryCTAClicked() {
-        let now = CFAbsoluteTimeGetCurrent()
-        AnalyticsReporter.track(
-            "onboarding_primary_cta_clicked",
-            properties: [
-                "cta": primaryCTAAnalyticsID,
-                "cta_type": "primary",
-                "flow_elapsed_bucket": flowElapsedBucket(now: now),
-                "step_elapsed_bucket": stepElapsedBucket(now: now),
-                "step_id": currentStep.analyticsID,
-            ]
-        )
-    }
-
-    private func trackSecondaryCTAClicked(_ cta: String) {
+    private func trackCTAClicked(_ cta: String, type: String) {
         let now = CFAbsoluteTimeGetCurrent()
         AnalyticsReporter.track(
             "onboarding_primary_cta_clicked",
             properties: [
                 "cta": cta,
-                "cta_type": "secondary",
+                "cta_type": type,
                 "flow_elapsed_bucket": flowElapsedBucket(now: now),
                 "step_elapsed_bucket": stepElapsedBucket(now: now),
                 "step_id": currentStep.analyticsID,

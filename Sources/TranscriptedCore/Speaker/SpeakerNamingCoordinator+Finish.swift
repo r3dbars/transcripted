@@ -17,12 +17,12 @@ extension TranscriptionTaskManager {
         splitLocalSpeakers: Bool = false,
         importedRecoverySession: (any ImportedTranscriptionRecoverySession)? = nil,
         shouldDeleteSourceFailedAudio: Bool = true,
-        requestId: UUID? = nil,
+        requestId: UUID,
         inputSnapshot: RetainedAudioInputSnapshot? = nil
     ) -> NamingFlowFinishOutcome {
         // Failure publication also belongs to the request generation. A replacement
         // can finish between the background attempt and this MainActor handoff.
-        if let requestId, !speakerNamingRequestOwnership.isCurrent(
+        if !speakerNamingRequestOwnership.isCurrent(
             requestId: requestId, transcriptId: transcriptId
         ) {
             return .superseded
@@ -32,8 +32,7 @@ extension TranscriptionTaskManager {
             // before this MainActor handoff runs. Resolve and consume metadata in one serialized
             // transaction so UI bookkeeping never publishes the stale pre-rename URL.
             let publicationAttempt = TranscriptSaver.serializeTranscriptFileUpdate {
-                    if let requestId,
-                       !speakerNamingRequestOwnership.isCurrent(
+                    if !speakerNamingRequestOwnership.isCurrent(
                         requestId: requestId,
                         transcriptId: transcriptId
                        ) {

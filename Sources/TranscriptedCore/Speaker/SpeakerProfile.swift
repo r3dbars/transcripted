@@ -56,13 +56,3 @@ public struct SpeakerProfile: Identifiable, Sendable {
     }
 }
 
-/// Result of matching an embedding against the speaker database
-public struct SpeakerMatchResult: Sendable {
-    public let profile: SpeakerProfile
-    public let similarity: Double          // Cosine similarity score (0.0–1.0)
-
-    public init(profile: SpeakerProfile, similarity: Double) {
-        self.profile = profile
-        self.similarity = similarity
-    }
-}

@@ -7,7 +7,6 @@ import Combine
 import Foundation
 import TranscriptedCore
 
-@available(macOS 14.0, *)
 @MainActor
 extension MeetingSessionController {
     // MARK: - Subscriptions
@@ -24,37 +23,16 @@ extension MeetingSessionController {
         capture.$isRecording
             .sink { [weak self] captureIsRecording in
                 guard let self else { return }
-                // This is an event handler, not a mirror: `isRecording` is
-                // computed from `state` now (audit 2026-08 state-collapse),
-                // so this sink no longer writes it, and — deliberately —
-                // does NOT promote .startingRecording to .recording here.
-                // `capture.$isRecording` mirrors Core's `audio.isRecording`,
-                // which flips true as soon as the engine starts, well before
-                // `capture.startRecording()`'s own continuation resolves
-                // (that requires BOTH mic and system streams to validate
-                // buffers — see AudioCaptureStartState.meetingCaptureOutcome
-                // and MeetingCaptureBridge.finishPendingStartAttemptIfPossible).
-                // Promoting on this earlier signal opened a real race: a
-                // stop/cancel could observe the premature .recording, run to
-                // completion (e.g. reaching .transcribing), and then the
-                // still-pending original startRecording() call could resolve
-                // `started == false` afterward and stomp that with .error.
-                // startRecording() alone owns the .startingRecording ->
-                // .recording transition, synchronously, right after its own
-                // `await capture.startRecording()` returns true — that is
-                // the only point that has actually observed the real
-                // "ready" outcome, not just the early isRecording flip.
+                // Never promote .startingRecording to .recording here:
+                // capture.$isRecording flips true when the engine starts, before
+                // both streams validate, so a stop/cancel could race the
+                // still-pending startRecording() and get stomped with .error.
+                // startRecording() alone owns that transition.
                 //
-                // This sink still does the one job that must react to every
-                // stop, expected or not: cleanup that must never outlive a
-                // recording, because capture can stop underneath the
-                // controller (device watchdog give-up, disk-full guard)
-                // without any app-side stop path running. The actual state
-                // transition for THAT case — moving to .error — stays in
-                // handleUnexpectedCaptureStop(_:), driven by
-                // capture.onUnexpectedRecordingComplete with the real
-                // CaptureStopResult (audio URLs) needed to preserve a failed
-                // meeting; this sink has no URLs to do that safely itself.
+                // This sink only does cleanup that must follow every stop,
+                // including stops underneath the controller (watchdog, disk
+                // full). The .error transition for those stays in
+                // handleUnexpectedCaptureStop(_:), which has the audio URLs.
                 let event: MeetingAudioInactivityDetector.Event
                 if captureIsRecording {
                     event = self.audioInactivityDetector.startRecording(at: self.recordingDuration)
@@ -64,26 +42,21 @@ extension MeetingSessionController {
                     // Still .recording means capture stopped underneath us.
                     // Core flips isRecording before it resets
                     // systemAudioStatus, so the bridge mirror still holds the
-                    // live value.
-                    event = MeetingCaptureHealthTelemetry.captureStopped(
-                        whileRecording: self.state == .recording,
-                        readEvidence: {
-                            MeetingCaptureStopEvidence(
-                                systemAudioStatus: self.capture.systemAudioStatus,
-                                degradationWarning: self.systemAudioDegradationWarning,
-                                unheardWarningStartedAt: self.unheardPlaybackWarningStartedAt,
-                                now: Date()
-                            )
-                        },
-                        stashEvidence: { self.unexpectedCaptureStopEvidence = $0 },
-                        tearDown: {
-                            let stopEvent = self.audioInactivityDetector.stopRecording()
-                            self.isMicBoostPromptVisible = false
-                            self.audioRouteWarning = nil
-                            self.systemAudioDegradationWarning = nil
-                            return stopEvent
-                        }
-                    )
+                    // live value. Stopping resets capture's system-audio
+                    // status and clears the warnings, so stash the evidence
+                    // first, then tear the live warnings down.
+                    if self.state == .recording {
+                        self.unexpectedCaptureStopEvidence = MeetingCaptureStopEvidence(
+                            systemAudioStatus: self.capture.systemAudioStatus,
+                            degradationWarning: self.systemAudioDegradationWarning,
+                            unheardWarningStartedAt: self.unheardPlaybackWarningStartedAt,
+                            now: Date()
+                        )
+                    }
+                    event = self.audioInactivityDetector.stopRecording()
+                    self.isMicBoostPromptVisible = false
+                    self.audioRouteWarning = nil
+                    self.systemAudioDegradationWarning = nil
                 }
                 self.applyAudioInactivityEvent(event)
             }
@@ -92,7 +65,7 @@ extension MeetingSessionController {
         capture.$audioLevel
             .sink { [weak self] level in
                 guard let self else { return }
-                self.mirrorMicLevel(level)
+                self.audioLevels.updateMic(level)
                 self.latestMicLevel = level
                 self.observeAudioActivity()
             }
@@ -101,7 +74,7 @@ extension MeetingSessionController {
         capture.$systemLevel
             .sink { [weak self] level in
                 guard let self else { return }
-                self.mirrorSystemLevel(level)
+                self.audioLevels.updateSystem(level)
                 self.latestSystemLevel = level
                 self.observeAudioActivity()
             }
@@ -161,7 +134,7 @@ extension MeetingSessionController {
                     level: level,
                     engine: "meeting",
                     event: "system_audio_status_changed",
-                    message: self.systemAudioStatusMessage(for: status),
+                    message: MeetingSystemAudioStatusCopy.message(for: status),
                     context: self.baseDiagnosticsContext(
                         extra: [
                             "system_audio_status": status.diagnosticName,

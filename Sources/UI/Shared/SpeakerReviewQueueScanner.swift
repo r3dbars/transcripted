@@ -51,16 +51,7 @@ struct SpeakerPendingReviewItem: Identifiable, Sendable {
     }
 
     var speakerLabel: String {
-        "\(channelPrefix)/\(sourceName)"
-    }
-
-    private var channelPrefix: String {
-        switch channel {
-        case .mic:
-            return "Mic"
-        case .system:
-            return "System"
-        }
+        "\(SpeakerReviewQueueScanner.channelPrefix(for: channel))/\(sourceName)"
     }
 }
 
@@ -255,13 +246,6 @@ enum SpeakerReviewQueueScanner {
             }
             return lhs.speakerLabel.localizedCaseInsensitiveCompare(rhs.speakerLabel) == .orderedAscending
         }
-    }
-
-    /// True when the transcript lists any `db_pending` speaker. Without one,
-    /// `pendingItems` is empty whatever the current profiles are.
-    static func hasPendingSpeakers(in markdown: String) -> Bool {
-        guard let document = TranscriptFrontmatter.document(in: markdown) else { return false }
-        return frontmatterSpeakers(from: document.lines).contains { $0.source == "db_pending" }
     }
 
     static func pendingItems(
@@ -664,7 +648,7 @@ enum SpeakerReviewQueueScanner {
         return nil
     }
 
-    private static func channelPrefix(for channel: SpeakerReviewChannel) -> String {
+    fileprivate static func channelPrefix(for channel: SpeakerReviewChannel) -> String {
         switch channel {
         case .mic:
             return "Mic"

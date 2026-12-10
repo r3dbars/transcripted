@@ -25,7 +25,7 @@ public enum ImportedRecordingDate {
         // audio was actually captured, which is what an imported note should show.
         // Ignore implausible dates (future, or sentinel/zero values) so a bogus tag
         // never becomes the note date — fall through to the file system instead.
-        if let embeddedDate = await embeddedRecordingDate(from: sourceURL),
+        if let embeddedDate = await embeddedRecordingDate(from: AVURLAsset(url: sourceURL)),
            isPlausibleEmbeddedDate(embeddedDate, now: now) {
             return embeddedDate
         }
@@ -80,11 +80,6 @@ public enum ImportedRecordingDate {
             .min()
     }
 
-    public static func embeddedRecordingDate(from sourceURL: URL) async -> Date? {
-        let asset = AVURLAsset(url: sourceURL)
-        return await embeddedRecordingDate(from: asset)
-    }
-
     public static func embeddedRecordingDate(from asset: AVURLAsset) async -> Date? {
         if let creationDate = try? await asset.load(.creationDate),
            let date = await metadataDate(creationDate) {
@@ -123,10 +118,6 @@ public enum ImportedRecordingDate {
         .compactMap { $0 }
         .joined(separator: " ")
         .lowercased()
-    }
-
-    public static func isRecordingDateMetadata(_ item: AVMetadataItem) -> Bool {
-        isRecordingDateMetadata(keyString: metadataKeyString(for: item))
     }
 
     /// True only for metadata that records when the audio was captured. Dates that

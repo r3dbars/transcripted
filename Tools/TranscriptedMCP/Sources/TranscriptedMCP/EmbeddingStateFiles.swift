@@ -70,13 +70,6 @@ struct EmbeddingRememberedFailure: Codable, Equatable, Sendable {
     var count: Int?
     var at: Date?
 
-    init(program: EmbeddingFileStamp, reason: Reason, count: Int? = nil, at: Date? = nil) {
-        self.program = program
-        self.reason = reason
-        self.count = count
-        self.at = at
-    }
-
     /// Plain sentence for `status`. No paths.
     var sentence: String {
         switch reason {

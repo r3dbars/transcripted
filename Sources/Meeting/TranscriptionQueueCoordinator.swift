@@ -1,27 +1,10 @@
 // TranscriptionQueueCoordinator.swift
-// Background-transcription queue/dispatch bookkeeping extracted from
-// MeetingSessionController (audit 2026-07-08 wave 2, W2-B). Pure code motion —
-// no behavior change. This is a plain owned object (not an ObservableObject);
-// MeetingSessionController still owns the state machine and @Published
-// surface. Job dispatch reaches back into the controller (`state`,
-// `displayStatus`, `taskManager`, and related meeting bookkeeping) via
-// `controller`. As of the 2026-08 state-collapse audit, this coordinator no
-// longer drives `state`/`displayStatus` directly — it reports outcomes
-// through narrow controller methods (`transcriptionJobDidStart()`,
-// `transcriptionJobFailedToPrepare(message:)`, `transcriptionWorkContinues()`,
-// `transcriptionQueueSettled()`) and the controller's `transition(to:reason:)`
-// owns the actual transition. The old `setState`/`setDisplayStatus` seam is
-// gone.
-//
-// MeetingSessionController.QueuedTranscriptionJob and
-// MeetingSessionController.BackgroundTranscriptionWorkSnapshot stay
-// resolvable via typealiases on the controller so every existing reference
-// keeps compiling unchanged.
+// Background-transcription queue and dispatch for MeetingSessionController.
+// Reports outcomes through the controller's transcriptionJob* methods; never writes state itself.
 
 import Foundation
 import TranscriptedCore
 
-@available(macOS 14.0, *)
 @MainActor
 final class TranscriptionQueueCoordinator {
     struct QueuedTranscriptionJob {
@@ -100,14 +83,14 @@ final class TranscriptionQueueCoordinator {
 
     unowned let controller: MeetingSessionController
     /// Where every queued request picks up People-in-the-room.
-    let requestBuilder: MeetingTranscriptionRequestBuilder
+    let requestBuilder = MeetingTranscriptionRequestBuilder()
 
     var queuedTranscriptionJobs: [QueuedTranscriptionJob] = []
     var preparingQueuedTranscriptionJob: QueuedTranscriptionJob?
     var queuedTranscriptionStartTask: Task<Void, Never>?
     private var queuedRuntimeDiagnosticsJobIDs: Set<UUID> = []
-    private let importedQueueJournalDirectory: URL
-    private let importedAudioScratchDirectory: URL
+    private let importedQueueJournalDirectory = MeetingStoragePaths.importedTranscriptionQueueFolder
+    private let importedAudioScratchDirectory = MeetingStoragePaths.recordingsScratch
 
     var isPreparingQueuedTranscriptionStart: Bool {
         preparingQueuedTranscriptionJob != nil || queuedTranscriptionStartTask != nil
@@ -127,20 +110,8 @@ final class TranscriptionQueueCoordinator {
         )
     }
 
-    private var canStartQueuedTranscriptionImmediately: Bool {
-        canStartQueuedTranscriptionImmediately(snapshot: currentBackgroundTranscriptionWorkSnapshot)
-    }
-
-    init(
-        controller: MeetingSessionController,
-        importedQueueJournalDirectory: URL = MeetingStoragePaths.importedTranscriptionQueueFolder,
-        importedAudioScratchDirectory: URL = MeetingStoragePaths.recordingsScratch,
-        requestBuilder: MeetingTranscriptionRequestBuilder = MeetingTranscriptionRequestBuilder()
-    ) {
+    init(controller: MeetingSessionController) {
         self.controller = controller
-        self.requestBuilder = requestBuilder
-        self.importedQueueJournalDirectory = importedQueueJournalDirectory
-        self.importedAudioScratchDirectory = importedAudioScratchDirectory
     }
 
     func enqueueTranscriptionJob(
@@ -231,18 +202,11 @@ final class TranscriptionQueueCoordinator {
             scratchDirectory: importedAudioScratchDirectory
         )
         job.importedRecoverySession = session
-
-        if canStartQueuedTranscriptionImmediately {
-            startQueuedTranscription(job)
-            return .startedImmediately
-        }
-
-        queuedTranscriptionJobs.append(job)
-        return .queued(position: queuedTranscriptionJobs.count)
+        return enqueue(job)
     }
 
     private func enqueue(_ job: QueuedTranscriptionJob) -> QueueInsertionOutcome {
-        if canStartQueuedTranscriptionImmediately {
+        if canStartQueuedTranscriptionImmediately(snapshot: currentBackgroundTranscriptionWorkSnapshot) {
             startQueuedTranscription(job)
             return .startedImmediately
         }
@@ -486,19 +450,14 @@ final class TranscriptionQueueCoordinator {
     private func canStartQueuedTranscriptionImmediately(
         snapshot: BackgroundTranscriptionWorkSnapshot
     ) -> Bool {
-        MeetingSessionUIPolicy.canStartQueuedTranscription(
-            activeTranscriptions: snapshot.activeCount,
-            isPreparingQueuedTranscriptionStart: isPreparingQueuedTranscriptionStart
-        )
+        snapshot.activeCount == 0 && !isPreparingQueuedTranscriptionStart
     }
 
     func hasVisibleBackgroundTranscriptionWork(
         snapshot: BackgroundTranscriptionWorkSnapshot
     ) -> Bool {
-        MeetingSessionUIPolicy.shouldShowTranscribing(
-            activeTranscriptions: snapshot.activeCount + (isPreparingQueuedTranscriptionStart ? 1 : 0),
-            queuedTranscriptions: queuedTranscriptionJobs.count
-        )
+        snapshot.activeCount + (isPreparingQueuedTranscriptionStart ? 1 : 0) > 0
+            || queuedTranscriptionJobs.count > 0
     }
 
     func handleBackgroundTranscriptionWorkChanged() {
@@ -531,8 +490,7 @@ final class TranscriptionQueueCoordinator {
         return queuedTranscriptionJobs.removeFirst()
     }
 
-    @discardableResult
-    func recoverImportedAudioJobs() -> Int {
+    func recoverImportedAudioJobs() {
         let records = ImportedTranscriptionQueueJournal.load(
             journalDirectory: importedQueueJournalDirectory
         )
@@ -700,7 +658,6 @@ final class TranscriptionQueueCoordinator {
         if recovered > 0 {
             handleBackgroundTranscriptionWorkChanged()
         }
-        return recovered
     }
 
     func prepareImportedScratchCleanup(for job: QueuedTranscriptionJob) -> Bool {
@@ -732,10 +689,7 @@ final class TranscriptionQueueCoordinator {
     ) {
         guard !hasVisibleBackgroundTranscriptionWork(snapshot: snapshot) else { return }
         guard !controller.isCaptureSessionActive else { return }
-        if MeetingSessionUIPolicy.shouldClearTranscriptionTriggerAfterBackgroundWork(
-            hasTerminalOutcome: controller.lastTerminalTranscriptionOutcome != nil,
-            hasSpeakerReviewWork: snapshot.speakerNamingRequest != nil
-        ) {
+        if controller.lastTerminalTranscriptionOutcome != nil, snapshot.speakerNamingRequest == nil {
             controller.activeTranscriptionTrigger = .unknown
         }
 

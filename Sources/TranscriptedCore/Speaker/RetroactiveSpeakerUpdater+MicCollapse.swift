@@ -49,7 +49,7 @@ extension TranscriptSaver {
 
             do {
                 try TranscriptFileRewrite.write(content, to: transcriptURL)
-                restrictTranscriptToOwnerOnly(transcriptURL)
+                FileManager.default.restrictToOwnerOnly(atPath: transcriptURL.path)
             } catch {
                 AppLogger.pipeline.error("Failed to write collapsed transcript", ["error": error.localizedDescription])
                 return false
@@ -132,7 +132,7 @@ extension TranscriptSaver {
 
             do {
                 try TranscriptFileRewrite.write(content, to: transcriptURL)
-                restrictTranscriptToOwnerOnly(transcriptURL)
+                FileManager.default.restrictToOwnerOnly(atPath: transcriptURL.path)
             } catch {
                 AppLogger.pipeline.error("Failed to write discarded speaker metadata", ["error": error.localizedDescription])
                 return false

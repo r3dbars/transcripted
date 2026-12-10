@@ -14,7 +14,7 @@ public enum DiarizationBackend: String, CaseIterable, Sendable, Codable {
     /// NVIDIA Nemotron 3 Diarization via FluidAudio (streaming Sortformer
     /// successor, up to 8 speakers, 10 ms frames). The app's default. It emits no speaker embeddings, so `DiarizationService` derives
     /// one per turn with the injected `SpeakerSegmentEmbedder`, or with
-    /// `FluidWeSpeakerSegmentEmbedder` when none is injected.
+    /// `FluidOfflineWeSpeakerSegmentEmbedder` when none is injected.
     case nemotron
 }
 

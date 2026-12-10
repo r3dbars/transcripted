@@ -10,7 +10,6 @@ import Combine
 import Foundation
 import TranscriptedCore
 
-@available(macOS 14.0, *)
 @MainActor
 extension MeetingSessionController {
     private enum CaptureOutcome: String {
@@ -63,7 +62,7 @@ extension MeetingSessionController {
             )
             // The caller did not start a recording. Returning false keeps a
             // prompt action from treating a competing start as accepted.
-            return admission.acceptsRecord
+            return false
         case .ignoredActiveCapture:
             DiagnosticsTrail.record(
                 engine: "meeting",
@@ -74,7 +73,7 @@ extension MeetingSessionController {
             // The caller did not start a recording. Returning false keeps a
             // prompt or menu action from treating an already-active capture
             // as an accepted Record.
-            return admission.acceptsRecord
+            return false
         case .accepted:
             break
         }
@@ -233,8 +232,10 @@ extension MeetingSessionController {
             let pipelineSnapshot = capture.pipelineDiagnosticsSnapshot(
                 overrideSystemAudioStatus: capture.startFailureStage == .systemAudio ? .failed : nil
             )
-            let microphoneGranted = microphoneGrantedFromSnapshot()
-            let failureKind = meetingStartFailureKind(
+            let microphoneGranted = MeetingStartFailureClassifier.microphoneGranted(
+                from: TelemetryPermissionSnapshot.shared.current()
+            )
+            let failureKind = MeetingStartFailureClassifier.kind(
                 from: gatedFailureMessage,
                 stage: capture.startFailureStage.rawValue,
                 microphoneGranted: microphoneGranted,
@@ -434,10 +435,11 @@ extension MeetingSessionController {
         let micAttenuatedByCallApp = MeetingCaptureVolumeDiagnostics.isVoiceProcessedUnrecovered(in: stopCaptureDiagnostics)
         let micBoostOutcome = micBoostPromptOutcomeForSavedCapture()
         stopCaptureDiagnostics["mic_boost_prompt"] = micBoostOutcome.rawValue
-        stopCaptureDiagnostics["stop_cause"] = MeetingCaptureStopCause.requested(
+        let stopCause = MeetingCaptureStopCause.requested(
             internalCause: capture.internalStopCause,
             reason: reason.rawValue
         )
+        stopCaptureDiagnostics["stop_cause"] = stopCause
         var finalizedHealthInfo = recordingSnapshot.healthInfo
         if systemAudioSkippedByChoice {
             finalizedHealthInfo = finalizedHealthInfo.markingSystemAudioSkippedByChoice()
@@ -477,10 +479,6 @@ extension MeetingSessionController {
                 "quality_reason": finalizedHealthInfo.qualityReason.rawValue,
                 "audio_gaps": "\(finalizedHealthInfo.audioGaps)",
                 "device_switches": "\(finalizedHealthInfo.deviceSwitches)",
-                "stop_cause": MeetingCaptureStopCause.requested(
-                    internalCause: capture.internalStopCause,
-                    reason: reason.rawValue
-                ),
             ],
             uniquingKeysWith: { _, new in new }
         )
@@ -505,10 +503,6 @@ extension MeetingSessionController {
                     "gap_count_bucket": AnalyticsReporter.countBucket(finalizedHealthInfo.audioGaps),
                     "reason": reason.rawValue,
                     "route_change_count_bucket": AnalyticsReporter.countBucket(finalizedHealthInfo.deviceSwitches),
-                    "stop_cause": MeetingCaptureStopCause.requested(
-                        internalCause: capture.internalStopCause,
-                        reason: reason.rawValue
-                    ),
                     "system_stream_present": boolString(stopResult.systemURL != nil),
                     "stop_timed_out": boolString(stopResult.didTimeOut),
                     "trigger": recordingSnapshot.trigger.rawValue,
@@ -569,10 +563,7 @@ extension MeetingSessionController {
                     extra: [
                         "capture_outcome": captureOutcome,
                         "reason": reason.rawValue,
-                        "stop_cause": MeetingCaptureStopCause.requested(
-                            internalCause: capture.internalStopCause,
-                            reason: reason.rawValue
-                        ),
+                        "stop_cause": stopCause,
                         "preserved_for_retry": boolString(preserved)
                     ]
                 )
@@ -600,10 +591,7 @@ extension MeetingSessionController {
                     extra: [
                         "capture_outcome": captureOutcome,
                         "reason": reason.rawValue,
-                        "stop_cause": MeetingCaptureStopCause.requested(
-                            internalCause: capture.internalStopCause,
-                            reason: reason.rawValue
-                        ),
+                        "stop_cause": stopCause,
                         "system_file_present": boolString(false),
                         "preserved_for_retry": boolString(preserved)
                     ]

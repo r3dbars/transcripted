@@ -15,14 +15,9 @@ STAGED_APP_BINARY="$BUILD_DIR/$APP_NAME-bin"
 LOCAL_ENTITLEMENTS="config/entitlements/local.plist"
 SIGN_IDENTITY="${SIGN_IDENTITY:-${SIGNING_IDENTITY:-}}"
 OPEN_APP_AFTER_BUILD="${OPEN_APP_AFTER_BUILD:-1}"
-BUNDLE_PARAKEET_MODELS="${BUNDLE_PARAKEET_MODELS:-0}"
-# The ReDimNet2 voiceprint model is 15 MB, so even --thin builds carry it.
+# The ReDimNet2 voiceprint model (15 MB) is bundled when it is in the local cache.
 # BUNDLE_VOICEPRINT_MODEL=0 leaves it out to try the app's fallback model.
 BUNDLE_VOICEPRINT_MODEL="${BUNDLE_VOICEPRINT_MODEL:-1}"
-# Lab builds compile in the hill-climb lab control channel
-# (Sources/App/LabControlChannel.swift). Local dev only: never distribute
-# one. build-beta.sh refuses this flag and rejects any binary that has it.
-TRANSCRIPTED_LAB_BUILD="${TRANSCRIPTED_LAB_BUILD:-0}"
 SWIFTC_NUM_THREADS="${SWIFTC_NUM_THREADS:-$(sysctl -n hw.ncpu 2>/dev/null || printf '8')}"
 MCP_PACKAGE_DIR="Tools/TranscriptedMCP"
 MCP_BINARY="$MCP_PACKAGE_DIR/.build/release/transcripted-mcp"
@@ -35,7 +30,6 @@ DEPS_ARCHIVE="deps-libs/libDraftDeps.a"
 DEPS_BUILD_STAMP="deps-libs/.build-deps-stamp"
 DEPS_MODULE_ROOT="deps-modules"
 DEPS_FRAMEWORK_ROOT="deps-frameworks"
-ESPEAK_FRAMEWORK="$DEPS_FRAMEWORK_ROOT/ESpeakNG.framework"
 SENTRY_FRAMEWORK="$DEPS_FRAMEWORK_ROOT/Sentry.framework"
 SPARKLE_FRAMEWORK="$DEPS_FRAMEWORK_ROOT/Sparkle.framework"
 TRANSCRIPTED_CORE_MODULE="$DEPS_MODULE_ROOT/TranscriptedCore.swiftmodule/arm64-apple-macos.swiftmodule"
@@ -50,18 +44,9 @@ while [ "$#" -gt 0 ]; do
         --open)
             OPEN_APP_AFTER_BUILD=1
             ;;
-        --thin)
-            BUNDLE_PARAKEET_MODELS=0
-            ;;
-        --full)
-            BUNDLE_PARAKEET_MODELS=1
-            ;;
-        --lab)
-            TRANSCRIPTED_LAB_BUILD=1
-            ;;
         *)
             echo "Unknown option: $1"
-            echo "Usage: bash build.sh [--no-open] [--thin|--full] [--lab]"
+            echo "Usage: bash build.sh [--no-open|--open]"
             exit 1
             ;;
     esac
@@ -444,31 +429,6 @@ echo "Building Transcripted..."
 refuse_if_bundle_running "$APP_BUNDLE"
 ensure_build_prerequisites
 ensure_deps_ready
-ORIGINAL_SENTRY_RELEASE_WAS_SET=0
-ORIGINAL_SENTRY_DIST_WAS_SET=0
-if [ "${SENTRY_RELEASE+x}" = "x" ]; then
-    ORIGINAL_SENTRY_RELEASE_WAS_SET=1
-    ORIGINAL_SENTRY_RELEASE="$SENTRY_RELEASE"
-fi
-if [ "${SENTRY_DIST+x}" = "x" ]; then
-    ORIGINAL_SENTRY_DIST_WAS_SET=1
-    ORIGINAL_SENTRY_DIST="$SENTRY_DIST"
-fi
-SENTRY_METADATA="$(python3 scripts/release/sentry-release-metadata.py --format shell Info.plist)"
-eval "$SENTRY_METADATA"
-BUILD_SENTRY_RELEASE="$SENTRY_RELEASE"
-BUILD_SENTRY_DIST="$SENTRY_DIST"
-if [ "$ORIGINAL_SENTRY_RELEASE_WAS_SET" = "1" ]; then
-    export SENTRY_RELEASE="$ORIGINAL_SENTRY_RELEASE"
-else
-    unset SENTRY_RELEASE
-fi
-if [ "$ORIGINAL_SENTRY_DIST_WAS_SET" = "1" ]; then
-    export SENTRY_DIST="$ORIGINAL_SENTRY_DIST"
-else
-    unset SENTRY_DIST
-fi
-echo "Sentry metadata: release=$BUILD_SENTRY_RELEASE dist=$BUILD_SENTRY_DIST"
 
 # Clean
 rm -rf "$BUILD_DIR"
@@ -480,54 +440,7 @@ mkdir -p "$APP_BUNDLE/Contents/Helpers"
 echo "Bundling Cohere Nano’s local dictation runtime..."
 bash scripts/models/cohere-nano/bundle.sh "$APP_BUNDLE" "$BUILD_DIR/cohere-nano"
 
-# Bundle the Parakeet model directory used by the runtime loader.
-PARAKEET_MODELS_ROOT="$HOME/Library/Application Support/FluidAudio/Models"
-PARAKEET_BUNDLE_DIR="$APP_BUNDLE/Contents/Resources/parakeet-models"
-# FluidAudio 0.15.x cache folder name (no -coreml suffix); AsrModels.load(from:)
-# resolves <parent>/<folderName>, so the bundled dir must use this exact name.
-PARAKEET_MODEL_DIR="parakeet-tdt-0.6b-v3"
-
-bundled_parakeet_models=false
-model_src="$PARAKEET_MODELS_ROOT/$PARAKEET_MODEL_DIR"
-if [ ! -d "$model_src" ]; then
-    # Dev machine still on a pre-0.15 cache layout.
-    model_src="$PARAKEET_MODELS_ROOT/parakeet-tdt-0.6b-v3-coreml"
-fi
-if [ "$BUNDLE_PARAKEET_MODELS" = "0" ]; then
-    echo "Skipping bundled Parakeet models (--thin); runtime download starts quietly after launch."
-else
-    mkdir -p "$PARAKEET_BUNDLE_DIR"
-    # JointDecisionv3.mlmodelc is required by FluidAudio 0.15.x; bundling without it
-    # would make the runtime loader try to download into the signed app bundle.
-    if [ -d "$model_src/Encoder.mlmodelc" ] && [ -d "$model_src/JointDecisionv3.mlmodelc" ]; then
-        echo "Bundling Parakeet models from $model_src..."
-        rm -rf "$PARAKEET_BUNDLE_DIR/$PARAKEET_MODEL_DIR"
-        ditto "$model_src" "$PARAKEET_BUNDLE_DIR/$PARAKEET_MODEL_DIR"
-        bundled_parakeet_models=true
-    elif [ -d "$model_src/Encoder.mlmodelc" ]; then
-        echo "Parakeet cache at $model_src predates FluidAudio 0.15 (missing JointDecisionv3.mlmodelc) — skipping bundling"
-    fi
-fi
-
-if [ "$BUNDLE_PARAKEET_MODELS" != "0" ] && [ "$bundled_parakeet_models" = false ]; then
-    echo "Parakeet models not found — Parakeet engine will attempt runtime download"
-fi
-
-# Bundle the ERes2Net speaker-embedding CoreML model — OFF by default.
-# The weights derive from VoxCeleb2 (research-only license), so distribution builds
-# must NOT redistribute them. Local/dev testing still works without bundling because
-# the app resolves the model from the FluidAudio Models cache at runtime. To make a
-# self-contained local build that bundles the model, set TRANSCRIPTED_BUNDLE_ERES2NET=1.
-ERES2NET_SRC="$HOME/Library/Application Support/FluidAudio/Models/eres2net-embedding"
-ERES2NET_DEST="$APP_BUNDLE/Contents/Resources/eres2net-embedding"
-if [ "${TRANSCRIPTED_BUNDLE_ERES2NET:-0}" = "1" ] && [ -d "$ERES2NET_SRC/Model.mlmodelc" ]; then
-    echo "Bundling ERes2Net speaker-embedding model (TRANSCRIPTED_BUNDLE_ERES2NET=1)..."
-    mkdir -p "$ERES2NET_DEST"
-    rm -rf "$ERES2NET_DEST/Model.mlmodelc"
-    ditto "$ERES2NET_SRC/Model.mlmodelc" "$ERES2NET_DEST/Model.mlmodelc"
-else
-    echo "ERes2Net model not bundled (default; VoxCeleb2 license) — runtime uses the local cache. Set TRANSCRIPTED_BUNDLE_ERES2NET=1 to bundle for a local build."
-fi
+# Parakeet downloads at first launch on local builds; build-beta.sh bundles it.
 
 # Bundle the ReDimNet2 b4 voiceprint model, the default speaker voiceprint.
 # Best effort here: without it the app falls back to its previous voiceprint
@@ -569,9 +482,6 @@ compile_app_icon "$APP_BUNDLE"
 bundle_mcp_server
 bundle_llama_server
 
-# Unified dependencies (FluidAudio + WhisperKit)
-echo "Dependencies found"
-
 # Shared frameworks/linker/source arguments — single source of truth with
 # build-beta.sh so dev and shipped builds cannot diverge.
 source "$ENTRYPOINT_DIR/lib/swiftc-app-args.sh"
@@ -579,15 +489,7 @@ build_app_swiftc_args
 # Local/debug builds compile the agent test control surface. Release
 # builds (build-beta.sh) never set this flag and fail if the compiled
 # binary contains the channel's env-var name.
-echo "DEBUG CONTROL: compiling the test control surface (-D TRANSCRIPTED_DEBUG_CONTROL). Absent from release builds."
-APP_SWIFTC_TAIL_ARGS+=(-D TRANSCRIPTED_DEBUG_CONTROL)
-if [ "$TRANSCRIPTED_LAB_BUILD" = "1" ]; then
-    echo "LAB BUILD: compiling in the lab control channel (-D TRANSCRIPTED_LAB_CONTROL). Local use only; never distribute this app."
-    APP_SWIFTC_TAIL_ARGS+=(-D TRANSCRIPTED_LAB_CONTROL)
-fi
 
-# ESpeakNG.framework is only present on FluidAudio < 0.15 deps builds.
-[ -d "$ESPEAK_FRAMEWORK" ] && cp -R "$ESPEAK_FRAMEWORK" "$APP_BUNDLE/Contents/Frameworks/"
 cp -R "$SENTRY_FRAMEWORK" "$APP_BUNDLE/Contents/Frameworks/"
 cp -R "$SPARKLE_FRAMEWORK" "$APP_BUNDLE/Contents/Frameworks/"
 
@@ -663,10 +565,7 @@ else
 fi
 
 echo "Checking performance budget..."
-PERFORMANCE_BUDGET_ARGS=(--app "$APP_BUNDLE")
-if [ "$BUNDLE_PARAKEET_MODELS" = "0" ]; then
-    PERFORMANCE_BUDGET_ARGS+=(--allow-missing-parakeet-model --max-app-mb 220 --max-resources-mb 80)
-fi
+PERFORMANCE_BUDGET_ARGS=(--app "$APP_BUNDLE" --allow-missing-parakeet-model --max-app-mb 220 --max-resources-mb 80)
 # The launch smoke (above) writes the interactive-readiness report; score its
 # launch-to-interactive latency when it ran. Skipped smoke → no report → skip
 # the budget rather than fail on a file that was intentionally not produced.
@@ -675,60 +574,6 @@ if [ "$LAUNCH_SMOKE_RAN" = "1" ] && [ -s "$LAUNCH_UI_SMOKE_REPORT" ]; then
     # CI sets TRANSCRIPTED_MAX_LAUNCH_INTERACTIVE_MS (more headroom in the
     # owner's Mac's job VM); everywhere else it stays 3000.
     PERFORMANCE_BUDGET_ARGS+=(--launch-ui-smoke "$LAUNCH_UI_SMOKE_REPORT" --max-launch-interactive-ms "${TRANSCRIPTED_MAX_LAUNCH_INTERACTIVE_MS:-3000}")
-fi
-
-# Runtime dictation-latency budgets, scored against this machine's local event
-# log. Until now these were never evaluated here: the budgets live in
-# performance-budget.rb but nothing passed --events, so a 4x overshoot could sit
-# in production unnoticed.
-#
-# OPT-IN (TRANSCRIPTED_RUNTIME_BUDGET=1). The log was produced by whatever
-# binary the developer ran over the last two weeks, not by the build under
-# test, so a red result cannot be attributed to the change being built and a
-# fresh clone passes vacuously. Keeping the authoritative build hermetic
-# matters more than a gate that fails on ambient data; opt in to score it,
-# and the same ratchets apply. Skipped when there is no log either way.
-#
-# The ceilings below are RATCHET values, not targets. They are set just above
-# what this path actually measured on 2026-08-24 so the gate catches any further
-# regression, which is strictly more than it caught before. The real targets are
-# the defaults in performance-budget.rb — currently 250ms fast-start / 250ms
-# request-to-recording / 350ms start-to-first-sample / 0.05 RTF / 0 fallbacks.
-# Every number here must only ever move DOWN, toward those defaults. Raising one
-# to make a build pass defeats the point; fix the regression or say plainly in
-# the commit why the ceiling moved.
-#
-# Measured 2026-08-24 (n≈190): fast-start p95 711, request-to-recording p95 1089,
-# start-to-first-sample p95 814, RTF p95 0.051, fallback events 27,
-# stop-to-paste p95 741, stop-to-done p95 903.
-TRANSCRIPTED_EVENTS_LOG="${TRANSCRIPTED_EVENTS_LOG:-$HOME/Library/Application Support/Transcripted/logs/events.jsonl}"
-if [ "${TRANSCRIPTED_RUNTIME_BUDGET:-0}" = "1" ] && [ -s "$TRANSCRIPTED_EVENTS_LOG" ]; then
-    # Only score the recent window. events.jsonl is append-only across app
-    # versions, so an unbounded read would gate today's build on latency from a
-    # build nobody runs any more.
-    runtime_budget_since="$(date -u -v-14d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || true)"
-    PERFORMANCE_BUDGET_ARGS+=(--events "$TRANSCRIPTED_EVENTS_LOG")
-    [ -n "$runtime_budget_since" ] && PERFORMANCE_BUDGET_ARGS+=(--events-since "$runtime_budget_since")
-    PERFORMANCE_BUDGET_ARGS+=(
-        --max-transcription-p95-rtf 0.06
-        # Decode seconds scale with dictation length, so RTF is the real gate;
-        # this ceiling only stops the aspirational 0.5s default from failing a
-        # machine whose recent dictations run long. Same 20-sample floor as
-        # the latency budgets so ten long dictations cannot decide it.
-        --max-transcription-p95-s 1.5
-        --min-transcription-samples 20
-        --max-dictation-fast-start-p95-ms 900
-        --max-dictation-request-to-recording-p95-ms 1300
-        --max-dictation-start-to-first-sample-p95-ms 1000
-        # Fallback/retry events as a fraction of fast-start samples; a raw
-        # count over a two-week window fails on dictation volume, not on
-        # regression. Measured 2026-08-24: 27 over ~190 samples (~0.14).
-        --max-dictation-fast-start-fallback-rate 0.25
-        --max-dictation-stop-to-paste-p95-ms 850
-        --max-dictation-stop-to-done-p95-ms 1100
-    )
-elif [ "${TRANSCRIPTED_RUNTIME_BUDGET:-0}" != "1" ]; then
-    echo "Runtime dictation-latency budgets not scored (set TRANSCRIPTED_RUNTIME_BUDGET=1 to score the local event log against the ratchet ceilings)."
 fi
 
 scripts/ops/performance-budget.rb "${PERFORMANCE_BUDGET_ARGS[@]}"

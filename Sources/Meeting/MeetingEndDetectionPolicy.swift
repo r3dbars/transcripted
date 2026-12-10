@@ -186,9 +186,9 @@ struct MeetingEndDetectionPolicy {
     /// two missed 5 s polls plus slack.
     static let sampleFreshness: TimeInterval = 12
 
-    let inactivityInterval: TimeInterval
-    let countdownInterval: TimeInterval
-    let maximumSampleGap: TimeInterval
+    let inactivityInterval: TimeInterval = 10
+    let countdownInterval: TimeInterval = 30
+    let maximumSampleGap: TimeInterval = MeetingEndDetectionPolicy.sampleFreshness
     private var lastSampleAt: TimeInterval?
     /// When the newest reliable inactive read was actually sampled, which can
     /// be seconds before the moment it was delivered. Only a read sampled at or
@@ -198,13 +198,6 @@ struct MeetingEndDetectionPolicy {
     private var inactiveSince: TimeInterval?
     private var deadline: TimeInterval?
     private var suppressed = false
-
-    init(inactivityInterval: TimeInterval = 10, countdownInterval: TimeInterval = 30,
-         maximumSampleGap: TimeInterval = MeetingEndDetectionPolicy.sampleFreshness) {
-        self.inactivityInterval = inactivityInterval
-        self.countdownInterval = countdownInterval
-        self.maximumSampleGap = maximumSampleGap
-    }
 
     /// `sampledAt` is when the sensor actually read the system; `now` is when
     /// that read arrived. Every interval runs on sample time, so the deadline

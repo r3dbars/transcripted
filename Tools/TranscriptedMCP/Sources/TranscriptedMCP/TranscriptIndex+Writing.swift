@@ -3,16 +3,8 @@ import SQLite3
 
 // MARK: - Writing day files
 //
-// Indexing and queries for `Writing_<date>.md` day files, kept out of
-// TranscriptIndex.swift (already a hotspot). The shape mirrors the dictation
-// day code there: `writing_days` + `writing_entries` + FTS5 (tables in
-// TranscriptIndex+Schema.swift). Writing is found by the shared word search
-// (TranscriptIndex+WordSearch.swift) and, like the other kinds, by the
-// meaning index (MeaningStore cuts its entries into passages).
-//
-// Everything here runs on `queue` against `db`, the same serial queue and
-// connection the rest of TranscriptIndex uses; statements go through the shared
-// helpers in SQLiteHelpers.swift.
+// Indexing and queries for `Writing_<date>.md` day files: `writing_days` +
+// `writing_entries` + FTS5, on the shared `queue` and `db`.
 
 extension TranscriptIndex {
     /// Index one writing day file inside an active reconcile transaction/savepoint.

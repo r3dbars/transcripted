@@ -64,8 +64,7 @@ extension CoreAudioSystemAudioCapture {
             case .formatChange: tapDiagnostics.formatReconnects += 1
             case .silentAfterWake: tapDiagnostics.silentAfterWakeReconnects += 1
             case .silentWhilePlaying: tapDiagnostics.silentPlaybackReconnects += 1
-            case .overflow: tapDiagnostics.overflowReconnects += 1
-            case .noFirstBuffer: tapDiagnostics.noFirstBufferReconnects += 1
+            case .overflow, .noFirstBuffer: break
             }
             AppLogger.audioSystem.info("System audio reconnecting", ["trigger": trigger.rawValue])
             recovery.send(Self.recoveryEvent(

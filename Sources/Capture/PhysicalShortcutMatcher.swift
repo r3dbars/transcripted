@@ -61,10 +61,6 @@ struct PushToTalkTapTracker {
         otherKeyPressed = true
     }
 
-    func isTap(releasedAt uptime: TimeInterval) -> Bool {
-        release(at: uptime) == .tap
-    }
-
     func release(at uptime: TimeInterval) -> DictationKeyRelease {
         DictationHoldKeyTapPolicy.release(heldSeconds: uptime - pressUptime, otherKeyPressed: otherKeyPressed)
     }
@@ -174,37 +170,6 @@ enum PhysicalShortcutMatcher {
         isDictating: Bool
     ) -> Bool {
         !isDictating && secondsSinceLastTypedKey >= typingWindowForModifierCombos
-    }
-
-    /// Gates queued physical shortcut callbacks to the registered-hotkey window.
-    /// Presses are dropped once `unregisterHotkey()` clears routing (so a late
-    /// queued MainActor Task can't start dictation or toggle a meeting during
-    /// wake recovery or shutdown); releases and combo drops still pass through
-    /// so a take that already started can end cleanly.
-    static func shouldRoute(
-        _ action: PhysicalShortcutAction,
-        phase: PhysicalShortcutPhase,
-        isHotkeyRoutingActive: Bool
-    ) -> Bool {
-        if phase == .press {
-            return isHotkeyRoutingActive
-        }
-        return true
-    }
-
-    static func shouldActivateDelayedModifierPress(
-        current: DelayedModifierShortcutPress?,
-        expected: DelayedModifierShortcutPress
-    ) -> Bool {
-        current == expected
-    }
-
-    static func shouldSynthesizePushToTalkRelease(
-        activeKeyCode: UInt32?,
-        isPhysicallyDown: (UInt32) -> Bool
-    ) -> Bool {
-        guard let activeKeyCode else { return false }
-        return !isPhysicallyDown(activeKeyCode)
     }
 
     static func matchingKeyDownShortcut(
@@ -339,12 +304,8 @@ extension PhysicalShortcutAction {
 /// double-fires can't race session start/stop. `now` is a monotonic uptime
 /// (`ProcessInfo.systemUptime`), so a wall-clock jump can't block presses.
 struct HotkeyActionDebouncer {
-    let interval: TimeInterval
+    let interval = TranscriptedConstants.hotkeyActionDebounceInterval
     private var lastAcceptedUptimeByID: [String: TimeInterval] = [:]
-
-    init(interval: TimeInterval = TranscriptedConstants.hotkeyActionDebounceInterval) {
-        self.interval = interval
-    }
 
     /// True when the press should go through. Actions without a debounce ID
     /// always go through and leave no trace.
@@ -453,10 +414,7 @@ extension PhysicalShortcutMatcher {
         var consumed = consumedKeyCodes
         var synthesizesRelease = false
 
-        if shouldSynthesizePushToTalkRelease(
-            activeKeyCode: activeKeyCode,
-            isPhysicallyDown: isPhysicallyDown
-        ), let releasedKeyCode = activeKeyCode {
+        if let releasedKeyCode = activeKeyCode, !isPhysicallyDown(releasedKeyCode) {
             activeKeyCode = nil
             consumed.remove(releasedKeyCode)
             synthesizesRelease = true

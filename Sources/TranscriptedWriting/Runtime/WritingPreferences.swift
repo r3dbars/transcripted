@@ -9,18 +9,13 @@ import Foundation
 ///   re-reads it only when it changes.
 struct WritingPreferences {
     private let keyboard: UserDefaults
-    private let app: UserDefaults
 
-    init(
-        keyboard: UserDefaults? = UserDefaults(suiteName: TildeSettings.keyboardSuiteName),
-        app: UserDefaults = .standard
-    ) {
+    init(keyboard: UserDefaults? = UserDefaults(suiteName: TildeSettings.keyboardSuiteName)) {
         self.keyboard = keyboard ?? .standard
-        self.app = app
     }
 
     var tildeSettings: TildeSettings {
-        TildeSettings(keyboard: keyboard, app: app)
+        TildeSettings(keyboard: keyboard)
     }
 
     var saveMyWritingEnabled: Bool { tildeSettings.personalHistoryEnabled }

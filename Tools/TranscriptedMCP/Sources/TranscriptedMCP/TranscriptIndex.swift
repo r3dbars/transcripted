@@ -4,15 +4,8 @@ import SQLite3
 import TranscriptedCaptureKit
 
 final class TranscriptIndex: @unchecked Sendable {
-    /// `private(set)` rather than `private`, and `queue` internal, only so the
-    /// cross-file writing extension (TranscriptIndex+Writing.swift) can run its
-    /// statements on this connection under the same serial queue. Nothing
-    /// outside this type should touch either.
     private(set) var db: OpaquePointer?
     let queue = DispatchQueue(label: "com.transcripted.mcp.index", qos: .utility)
-    /// Internal, not `private`, only so the TranscriptIndex+*.swift extensions
-    /// can reach it (`private` is file-scoped). Nothing outside this type should
-    /// touch it.
     let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     private let indexPath: URL
     private let reconcileLockPath: URL
@@ -153,20 +146,8 @@ final class TranscriptIndex: @unchecked Sendable {
         }
     }
 
-    /// Bump when the derived index shape changes so existing on-disk indexes are
-    /// rebuilt from disk on next open. v2 added `meeting_summary_items`; v3 added
-    /// the meeting-summary FTS document used by general search; v4 adds action
-    /// item `status` and `due` metadata; v5 makes that metadata searchable; v6
-    /// adds the writing day tables and stops indexing `Writing_` files found in
-    /// a shared folder as meetings. v7 re-reads YAML-escaped titles and speaker
-    /// metadata using the app-compatible scalar decoder; v8 reindexes legacy day
-    /// entries with stable IDs instead of old per-parse random IDs; v9 reclassifies
-    /// metadata-identified dictation days that older indexes treated as meetings;
-    /// v10 reparses dictation bodies whose Markdown headings became false entries.
-    /// `meeting_summary_items` stays in the v10 DDL and continues to be populated
-    /// on meeting index writes so still-running older v10 helpers never see
-    /// stale or empty summary items. The meaning index has its own version
-    /// (`MeaningStore.schemaVersion`), so it can rebuild without this one.
+    /// Bump when the derived index shape changes so on-disk indexes rebuild on
+    /// next open. The meaning index has its own `MeaningStore.schemaVersion`.
     private static let schemaVersion: Int32 = 10
 
     /// An already-indexed meeting whose transcript mtime is unchanged is skipped
@@ -217,8 +198,6 @@ final class TranscriptIndex: @unchecked Sendable {
     }
 
     /// Apply owner-only file permissions and WAL pragmas to an already-opened database handle.
-    /// Mirrors SpeakerDatabase.configureOpenDatabase() — called on initial open and after
-    /// corruption-recovery re-open so setup logic stays in one place.
     private func configureDatabase() {
         chmod(indexPath.path, 0o600)
         exec("PRAGMA journal_mode=WAL")
@@ -569,26 +548,20 @@ final class TranscriptIndex: @unchecked Sendable {
         return true
     }
 
-    private enum SummaryItemKind {
-        static let decision = "decision"
-        static let actionItem = "action_item"
-        static let openQuestion = "open_question"
-    }
-
     /// Keep populating `meeting_summary_items` while sharing schema v10 so any
     /// still-running older v10 MCP helper sees current rows after a reindex.
     private func insertSummaryItems(_ summary: ParsedMeetingSummary, filename: String) throws {
         try bindExecRows(
             "INSERT INTO meeting_summary_items (filename, kind, position, owner, text) VALUES (?,?,?,?,?)",
             rows: summary.decisions.enumerated().map { position, text -> [SQLBinding] in
-                [.text(filename), .text(SummaryItemKind.decision), .int(position), .null, .text(text)]
+                [.text(filename), .text("decision"), .int(position), .null, .text(text)]
             }
         )
         try bindExecRows(
             "INSERT INTO meeting_summary_items (filename, kind, position, owner, text, status, due) VALUES (?,?,?,?,?,?,?)",
             rows: summary.actionItems.enumerated().map { position, item -> [SQLBinding] in
                 [
-                    .text(filename), .text(SummaryItemKind.actionItem), .int(position),
+                    .text(filename), .text("action_item"), .int(position),
                     item.owner.map { .text($0) } ?? .null, .text(item.text),
                     item.status.map { .text($0) } ?? .null,
                     item.due.map { .text($0) } ?? .null
@@ -598,7 +571,7 @@ final class TranscriptIndex: @unchecked Sendable {
         try bindExecRows(
             "INSERT INTO meeting_summary_items (filename, kind, position, owner, text) VALUES (?,?,?,?,?)",
             rows: summary.openQuestions.enumerated().map { position, text -> [SQLBinding] in
-                [.text(filename), .text(SummaryItemKind.openQuestion), .int(position), .null, .text(text)]
+                [.text(filename), .text("open_question"), .int(position), .null, .text(text)]
             }
         )
     }
@@ -678,8 +651,6 @@ final class TranscriptIndex: @unchecked Sendable {
     }
 
     /// Deletes every derived row for one file. Must run inside a transaction.
-    /// Internal (not `private`) so TranscriptIndex+Writing.swift's indexer
-    /// clears rows the same way the meeting and dictation indexers do.
     func deleteIndexedRows(filename: String) throws {
         try bindExec("DELETE FROM utterances WHERE filename = ?", bindings: [.text(filename)])
         try bindExec("DELETE FROM meeting_summary_items WHERE filename = ?", bindings: [.text(filename)])
@@ -693,15 +664,7 @@ final class TranscriptIndex: @unchecked Sendable {
     }
 
     // MARK: - SQLite Helpers
-    //
-    // Thin wrappers over the shared free functions in SQLiteHelpers.swift,
-    // bound to this instance's `db` handle. Kept as instance methods so every
-    // existing call site in this file (bind(...), bindExec(...), etc.) is
-    // unchanged.
 
-    /// Internal, not `private`, only so the TranscriptIndex+*.swift extensions
-    /// can reach it (`private` is file-scoped). Nothing outside this type should
-    /// touch it.
     func bind(stmt: OpaquePointer?, index: Int32, value: SQLBinding) {
         sqlBind(stmt: stmt, index: index, value: value)
     }
@@ -714,8 +677,6 @@ final class TranscriptIndex: @unchecked Sendable {
         try sqlBindExecRows(db: db, sql: sql, rows: rows)
     }
 
-    /// Not `private` — TranscriptIndex+Schema.swift's createTables() extension
-    /// calls this cross-file, and `private` is file-scoped in Swift.
     func exec(_ sql: String) {
         sqlExec(db: db, sql: sql)
     }
@@ -724,23 +685,14 @@ final class TranscriptIndex: @unchecked Sendable {
         try sqlExecOrThrow(db: db, sql: sql)
     }
 
-    /// Internal, not `private`, only so the TranscriptIndex+*.swift extensions
-    /// can reach it (`private` is file-scoped). Nothing outside this type should
-    /// touch it.
     func colText(_ stmt: OpaquePointer?, _ col: Int32) -> String {
         sqlColText(stmt, col)
     }
 
-    /// Internal, not `private`, only so the TranscriptIndex+*.swift extensions
-    /// can reach it (`private` is file-scoped). Nothing outside this type should
-    /// touch it.
     func colTextOptional(_ stmt: OpaquePointer?, _ col: Int32) -> String? {
         sqlColTextOptional(stmt, col)
     }
 
-    /// Internal, not `private`, only so the TranscriptIndex+*.swift extensions
-    /// can reach it (`private` is file-scoped). Nothing outside this type should
-    /// touch it.
     func dbError() -> String {
         sqlDBError(db)
     }

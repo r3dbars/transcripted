@@ -13,7 +13,6 @@ struct ModelCacheSnapshot: Equatable {
     /// selected. Counted inside `whisperModelsBytes`, so never added on top of
     /// `whisperModelsBytes` when `includeWhisper` is true.
     var staleWhisperModelBytes: Int64 = 0
-    var staleWhisperModelNames: [String] = []
     /// The on-device meeting titles model (Settings > Meetings > Titles and
     /// summaries), plus any partial download.
     var meetingTitlesModelBytes: Int64 = 0
@@ -33,10 +32,6 @@ struct ModelCacheSnapshot: Equatable {
     var totalKnownBytes: Int64 {
         fluidAudioModelsBytes + transcriptedCacheBytes + meetingTitlesModelBytes + writingModelBytes
             + agentSearchModelBytes + cohereModelBytes.values.reduce(0, +)
-    }
-
-    var formattedAgentSearchModelSize: String {
-        ModelCacheInventory.formattedByteCount(agentSearchModelBytes)
     }
 
     var formattedMeetingTitlesModelSize: String {

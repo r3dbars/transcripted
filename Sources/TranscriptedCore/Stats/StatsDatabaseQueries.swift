@@ -3,7 +3,6 @@ import SQLite3
 
 // MARK: - Complex Queries & Aggregations
 
-@available(macOS 14.0, *)
 extension StatsDatabase {
 
     /// Get recordings for a specific date range (thread-safe, sync)
@@ -37,56 +36,6 @@ extension StatsDatabase {
 
         sqlite3_finalize(statement)
         return recordings
-    }
-
-    // MARK: - Daily Activity Operations
-
-    /// Get daily activity for a month (thread-safe, sync)
-    public func getDailyActivity(for month: Date) -> [String: DailyActivity] {
-        return queue.sync {
-            getDailyActivityImpl(for: month)
-        }
-    }
-
-    private func getDailyActivityImpl(for month: Date) -> [String: DailyActivity] {
-        var activities: [String: DailyActivity] = [:]
-
-        // Get first and last day of month
-        let calendar = Calendar.current
-        guard let startOfMonth = calendar.date(from: calendar.dateComponents([.year, .month], from: month)),
-              let endOfMonth = calendar.date(byAdding: DateComponents(month: 1, day: -1), to: startOfMonth) else {
-            return activities
-        }
-
-        let startStr = DateFormattingHelper.formatDayStamp(startOfMonth)
-        let endStr = DateFormattingHelper.formatDayStamp(endOfMonth)
-
-        let sql = "SELECT date, recording_count, total_duration_seconds, action_items_count FROM daily_activity WHERE date >= ? AND date <= ?;"
-        var statement: OpaquePointer?
-
-        if sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK {
-            sqlite3_bind_text(statement, 1, (startStr as NSString).utf8String, -1, SQLITE_TRANSIENT)
-            sqlite3_bind_text(statement, 2, (endStr as NSString).utf8String, -1, SQLITE_TRANSIENT)
-
-            while sqlite3_step(statement) == SQLITE_ROW {
-                let dateStr = sqlite3_column_text(statement, 0).map(String.init(cString:)) ?? ""
-                let recordingCount = Int(sqlite3_column_int(statement, 1))
-                let totalDuration = Int(sqlite3_column_int(statement, 2))
-                let actionItems = Int(sqlite3_column_int(statement, 3))
-
-                activities[dateStr] = DailyActivity(
-                    date: dateStr,
-                    recordingCount: recordingCount,
-                    totalDurationSeconds: totalDuration,
-                    actionItemsCount: actionItems
-                )
-            }
-        } else {
-            AppLogger.stats.error("Failed to prepare getDailyActivity", ["sqlite_error": dbErrorMessage()])
-        }
-
-        sqlite3_finalize(statement)
-        return activities
     }
 
     /// Get all dates with activity (for streak calculation) (thread-safe, sync)

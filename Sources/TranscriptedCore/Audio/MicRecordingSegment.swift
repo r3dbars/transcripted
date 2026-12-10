@@ -11,22 +11,13 @@ struct MicRecordingSegment: Equatable {
 }
 
 enum MicRecordingMergePlan {
-    private static let minimumUsableSampleRate: Double = 8_000
-    private static let maximumUsableSampleRate: Double = 384_000
-
     static func silenceSampleCount(before segment: MicRecordingSegment, sampleRate: Double) -> Int {
-        guard isUsableSampleRate(sampleRate),
+        guard sampleRate.isFinite,
               segment.gapBeforeDuration.isFinite else { return 0 }
         let rawSampleCount = (segment.gapBeforeDuration * sampleRate).rounded()
         guard rawSampleCount.isFinite,
               rawSampleCount >= Double(Int.min),
               rawSampleCount <= Double(Int.max) else { return 0 }
         return max(0, Int(rawSampleCount))
-    }
-
-    private static func isUsableSampleRate(_ sampleRate: Double) -> Bool {
-        sampleRate.isFinite
-            && sampleRate >= minimumUsableSampleRate
-            && sampleRate <= maximumUsableSampleRate
     }
 }

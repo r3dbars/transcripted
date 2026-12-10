@@ -2,11 +2,8 @@ import AppKit
 
 @MainActor
 final class MenuBarUtilityActionsView: NSView {
-    /// Whether dictation's model is loaded, for the menu analytics event.
-    /// The content view wires this to the app state.
-    var isDictationModelLoaded: @MainActor () -> Bool = { false }
-
     var onOpenTranscripted: (() -> Void)?
+    var onQuit: (() -> Void)?
     var onCheckForUpdates: (() -> Void)?
     /// The softer hover tick for these rows.
     var onRowHoverStart: (() -> Void)? {
@@ -42,10 +39,7 @@ final class MenuBarUtilityActionsView: NSView {
     private func setupViews() {
         updatesRow.onPress = { [weak self] in self?.onCheckForUpdates?() }
         openTranscriptedRow.onPress = { [weak self] in self?.onOpenTranscripted?() }
-        quitRow.onPress = { [weak self] in
-            self?.trackMenuAction("quit")
-            NSApplication.shared.terminate(nil)
-        }
+        quitRow.onPress = { [weak self] in self?.onQuit?() }
 
         openTranscriptedRow.setAutomationIdentifier(.openTranscripted)
         updatesRow.setAutomationIdentifier(.checkUpdates)
@@ -111,17 +105,6 @@ final class MenuBarUtilityActionsView: NSView {
         }
     }
 
-    private func trackMenuAction(_ actionID: String) {
-        AnalyticsReporter.track(
-            "menu_bar_action_clicked",
-            properties: [
-                "action_id": actionID,
-                "dictation_ready": isDictationModelLoaded() ? "true" : "false",
-                "meeting_recording_ready": TranscriptedPermissionAccess.isGranted(.systemAudioRecording) ? "true" : "false",
-            ]
-        )
-    }
-
     var intrinsicHeight: CGFloat {
         let rows = visibleRows
         let rowSpacing = max(0, rows.count - 1)
@@ -130,8 +113,7 @@ final class MenuBarUtilityActionsView: NSView {
             .reduce(0, +) + CGFloat(rowSpacing)
     }
 
-    /// Visible rows in keyboard Tab order, matching
-    /// `FocusOrderContract.menuBarUtilityOrder`.
+    /// Visible rows in keyboard Tab order.
     var keyboardFocusableRows: [MenuBarActionRowView] {
         visibleRows
     }

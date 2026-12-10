@@ -45,12 +45,10 @@ enum HomeMeetingRowLayout {
 private struct HomeMeetingRowSurface: ViewModifier {
     let isOpen: Bool
     var isHovering = false
-    var horizontalPadding: CGFloat = HomeMeetingRowLayout.cardPadding
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: HomeMeetingRowLayout.cardRadius, style: .continuous)
         content
-            .padding(.horizontal, horizontalPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 shape
@@ -65,10 +63,9 @@ private struct HomeMeetingRowSurface: ViewModifier {
 extension View {
     func homeMeetingRowSurface(
         isOpen: Bool,
-        isHovering: Bool = false,
-        horizontalPadding: CGFloat = HomeMeetingRowLayout.cardPadding
+        isHovering: Bool = false
     ) -> some View {
-        modifier(HomeMeetingRowSurface(isOpen: isOpen, isHovering: isHovering, horizontalPadding: horizontalPadding))
+        modifier(HomeMeetingRowSurface(isOpen: isOpen, isHovering: isHovering))
     }
 
     /// Return opens a focused row, like Space does for any button.
@@ -176,7 +173,6 @@ struct QuietMeetingCard: View {
     /// its "Who spoke?" right on the card.
     var voicesToName: Int = 0
     var isTranscriptShown: Bool = false
-    var showsAllLines: Bool = false
     /// False while the search field has keyboard focus, so Esc clears the
     /// search there instead of closing this card.
     var escapeClosesCard: Bool = true
@@ -200,7 +196,6 @@ struct QuietMeetingCard: View {
     /// `onWhoSpoke`. The closure closes the popover once it saves or Later.
     var makeWhoSpokeSession: ((_ onClose: @escaping @MainActor () -> Void) -> HomeMeetingWhoSpokeSession?)? = nil
     var onToggleTranscript: () -> Void = {}
-    var onShowAllLines: () -> Void = {}
     let onAssignSpeakers: ([HomeMeetingSpeakerAssignment], @escaping (Bool) -> Void) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -268,7 +263,7 @@ struct QuietMeetingCard: View {
                     .accessibilityHidden(true)
             }
         }
-        .modifier(HomeMeetingRowSurface(isOpen: isExpanded, isHovering: isHovering, horizontalPadding: 0))
+        .modifier(HomeMeetingRowSurface(isOpen: isExpanded, isHovering: isHovering))
         .onHover { isHovering = $0 }
         .onChange(of: isExpanded) { _, expanded in
             if !expanded { scrubActiveLineIndex = nil }
@@ -473,13 +468,11 @@ struct QuietMeetingCard: View {
                 timed: activeTimedLines,
                 isLoading: preview == nil,
                 isShown: isTranscriptShown,
-                showsAllLines: showsAllLines,
                 knownPeople: knownPeople,
                 savedSpeakerIDs: savedSpeakerIDs,
                 knownPeopleVersion: knownPeopleVersion,
                 scrubActiveLineIndex: scrubActiveLineIndex,
                 onToggle: onToggleTranscript,
-                onShowAll: onShowAllLines,
                 onAssignSpeakers: onAssignSpeakers
             )
         }
@@ -566,7 +559,6 @@ extension QuietMeetingCard {
             && showsMicBoostHint == other.showsMicBoostHint
             && voicesToName == other.voicesToName
             && isTranscriptShown == other.isTranscriptShown
-            && showsAllLines == other.showsAllLines
             && escapeClosesCard == other.escapeClosesCard
             && (onOutsideCollapse == nil) == (other.onOutsideCollapse == nil)
             && (makeWhoSpokeSession == nil) == (other.makeWhoSpokeSession == nil)

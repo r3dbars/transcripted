@@ -1,32 +1,6 @@
 // DictationSession.swift
-// Engine-facing dictation orchestration: owns the recovery wait-loop state
-// machine and the other STTRouter-facing control-flow decisions that used to
-// live inside DictationSessionController (an AppKit/overlay presenter).
-//
-// This type intentionally does not import AppKit overlay types. It talks to
-// STTRouter/ParakeetEngine directly and reports back through plain data
-// (outcomes, status snapshots) and injected closures for the handful of
-// presentation touchpoints (loading-state updates) that must happen at an
-// exact point inside the wait loop. DictationSessionController remains the
-// place that turns those into FloatingOverlayController calls, plays sounds,
-// and owns panel geometry/tooltips/accessibility.
-//
-// Lives in Sources/Speech/ (not Sources/Dictation/) because Sources/Dictation
-// is scoped to persistence helpers only — its own AGENTS.md says recording
-// lifecycle changes belong in DictationSessionController and Sources/Speech/.
-// Sources/Speech/ already owns STTRouter/ParakeetEngine and the readiness
-// policies (DictationReadinessWaitPolicy, ParakeetRecoveryState) this type
-// consults, so it is the natural @MainActor home for the engine-facing half
-// of a dictation session.
-//
-// The DictationSession class itself and its pure value/decision types
-// (WaitStatus, StartOutcome, StartPathDecision, ...) are declared in the
-// sibling DictationSessionTypes.swift so the fast test runner can compile
-// and exercise them without this file's DictationSessionHost dependency.
-// This file is everything that actually touches DictationSessionHost/STTRouter.
-//
-// This type does not publish its own lifecycle/state — see the NOTE at the
-// top of DictationSessionTypes.swift for why.
+// Engine-facing dictation orchestration: the recovery wait loop and the other
+// STTRouter decisions. DictationSessionController turns the results into UI.
 
 import Foundation
 #if canImport(TranscriptedCore)
@@ -41,7 +15,6 @@ protocol DictationSessionHost: AnyObject {
     var logger: AppLogSink { get }
     var canShareMeetingMicWithDictation: Bool { get }
     var shouldBlockDictationForActiveMeetingCapture: Bool { get }
-    var isSpeakerReviewPending: Bool { get }
     func startDictationFromActiveMeetingMic() -> Bool
     func recordDictationStartedAfterWait()
 }
@@ -49,15 +22,10 @@ protocol DictationSessionHost: AnyObject {
 extension DictationSession {
     // MARK: - Meeting-mic sharing / availability
 
-    func canUseActiveMeetingMicForDictation(appState: DictationSessionHost) -> Bool {
-        return appState.canShareMeetingMicWithDictation
-    }
-
     func dictationStartUnavailableReason(appState: DictationSessionHost) -> String? {
         return DictationStartAvailabilityPolicy.unavailableReason(
             hasActiveMeetingCapture: appState.shouldBlockDictationForActiveMeetingCapture,
-            canShareMeetingMic: appState.canShareMeetingMicWithDictation,
-            isSpeakerReviewPending: appState.isSpeakerReviewPending
+            canShareMeetingMic: appState.canShareMeetingMicWithDictation
         )
     }
 
@@ -88,14 +56,14 @@ extension DictationSession {
         onStartStageChanged: ((DictationMicrophoneStartStage) -> Void)?,
         onStartFailed: @escaping () async -> Void
     ) async -> Bool {
-        if canUseActiveMeetingMicForDictation(appState: appState) {
+        if appState.canShareMeetingMicWithDictation {
             if appState.startDictationFromActiveMeetingMic() {
                 return true
             }
             // The meeting may have entered stop between the caller's first
             // observation and the atomic handoff. Only fall back to the
             // normal mic once capture no longer owns the route.
-            if canUseActiveMeetingMicForDictation(appState: appState) {
+            if appState.canShareMeetingMicWithDictation {
                 return false
             }
         }
@@ -140,21 +108,9 @@ extension DictationSession {
         }
     }
 
-    /// The STTRouter-touching half of the controller's active-task
-    /// cancellation. Callers gate this on
-    /// `DictationActiveTaskCancellationPolicy.plan(...).cancelSpeechEngine`.
-    func cancelEngine(appState: DictationSessionHost) {
-        appState.sttRouter.cancel()
-    }
-
     // MARK: - Model warmup wait loop
 
-    /// The model-warmup wait loop that used to live inline inside
-    /// `DictationSessionController.startDictationAfterWarmup`: decides
-    /// whether to retry a failed load, join an in-flight download/load, or
-    /// kick a fresh initialization, purely from `STTRouter
-    /// .recordingModelDownloadState`. The controller turns `onModelStateUpdate`
-    /// snapshots into loading-overlay presentation and reacts to the outcome.
+    /// Waits for the recording model: retries a failed load, joins one in flight, or starts one.
     func waitForModelAndStart(
         appState: DictationSessionHost,
         isDictating: @escaping () -> Bool,
@@ -195,22 +151,9 @@ extension DictationSession {
 
     // MARK: - Recovery wait loop
 
-    /// The recovery wait-loop state machine that used to live inline inside
-    /// `DictationSessionController.waitForEngineAndStart`. Collapses the
-    /// former `.startRecoveryRecording` / `.startRecording` switch cases
-    /// (see PR body for the verbatim before/after diff) into a single
-    /// `performStartAttempt` path parameterized on `isRecoveryAttempt`.
-    ///
-    /// The caller (the controller) is responsible for the up-front
-    /// microphone-permission gate — that's a permission concern, not an
-    /// STTRouter one. `onWaitUpdate` snapshots turn into loading-overlay
-    /// presentation; `onRecordingStarted` is invoked the instant a start
-    /// attempt succeeds — matching the original inline order exactly, it
-    /// runs BEFORE this function's own stage-record/log calls, so the
-    /// overlay flips to `.listening` before any "started after wait"
-    /// telemetry fires (see the PR's ordering note). Sound and
-    /// session-timeout installation still happen after the call returns,
-    /// driven off the returned `.started` outcome.
+    /// The recovery wait loop. The caller owns the mic-permission gate.
+    /// `onRecordingStarted` runs before the started-after-wait telemetry, so
+    /// the overlay shows listening first; sound and timeout follow `.started`.
     func waitForEngineAndStart(
         appState: DictationSessionHost,
         sessionStartTime: CFAbsoluteTime,
@@ -378,9 +321,6 @@ extension DictationSession {
         return .timedOut(
             TimedOutInfo(
                 startAttempts: startAttempts,
-                readinessRefreshes: readinessRefreshes,
-                recoveryStartAttempts: recoveryStartAttempts,
-                forcedReadinessRecoveries: forcedReadinessRecoveries,
                 cleanupPlan: cleanupPlan,
                 inputFormatReady: appState.sttRouter.inputFormatReady,
                 routeContext: appState.sttRouter.dictationAudioRouteAnalyticsContext
@@ -394,9 +334,6 @@ extension DictationSession {
         case retrying
     }
 
-    /// The merged `.startRecoveryRecording` / `.startRecording` execution
-    /// path. See the PR body for the verbatim before/after diff proving this
-    /// collapse is faithful to both original branches.
     fileprivate func performStartAttempt(
         appState: DictationSessionHost,
         isRecoveryAttempt: Bool,
@@ -451,12 +388,7 @@ extension DictationSession {
         }
 
         if started {
-            // Flip the overlay to .listening (and resize) BEFORE the stage
-            // record / "started after wait" logs below — matching both
-            // original inline branches, which set `overlayController.state
-            // = .listening` first and only logged afterward. Firing
-            // telemetry before the overlay update would make it look like
-            // the app is still loading while it has already started.
+            // Show listening before the started-after-wait logs below.
             onRecordingStarted()
             appState.recordDictationStartedAfterWait()
             let waited = Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000)

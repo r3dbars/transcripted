@@ -114,27 +114,6 @@ enum MeetingFailureKind: String {
         return classify(message: message)
     }
 
-    static func isRecordingTooShortMessage(_ message: String) -> Bool {
-        let normalized = message.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let mentionsAudioMinimum = (
-            normalized.contains("at least 1 second")
-                || normalized.contains("at least 2 seconds")
-                || normalized.contains("at least one second")
-                || normalized.contains("at least two seconds")
-        ) && (normalized.contains("audio") || normalized.contains("recording"))
-        let mentionsTooShortAudio = (
-            normalized.contains("audio file is too short")
-                || normalized.contains("saved audio is too short")
-                || normalized.contains("audio is too short")
-                || normalized.contains("recording is too short")
-                || normalized.contains("too short to transcribe")
-        )
-
-        return normalized.contains("recording too short")
-            || mentionsTooShortAudio
-            || mentionsAudioMinimum
-    }
-
     /// Legacy fallback: classifies by keyword matching over a free-form message.
     /// Prefer `classify(errorKind:message:)` when a typed `PipelineErrorKind` is
     /// available. This stays byte-equivalent to the pre-typed-error behavior so
@@ -239,7 +218,7 @@ enum MeetingFailureKind: String {
             return .microphoneAudioUnusable
         }
 
-        if isRecordingTooShortMessage(normalized) {
+        if FailedTranscription.isRecordingTooShortMessage(normalized) {
             return .recordingTooShort
         }
 

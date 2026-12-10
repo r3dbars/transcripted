@@ -1,22 +1,17 @@
 import Foundation
 
 enum WorkflowRecoveryTelemetry {
-    /// `track` sends one analytics event. Production uses the default,
-    /// `AnalyticsReporter.track`; tests pass a recorder.
     static func attempted(
         workflowKind: String,
         failureKind: String,
         retrySource: String,
         attempt: Int = 1,
         surface: String,
-        artifactRetained: Bool,
-        track: (String, [String: String]) -> Void = { event, properties in
-            AnalyticsReporter.track(event, properties: properties)
-        }
+        artifactRetained: Bool
     ) {
-        track(
+        AnalyticsReporter.track(
             "workflow_recovery_attempted",
-            baseProperties(
+            properties: baseProperties(
                 workflowKind: workflowKind,
                 failureKind: failureKind,
                 retrySource: retrySource,
@@ -36,10 +31,7 @@ enum WorkflowRecoveryTelemetry {
         elapsedSeconds: TimeInterval? = nil,
         surface: String,
         artifactRetained: Bool,
-        retryOutcomeKind: String? = nil,
-        track: (String, [String: String]) -> Void = { event, properties in
-            AnalyticsReporter.track(event, properties: properties)
-        }
+        retryOutcomeKind: String? = nil
     ) {
         var properties = baseProperties(
             workflowKind: workflowKind,
@@ -59,10 +51,10 @@ enum WorkflowRecoveryTelemetry {
             properties["elapsed_bucket"] = AnalyticsReporter.durationBucket(seconds: elapsedSeconds)
         }
 
-        track("workflow_recovery_finished", properties)
+        AnalyticsReporter.track("workflow_recovery_finished", properties: properties)
 
         if result == "failed" {
-            track("workflow_recovery_failed", properties)
+            AnalyticsReporter.track("workflow_recovery_failed", properties: properties)
         }
     }
 

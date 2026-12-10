@@ -2,10 +2,9 @@
 // The dictation waveform's motion, kept apart from when readings arrive.
 //
 // Readings come about 25 times a second from the capture queue, one hop to
-// the main actor, so a busy main thread hands them over in bunches. The old
-// bars shifted once per reading: a stall froze them and the bunch after it
-// jumped them several bars at once. Here the bars step on the display's
-// clock (NotchIslandController runs a display link while a dictation listens):
+// the main actor, so a busy main thread hands them over in bunches. Here the
+// bars step on the display's clock (NotchIslandController runs a display link
+// while a dictation listens):
 // one bar per `stepInterval`, at most one step per frame, and a late frame
 // steps once and starts the clock again from there instead of catching up.
 // Readings only decide what the next bar shows. Foundation only, so the fast

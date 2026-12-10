@@ -117,17 +117,15 @@ extension Audio {
         return true
     }
 
-    /// Atomically increments and returns the new `deviceSwitchCount`. Use
+    /// Atomically increments `deviceSwitchCount`. Use
     /// this instead of `deviceSwitchCount += 1` at every increment site —
     /// the mic path's `recoverFromDeviceChange` and the SCK-path
     /// `recordSystemAudioDeviceSwitch()` below can run concurrently on
     /// different queues.
-    @discardableResult
-    func incrementDeviceSwitchCount() -> Int {
+    func incrementDeviceSwitchCount() {
         deviceSwitchCountLock.lock()
         defer { deviceSwitchCountLock.unlock() }
         _deviceSwitchCount += 1
-        return _deviceSwitchCount
     }
 
     func incrementMicFormatRebuildCount() {
@@ -138,15 +136,6 @@ extension Audio {
     func resetMicFormatRebuildCount() {
         deviceSwitchCountLock.lock(); defer { deviceSwitchCountLock.unlock() }
         _micFormatRebuildCount = 0
-    }
-
-    /// Create a snapshot of recording health info for transcript metadata
-    /// using the live `systemAudioStatus`. Used by callers that snapshot
-    /// BEFORE calling `stop()`.
-    /// `systemAudioCapture` stays type-erased here; the `RecordingHealthInfo`
-    /// factory downcasts under `#available(macOS 14.2, *)` internally.
-    func createHealthInfo() -> RecordingHealthInfo {
-        return RecordingHealthInfo.from(audio: self, systemCapture: recordingSystemAudioCapture)
     }
 
     /// The tap this recording actually ran. A mic-only recording has none, so

@@ -20,10 +20,7 @@ struct SentryEventPolicy: Equatable {
         if let waitBucket = AnalyticsReporter.durationBucket(fromMilliseconds: context["wait_ms"]) {
             tags["wait_bucket"] = waitBucket
         }
-        // Start-path timings use `latencyBucket`, not `durationBucket`. The
-        // latter puts everything under ten seconds in one bucket, and the
-        // whole question these answer (issue #1743) is whether a pending start
-        // had been running for a hundred milliseconds or for seconds.
+        // Start-path timings use `latencyBucket`: they need sub-10s resolution.
         if let pendingBucket = AnalyticsReporter.latencyBucket(fromMilliseconds: context["pending_for_ms"]) {
             tags["pending_bucket"] = pendingBucket
         }
@@ -46,8 +43,6 @@ struct SentryEventPolicy: Equatable {
         return SentryPayloadSanitizer.sanitizeTags(tags)
     }
 
-    /// Internal (not private) so tests can check every key against the
-    /// sanitizer directly instead of parsing this file as text.
     static let allowedDiagnosticTagKeys: Set<String> = [
         "attenuation_kind",
         "app_active",
@@ -301,14 +296,6 @@ struct SentryEventPolicy: Equatable {
             event: "microphone_start_timeout",
             summary: "Dictation microphone start timed out."
         ),
-        // The sibling of the one above, and the one behind the error users
-        // actually report (issue #1743): their own hotkey ended a session
-        // whose microphone start had not landed. Same user-visible outcome —
-        // they asked to dictate and got an error instead — so it is reported
-        // off-device on the same terms. Its diagnostic tags are the trigger,
-        // the shortcut mode, which start stage was pending, whether the app
-        // was frontmost, and two bucketed durations. No transcript, path,
-        // device name or title, so `SentryPayloadSanitizer` needs no change.
         "dictation.dictation_cancelled_before_microphone_ready": .init(
             engine: "dictation",
             event: "dictation_cancelled_before_microphone_ready",

@@ -38,13 +38,4 @@ enum WhisperMeetingBatchPolicy {
         }
         return results
     }
-
-    /// The most segments WhisperKit decodes at the same time for a batch of
-    /// `segmentCount` segments, with WhisperKit's meaning of the worker
-    /// count: 0 runs the whole batch at once, otherwise it runs that many.
-    static func simultaneousDecodes(segmentCount: Int) -> Int {
-        guard segmentCount > 0 else { return 0 }
-        guard concurrentWorkerCount > 0 else { return segmentCount }
-        return min(segmentCount, concurrentWorkerCount)
-    }
 }

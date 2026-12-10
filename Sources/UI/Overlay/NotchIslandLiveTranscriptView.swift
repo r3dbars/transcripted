@@ -155,9 +155,6 @@ final class NotchIslandLiveTranscriptView: NSView {
     /// was under 5 s ago. Updates are incremental, so applying only the
     /// latest one draws the same text as applying every one in between.
     private var pending: (log: LiveMeetingCaptionLog, status: LiveMeetingCaptions.Status)?
-    /// The clock the hidden catch-up is gated on. The flush rule is tested
-    /// through `NotchIslandPresentation.flushesHiddenTranscript`.
-    private let now: () -> CFTimeInterval = CACurrentMediaTime
     private var lastHiddenFlush: CFTimeInterval?
 
     func apply(_ log: LiveMeetingCaptionLog, status: LiveMeetingCaptions.Status) {
@@ -222,14 +219,12 @@ final class NotchIslandLiveTranscriptView: NSView {
         }
     }
 
+    /// At most every 5 s, so opening lays out at most 5 s of text. A trim
+    /// rebuilds the whole text, so that one still waits for the open.
     private func flushesWhileHidden(_ log: LiveMeetingCaptionLog) -> Bool {
-        let time = now()
-        guard NotchIslandPresentation.flushesHiddenTranscript(
-            now: time,
-            lastFlush: lastHiddenFlush,
-            trimGeneration: log.trimGeneration,
-            renderedTrimGeneration: renderedTrimGeneration
-        ) else { return false }
+        guard log.trimGeneration == renderedTrimGeneration else { return false }
+        let time = CACurrentMediaTime()
+        if let last = lastHiddenFlush, time - last < 5 { return false }
         lastHiddenFlush = time
         return true
     }

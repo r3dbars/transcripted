@@ -48,7 +48,7 @@ extension NotchIslandSpeakerReviewPolicy {
 
         var text: String {
             switch self {
-            case .offer(let name), .differs(let name): return NotchIslandSpeakerReviewPolicy.callAppShowedText(name)
+            case .offer(let name), .differs(let name): return "Call app showed: \(name)"
             case .agrees(let name): return "Call app showed \(name) too"
             }
         }
@@ -58,10 +58,6 @@ extension NotchIslandSpeakerReviewPolicy {
             if case .offer(let name) = self { return name }
             return nil
         }
-    }
-
-    static func callAppShowedText(_ name: String) -> String {
-        "Call app showed: \(name)"
     }
 
     /// The call app's hint for a row in `state`, or nil when it has none
@@ -83,21 +79,6 @@ extension NotchIslandSpeakerReviewPolicy {
         case .confirmed, .recognized, .named, .locked:
             return nil
         }
-    }
-
-    /// The Speakers page row's first draft: the voice's saved name when it
-    /// has one. The call app's name never drafts itself in; it is offered
-    /// as a tappable hint. Nil leaves the draft alone.
-    static func reviewRowDraft(currentDraft: String, savedName: String?) -> String? {
-        guard currentDraft.isEmpty else { return nil }
-        return trimmedName(savedName)
-    }
-
-    /// The Speakers page row's call-app hint: offered only while the voice
-    /// has no saved name.
-    static func reviewRowCallAppHint(callAppShownName: String?, savedName: String?) -> CallAppHint? {
-        guard trimmedName(savedName) == nil, let name = trimmedName(callAppShownName) else { return nil }
-        return .offer(name: name)
     }
 
     /// Same person, the way Core compares a call-app name with a

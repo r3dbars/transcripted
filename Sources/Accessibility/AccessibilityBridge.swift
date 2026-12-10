@@ -17,10 +17,6 @@ struct AccessibilityBridge {
     /// a merely slow one. Timing out degrades to the caller's placement
     /// fallback (anchor rect, then mouse location), which is cosmetic.
     private static let messagingTimeout: Float = 2
-    private static let roleAndSubroleAttributes: CFArray = [
-        kAXRoleAttribute as CFString,
-        kAXSubroleAttribute as CFString,
-    ] as CFArray
     private static let focusedTextRectAttributes: CFArray = [
         kAXRoleAttribute as CFString,
         kAXSubroleAttribute as CFString,
@@ -39,28 +35,18 @@ struct AccessibilityBridge {
         case failed
     }
 
-    /// Return the focused text element in the given app, or nil if not a text field.
-    static func focusedTextElement(for app: NSRunningApplication) -> AXUIElement? {
-        guard let axElement = focusedElement(for: app) else { return nil }
-
-        switch copyMultipleAttributes(roleAndSubroleAttributes, expectedCount: 2, from: axElement) {
-        case .success(let values):
-            guard acceptsFocusedTextElement(
-                roleValue: values.object(at: 0) as AnyObject,
-                subroleValue: values.object(at: 1) as AnyObject
-            ) else {
-                return nil
-            }
-            return axElement
-        case .fallbackToSingleAttributeReads:
-            return isAcceptedFocusedTextElementSingleRead(axElement) ? axElement : nil
-        case .failed:
-            return nil
-        }
-    }
+    nonisolated private static let secureTextFieldRole = "AXSecureTextField"
+    nonisolated private static let textRoles: Set<String> = ["AXTextArea", "AXTextField", "AXWebArea", "AXTextView", "AXComboBox"]
 
     nonisolated static func acceptsFocusedTextRole(_ role: String, subrole: String?) -> Bool {
-        AccessibilityFocusedTextPolicy.accepts(role: role, subrole: subrole)
+        // Never expose secure text fields (password, PIN, biometric auth). Some
+        // AppKit hosts surface secure fields as AXTextField with subrole
+        // AXSecureTextField, so we check both the role and the subrole.
+        guard role != secureTextFieldRole, subrole != secureTextFieldRole else {
+            return false
+        }
+
+        return textRoles.contains(role) || role.contains("Text")
     }
 
     /// Find the screen rect of the focused text field in the given app.
@@ -231,21 +217,5 @@ struct AccessibilityBridge {
         guard let value,
               CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
         return unsafeBitCast(value, to: AXValue.self)
-    }
-}
-
-private enum AccessibilityFocusedTextPolicy {
-    private static let secureTextFieldRole = "AXSecureTextField"
-    private static let textRoles: Set<String> = ["AXTextArea", "AXTextField", "AXWebArea", "AXTextView", "AXComboBox"]
-
-    static func accepts(role: String, subrole: String?) -> Bool {
-        // Never expose secure text fields (password, PIN, biometric auth). Some
-        // AppKit hosts surface secure fields as AXTextField with subrole
-        // AXSecureTextField, so we check both the role and the subrole.
-        guard role != secureTextFieldRole, subrole != secureTextFieldRole else {
-            return false
-        }
-
-        return textRoles.contains(role) || role.contains("Text")
     }
 }

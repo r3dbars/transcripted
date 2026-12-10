@@ -9,27 +9,25 @@ struct AgentSmartSearchCard: View {
     @State private var showingSmartInfoPopover = false
 
     var body: some View {
-        if viewModel.isFeatureAvailable {
-            VStack(alignment: .leading, spacing: AgentsPageLayout.labelToCard) {
-                LibrarySectionLabel(text: "Smart search")
+        VStack(alignment: .leading, spacing: AgentsPageLayout.labelToCard) {
+            LibrarySectionLabel(text: "Smart search")
 
-                SettingsCard {
-                    VStack(alignment: .leading, spacing: AgentsPageLayout.lineGap) {
-                        header
-                        Text(SearchSettingsCopy.smartSearchPlainSummary)
-                            .font(LibraryTokens.meta)
-                            .foregroundStyle(LibraryTokens.ink2)
-                            .fixedSize(horizontal: false, vertical: true)
-                        stateDetail
-                    }
-                    .padding(.horizontal, AgentsPageLayout.rowHorizontal)
-                    .padding(.vertical, AgentsPageLayout.rowVertical)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .help(helpText)
+            SettingsCard {
+                VStack(alignment: .leading, spacing: AgentsPageLayout.lineGap) {
+                    header
+                    Text(SearchSettingsCopy.smartSearchPlainSummary)
+                        .font(LibraryTokens.meta)
+                        .foregroundStyle(LibraryTokens.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    stateDetail
                 }
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("transcripted.settings.search.smarter-search-card")
+                .padding(.horizontal, AgentsPageLayout.rowHorizontal)
+                .padding(.vertical, AgentsPageLayout.rowVertical)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(helpText)
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("transcripted.settings.search.smarter-search-card")
         }
     }
 

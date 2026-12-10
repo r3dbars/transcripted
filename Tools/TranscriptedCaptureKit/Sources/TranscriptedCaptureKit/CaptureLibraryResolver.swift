@@ -377,10 +377,6 @@ public enum CaptureLibraryResolver {
         ]
     }
 
-    // Delegates to the shared save-path safety predicate — see
-    // CaptureLibraryPathSafety.swift's header comment for why this rule lives
-    // in exactly one file, vendored into this target, the app target
-    // (TranscriptedStoragePaths), and TranscriptedCore (RecordingValidator).
     private static func validatedConfiguredDirectory(_ rawPath: String, homeDirectory home: URL) -> URL? {
         let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
         // Security: check the RAW string before constructing a URL.

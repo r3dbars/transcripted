@@ -313,7 +313,7 @@ final class MeetingRecordingJournalStore: @unchecked Sendable {
             guard let session, session == self.activeSession else { return }
             guard var journal = self.journal, let journalURL = self.journalURL else { return }
             // The file vanishing means the meeting already reached a durable
-            // state and `removeJournal(forMicAudioURL:)` deleted it without
+            // state and `removeJournal(micAudioURL:...)` deleted it without
             // access to this instance. Drop the in-memory copy instead of
             // re-persisting: a resurrected journal becomes a duplicate
             // failed-queue entry on the next launch's recovery scan.
@@ -752,14 +752,5 @@ final class MeetingRecordingJournalStore: @unchecked Sendable {
             ])
         }
         return removed
-    }
-
-    /// Backward-compatible mic-keyed convenience for existing terminal paths.
-    static func removeJournal(forMicAudioURL micURL: URL, allowedRoots: [URL]) {
-        _ = removeJournal(
-            micAudioURL: micURL,
-            systemAudioURL: nil,
-            allowedRoots: allowedRoots
-        )
     }
 }

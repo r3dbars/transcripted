@@ -14,11 +14,6 @@ struct MeetingTranscriptTurn: Equatable {
     let name: String
     let text: String
 
-    /// `Mic/<name>` / `System/<name>`, the v1 label.
-    var qualifiedLabel: String {
-        channel.map { "\($0.labelPrefix)/\(name)" } ?? name
-    }
-
     var seconds: Int? { MeetingTranscriptDialogue.seconds(fromTimestamp: timestamp) }
 }
 

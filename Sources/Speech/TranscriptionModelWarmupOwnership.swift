@@ -77,7 +77,7 @@ struct TranscriptionRecordingModelOwnership {
 
 struct TranscriptionPendingModelLease: Equatable {
     let model: TranscriptionModelChoice
-    let generation: UInt64
+    let generation: SupersessionEpoch.Token
 }
 
 /// Tracks a foreground claim while model initialization is suspended. Timeout,
@@ -88,7 +88,7 @@ struct TranscriptionPendingModelOwnership {
 
     mutating func replace(
         with model: TranscriptionModelChoice,
-        generation: UInt64
+        generation: SupersessionEpoch.Token
     ) -> (lease: TranscriptionPendingModelLease, replacedModel: TranscriptionModelChoice?) {
         let lease = TranscriptionPendingModelLease(
             model: model,
@@ -110,31 +110,6 @@ struct TranscriptionPendingModelOwnership {
     mutating func takeActiveModel() -> TranscriptionModelChoice? {
         defer { activeLease = nil }
         return activeLease?.model
-    }
-}
-
-/// Generation-gated guard for in-flight model preparation. Reimplemented on top
-/// of `SupersessionEpoch` so its begin/invalidate/isCurrent semantics are
-/// anchored to the shared primitive; the `UInt64`-based public surface is kept
-/// unchanged so `MeetingSTTAdapter` (its only caller) and its tests do not need
-/// to change.
-struct TranscriptionModelPreparationGeneration {
-    private var epoch = SupersessionEpoch()
-
-    var current: UInt64 {
-        epoch.current.rawValue
-    }
-
-    mutating func begin() -> UInt64 {
-        epoch.begin().rawValue
-    }
-
-    mutating func invalidate() {
-        epoch.invalidate()
-    }
-
-    func isCurrent(_ generation: UInt64) -> Bool {
-        generation == current
     }
 }
 

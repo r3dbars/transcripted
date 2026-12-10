@@ -10,19 +10,6 @@ enum TranscriptedPermissionKind: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var icon: String {
-        switch self {
-        case .microphone:
-            return "mic.fill"
-        case .accessibility:
-            return "hand.raised.fill"
-        case .systemAudioRecording:
-            return "speaker.wave.2.fill"
-        case .calendar:
-            return "calendar"
-        }
-    }
-
     static func requiredForCurrentUse(dictationShortcutsEnabled: Bool) -> [TranscriptedPermissionKind] {
         if dictationShortcutsEnabled {
             return [.microphone, .accessibility]

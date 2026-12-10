@@ -127,10 +127,6 @@ actor CohereNanoEngine {
         store(for: variant).bytesOnDisk
     }
 
-    func isLoaded(_ variant: CohereModelVariant) -> Bool {
-        loadedSession?.variant == variant
-    }
-
     /// Marks `variant` wanted, before any hop onto the actor.
     nonisolated func noteUse(of variant: CohereModelVariant) {
         useEpochs.noteUse(of: variant)

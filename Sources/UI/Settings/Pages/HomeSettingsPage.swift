@@ -1,23 +1,9 @@
+import Combine
 import SwiftUI
 import TranscriptedCore
 
-/// The Settings > Home (Meetings) page. This owns pure view assembly only:
-/// the header (folded search, Import, Record), the titles opt-in line,
-/// scan-warning and activity rows, and the day-grouped meeting cards (saved
-/// and failed), one of
-/// which can be open in place (saved and failed rows share the shell's one
-/// open slot), with the open row's transcript reveal in the shell's
-/// `MeetingsPageOpenState`. Days and times read through its own
-/// `MeetingsPageClock`, refreshed at midnight and on time zone or locale
-/// changes. It is where files get transcribed:
-/// the header's Import and a drop anywhere on the page both feed the same
-/// import queue as ⌘O (a meeting card's own Markdown dragged back onto the
-/// page is ignored). Everything with side effects — delete/rename/copy/
-/// retranscribe, the shared root alert, undo staging, and analytics — stays
-/// in `TranscriptedSettingsView` (several pieces are pinned there by
-/// `Tests/UIAutomationSurfaceContractTests.swift`) and arrives here as
-/// injected values and closures, mirroring `StorageSettingsPage` /
-/// `DictationsSettingsPage`.
+/// The Settings > Home (Meetings) page: pure view assembly. Every side
+/// effect arrives as a closure from `TranscriptedSettingsView`.
 struct HomeSettingsPage: View {
     @ObservedObject var homeViewModel: HomeViewModel
     @ObservedObject private var captureUndo = CaptureUndoManager.shared
@@ -75,7 +61,7 @@ struct HomeSettingsPage: View {
     let savedSpeakerIDs: Set<UUID>
     /// Pre-indexed lookup and monotonic version from `SpeakerPeopleSettingsViewModel`
     /// so cards resolve participants and diff in O(1).
-    var knownPeopleByLowercasedName: [String: SpeakerNameChoice]? = nil
+    let knownPeopleByLowercasedName: [String: SpeakerNameChoice]
     var knownPeopleVersion: UInt64? = nil
     let onAssignMeetingSpeakers: (RecentMeetingItem, [HomeMeetingSpeakerAssignment], @escaping (Bool) -> Void) -> Void
     let meetingRowMenuItems: (RecentMeetingItem) -> [HomeRowMenuItem]
@@ -86,11 +72,11 @@ struct HomeSettingsPage: View {
     /// `onWhoSpoke` instead. The closure closes the popover.
     var makeWhoSpokeSession: (RecentMeetingItem, @escaping @MainActor () -> Void) -> HomeMeetingWhoSpokeSession? = { _, _ in nil }
     /// Opens a failed meeting in place, or closes it (the shared open slot).
-    let onToggleFailedMeeting: (MeetingSessionController.FailedMeetingItem) -> Void
-    let onRetryFailedMeeting: (MeetingSessionController.FailedMeetingItem) -> Void
-    let onRevealFailedMeetingAudio: (MeetingSessionController.FailedMeetingItem) -> Void
-    let onClearFailedMeeting: (MeetingSessionController.FailedMeetingItem) -> Void
-    let failedMeetingAudioAttachment: (MeetingSessionController.FailedMeetingItem) -> MeetingAudioAttachment?
+    let onToggleFailedMeeting: (FailedMeetingItem) -> Void
+    let onRetryFailedMeeting: (FailedMeetingItem) -> Void
+    let onRevealFailedMeetingAudio: (FailedMeetingItem) -> Void
+    let onClearFailedMeeting: (FailedMeetingItem) -> Void
+    let failedMeetingAudioAttachment: (FailedMeetingItem) -> MeetingAudioAttachment?
     /// Dictation key hint and post-setup checklist surfaced on Meetings' empty state.
     let keyHint: TodayKeyHint
     let setupChecklist: TodaySetupChecklistState
@@ -143,13 +129,11 @@ struct HomeSettingsPage: View {
             // not on the line itself: the line is empty in some of those states.
             MeetingTitlesController.shared.resumeWaitingDownload()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in
-            clock = .current()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange).receive(on: DispatchQueue.main)) { _ in
-            clock = .current()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification).receive(on: DispatchQueue.main)) { _ in
+        .onReceive(Publishers.Merge3(
+            NotificationCenter.default.publisher(for: .NSCalendarDayChanged),
+            NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange),
+            NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification)
+        ).receive(on: DispatchQueue.main)) { _ in
             clock = .current()
         }
     }
@@ -201,7 +185,6 @@ struct HomeSettingsPage: View {
                 attention: attentionTitle
             ),
             onAttention: onAttention,
-            attentionAutomationIdentifier: "transcripted.home.attention.link",
             search: {
                 QuietHomeHeaderSearch(
                     searchQuery: $homeMeetingSearchQuery,
@@ -291,7 +274,7 @@ struct HomeSettingsPage: View {
 
     private var homeMeetingsListSection: some View {
         let sections = daySections
-        let peopleLookup = knownPeopleByLowercasedName ?? Self.cachedPeopleLookup(for: knownPeople)
+        let peopleLookup = knownPeopleByLowercasedName
         return VStack(alignment: .leading, spacing: 0) {
             homeMeetingsList(sections: sections, peopleLookup: peopleLookup)
             if !hidesEmptyMeetingsWelcome && !homeViewModel.isLoading && sections.isEmpty && setupChecklist.isShown {
@@ -327,8 +310,7 @@ struct HomeSettingsPage: View {
                     automationIdentifier: HomeCaptureListCopy.EmptyMeetingsImportAction.automationIdentifier,
                     perform: onImportAudioFile
                 ),
-                keyHint: keyHint,
-                keyHintAutomationIdentifier: "transcripted.home.meetings.empty.key-hint"
+                keyHint: keyHint
             ),
             // A background refresh of the recent slice shouldn't hide search
             // results behind a spinner.
@@ -363,26 +345,6 @@ struct HomeSettingsPage: View {
         )
     }
 
-    /// One-entry fallback cache when a caller passes `knownPeople` without a
-    /// pre-indexed dictionary (keeps a strong reference to `source` so its
-    /// COW buffer address cannot be reused by a different array).
-    @MainActor private static var cachedLookupSource: [SpeakerNameChoice] = []
-    @MainActor private static var cachedLookupValue: [String: SpeakerNameChoice] = [:]
-
-    @MainActor
-    private static func cachedPeopleLookup(for people: [SpeakerNameChoice]) -> [String: SpeakerNameChoice] {
-        let sameStorage = people.count == cachedLookupSource.count && people.withUnsafeBufferPointer { lhs in
-            cachedLookupSource.withUnsafeBufferPointer { rhs in
-                lhs.baseAddress == rhs.baseAddress
-            }
-        }
-        if sameStorage { return cachedLookupValue }
-        let built = HomeMeetingPerson.indexByLowercasedName(people)
-        cachedLookupSource = people
-        cachedLookupValue = built
-        return built
-    }
-
     @ViewBuilder
     private func homeMeetingListRow(
         _ item: HomeMeetingListItem,
@@ -410,7 +372,6 @@ struct HomeSettingsPage: View {
                 ),
                 voicesToName: meetingVoicesToName(meeting),
                 isTranscriptShown: openState.isTranscriptShown(for: meeting.id),
-                showsAllLines: openState.showsAllLines(for: meeting.id),
                 // Closed cards don't mount the Esc shortcut; keep their value
                 // constant so focusing Search doesn't invalidate all 300 cards.
                 escapeClosesCard: isExpanded ? !isSearchFocused : true,
@@ -428,7 +389,6 @@ struct HomeSettingsPage: View {
                     // Read live: an unchanged card keeps this closure across renders.
                     withAnimation(AccessibilityDisplayPolicy.reduceMotion ? nil : .easeOut(duration: 0.2)) { openState.toggleTranscript() }
                 },
-                onShowAllLines: { openState.showAllLines() },
                 onAssignSpeakers: { assignments, completion in
                     onAssignMeetingSpeakers(meeting, assignments, completion)
                 }

@@ -16,10 +16,6 @@ public struct SpeechTranscriptionEngineDescriptor: Equatable, Sendable {
     )
 }
 
-// MARK: - Speech-to-Text Engine Protocol
-// Conformer: ParakeetService
-// Note: AudioSource is defined by FluidAudio framework
-
 @available(macOS 14.0, *)
 @MainActor
 public protocol SpeechToTextEngine: ObservableObject {

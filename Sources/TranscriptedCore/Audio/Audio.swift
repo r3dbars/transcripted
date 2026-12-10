@@ -386,26 +386,13 @@ public class Audio: ObservableObject, @unchecked Sendable {
     var _inFlightStopGeneration: UInt64?  // Guarded by recordingSessionGenerationLock.
     private let recordingSessionGenerationMirror = Atomic<UInt64>(0)
     var recordingSessionGeneration: UInt64 {
-        get {
-            recordingSessionGenerationMirror.load(ordering: .acquiring)
-        }
-        set {
-            recordingSessionGenerationLock.lock()
-            defer { recordingSessionGenerationLock.unlock() }
-            recordingSessionGenerationEpoch = SupersessionEpoch(testRawValue: newValue)
-            recordingSessionGenerationMirror.store(newValue, ordering: .releasing)
-        }
+        recordingSessionGenerationMirror.load(ordering: .acquiring)
     }
 
-    // Test seams, always nil in the app. The first runs on the recovery thread
-    // right after a mic recovery retires its writer, standing in for Stop
-    // reaching the mic file queue at that instant.
-    var afterMicRecoveryWriterRetiredForTesting: (() -> Void)?
-    // Intercepts a mic recovery the write path starts (format mismatch,
-    // write-failure reopen) so tests never touch `inputNode`.
+    // Test seam, always nil in the app. Intercepts a mic recovery the write
+    // path starts (format mismatch, write-failure reopen) so tests never
+    // touch `inputNode`.
     var micFormatRecoveryHandlerForTesting: ((UInt64) -> Void)?
-    // Picks a pinned mic's replacement so tests never read real devices.
-    var pinnedMicrophoneReplacementLookupForTesting: ((AudioDeviceID) throws -> MeetingInputDeviceSelection)?
 
     // Test seam: runs on the advancing thread right after the generation
     // moves, outside the lock. Lets a test deliver a buffer at the exact
@@ -698,9 +685,6 @@ public class Audio: ObservableObject, @unchecked Sendable {
     public var currentRecordingSessionGeneration: UInt64 {
         recordingSessionGeneration
     }
-
-    // Callback for when recording starts (used for pre-loading models)
-    public var onRecordingStart: (() -> Void)?
 
     // Cosmetic capture lifecycle cues. Embedders decide how (or whether) to
     // surface these — typically a UI sound. Fires from whichever queue the

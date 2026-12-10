@@ -156,13 +156,9 @@ final class MenuBarActionRowView: NSControl {
         needsLayout = true
     }
 
-    func setAutomationIdentifier(_ rawValue: String) {
-        identifier = NSUserInterfaceItemIdentifier(rawValue)
-        setAccessibilityIdentifier(rawValue)
-    }
-
     func setAutomationIdentifier(_ id: MenuBarAutomationID) {
-        setAutomationIdentifier(id.rawValue)
+        identifier = NSUserInterfaceItemIdentifier(id.rawValue)
+        setAccessibilityIdentifier(id.rawValue)
     }
 
     private func setupViews() {
@@ -371,11 +367,7 @@ final class MenuBarActionRowView: NSControl {
         }
     }
 
-    /// Centers the symbol at its natural size on the icon slot. Squeezing it
-    /// into a point-size square shrank wide glyphs more than narrow ones, so
-    /// they read at uneven sizes. The slot still sets where the text starts,
-    /// so the columns line up as before; the invisible well just grows to
-    /// fit the glyph.
+    /// Centers the symbol at its natural size on the icon slot.
     private func layoutSymbol(centeredIn slot: NSRect) {
         let natural = symbolView.image?.size ?? slot.size
         let width = ceil(natural.width)

@@ -1,9 +1,5 @@
 # Release Packaging
 
-Vacation/absence release hold: see `docs/release-guardrails.md` before doing
-anything that could publish, notarize for shipment, update Sparkle/appcast,
-update Homebrew, or move the live download surface.
-
 `build.sh` is the local developer build.
 
 Use `build-beta.sh` for anything you intend to hand to another machine. That is
@@ -19,11 +15,7 @@ The distribution DMG now uses committed release art:
 - app icon: `Resources/Transcripted.icns`
 - DMG install background: `scripts/release/assets/dmg-background.png`
 
-If you refresh the install-window art, regenerate the committed PNG with:
-
-```bash
-swift scripts/release/generate-dmg-background.swift
-```
+If you refresh the install-window art, replace that committed PNG.
 
 `build-beta.sh` uses that art for the preferred `create-dmg` path and also for
 the built-in Finder-layout fallback, so polished install windows no longer
@@ -96,10 +88,8 @@ in the standard installed-app locations and shared model cache. Explicit model
 directory flags take precedence. `--no-download` fails if required models are
 missing, including in intentionally thin local builds.
 
-The lightweight packaging contract test is
-`bash Tests/BuildDependencies/CLIPackagingTests.sh`. Before shipping, also run
-the bundled executable from a relocated copy of the signed app against a local
-audio fixture with `--no-download --output-dir <isolated-directory>`; check its
+Before shipping, run the bundled executable from a relocated copy of the signed
+app against a local audio fixture with `--no-download --output-dir <isolated-directory>`; check its
 receipt and retained artifacts. Source resolver tests do not replace that proof.
 
 `build.sh` and `build-beta.sh` now fail before they touch signing when the
@@ -173,9 +163,7 @@ has none, the manifest says `null` instead of guessing; that's the gap the
 licensing notes flag. A `provenance.json` with per-file hashes is also checked
 against the bundled bytes and the counts land in the manifest. The step fails
 the build if a bundled model folder is missing or empty. The script is
-`scripts/release/write-model-manifest.py`; its fixture test is
-`python3 scripts/release/test-write-model-manifest.py`, also run by the Linux
-CI checks. Release Candidate carries the manifest from the unsigned build
+`scripts/release/write-model-manifest.py`. Release Candidate carries the manifest from the unsigned build
 into the verification job, which retains it in the final candidate artifact
 beside the DMG and debug symbols. This transfer does not recompute the model
 hashes from the signed DMG. Keep the manifest with the release's build artifacts
@@ -196,19 +184,7 @@ SKIP_NOTARIZATION=1 REQUIRE_BUNDLED_PARAKEET_MODELS=0 BUNDLE_PARAKEET_MODELS=0 R
 After `build-beta.sh` succeeds, run the packaged app smoke described below
 before publishing anything. It checks the existing `build/Transcripted.app` and
 versioned DMG for Sparkle config, signing, dSYM UUID evidence, optional UI
-smoke, and local log privacy. For a stricter release-candidate report after
-packaging, compose it with:
-
-```bash
-python3 scripts/ops/release-gate-report.py --qa-mode deep --skip-qa-build --strict-artifacts --include-packaged-app-smoke --require-release-debug-files
-```
-
-After packaging, `--skip-qa-build` keeps QA from replacing the signed release
-app with a development build. Tests still run, and packaged-app smoke verifies
-the existing app, DMG, and matching dSYM. The gate passes a feed snapshot to
-the smoke only when you give it `--appcast <snapshot>`; `build-beta.sh` doesn't
-write one, so without it the appcast check stays yellow (proof incomplete)
-rather than failing on a missing `build/appcast.xml`.
+smoke, and local log privacy.
 
 Yellow is expected when notarization is intentionally skipped or the appcast has
 not yet been updated for a new version. Red means the package itself is broken.
@@ -216,23 +192,7 @@ When an agent runs this inside Codex's filesystem sandbox, `codesign`,
 `hdiutil`, and packaged-app launch checks may need an approved unsandboxed rerun
 before calling a package red.
 
-Before publishing the DMG, run the read-only post-DMG audit:
-
-```bash
-python3 scripts/release/post-dmg-release-audit.py --version <version> --artifact build/Transcripted-<version>.dmg
-```
-
-This does not create a GitHub release, update Sparkle, rewrite the Homebrew
-cask, register Sentry, or deploy the website. It compares the intended release
-against the exact GitHub asset URL, the generated appcast (`--appcast
-build/appcast.xml`; without it the frozen legacy `docs/appcast.xml`), Homebrew
-cask, live download routes, live appcast, crawler-facing text, and optional
-local DMG evidence. Missing post-publish surfaces are `PENDING` or `UNKNOWN`, not green.
-Use it again after publishing, appcast/cask updates, and website deployment to
-catch any surface that still points at the older release.
-
-Rollback planning should use the same surfaces. Before changing release
-metadata, note the previously live GitHub release tag, its `appcast.xml`
+Before changing release metadata, note the previously live GitHub release tag, its `appcast.xml`
 asset (download a copy), `Casks/transcripted.rb` version/sha, website
 `/download` target, and live appcast target. The feed is whatever
 `releases/latest` carries, so a rollback is not just deleting a bad artifact: it
@@ -267,9 +227,8 @@ jobs so the code that compiles never holds a secret:
 
 `build-beta.sh` and `sign-release.sh` share `scripts/entrypoints/lib/release-package.sh`
 for signing and the DMG, so a local build and a shipped one are signed by the
-same functions. A contract test (`Tests/CIWorkflowContractTests.swift`) fails if
-the build or verify job gains a secret or environment, or if the signing job
-starts running a build script. The owner's Mac has no notarytool profile, so a
+same functions. The build and verify jobs carry no secrets or environment, and the signing
+job never runs a build script. The owner's Mac has no notarytool profile, so a
 local `build-beta.sh` only makes un-notarized test DMGs (`SKIP_NOTARIZATION=1`).
 
 1. Branch off `origin/main` and run
@@ -291,18 +250,10 @@ local `build-beta.sh` only makes un-notarized test DMGs (`SKIP_NOTARIZATION=1`).
    shipping release as a prerelease: `releases/latest` skips prereleases, so
    installs would keep reading the previous feed.
 4. Run `bash scripts/release/verify-sparkle-release.sh <version>` (it fetches
-   the live feed through the same redirect Sparkle follows). Land the cask, a
-   new `Tests/Fixtures/release-health-github-release-<version>.json` and an
-   archived `Tests/Fixtures/release-health-appcast-<version>.xml` copied from
-   the signed release asset on main together. The legacy bridge is already
-   frozen at 1.1.75 in `config/release/legacy-appcast-freeze.json`; its one-time
+   the live feed through the same redirect Sparkle follows). Land the cask on
+   main. The legacy bridge is already frozen at 1.1.75 in `config/release/legacy-appcast-freeze.json`; its one-time
    transition is documented in "Legacy feed" in `docs/sparkle-updates.md`.
    Current releases publish their active appcast as a release asset.
-   Advance the explicit feed and GitHub fixture paths in the test matrix and
-   QA bench together. They are offline snapshots of that publication, not
-   permanent aliases for latest. The nightly checker validates the legacy
-   freeze separately and uses `--appcast <snapshot>` for active metadata;
-   `--live-release-surfaces` obtains the active feed from `SUFeedURL` instead.
 5. Sync and deploy the website. It's the separate repo
    `r3dbars/transcripted-webapp` (clone at `~/transcripted-webapp`, Cloudflare
    Pages project `transcripted-web`); its README has the sync and deploy
@@ -320,39 +271,15 @@ NOTARY_PROFILE=<profile-name> bash build-beta.sh --user-name <user-name>
 Before you publish a user-facing release note, sanity-check the release state:
 
 - compare `Info.plist` `CFBundleShortVersionString` against the latest GitHub release tag
-- run `python3 scripts/ops/nightly-security-check.py --strict --automation-toml Tests/Fixtures/nightly-security-automation.toml --appcast Tests/Fixtures/release-health-appcast-1.1.83.xml --github-release-json Tests/Fixtures/release-health-github-release-1.1.83.json --write-report build/nightly-security-report.json` (these archived inputs describe the published 1.1.83 baseline; advance both snapshots with each real promotion, and supply the explicitly selected active feed when auditing a prepared next version) before a preparatory version bump so bundle version fields, the latest appcast item, and the Homebrew cask cannot silently drift
 - confirm the build output prints the expected Sentry release and dist
 - review the merged PRs since that latest published release so the note reflects shipped changes, not just local branch state
 - if the latest release has no `appcast.xml` asset, or its feed still lists the older release, say plainly that existing installs will not discover the new build in-app yet
 - check the critical marker: builds 1.1.22-1.1.62 only show an update window when the newest appcast item is marked critical for them. The workflow input `mark_critical_for_old_builds` marks it before the feed is signed, and the run warns when the previous item was marked and this one is not (see `docs/sparkle-updates.md`, "Reaching people on old versions")
 - verify live release truth separately from source truth: the live feed (`releases/latest/download/appcast.xml`), the website's `/appcast.xml` route, live `/download`, live `/download/latest.dmg`, crawler-facing release text, and Cloudflare Pages deployment status should all match the intended release before launch or outreach claims
-- run `python3 scripts/ops/privacy-leak-sweep.py --write-report build/privacy-leak-sweep-report.json` before publishing release notes or PR text that summarize QA, support, or observability work
-- if you want a clean starting point, use `docs/release-notes-template.md`
 
-Use the strict release-health gate when validating release surfaces:
-
-```bash
-python3 scripts/release/post-dmg-release-audit.py --version <version> --artifact build/Transcripted-<version>.dmg
-python3 scripts/ops/nightly-security-check.py --strict --live-release-surfaces
-python3 scripts/ops/nightly-security-check.py --strict --live-release-surfaces --require-sentry-release-health
-```
-
-The live surface gate compares the latest appcast item against the live appcast,
-download routes, GitHub release asset size/digest, and Homebrew cask checksum.
-With `--live-release-surfaces`, it obtains the active feed from `SUFeedURL`.
-Offline checks after the legacy freeze require `--appcast <snapshot>` or an
-integrity-bound same-version GitHub release fixture. The immutable legacy feed
-is checked separately against its freeze record.
-
-After a packaging build, add local dSYM verification:
-
-```bash
-python3 scripts/ops/nightly-security-check.py --strict --live-release-surfaces --require-release-debug-files
-```
-
-The packaged-app smoke above also checks the same local app/dSYM UUID pair when
-`build/Transcripted.app.dSYM` is present. Use `--require-dsym` when missing
-symbols should fail the package smoke instead of marking the release yellow.
+The packaged-app smoke below checks the local app/dSYM UUID pair when
+`build/Transcripted.app.dSYM` is present. A missing dSYM fails it;
+`--allow-missing-dsym` downgrades that to a warning.
 
 If you expect existing installs of Transcripted to discover the new version
 inside the app, do not stop after the DMG is built. You must also complete the
@@ -365,22 +292,6 @@ also requires and uploads `build/Transcripted.app.dSYM` by default:
 ```bash
 SENTRY_REQUIRE_DEBUG_FILES=1 bash scripts/release/register-sentry-release.sh <version>
 ```
-
-For a no-upload prep pass before Justin approves the release cut, use the
-read-only dry run instead:
-
-```bash
-python3 scripts/release/sentry-release-dry-run.py --version <version>
-```
-
-That checker validates the intended Sentry release name, local tooling/auth
-surface, release-tag commit association readiness, and the local app/dSYM UUID
-pair when the build artifacts exist. It does not create or finalize a Sentry
-release, set commits, or upload debug files. Add `--check-sentry-release` only
-when you want a read-only `sentry-cli releases info` probe, add
-`--require-sentry-release` when the remote release must already exist, and use
-`--require-debug-files` after packaging when a missing app/dSYM pair should block
-the handoff.
 
 Prefer this post-publish registration path. `build-beta.sh` also supports
 `REGISTER_SENTRY_RELEASE=1`, but use that only when the tag, app binary, dSYM,
@@ -452,12 +363,6 @@ because a temporary `HOME` doesn't isolate `UserDefaults.standard`. Run it from
 a clean VM or let the Release Candidate workflow run it. See "Native smoke
 isolation" in `Tools/TranscriptedQA/AGENTS.md`.
 
-Or use the QA bench wrapper:
-
-```bash
-bash scripts/ops/transcripted-qa-bench.sh --mode packaged
-```
-
 That smoke checks local app/package evidence only: app version/config parity,
 Sparkle feed URL/public key/update flags, signing, bundled helper/framework
 presence, dSYM UUID match, versioned DMG readability, optional menu bar UI, and
@@ -470,8 +375,6 @@ than green.
 
 `build-beta.sh` should complete all of the following:
 
-- it refuses to start when `TRANSCRIPTED_LAB_BUILD` is set, and fails if the compiled binary contains the hill-climb lab control channel (`TRANSCRIPTED_LAB_CONTROL_DIR`); lab builds come only from `build.sh --lab` and are never distributed (`docs/lab-control-channel.md`)
-- it refuses to start when `TRANSCRIPTED_DEBUG_CONTROL` is set, and fails if the compiled binary contains the debug test control surface (`TRANSCRIPTED_DEBUG_CONTROL_DIR`); that surface is compiled only by `build.sh` (`docs/debug-control-surface.md`)
 - `codesign --verify --deep --strict` passes for the `.app`
 - the DMG is signed when a Developer ID identity is available
 - notarized runs staple a ticket, pass `spctl` checks for the app, and pass `xcrun stapler validate` for the DMG

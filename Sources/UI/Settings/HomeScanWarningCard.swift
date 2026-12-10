@@ -42,14 +42,14 @@ struct HomeScanWarningCard: View {
 
             HStack(spacing: 8) {
                 Button(action: onRetry) {
-                    Text(model.retryTitle)
+                    Text(verbatim: "Try again")
                 }
                 .buttonStyle(.transcriptedPrimary)
                 .controlSize(.small)
                 .accessibilityIdentifier("transcripted.home.scan-warning.retry")
 
                 Button(action: onReveal) {
-                    Text(model.revealTitle)
+                    Text(verbatim: "Show in Finder")
                 }
                 .buttonStyle(.transcriptedSecondary)
                 .controlSize(.small)

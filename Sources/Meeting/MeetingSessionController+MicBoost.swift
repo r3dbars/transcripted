@@ -121,7 +121,7 @@ extension MeetingSessionController {
     /// recovering) must not be saved as accepted: the Home row would hide its
     /// "Boost mic next meeting" hint for a meeting that was never boosted.
     private func handleMicBoostArmResult(
-        _ result: MeetingCaptureBridge.MicBoostArmResult,
+        _ result: MeetingMicBoostArmResult,
         recordingIdentity: UUID?
     ) {
         guard let recordingIdentity, micBoostArmPendingIdentity == recordingIdentity else { return }

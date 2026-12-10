@@ -11,7 +11,6 @@
 import Foundation
 import TranscriptedCore
 
-@available(macOS 14.0, *)
 @MainActor
 enum MeetingVoiceprintMigrationLaunch {
     /// Voiceprint models that bring the people named under WeSpeaker along on
@@ -29,10 +28,10 @@ enum MeetingVoiceprintMigrationLaunch {
         _ gate: SpeakerVoiceprintMigrationGate,
         embedder: (any SpeakerSegmentEmbedder)?,
         targetDatabase: SpeakerDatabase,
-        speakerClipsDirectory: URL,
-        legacyDatabaseURL: URL = MeetingStoragePaths.speakersDatabase,
-        meetingsDirectory: URL = MeetingStoragePaths.transcriptsFolder
+        speakerClipsDirectory: URL
     ) {
+        let legacyDatabaseURL = MeetingStoragePaths.speakersDatabase
+        let meetingsDirectory = MeetingStoragePaths.transcriptsFolder
         guard let embedder, modelsCarryingSavedPeople.contains(embedder.identifier) else { return }
         gate.start(
             sourceDatabaseURL: legacyDatabaseURL,

@@ -193,7 +193,7 @@ public enum SpeakerTranscriptVoiceprintEnrollment {
         }
     }
 
-    private static func embed(_ samples: [Float], with embedder: any SpeakerSegmentEmbedder) -> [Float]? {
+    static func embed(_ samples: [Float], with embedder: any SpeakerSegmentEmbedder) -> [Float]? {
         guard let vector = embedder.embed(samples: samples, sampleRate: SpeakerVoiceprintAudioReader.sampleRate) else {
             return nil
         }

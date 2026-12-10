@@ -3,20 +3,10 @@ import Foundation
 /// Foundation-only rules for the Meetings card's second row (time range,
 /// length and who was there), its paragraph summary, the "N voices to name"
 /// trigger, and the opened card's playback shell: the speed button, the
-/// two-tone clock, the rail's "14:25 · Priya" hover pill and the mini
-/// transcript that follows the playhead. The views lay out from these values,
-/// and `Tests/HomeMeetingCardTests.swift` checks them.
+/// two-tone clock and the rail's "14:25 · Priya" hover pill. The views lay
+/// out from these values.
 enum HomeMeetingRailPresentation {
     // MARK: Row 2: time range and length
-
-    /// "2:00 – 2:42 PM · 42m", "11:02 AM – 12:23 PM · 1h 21m", "14:00 – 14:42 · 42m",
-    /// or just the start time without an end. The day period is said once
-    /// when both ends share it.
-    static func timeRangeText(start: Date, end: Date?, clock: MeetingsPageClock) -> String {
-        let parts = timeRangeParts(start: start, end: end, clock: clock)
-        guard let length = parts.length else { return parts.range }
-        return "\(parts.range) \u{00B7} \(length)"
-    }
 
     /// The range ("2:00 – 2:42 PM") and the length ("42m") apart, so the
     /// card can draw the length a step quieter.
@@ -166,25 +156,6 @@ enum HomeMeetingRailPresentation {
         guard let speaker = speaker?.trimmingCharacters(in: .whitespacesAndNewlines), !speaker.isEmpty else { return clock }
         return "\(clock) \u{00B7} \(speaker)"
     }
-
-    /// Lines the mini transcript lays out around the active one (it shows
-    /// about three; the rest let it scroll without popping in).
-    static let miniTranscriptReach = 3
-
-    /// The window of line indices the mini transcript draws for `active`.
-    static func miniTranscriptWindow(active: Int?, count: Int) -> Range<Int> {
-        guard count > 0 else { return 0..<0 }
-        let center = min(max(active ?? 0, 0), count - 1)
-        let lower = max(0, center - miniTranscriptReach)
-        let upper = min(count, center + miniTranscriptReach + 1)
-        return lower..<upper
-    }
-
-    /// Whether the mini transcript is showing: once a card's audio has been
-    /// played, scrubbed or skipped, until the card closes.
-    static func showsMiniTranscript(hasStarted: Bool, isActive: Bool, hasLines: Bool) -> Bool {
-        hasLines && (hasStarted || isActive)
-    }
 }
 
 /// An open meeting's transcript lines with their start times, read once per
@@ -224,8 +195,6 @@ struct HomeMeetingTimedLines: Equatable {
     }
 
     static let empty = HomeMeetingTimedLines([])
-
-    var hasTimedLines: Bool { !sortedStarts.isEmpty }
 
     var lastTimestamp: TimeInterval? { sortedStarts.last }
 

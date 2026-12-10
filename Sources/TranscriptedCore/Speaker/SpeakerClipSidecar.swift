@@ -343,12 +343,6 @@ enum WavIdentityCache {
     private static var entries: [String: Entry] = [:]
     private static var order: [String] = []
 
-    static var cachedPathCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return entries.count
-    }
-
     static func entry(path: String, stamp: Stamp) -> Entry? {
         lock.lock()
         defer { lock.unlock() }

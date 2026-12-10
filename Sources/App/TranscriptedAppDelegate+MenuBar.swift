@@ -11,13 +11,6 @@ import TranscriptedCore
 import UniformTypeIdentifiers
 
 extension TranscriptedAppDelegate {
-    /// The update used to be an orange dot pinned on the icon, the one color
-    /// in a one-color glyph. It is now the glyph's own template dot
-    /// (`MenuBarGlyph.attention`), so the old badge view stays hidden.
-    func installStatusItemUpdateBadge(on button: NSStatusBarButton) {
-        statusItemUpdateBadge.isHidden = true
-    }
-
     func bindStatusItemUpdateBadge() {
         // The automatic-download setting decides whether an available update
         // needs a click, so the dot follows both publishers.
@@ -52,10 +45,7 @@ extension TranscriptedAppDelegate {
     /// needs a click, read live for `refreshStatusItemPresentation`. A key
     /// that can't work (Accessibility off) outranks an update.
     func statusItemWorkAndAttention() -> (transcribing: Bool, attention: StatusItemPresentation.Attention?) {
-        var transcribing = false
-        if #available(macOS 14.0, *) {
-            transcribing = StatusItemPresentation.meetingShowsWork(appState.meetingSession.state)
-        }
+        let transcribing = StatusItemPresentation.meetingShowsWork(appState.meetingSession.state)
         let attention: StatusItemPresentation.Attention?
         if appState.contextCapture.hotkeyError == ContextCaptureEngine.accessibilityPermissionErrorMessage {
             attention = .shortcutsNeedAccessibility
@@ -84,32 +74,26 @@ extension TranscriptedAppDelegate {
             }
             .store(in: &statusItemSubscriptions)
 
-        if #available(macOS 14.0, *) {
-            // MeetingSessionController.isRecording is computed from `state`
-            // (2026-08 state-collapse audit) instead of a separate
-            // @Published mirror, so Combine subscribers derive their own
-            // publisher from `$state` instead of subscribing to `$isRecording`.
-            appState.meetingSession.$state
-                .map { MeetingSessionStateMachine.isSteadyStateRecording($0) }
-                .removeDuplicates()
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] isRecording in
-                    guard let self, self.statusItemMeetingRecording != isRecording else { return }
-                    self.statusItemMeetingRecording = isRecording
-                    self.refreshStatusItemPresentation()
-                }
-                .store(in: &statusItemSubscriptions)
+        appState.meetingSession.$state
+            .map { MeetingSessionStateMachine.isSteadyStateRecording($0) }
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] isRecording in
+                guard let self, self.statusItemMeetingRecording != isRecording else { return }
+                self.statusItemMeetingRecording = isRecording
+                self.refreshStatusItemPresentation()
+            }
+            .store(in: &statusItemSubscriptions)
 
-            // The working ring while the audio is handed off after Stop and
-            // the meeting transcript is being made.
-            appState.meetingSession.$state
-                .map { StatusItemPresentation.meetingShowsWork($0) }
-                .removeDuplicates()
-                .dropFirst()
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in self?.refreshStatusItemPresentation() }
-                .store(in: &statusItemSubscriptions)
-        }
+        // The working ring while the audio is handed off after Stop and
+        // the meeting transcript is being made.
+        appState.meetingSession.$state
+            .map { StatusItemPresentation.meetingShowsWork($0) }
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshStatusItemPresentation() }
+            .store(in: &statusItemSubscriptions)
 
         // The attention dot while the keys can't work without Accessibility.
         appState.contextCapture.$hotkeyError
@@ -330,30 +314,16 @@ extension TranscriptedAppDelegate {
             }
             .store(in: &activationPolicySubscriptions)
 
-        // Meeting: the @MainActor MeetingSessionController owns the flag.
-        // Only available on macOS 14+, matching where MeetingSession lives.
-        // isRecording is computed from `state` (2026-08 state-collapse
-        // audit), so this derives its own publisher from `$state` instead of
-        // subscribing to a removed `$isRecording`. This is the safety
-        // -relevant force-quit-visibility path (see ActivationPolicyController's
-        // header comment: promotes to `.regular` "so it stays visible in
-        // Cmd+Option+Esc for recovery"), so it uses the broad
-        // isCaptureSessionActive mapping — starting+recording+stopping, the
-        // same signal shouldConfirmQuitForActiveCapture uses — not the
-        // narrow steady-state-only isRecording. With Show in Dock off, the
-        // narrow mapping would let the app vanish from the force-quit dialog
-        // for the ~12s mic-engage window and the up-to-~120s stop/cancel
-        // teardown window, exactly while a stuck capture is most likely to
-        // need force-quit recovery.
-        if #available(macOS 14.0, *) {
-            appState.meetingSession.$state
-                .map { MeetingSessionStateMachine.isCaptureSessionActive($0) }
-                .removeDuplicates()
-                .receive(on: DispatchQueue.main)
-                .sink { [weak controller] isCaptureActive in
-                    controller?.setMeetingRecording(isCaptureActive)
-                }
-                .store(in: &activationPolicySubscriptions)
-        }
+        // Meeting: force-quit visibility uses the broad isCaptureSessionActive
+        // (starting, recording, stopping), not steady-state isRecording, so the
+        // app stays in Cmd+Option+Esc while a stuck capture may need recovery.
+        appState.meetingSession.$state
+            .map { MeetingSessionStateMachine.isCaptureSessionActive($0) }
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak controller] isCaptureActive in
+                controller?.setMeetingRecording(isCaptureActive)
+            }
+            .store(in: &activationPolicySubscriptions)
     }
 }

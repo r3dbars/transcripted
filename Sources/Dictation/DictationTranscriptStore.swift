@@ -588,25 +588,7 @@ enum DictationTranscriptStore {
     private static let backtickCharacterSet = CharacterSet(charactersIn: "`")
 
     private static func splitSections(in content: String) -> [String] {
-        let lines = DictationDayFileBulkScanner.splitUTF8Lines(content)
-        var sections: [String] = []
-        var sectionStart: Int?
-
-        for idx in lines.indices {
-            let line = lines[idx]
-            if line.hasPrefix("## "), isEntryHeading(line) {
-                if let start = sectionStart {
-                    sections.append(lines[start..<idx].joined(separator: "\n"))
-                }
-                sectionStart = idx
-            }
-        }
-
-        if let start = sectionStart {
-            sections.append(lines[start...].joined(separator: "\n"))
-        }
-
-        return sections
+        splitSectionSlices(in: content).map { $0.joined(separator: "\n") }
     }
 
     private static func splitSectionSlices(in content: String) -> [ArraySlice<Substring>] {

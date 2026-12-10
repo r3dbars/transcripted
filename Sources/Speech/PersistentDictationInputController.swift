@@ -145,9 +145,11 @@ final class PersistentDictationInputController {
         }
         // Do not perturb another app's call just because Transcripted quits.
         // Keep the durable marker so a later idle launch can restore ownership.
-        guard DictationPersistentInputShutdownPolicy.shouldRestoreOnQuit(
-            externalInputActive: externalInputActive
-        ) else {
+        // Quitting restores the user's previous mic only when no other app is
+        // known to be capturing. A busy or unreadable reading (nil, e.g. a
+        // blocked driver read that timed out) leaves the system input alone and
+        // keeps the durable marker so a later idle launch can restore it.
+        guard externalInputActive == false else {
             activeOverride = nil
             return
         }
@@ -169,26 +171,9 @@ final class PersistentDictationInputController {
 
     // MARK: - Default input device monitoring
     //
-    // Migrated to the shared `DefaultInputDeviceMonitor` (codebase audit
-    // 2026-08 — three independent listeners on
-    // kAudioHardwarePropertyDefaultInputDevice with no ordering guarantee,
-    // and this controller's own writes re-firing everyone including itself).
-    // Previously this installed its own `AudioObjectAddPropertyListenerBlock`
-    // and had no explicit self-write suppression of its own beyond the
-    // recovery-marker short-circuit in `applyCurrentPreference` (which only
-    // skips *reapplying* an already-satisfied preference — it did not stop
-    // the notification from firing or from being handled by the other two
-    // listeners).
-    //
-    // isSelfWrite policy: ignore. `DefaultInputDeviceMonitor` classifies the
-    // notification caused by this controller's own
-    // `setDefaultInputDevice(_:)` writes as `isSelfWrite == true`; this
-    // handler drops those instead of scheduling a topology refresh, which is
-    // what prevents the write-triggers-notification-triggers-reconcile
-    // feedback loop this migration exists to fix. The recovery-marker
-    // short-circuit in `applyCurrentPreference` is unrelated and unchanged
-    // (it survives unclean exits, where there is no in-memory pending write
-    // to classify).
+    // Self-writes (`isSelfWrite == true`, from this controller's own
+    // `setDefaultInputDevice(_:)`) are ignored here to avoid the
+    // write -> notify -> reconcile feedback loop.
     private func installDefaultInputListener() {
         guard defaultInputObserverToken == nil else { return }
         system.defaultInputMonitor.start()
@@ -436,10 +421,9 @@ final class PersistentDictationInputController {
         self.activeOverride = nil
         do {
             let currentInput = try await system.currentDefaultInputID()
-            guard DictationPersistentInputRestorePolicy.shouldRestorePrevious(
-                currentInput: currentInput,
-                ownedSelectedInput: activeOverride.selectedInput
-            ) else {
+            // Put the previous mic back only if the system input is still the one
+            // Transcripted chose. A mic the user picked elsewhere is left alone.
+            guard currentInput == activeOverride.selectedInput else {
                 DictationPersistentInputPreferences.setRecoveryMarker(nil, userDefaults: system.userDefaults)
                 report(
                     .info,

@@ -70,9 +70,6 @@ final class DictationSession: ObservableObject {
 
     struct TimedOutInfo {
         let startAttempts: Int
-        let readinessRefreshes: Int
-        let recoveryStartAttempts: Int
-        let forcedReadinessRecoveries: Int
         let cleanupPlan: DictationRecordingStartFailureCleanupPlan
         // Capture before failed-start cleanup invalidates the graph's format
         // and a subsequent device refresh can replace the route diagnostics.
@@ -144,22 +141,5 @@ final class DictationSession: ObservableObject {
             // a push-to-talk release cancel it) while ~600 MB downloaded.
             return .concurrentWarmupThenImmediate
         }
-    }
-}
-
-/// Shared by fast and recovery starts. Recovery may prepare another attempt;
-/// only the actual microphone start result can report recording success.
-@MainActor
-enum DictationRecordingStartAttempt {
-    static func run(
-        start: () async -> Bool,
-        onFailure: (() async -> Void)? = nil
-    ) async -> Bool {
-        guard !Task.isCancelled else { return false }
-        let started = await start()
-        if !started, !Task.isCancelled {
-            await onFailure?()
-        }
-        return started
     }
 }

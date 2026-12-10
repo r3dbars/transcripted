@@ -64,8 +64,6 @@ struct DictationStopTiming {
     }
 }
 
-typealias DictationPasteOutcome = TextPasteOutcome
-
 extension TextPasteOutcome {
     var diagnosticLevel: EventLevel {
         switch self {

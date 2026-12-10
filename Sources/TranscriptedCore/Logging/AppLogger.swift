@@ -22,9 +22,7 @@ public final class AppLogger: @unchecked Sendable {
     public static let pipeline = SubsystemLogger("pipeline")
     public static let speakers = SubsystemLogger("speaker-db")
     public static let services = SubsystemLogger("services")
-    public static let ui = SubsystemLogger("ui")
     public static let stats = SubsystemLogger("stats")
-    public static let app = SubsystemLogger("app")
 
     let fileLogger: FileLogger
     private let osLogLock = NSLock()

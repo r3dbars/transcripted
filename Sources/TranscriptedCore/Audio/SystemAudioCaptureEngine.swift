@@ -35,8 +35,7 @@ public enum SystemAudioRecoveryEvent: Sendable, Equatable {
 /// Common interface for system audio capture backends.
 ///
 /// The current app uses `CoreAudioSystemAudioCapture`, a private process tap
-/// requiring System Audio Recording Only. ScreenCaptureKit is retained as a
-/// separate implementation, never an automatic broader-permission fallback.
+/// requiring System Audio Recording Only.
 public protocol SystemAudioCaptureEngine: AnyObject {
     /// Coarse backend name for diagnostics. Must not include device names or process names.
     var diagnosticBackendName: String { get }

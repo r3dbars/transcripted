@@ -5,29 +5,6 @@ import Foundation
 /// notifications to it, so without these rules a window nobody can see
 /// re-reads permissions and reloads libraries on every app activation.
 enum SettingsClosedWindowRefreshPolicy {
-    struct ActivationWork: Equatable {
-        var permissions: Bool
-        var shortcuts: Bool
-        var launchAtLogin: Bool
-        /// Opening the window refreshes Today; activation while closed does no I/O.
-        var recentCaptures: Bool
-        /// Whether activation also reloads Home and Dictations. Skipped while
-        /// closed; opening the window forces that reload anyway.
-        var dashboard: Bool
-    }
-
-    /// Work for `NSApplication.didBecomeActiveNotification`. Opening the
-    /// window runs the full refresh, so nothing is lost by skipping it here.
-    static func appActivationWork(isWindowOpen: Bool) -> ActivationWork {
-        ActivationWork(
-            permissions: isWindowOpen,
-            shortcuts: isWindowOpen,
-            launchAtLogin: isWindowOpen,
-            recentCaptures: isWindowOpen,
-            dashboard: isWindowOpen
-        )
-    }
-
     /// True when an activation comes right after the window was presented.
     /// `present()` activates the app and starts the full `refreshState()` for
     /// that presentation, which already covers every read activation does, so

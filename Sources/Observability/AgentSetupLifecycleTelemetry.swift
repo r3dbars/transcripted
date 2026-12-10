@@ -1,20 +1,6 @@
 import Foundation
 
 enum AgentSetupLifecycleTelemetry {
-    enum AgentTarget: String {
-        case claudeDesktop = "claude_desktop"
-        case claudeCode = "claude_code"
-        case codex
-        case cursor
-    }
-
-    enum SetupKind: String {
-        case claudeDesktop = "claude_desktop"
-        case claudeCode = "claude_code"
-        case codexTools = "codex_tools"
-        case cursor
-    }
-
     enum Stage: String {
         case start
         case helperInstall = "helper_install"
@@ -40,20 +26,12 @@ enum AgentSetupLifecycleTelemetry {
         case connectOnly = "connect_only"
     }
 
-    static func priorStatus(
-        for agent: AgentMCPAgent,
-        helperCommandPath: String? = nil,
-        installedBinaryURL: URL = ClaudeDesktopIntegrationInstaller.installedMCPBinaryURL,
-        bundledBinaryURL: URL? = ClaudeDesktopIntegrationInstaller.bundledMCPBinaryURL(),
-        paths: AgentMCPConnectorPaths = AgentMCPConnectorPaths(),
-        claudeDesktopStatus: ClaudeDesktopIntegrationStatus? = nil,
-        fileManager: FileManager = .default
-    ) -> ActivationTelemetry.AgentSetupPriorStatus {
-        let expectedHelperPath = helperCommandPath ?? installedBinaryURL.path
+    static func priorStatus(for agent: AgentMCPAgent) -> ActivationTelemetry.AgentSetupPriorStatus {
+        let installedBinaryURL = ClaudeDesktopIntegrationInstaller.installedMCPBinaryURL
+        let fileManager = FileManager.default
         switch agent {
         case .claudeDesktop:
-            let status = claudeDesktopStatus
-                ?? ClaudeDesktopIntegrationInstaller.currentStatus(fileManager: fileManager)
+            let status = ClaudeDesktopIntegrationInstaller.currentStatus(fileManager: fileManager)
             switch status.state {
             case .installed:
                 return .installed
@@ -70,6 +48,7 @@ enum AgentSetupLifecycleTelemetry {
                 return .notInstalled
             }
         case .claudeCode, .codex, .cursor:
+            let bundledBinaryURL = ClaudeDesktopIntegrationInstaller.bundledMCPBinaryURL()
             let helperExists = fileManager.isExecutableFile(atPath: installedBinaryURL.path)
             let helperMatchesBundled: Bool
             if let bundledBinaryURL,
@@ -83,9 +62,9 @@ enum AgentSetupLifecycleTelemetry {
 
             if AgentMCPConnector.configuredCommandPath(
                 for: agent,
-                paths: paths,
+                paths: AgentMCPConnectorPaths(),
                 fileManager: fileManager
-            ) == expectedHelperPath {
+            ) == installedBinaryURL.path {
                 return helperExists && helperMatchesBundled ? .installed : .needsRepair
             }
             if helperExists {
@@ -114,7 +93,7 @@ enum AgentSetupLifecycleTelemetry {
         return servers[ClaudeDesktopIntegrationInstaller.serverName] != nil
     }
 
-    static func agentTarget(for agent: AgentMCPAgent) -> AgentTarget {
+    static func agentTarget(for agent: AgentMCPAgent) -> ActivationTelemetry.AgentTarget {
         switch agent {
         case .claudeDesktop:
             return .claudeDesktop
@@ -127,7 +106,7 @@ enum AgentSetupLifecycleTelemetry {
         }
     }
 
-    static func setupKind(for agent: AgentMCPAgent) -> SetupKind {
+    static func setupKind(for agent: AgentMCPAgent) -> ActivationTelemetry.AgentSetupKind {
         switch agent {
         case .claudeDesktop:
             return .claudeDesktop
@@ -219,8 +198,8 @@ enum AgentSetupLifecycleTelemetry {
     }
 
     static func track(
-        agentTarget: AgentTarget,
-        setupKind: SetupKind,
+        agentTarget: ActivationTelemetry.AgentTarget,
+        setupKind: ActivationTelemetry.AgentSetupKind,
         surface: ActivationTelemetry.Surface,
         stage: Stage,
         outcome: Outcome,

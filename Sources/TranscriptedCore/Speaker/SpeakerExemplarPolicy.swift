@@ -29,15 +29,6 @@ public enum SpeakerExemplarPolicy {
     /// letting a profile balloon or a stray condition dominate. Tune on the SpeakerEvalHarness.
     public static let maxExemplars = 3
 
-    /// At or above this cosine to an existing representative (the average or a stored exemplar), a
-    /// new confirmed session mean is treated as the SAME capture condition and folded into that
-    /// nearest exemplar (denoise) instead of being stored as a near-duplicate. Below it, the mean is
-    /// a distinct condition and earns its own exemplar slot. Mirrors
-    /// `SpeakerWritePathPolicy.confidentWriteBackSimilarity` (0.80) — the point at which a match is
-    /// "clearly the same voice, same context." Per model: `SpeakerEmbeddingThresholds.exemplarSameCondition`;
-    /// this is the WeSpeaker value.
-    public static let sameConditionSimilarity: Double = SpeakerEmbeddingThresholds.weSpeaker.exemplarSameCondition
-
     /// EMA weight for folding a same-condition mean into its exemplar. Higher than the profile
     /// average's 0.15 because each exemplar tracks ONE condition, so it should adapt to that
     /// condition quickly rather than lag behind it the way the all-conditions average must.

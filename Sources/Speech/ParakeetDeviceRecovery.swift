@@ -1,17 +1,4 @@
-// ParakeetDeviceRecovery.swift
-// Device-change detection and recovery execution for ParakeetEngine, split
-// out of ParakeetEngine.swift (codebase audit 2026-07-08 wave 2, spec W2-C).
-//
-// The pure decision tables this executor consults already live as testable,
-// side-effect-free types in ParakeetStartRecordingFailurePolicy.swift:
-// `ParakeetDeviceRecoveryReadinessPolicy`, `ParakeetDeviceRecoveryFailurePolicy`,
-// and `ParakeetDeviceRecoveryTimeoutPolicy`. This file is the side-effecting
-// executor that talks to CoreAudio / AVAudioEngine and drives ParakeetEngine's
-// recovery state machine (`ParakeetRecoveryState`) off those decisions.
-//
-// These are internal collaborator methods on ParakeetEngine — ParakeetEngine
-// remains the public-API owner and MainActor home for this state; this file
-// just groups the device-recovery slice of its implementation.
+// ParakeetDeviceRecovery.swift: device-change detection and recovery execution for ParakeetEngine.
 
 @preconcurrency import AVFoundation
 import CoreAudio
@@ -53,10 +40,7 @@ extension ParakeetEngine {
         configChangeObserver = nil
     }
 
-    // Migrated to the shared `DefaultInputDeviceMonitor` (codebase audit
-    // 2026-08 — see that file's header for why three independent
-    // kAudioHardwarePropertyDefaultInputDevice listeners were collapsed into
-    // one). The CoreAudio-selection read runs off the main thread through the
+    // The CoreAudio-selection read runs off the main thread through the
     // one-worker latest-wins mailbox below. The worker's HAL read has a
     // bounded wait and at most two timed-out replacement workers; a wedged
     // lookup must not hold later notifications or defer recovery forever.
@@ -67,9 +51,7 @@ extension ParakeetEngine {
     // `PersistentDictationInputController`'s writes are classified
     // `isSelfWrite == true` here, and this engine has no reason to run its
     // device-recovery machinery in reaction to that controller reasserting
-    // its own preference. Dropping those notifications reproduces this
-    // consumer's pre-migration behavior (it never saw its own writes trigger
-    // recovery, since it doesn't make any). ParakeetEngine never writes the
+    // its own preference. ParakeetEngine never writes the
     // Mac-wide default input; it binds only its own AUHAL
     // (`applyPreferredDictationInputDevice`). The config-change echo of that
     // AUHAL bind and of a zombie-engine reset is guarded by
@@ -420,15 +402,6 @@ extension ParakeetEngine {
     }
 
     // MARK: - Recovery execution
-    //
-    // The two pure decision points below — "is this format snapshot ready or
-    // do we keep waiting" and "how do we recover from a failed rewarm" — are
-    // `ParakeetDeviceRecoveryReadinessPolicy.action(for:)` and
-    // `ParakeetDeviceRecoveryFailurePolicy.action(wasRecording:)` /
-    // `.rebuildStrategy(audioEngineQueueBlocked:)` in
-    // ParakeetStartRecordingFailurePolicy.swift. The ordering that consults
-    // them lives in ParakeetDeviceRecoverySequence.swift; the methods below
-    // hand it the real CoreAudio/AVAudioEngine steps.
 
     private func attemptDeviceRecovery() {
         // Keep the intent latched while the graph is temporarily stopped. A

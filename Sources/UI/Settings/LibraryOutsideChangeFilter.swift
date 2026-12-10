@@ -72,11 +72,10 @@ actor LibraryOutsideChangeFilter {
     static func watch(
         folders: [URL],
         within root: URL,
-        notificationCenter: NotificationCenter = .default,
-        settleInterval: TimeInterval = LibraryFolderWatcher.settleInterval,
         onBurst: @MainActor (_ fromOutside: Bool) -> Void
     ) async {
         let filter = LibraryOutsideChangeFilter(folders: folders)
+        let notificationCenter = NotificationCenter.default
         let observers = appChangeNotifications.map { name in
             notificationCenter.addObserver(forName: name, object: nil, queue: nil) { _ in
                 filter.noteAppChange()
@@ -86,7 +85,7 @@ actor LibraryOutsideChangeFilter {
         // Listed before arming: a change after the listing is either heard
         // and differs, or lands before the watch exists (as before).
         await filter.takeStartingListing()
-        for await _ in LibraryFolderWatcher.changes(in: folders, within: root, settleInterval: settleInterval) {
+        for await _ in LibraryFolderWatcher.changes(in: folders, within: root) {
             onBurst(await filter.burstCameFromOutside())
         }
     }

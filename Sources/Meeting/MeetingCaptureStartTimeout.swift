@@ -4,24 +4,6 @@ import TranscriptedCore
 /// Start-deadline decisions for `MeetingCaptureBridge`. Kept out of the
 /// bridge so the Bluetooth-unready keep-alive does not grow that file.
 enum MeetingCaptureStartTimeout {
-    static func shouldKeepRecording(
-        isRecording: Bool,
-        micStreaming: Bool,
-        systemStreaming: Bool,
-        inputDeviceClass: String,
-        requiresSystemAudio: Bool
-    ) -> Bool {
-        MeetingStartMicFallbackPolicy.shouldAdmitSystemAudioFirst(
-            isRecording: isRecording,
-            micStreaming: micStreaming,
-            systemStreaming: systemStreaming,
-            selectedInputIsBluetooth: MeetingStartMicFallbackPolicy.isBluetoothDeviceClass(
-                inputDeviceClass
-            ),
-            requiresSystemAudio: requiresSystemAudio
-        )
-    }
-
     static func failureMessage(
         bridgeError: String?,
         audioError: String?,

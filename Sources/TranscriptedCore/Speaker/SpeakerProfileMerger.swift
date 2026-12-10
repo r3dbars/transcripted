@@ -471,7 +471,7 @@ extension SpeakerDatabase {
         }
 
         if !transactionAlreadyOpen {
-            AppLogger.speakers.info("Merged profiles", SpeakerMergeLogMetadata.explicit(newCallCount: newCallCount))
+            AppLogger.speakers.info("Merged profiles", ["newCallCount": "\(newCallCount)"])
         }
     }
 
@@ -527,29 +527,14 @@ extension SpeakerDatabase {
 
     // MARK: - Duplicate Merging
 
-    /// Scan all profiles for likely duplicates and merge them.
+    /// Scan all profiles for likely duplicates and merge them, keeping `protectedIds`.
     /// Keeps the profile with more calls (better embedding). Transfers display name if the
     /// weaker profile has one and the stronger doesn't. Call after each recording.
-    /// Without a `threshold` the bar is this database's `thresholds.duplicateProfileMerge`.
-    public func mergeDuplicates(threshold: Double) {
-        mergeDuplicates(threshold: threshold, protecting: [])
-    }
-
-    public func mergeDuplicates(threshold: Double, protecting protectedIds: Set<UUID>) {
-        queue.sync {
-            mergeDuplicatesImpl(threshold: threshold, protectedIds: protectedIds)
-        }
-    }
-
-    /// Parameterless overload satisfying the `SpeakerStore.mergeDuplicates()` protocol witness.
-    /// Swift's witness matching does not accept default-argumented methods, so the store
-    /// protocol sees this zero-arg variant which forwards to the threshold-parameterized impl.
-    public func mergeDuplicates() {
-        mergeDuplicates(threshold: thresholds.duplicateProfileMerge)
-    }
-
+    /// The bar is this database's `thresholds.duplicateProfileMerge`.
     public func mergeDuplicates(protecting protectedIds: Set<UUID>) {
-        mergeDuplicates(threshold: thresholds.duplicateProfileMerge, protecting: protectedIds)
+        queue.sync {
+            mergeDuplicatesImpl(threshold: thresholds.duplicateProfileMerge, protectedIds: protectedIds)
+        }
     }
 
     private func mergeDuplicatesImpl(threshold: Double, protectedIds: Set<UUID>) {
@@ -601,7 +586,7 @@ extension SpeakerDatabase {
 
                 mergedIds.insert(absorbed.id)
                 mergeCount += 1
-                AppLogger.speakers.info("Merged duplicate speaker", SpeakerMergeLogMetadata.duplicate(similarity: similarity))
+                AppLogger.speakers.info("Merged duplicate speaker", ["similarity": String(format: "%.3f", similarity)])
                 if absorbed.id == speakers[i].id { break }
             }
         }
@@ -626,11 +611,7 @@ extension SpeakerDatabase {
     /// Remove unnamed, low-confidence, single-call profiles older than 1 hour.
     /// These are typically noise from AHC over-splitting one speaker into multiple clusters.
     /// Safe to call after each transcription — only prunes stale orphans, never recent profiles.
-    public func pruneWeakProfiles() {
-        pruneWeakProfiles(protecting: [])
-    }
-
-    /// Same as `pruneWeakProfiles()`, but also keeps `protectedIds`: profiles an open
+    /// Also keeps `protectedIds`: profiles an open
     /// speaker review still points at. A review can stay open longer than the one hour
     /// age cutoff, and pruning its profile made the eventual Save fail.
     public func pruneWeakProfiles(protecting protectedIds: Set<UUID>) {

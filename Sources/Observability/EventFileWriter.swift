@@ -18,6 +18,9 @@ actor EventFileWriter {
         return e
     }()
 
+    private static let maxBufferedInfoEvents = 8
+    static let infoFlushDelayNanoseconds: UInt64 = 500_000_000
+
     static func defaultFileURL() -> URL {
         FileManager.default.transcriptedLogsDirURL.appendingPathComponent("events.jsonl")
     }
@@ -25,7 +28,7 @@ actor EventFileWriter {
     /// `fileURL` is for tests; the app always writes the default events.jsonl.
     init(
         fileURL: URL = EventFileWriter.defaultFileURL(),
-        infoFlushDelayNanoseconds: UInt64 = EventFileWritePolicy.infoFlushDelayNanoseconds
+        infoFlushDelayNanoseconds: UInt64 = EventFileWriter.infoFlushDelayNanoseconds
     ) {
         self.infoFlushDelayNanoseconds = infoFlushDelayNanoseconds
         self.fileURL = fileURL
@@ -35,9 +38,9 @@ actor EventFileWriter {
         guard let lineData = lineData(for: event) else { return }
         guard prepareIfNeeded() else { return }
 
-        if EventFileWritePolicy.shouldBuffer(level: event.level) {
+        if event.level == "info" {
             bufferedInfoEventLines.append(lineData)
-            if EventFileWritePolicy.shouldFlushBufferedInfoEvents(count: bufferedInfoEventLines.count) {
+            if bufferedInfoEventLines.count >= Self.maxBufferedInfoEvents {
                 flushBufferedInfoEvents()
             } else {
                 scheduleInfoFlush()

@@ -3,12 +3,6 @@
 
 import AppKit
 
-enum DictationNotPastedCopy {
-    /// The Not pasted notice's hint after Paste was clicked with a
-    /// Transcripted window in front, where it can't paste.
-    static let ownWindowFrontmostHint = "Click where the words go, then Paste."
-}
-
 extension DictationSessionController {
     /// A clipboard paste-back couldn't set aside kept it from running. Copy
     /// replaces it with the words, at the user's request, and then the usual
@@ -72,7 +66,7 @@ extension DictationSessionController {
                     text,
                     message: message,
                     unconfirmed: unconfirmed,
-                    hint: DictationNotPastedCopy.ownWindowFrontmostHint,
+                    hint: "Click where the words go, then Paste.",
                     overlayController: overlayController
                 )
                 return
@@ -89,6 +83,10 @@ extension DictationSessionController {
     /// saved-at-cap Paste, Paste Anyway): the same notices as a finished
     /// take's, so words that didn't land keep their Paste or Copy.
     func presentDelivery(_ presentation: DictationDeliveryPresentation, of text: String) {
+        presentDelivery(presentation, of: text, wordsSaved: true)
+    }
+
+    func presentDelivery(_ presentation: DictationDeliveryPresentation, of text: String, wordsSaved: Bool) {
         guard let overlayController else { return }
         DictationQueuedStartPolicy.presentDelivery(
             presentation,
@@ -98,7 +96,9 @@ extension DictationSessionController {
                 showNotPasted: { message, unconfirmed in
                     self.showNotPasted(text, message: message, unconfirmed: unconfirmed, overlayController: overlayController)
                 },
-                showClipboardBusy: { self.showClipboardBusy(text, message: $0, hint: $1, overlayController: overlayController) },
+                showClipboardBusy: {
+                    self.showClipboardBusy(text, message: $0, hint: $1, wordsSaved: wordsSaved, overlayController: overlayController)
+                },
                 showError: { overlayController.showError($0) }
             )
         )
@@ -141,7 +141,7 @@ extension DictationSessionController {
     func pasteWithClipboardRestore(
         _ text: String,
         followCurrentFocus: Bool = true
-    ) -> DictationPasteOutcome {
+    ) -> TextPasteOutcome {
         if followCurrentFocus {
             retargetPasteToCurrentFocus()
         } else {
@@ -175,7 +175,7 @@ extension DictationSessionController {
     /// Feeds one paste result to the stale-grant streak. The target's bundle
     /// id stays in memory for this launch and is never logged or sent.
     private func recordStaleAccessibilityGrantObservation(
-        _ outcome: DictationPasteOutcome,
+        _ outcome: TextPasteOutcome,
         target: DictationPasteTarget?
     ) {
         let diagnostic = textPaster.lastConfirmationDiagnostic?.context
@@ -216,7 +216,7 @@ extension DictationSessionController {
     }
 
     private func recordPasteAttemptOutcome(
-        _ outcome: DictationPasteOutcome,
+        _ outcome: TextPasteOutcome,
         attempt: String
     ) {
         if let diagnostic = textPaster.lastConfirmationDiagnostic {
@@ -289,7 +289,7 @@ extension DictationSessionController {
     }
 
     func performAutoEnterIfNeeded(
-        pasteOutcome: DictationPasteOutcome,
+        pasteOutcome: TextPasteOutcome,
         sessionID: UUID
     ) async -> DictationAutoSendOutcome {
         guard autoSendRequestDecision.expected,

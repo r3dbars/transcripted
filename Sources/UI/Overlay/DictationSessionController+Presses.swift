@@ -21,7 +21,7 @@ extension DictationSessionController {
         let stage = pendingStartStage.end(now: CFAbsoluteTimeGetCurrent()).stage.rawValue
         cancelActiveTasks(cancelRecording: true)
         discardStoppedAudioRecovery(explicitDiscard: true)
-        overlayController.hideWithCancelAnimation()
+        overlayController.hide()
         isDictating = false
         appState.runtimeDiagnostics.clearSession(kind: "dictation", outcome: "modifier_combo")
         DiagnosticsTrail.record(
@@ -332,7 +332,9 @@ extension DictationSessionController {
                     appActive: releasedWhileAppActive
                 )
             ),
-            forwardToSentry: DictationEarlyReleaseCancelReport.forwardsToSentry(
+            // Sentry only when the user saw "Mic wasn't ready"; a tapped Push to
+            // Talk key still logs as `.error` everywhere else.
+            forwardToSentry: DictationEarlyReleasePresentationPolicy.blamesMicrophone(
                 shortcutMode: shortcutMode,
                 pendingForMs: startPendingForMs,
                 pendingStage: ended.stage

@@ -1,12 +1,4 @@
-// ParakeetASRInference.swift
-// The shared ASR inference slot for ParakeetEngine (queueing behind
-// active decoder work, handoff, hasActiveASRWork) and the meeting
-// pure-sample paths transcribeSamples / transcribePackedSamplesWithTokenTimes.
-// Split out of ParakeetEngine.swift.
-//
-// These are internal collaborator methods on ParakeetEngine. ParakeetEngine
-// (ParakeetEngine.swift) stays the public-API owner and @MainActor home for
-// the state; this file only groups one slice of its implementation.
+// ParakeetASRInference.swift: shared ASR inference slot and the meeting pure-sample transcription paths.
 
 import FluidAudio
 import Foundation
@@ -84,10 +76,7 @@ extension ParakeetEngine {
         }
         do {
             try Task.checkCancellation()
-            // FluidAudio 0.15.x hands decoder-state ownership to the caller. Every batch
-            // segment gets a fresh state so concurrent mic/system segments can never
-            // contaminate each other's decoder context (0.7.9 kept per-source state
-            // internally, keyed by the removed `source:` parameter).
+            // Fresh decoder state per call so segments never share context.
             let decoderLayers = await decoderLayerCount(for: manager)
             try Task.checkCancellation()
             var decoderState = try TdtDecoderState(decoderLayers: decoderLayers)
@@ -109,11 +98,7 @@ extension ParakeetEngine {
     /// Transcribe pre-resampled 16kHz mono Float32 samples directly, bypassing
     /// ParakeetEngine's recording lifecycle and audio buffering.
     ///
-    /// Used by `MeetingSTTAdapter` to satisfy Core's `SpeechToTextEngine` protocol:
-    /// Core's TranscriptionPipeline owns its own recording (mic + system audio files via
-    /// `Audio.swift`), extracts 16kHz samples per speaker segment, and calls this method
-    /// once per segment. This is distinct from the app's regular dictation flow, which uses
-    /// `startRecording()` / `transcribe()` to capture and transcribe in one shot.
+    /// Used by `MeetingSTTAdapter`, once per speaker segment.
     ///
     /// - Parameters:
     ///   - samples: 16kHz mono Float32 samples. Caller must resample; we do not.

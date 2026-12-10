@@ -42,11 +42,4 @@ extension DictationSessionController {
             automatedLaunch: AutomatedLaunchEnvironment.isActive()
         ))
     }
-
-    /// The stop is admitted, so the user is done talking: bring the music
-    /// back now instead of after the mic finishes draining, which can take a
-    /// few hundred milliseconds.
-    func releaseDictationMuffleForStop() {
-        DictationAudioMuffler.shared.micClosed()
-    }
 }

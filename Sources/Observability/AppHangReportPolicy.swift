@@ -1,12 +1,7 @@
 import Foundation
 
-/// Decides which Sentry app-hang reports are real freezes.
-///
-/// Hang tracking used to be off because a modal window (an alert, an open
-/// panel, a modal update prompt) runs its own run loop that doesn't drain the
-/// main dispatch queue, so Sentry's watchdog counted a person reading a popup
-/// as a frozen app. This policy keeps the watchdog on but only reports a
-/// freeze of 5+ seconds, and drops any hang while a modal popup was showing.
+/// Decides which Sentry app-hang reports are real freezes: only 5+ second
+/// freezes, and none while a modal popup was showing (its run loop stalls the watchdog).
 enum AppHangReportPolicy {
     /// A freeze must last this long before it is reported (Sentry's default is 2 s).
     static let timeoutSeconds: TimeInterval = 5
@@ -17,10 +12,6 @@ enum AppHangReportPolicy {
 
     static func isAppHang(mechanismType: String?) -> Bool {
         mechanismType == "AppHang"
-    }
-
-    static func shouldDrop(mechanismType: String?, popupLikely: Bool) -> Bool {
-        isAppHang(mechanismType: mechanismType) && popupLikely
     }
 }
 

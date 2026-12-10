@@ -20,13 +20,13 @@ enum CLIDiarizationService {
             let found = MeetingImportModels.diarizationModelsFromDirectory(url, environment: environment)
             if found.nemotron != nil || found.pyannote != nil {
                 nemotron = found.nemotron ?? MeetingImportModels.bundledNemotronModels(environment: environment)
-                pyannote = found.pyannote ?? MeetingImportModels.bundledDiarizationModels()
+                pyannote = found.pyannote ?? CLIDiarizationModels.bundled()
             } else {
                 pyannote = url
                 nemotron = MeetingImportModels.bundledNemotronModels(environment: environment)
             }
         } else {
-            pyannote = MeetingImportModels.bundledDiarizationModels()
+            pyannote = CLIDiarizationModels.bundled()
             nemotron = MeetingImportModels.bundledNemotronModels(environment: environment)
         }
         return DiarizationService(

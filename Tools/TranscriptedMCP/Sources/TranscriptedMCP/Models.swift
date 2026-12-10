@@ -163,37 +163,6 @@ struct AgentWritingEntry: Codable {
 
 // MARK: - MCP Response Types
 
-struct GroupedSearchResult: Codable {
-    var results: [MeetingSearchGroup]
-    let totalMeetingsMatched: Int
-    let truncated: Bool
-
-    enum CodingKeys: String, CodingKey {
-        case results
-        case totalMeetingsMatched = "total_meetings_matched"
-        case truncated
-    }
-}
-
-struct MeetingSearchGroup: Codable {
-    var meetingTitle: String
-    let meetingDate: String
-    let meetingDateTime: String
-    let filename: String
-    let snippets: [SearchSnippet]
-    /// Best cosine similarity for a meaning match; nil for word matches.
-    var score: Double? = nil
-
-    enum CodingKeys: String, CodingKey {
-        case meetingTitle = "meeting_title"
-        case meetingDate = "meeting_date"
-        case meetingDateTime = "meeting_datetime"
-        case filename
-        case snippets
-        case score
-    }
-}
-
 struct SearchSnippet: Codable {
     let speaker: String
     let speakerId: String?
@@ -690,16 +659,12 @@ struct WritingDayPage: Codable {
 
 enum MCPIndexError: Error, LocalizedError {
     case databaseOpenFailed(String)
-    case databaseCorrupt
     case queryFailed(String)
-    case fileNotReadable(String)
 
     var errorDescription: String? {
         switch self {
         case .databaseOpenFailed(let msg): return "Failed to open index database: \(msg)"
-        case .databaseCorrupt: return "Index database is corrupt and will be rebuilt"
         case .queryFailed(let msg): return "Query failed: \(msg)"
-        case .fileNotReadable(let path): return "Cannot read file: \(path)"
         }
     }
 }

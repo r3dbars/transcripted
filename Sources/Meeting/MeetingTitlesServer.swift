@@ -16,16 +16,11 @@ import Security
 final class MeetingTitlesLlamaServer: MeetingTitlesEngineHost, MeetingTitlesEngine, @unchecked Sendable {
     /// Fixed localhost port range for Meeting Titles' short-lived helper.
     static let defaultPorts = 17_893...17_899
-    static var defaultPort: Int { defaultPorts.lowerBound }
 
     struct Configuration: Sendable {
         var helperURL: URL
         /// Tried in order; the first one nothing listens on is used.
         var ports: ClosedRange<Int> = MeetingTitlesLlamaServer.defaultPorts
-        /// The app checks its own code signature (nested code included) before
-        /// launching the helper. Off only for the lab check that runs a helper
-        /// outside an app bundle.
-        var requiresBundleSeal = true
         var healthTimeout: Duration = .seconds(180)
         var requestTimeout: TimeInterval = 600
         /// Optional advisory flock path held while the 3.5 GB helper is alive
@@ -48,17 +43,11 @@ final class MeetingTitlesLlamaServer: MeetingTitlesEngineHost, MeetingTitlesEngi
         init(
             helperURL: URL,
             ports: ClosedRange<Int> = MeetingTitlesLlamaServer.defaultPorts,
-            requiresBundleSeal: Bool = true,
             activeLockURL: URL? = nil
         ) {
             self.helperURL = helperURL
             self.ports = ports
-            self.requiresBundleSeal = requiresBundleSeal
             self.activeLockURL = activeLockURL
-        }
-
-        init(helperURL: URL, port: Int, requiresBundleSeal: Bool = true) {
-            self.init(helperURL: helperURL, ports: port...port, requiresBundleSeal: requiresBundleSeal)
         }
     }
 
@@ -124,9 +113,6 @@ final class MeetingTitlesLlamaServer: MeetingTitlesEngineHost, MeetingTitlesEngi
 
     var isRunning: Bool { lock.withLock { process?.isRunning == true } }
 
-    /// The port the running child listens on (nil when stopped).
-    var currentPort: Int? { lock.withLock { process?.isRunning == true ? port : nil } }
-
     // MARK: - Lifecycle
 
     func start() async throws -> any MeetingTitlesEngine {
@@ -139,7 +125,7 @@ final class MeetingTitlesLlamaServer: MeetingTitlesEngineHost, MeetingTitlesEngi
         guard FileManager.default.isExecutableFile(atPath: helperPath) else {
             throw MeetingTitlesEngineError.helperMissing
         }
-        if configuration.requiresBundleSeal, !Self.bundleSealIsValid() {
+        if !Self.bundleSealIsValid() {
             throw MeetingTitlesEngineError.bundleSealInvalid
         }
         let ports = configuration.ports
@@ -367,7 +353,7 @@ final class MeetingTitlesLlamaServer: MeetingTitlesEngineHost, MeetingTitlesEngi
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
     }
 
-    private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         func urlSession(
             _ session: URLSession,
             task: URLSessionTask,
@@ -435,10 +421,7 @@ final class MeetingTitlesLlamaServer: MeetingTitlesEngineHost, MeetingTitlesEngi
     /// A titles helper left behind by a crashed app keeps ~3.5 GB. Reap it
     /// only when it is the port's sole listener, runs this exact helper
     /// binary, and launchd has adopted it. Anything else is left alone.
-    static func reapOrphanedHelper(helperPath: String, port: Int) {
-        reapOrphanedHelpers(helperPath: helperPath, ports: port...port)
-    }
-
+    ///
     /// Single-pass orphan sweep across `ports`: enumerates all PIDs and each
     /// PID's socket descriptors once instead of once per port.
     static func reapOrphanedHelpers(helperPath: String, ports: ClosedRange<Int>) {

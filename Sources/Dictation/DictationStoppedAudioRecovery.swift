@@ -19,15 +19,6 @@ struct DictationStoppedAudioRecoveryRetryRegistry {
     mutating func remove(for failedMeetingID: UUID) -> DictationStoppedAudioRecovery? { recoveries.removeValue(forKey: failedMeetingID) }
 }
 
-enum DictationStoppedAudioRecoveryCommitPolicy {
-    static func shouldPersist(taskCancelled: Bool, isDictating: Bool, taskSessionID: UUID, currentSessionID: UUID) -> Bool {
-        !taskCancelled && isDictating && taskSessionID == currentSessionID
-    }
-    static func shouldRetainPersistedRecovery(taskSessionID: UUID, preservationSessionID: UUID?) -> Bool {
-        taskSessionID == preservationSessionID
-    }
-}
-
 enum DictationStoppedAudioRecoveryStore {
     static let sampleRate: UInt32 = 16_000
 

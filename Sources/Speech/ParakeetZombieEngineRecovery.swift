@@ -1,9 +1,3 @@
-// ParakeetZombieEngineRecovery.swift
-// Zombie-audio-engine detection and bounded replacement for ParakeetEngine,
-// split out of ParakeetEngine.swift (codebase audit 2026-08-05 follow-up
-// wave — same extension-file pattern as ParakeetDeviceRecovery.swift and
-// ParakeetModelLifecycle.swift).
-//
 // After sleep/wake, CoreAudio can report the engine as running while the
 // hardware graph is disconnected. This file owns the startup watchdog that
 // detects that state (no/only-silent samples after recording start) and the
@@ -11,14 +5,6 @@
 // AVAudioEngine through a bounded reset and retries once. Do not fold the
 // recovery task back into the watchdog or reuse a detected zombie graph —
 // see Sources/Speech/AGENTS.md.
-//
-// These are internal collaborator methods on ParakeetEngine — ParakeetEngine
-// remains the public-API owner and MainActor home for this state
-// (`audioWatchdogTask`, `zombieRecoveryTask`, `zombieRecoveryState`,
-// `zombieRecoveryStartGeneration`); this file just groups the zombie-recovery
-// slice of its implementation. The graph replacement itself, and the
-// owner tokens it guards with, live in ParakeetAudioGraph.swift because every
-// start/stop path uses them, not just recovery.
 
 @preconcurrency import AVFoundation
 import Foundation

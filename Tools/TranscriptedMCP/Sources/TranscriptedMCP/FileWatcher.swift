@@ -120,21 +120,9 @@ final class FileWatcher: @unchecked Sendable {
         onPeriodicTick?()
     }
 
-    /// Runs one timer tick now, on the watch queue like the real timer.
-    func tickOnQueue() {
-        watchQueue.sync { periodicTick() }
-    }
-
-    /// Waits for work already queued on the watch queue (the startup scan,
-    /// a debounced scan) so a caller can tick without racing it.
-    func waitForQueuedWork() {
-        watchQueue.sync {}
-    }
-
     /// Compares the folder with the last snapshot and calls `onChange` when
-    /// it differs. Runs on the watch queue once started; tests call it
-    /// directly on a watcher that was never started.
-    func scanForChanges() {
+    /// it differs. Runs on the watch queue.
+    private func scanForChanges() {
         let currentModTimes = Self.modificationTimes(in: directory)
         guard currentModTimes != knownModTimes else { return }
         knownModTimes = currentModTimes

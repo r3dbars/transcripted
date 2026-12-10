@@ -23,10 +23,6 @@ protocol MeetingTitlesEngineHost: AnyObject, Sendable {
     func reapOrphaned() async
 }
 
-extension MeetingTitlesEngineHost {
-    func reapOrphaned() async {}
-}
-
 enum MeetingTitlesEngineError: Error, Equatable {
     case helperMissing
     case bundleSealInvalid

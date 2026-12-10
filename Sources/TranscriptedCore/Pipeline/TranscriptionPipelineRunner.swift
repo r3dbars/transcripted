@@ -91,9 +91,6 @@ extension TranscriptionTaskManager {
         )
 
         AppLogger.pipeline.info("Phase 1 complete: Local transcription done", ["micUtterances": "\(result.micUtteranceCount)", "systemUtterances": "\(result.systemUtteranceCount)"])
-        if let observer = await MainActor.run(body: { self.pipelineResultObserver }) {
-            observer(result)
-        }
 
         // Phase 1.5: Identify speakers from DB knowledge
         var speakerMappings: [String: SpeakerMapping] = [:]
@@ -521,14 +518,9 @@ extension TranscriptionTaskManager {
             // about, but the review lists them with a clip each so a wrong
             // auto-name can be corrected ("Not Taylor?") and land as a correction
             // on the lifeline. A meeting where everyone was recognized still gets
-            // this list. Only the Notch island shows it; the review window never
-            // does, so without the island no clips are cut and a meeting with
-            // nobody to ask finishes saving at once.
-            let reviewListsRecognizedVoices = await MainActor.run {
-                self.reviewListsRecognizedVoicesProvider?() ?? false
-            }
+            // this list (the Notch island shows it).
             var recognizedEntries: [SpeakerNamingEntry] = []
-            if reviewListsRecognizedVoices && !autoAcceptedIds.isEmpty {
+            if !autoAcceptedIds.isEmpty {
                 do {
                     let recognizedUtterances = result.systemUtterances.filter {
                         autoAcceptedIds.contains(String($0.speakerId))
@@ -574,11 +566,7 @@ extension TranscriptionTaskManager {
                 try await rollback.checkCancellation()
             }
 
-            if SpeakerNamingPolicy.shouldQueueSpeakerReview(
-                askedVoices: namingEntries.count,
-                recognizedVoices: recognizedEntries.count,
-                reviewListsRecognizedVoices: reviewListsRecognizedVoices
-            ) {
+            if !namingEntries.isEmpty || !recognizedEntries.isEmpty {
                 let allProfiles = speakerDB.allSpeakers()
                 let profilesById = Dictionary(allProfiles.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                 let confirmationIdentity = await MainActor.run { self.confirmationMeetingId(for: taskId) }

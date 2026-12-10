@@ -52,36 +52,14 @@ final class HomeViewModel: ObservableObject {
     private var meetingSearchTask: Task<Void, Never>?
     private var meetingSearchGeneration = SupersessionEpoch()
 
-    typealias SnapshotLoader = @Sendable (Int, Int, URL?) async -> RecentCaptureSnapshot
-    typealias ActivationTracker = @MainActor (ActivationTelemetry.ArtifactKind, Date, ActivationTelemetry.Surface, Int) -> Bool
-    private let snapshotLoader: SnapshotLoader
-    private let activationTracker: ActivationTracker
     private var meetingReveal: (token: Int, url: URL)?
 
-    init(
-        snapshotLoader: @escaping SnapshotLoader = { dictations, meetings, target in
-            await RecentCaptureLoader.load(dictationLimit: dictations, meetingLimit: meetings,
-                                           dictationCountScope: .todayOnly, throughTranscriptURL: target)
-        },
-        activationTracker: @escaping ActivationTracker = { kind, date, surface, count in
-            let tracked = ActivationTelemetry.trackReturnProxyIfEligible(
-                priorArtifactKind: kind, priorArtifactDate: date, surface: surface)
-            if tracked {
-                ActivationTelemetry.trackHabitLoopAction(
-                    actionKind: count >= 2 ? .returnAfterSecondArtifact : .returnAfterFirstArtifact,
-                    surface: surface, artifactKind: kind, artifactDate: date, artifactCount: count)
-            }
-            return tracked
-        },
-        notificationCenter: NotificationCenter = .default
-    ) {
-        self.snapshotLoader = snapshotLoader
-        self.activationTracker = activationTracker
+    init() {
         // Background post-save work (WAV->M4A recompression, transcript rename)
         // rewrites the files whose URLs this cache resolved at scan time. Re-resolve
         // from disk whenever that happens so cached transcript/audio URLs never
         // outlive the real files. The broadcaster is already debounced.
-        captureRefreshObserver = HomeCaptureRefreshObserver(notificationCenter: notificationCenter) { [weak self] _ in
+        captureRefreshObserver = HomeCaptureRefreshObserver { [weak self] in
             Task { @MainActor [weak self] in
                 self?.refreshAfterCaptureArtifactsChanged()
             }
@@ -144,12 +122,6 @@ final class HomeViewModel: ObservableObject {
         if !hasLoadedOnce { isLoading = true }
         loadCurrentLimits(isInitialLoad: true, isSilent: hasLoadedOnce)
         invalidateMeetingSearchIndex()
-    }
-
-    /// Retry from the scan warning card: clear the dismissed latch and reload
-    /// from disk so a fixed path clears the card on its own.
-    func retryScan() {
-        refresh()
     }
 
     func dismissScanWarning() {
@@ -307,8 +279,9 @@ final class HomeViewModel: ObservableObject {
         let requestedMeetingLimit = meetingLimit
         let requestedReveal = meetingReveal
         refreshTask = Task { @MainActor in
-            let snapshot = await snapshotLoader(
-                requestedDictationLimit + 1, requestedMeetingLimit + 1, requestedReveal?.url
+            let snapshot = await RecentCaptureLoader.load(
+                dictationLimit: requestedDictationLimit + 1, meetingLimit: requestedMeetingLimit + 1,
+                dictationCountScope: .todayOnly, throughTranscriptURL: requestedReveal?.url
             )
             defer {
                 self.refreshTask = nil
@@ -385,12 +358,8 @@ final class HomeViewModel: ObservableObject {
         }
 
         return buckets.map { bucket in
-            HomeDaySection(day: bucket.day, label: dayLabel(for: bucket.day), items: bucket.items)
+            HomeDaySection(day: bucket.day, label: HomeDaySectionLabel.label(for: bucket.day), items: bucket.items)
         }
-    }
-
-    private static func dayLabel(for day: Date) -> String {
-        HomeDaySectionLabel.label(for: day)
     }
 
     private func trackActivationReturnProxyIfNeeded(
@@ -430,7 +399,15 @@ final class HomeViewModel: ObservableObject {
             return
         }
 
-        didTrackActivationReturnProxy = activationTracker(latest.kind, latest.date, surface, candidates.count)
+        let count = candidates.count
+        let tracked = ActivationTelemetry.trackReturnProxyIfEligible(
+            priorArtifactKind: latest.kind, priorArtifactDate: latest.date, surface: surface)
+        if tracked {
+            ActivationTelemetry.trackHabitLoopAction(
+                actionKind: count >= 2 ? .returnAfterSecondArtifact : .returnAfterFirstArtifact,
+                surface: surface, artifactKind: latest.kind, artifactDate: latest.date, artifactCount: count)
+        }
+        didTrackActivationReturnProxy = tracked
     }
 
 }

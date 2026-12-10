@@ -4,10 +4,6 @@
 // helpers, resampling, the recorded-transcription lease, the external
 // engine drain, and transcribe() with its empty-result retry. Split out of
 // ParakeetEngine.swift.
-//
-// These are internal collaborator methods on ParakeetEngine. ParakeetEngine
-// (ParakeetEngine.swift) stays the public-API owner and @MainActor home for
-// the state; this file only groups one slice of its implementation.
 
 import Foundation
 import TranscriptedCore
@@ -50,21 +46,6 @@ extension ParakeetEngine {
         ParakeetInterruptionTerminal.apply(state: self) {
             recordingInterrupted = true
         }
-    }
-
-    func loadRecordedSamplesForDictationBenchmark(_ samples: [Float], sampleRate: Double) {
-        beginFreshRecordingSession()
-        pendingSamplesLock.withLock {
-            pendingSamples.removeAll(keepingCapacity: true)
-        }
-        recoveredRecordingTimeline.removeAll(keepingCapacity: true)
-        recoveredRecordingTimeline.append(samples, sampleRate: sampleRate)
-        preservingRecordingAcrossRecovery = false
-        updateNativeSampleRate(sampleRate)
-        isRecording = false
-        isTranscribing = false
-        recordingInterrupted = false
-        audioLevel = 0
     }
 
     private func drainRecordedSamplesForInference() async -> RecordedSpeechSamples? {

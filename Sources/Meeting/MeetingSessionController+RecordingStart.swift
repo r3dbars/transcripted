@@ -155,14 +155,10 @@ extension MeetingSessionController {
         case .denied, .notDetermined:
             outcome = await MeetingSystemAudioAccessFlow.resolve(
                 isUndetermined: systemStatus == .notDetermined,
-                rememberedMicOnly: systemStatus == .denied && MeetingMicOnlyChoicePreference.isRemembered(),
-                remembersMicOnly: !systemAudioAccessAsksWhileRecording(),
-                ask: systemAudioAccessPrompter,
-                requestAccess: { await TranscriptedPermissionAccess.requestSystemAudioCaptureAccess() },
-                openSettings: { TranscriptedPermissionAccess.openSystemAudioRecordingSettings() }
+                requestAccess: { await TranscriptedPermissionAccess.requestSystemAudioCaptureAccess() }
             )
         }
-        MeetingMicOnlyChoicePreference.reconcile(isDenied: systemStatus == .denied, outcome: outcome)
+        MeetingMicOnlyChoicePreference.reconcile(isDenied: systemStatus == .denied)
         // Raised from the outcome, not from inside the prompter, so a
         // first-time macOS Don't Allow asks too. One ask per meeting.
         callAudioAsk.accessResolved(outcome)

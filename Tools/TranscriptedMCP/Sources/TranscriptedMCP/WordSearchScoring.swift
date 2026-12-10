@@ -12,20 +12,6 @@ struct MeetingTurnCandidates {
         let speaker: String
         let start: Double
         let text: String
-
-        init(position: Int64, terms: TermMask, strength: Double, speaker: String, start: Double, text: String) {
-            self.position = position
-            self.terms = terms
-            self.strength = strength
-            self.speaker = speaker
-            self.start = start
-            self.text = text
-        }
-
-        @_disfavoredOverload
-        init(position: Int64, terms: Set<Int>, strength: Double, speaker: String, start: Double, text: String) {
-            self.init(position: position, terms: TermMask(terms), strength: strength, speaker: speaker, start: start, text: text)
-        }
     }
 
     let date: String
@@ -43,47 +29,6 @@ struct SummaryCandidate {
     let openQuestions: String
     let date: String
     let datetime: String
-
-    init(
-        terms: TermMask,
-        strength: Double,
-        title: String,
-        attendees: String,
-        decisions: String,
-        actionItems: String,
-        openQuestions: String,
-        date: String,
-        datetime: String
-    ) {
-        self.terms = terms
-        self.strength = strength
-        self.title = title
-        self.attendees = attendees
-        self.decisions = decisions
-        self.actionItems = actionItems
-        self.openQuestions = openQuestions
-        self.date = date
-        self.datetime = datetime
-    }
-
-    @_disfavoredOverload
-    init(
-        terms: Set<Int>,
-        strength: Double,
-        title: String,
-        attendees: String,
-        decisions: String,
-        actionItems: String,
-        openQuestions: String,
-        date: String,
-        datetime: String
-    ) {
-        self.init(
-            terms: TermMask(terms), strength: strength, title: title, attendees: attendees,
-            decisions: decisions, actionItems: actionItems, openQuestions: openQuestions,
-            date: date, datetime: datetime
-        )
-    }
 }
 
 /// A meeting whose named speakers' labels hold query terms ("Priya" finds

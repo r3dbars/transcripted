@@ -3,7 +3,6 @@ import SQLite3
 
 /// SQLite database for persistent stats tracking
 /// Stores recording history, action items, and daily activity
-@available(macOS 14.0, *)
 public final class StatsDatabase {
 
     private enum DatabaseWriteError: Error, CustomStringConvertible {
@@ -382,68 +381,6 @@ public final class StatsDatabase {
                 message: dbErrorMessage()
             )
         }
-    }
-
-    /// Get all recordings (thread-safe, sync)
-    public func getAllRecordings() -> [RecordingMetadata] {
-        return queue.sync {
-            getAllRecordingsImpl()
-        }
-    }
-
-    private func getAllRecordingsImpl() -> [RecordingMetadata] {
-        var recordings: [RecordingMetadata] = []
-
-        let sql = "SELECT id, date, time, duration_seconds, word_count, speaker_count, processing_time_ms, transcript_path, title FROM recordings ORDER BY date DESC, time DESC;"
-        var statement: OpaquePointer?
-
-        if sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK {
-            while sqlite3_step(statement) == SQLITE_ROW {
-                if let recording = recordingMetadataFromRow(statement) {
-                    recordings.append(recording)
-                }
-            }
-        } else {
-            AppLogger.stats.error("Failed to prepare getAllRecordings", ["sqlite_error": dbErrorMessage()])
-        }
-
-        sqlite3_finalize(statement)
-        return recordings
-    }
-
-    /// Get the most recent recordings without materializing the full table.
-    public func getRecentRecordings(limit: Int) -> [RecordingMetadata] {
-        guard limit > 0 else { return [] }
-        return queue.sync {
-            getRecentRecordingsImpl(limit: limit)
-        }
-    }
-
-    private func getRecentRecordingsImpl(limit: Int) -> [RecordingMetadata] {
-        var recordings: [RecordingMetadata] = []
-
-        let sql = """
-        SELECT id, date, time, duration_seconds, word_count, speaker_count, processing_time_ms, transcript_path, title
-        FROM recordings
-        ORDER BY date DESC, time DESC
-        LIMIT ?;
-        """
-        var statement: OpaquePointer?
-
-        if sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK {
-            sqlite3_bind_int(statement, 1, Int32(limit))
-
-            while sqlite3_step(statement) == SQLITE_ROW {
-                if let recording = recordingMetadataFromRow(statement) {
-                    recordings.append(recording)
-                }
-            }
-        } else {
-            AppLogger.stats.error("Failed to prepare getRecentRecordings", ["sqlite_error": dbErrorMessage()])
-        }
-
-        sqlite3_finalize(statement)
-        return recordings
     }
 
     /// Parses a RecordingMetadata from the current row of a prepared SELECT statement.

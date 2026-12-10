@@ -14,7 +14,6 @@ import TranscriptedCore
 /// Also forwards the ⌥M hotkey intent (toggle meeting recording) through its
 /// `toggleFromHotkey()` method — wired by the `TranscriptedAppDelegate` onto
 /// `ContextCaptureEngine.onMeetingToggle`.
-@available(macOS 14.0, *)
 @MainActor
 final class MeetingOverlayController: NSObject {
 
@@ -69,7 +68,7 @@ final class MeetingOverlayController: NSObject {
     /// start that fails before recording never leaves one for the next meeting.
     var islandCallAudioAskPending = false
     var renderedPromptIdentity: MeetingIslandPromptIdentity?
-    var promptKind: PromptKind?
+    var promptKind: MeetingWarningPromptKind?
     var audioRouteWarningOutcome: MeetingRouteWarning?
     var systemAudioDegradationWarning: MeetingSystemAudioDegradationWarning?
     var meetingSplitOffer: MeetingSplitOffer?
@@ -111,13 +110,6 @@ final class MeetingOverlayController: NSObject {
     var systemAudioAutoHideTask: Task<Void, Never>?
     var systemAudioAutoHideIdentity: MeetingIslandPromptIdentity?
     let discardConfirmation = MeetingDiscardConfirmation()
-
-    // The precedence lattice for these kinds lives in the pure
-    // `MeetingPromptPriority.resolve` — kept in its own Foundation-pure file
-    // (with the shared `MeetingWarningPromptKind` enum) so the root fast-test
-    // runner can exercise it without pulling in this controller's AppKit/
-    // MeetingSessionController dependencies.
-    typealias PromptKind = MeetingWarningPromptKind
 
     // Kept for the countdown-refresh pass, which rebuilds the display each tick.
     var missedCallPrompt: MeetingPromptUnrecordedCall?
@@ -173,10 +165,15 @@ final class MeetingOverlayController: NSObject {
         guard let session = meetingSession else { return }
         Task { [weak session] in
             guard let session else { return }
-            switch MeetingHotkeyTogglePolicy.action(for: session.state, startCallInFlight: session.startRecordingCallInFlight) {
-            case .start: await session.startRecording(trigger: .hotkey)
-            case .stop: await session.stopRecording(reason: .hotkeyToggle)
-            case .ignore: break
+            // An auto-start still loading must not be stopped or double-started.
+            if session.startRecordingCallInFlight { return }
+            switch session.state {
+            case .idle, .ready, .transcribing, .error:
+                await session.startRecording(trigger: .hotkey)
+            case .recording:
+                await session.stopRecording(reason: .hotkeyToggle)
+            case .loadingModels, .startingRecording, .stoppingRecording:
+                break
             }
         }
     }
@@ -221,11 +218,8 @@ final class MeetingOverlayController: NSObject {
     func presentMissedCallNudge(_ call: MeetingPromptUnrecordedCall) -> Bool {
         guard let session = meetingSession else { return false }
 
-        let presentationSnapshot = MeetingPromptPresentationSnapshot(
-            sessionState: MeetingPromptSessionPromptState(session.state),
-            overlayState: MeetingPromptOverlayPromptState(state)
-        )
-        guard MeetingPromptPresentationGate.allowsDetectedMeetingPrompt(presentationSnapshot) else {
+        guard MeetingPromptSessionPromptState(session.state).allowsDetectedMeetingPrompt,
+              MeetingPromptOverlayPromptState(state).allowsDetectedMeetingPrompt else {
             return false
         }
 
@@ -440,7 +434,7 @@ final class MeetingOverlayController: NSObject {
 
         guard let resolvedKind else {
             cancelSystemAudioAutoHide()
-            if isWarningDrivenPromptKind(promptKind) {
+            if promptKind != nil, promptKind != .missedCall {
                 clearWarningPrompt()
             } else if state == .recording {
                 pushToView()
@@ -523,7 +517,7 @@ final class MeetingOverlayController: NSObject {
     /// through this function.
     private func presentationState(
         session: MeetingSessionController.State,
-        prompt: PromptKind?
+        prompt: MeetingWarningPromptKind?
     ) -> OverlayState {
         if prompt != nil {
             return .prompt
@@ -739,7 +733,7 @@ final class MeetingOverlayController: NSObject {
     /// Failed rows that aren't mid-retry. A retry keeps its row's id, so
     /// leaving retrying rows out lets a retry that fails again count as a
     /// new row for the error pill's Open.
-    nonisolated private static func settledFailedMeetingIDs(in failedMeetings: [MeetingSessionController.FailedMeetingItem]) -> Set<UUID> {
+    nonisolated private static func settledFailedMeetingIDs(in failedMeetings: [FailedMeetingItem]) -> Set<UUID> {
         Set(failedMeetings.filter { !$0.isRetrying }.map(\.id))
     }
 

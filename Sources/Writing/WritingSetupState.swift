@@ -1,7 +1,7 @@
 import Foundation
 
-/// Tracks whether the user has opted into writing capture and when
-/// `WritingController` should run. Foundation-only for fast tests.
+/// Tracks whether the user has finished writing capture setup.
+/// Foundation-only for fast tests.
 enum WritingSetupState {
     static let completedKey = "WritingSetupCompleted"
 
@@ -11,17 +11,5 @@ enum WritingSetupState {
 
     static func markCompleted(defaults: UserDefaults) {
         defaults.set(true, forKey: completedKey)
-    }
-}
-
-/// When `WritingController` runs: only while opt-in "Save my writing" is
-/// enabled (or under the dev-only `WritingDebugEnabled` default).
-enum WritingActivation {
-    static func shouldRun(
-        saveMyWriting: Bool,
-        debugEnabled: Bool
-    ) -> Bool {
-        if debugEnabled { return true }
-        return saveMyWriting
     }
 }

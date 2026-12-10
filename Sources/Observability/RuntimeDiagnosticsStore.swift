@@ -148,13 +148,6 @@ enum RuntimeDiagnosticsStore {
         }
     }
 
-    static func contextForUncleanShutdown(
-        previous marker: RuntimeDiagnosticsMarker,
-        now: Date = Date()
-    ) -> [String: String] {
-        runtimeContext(for: marker, now: now)
-    }
-
     static func contextForCurrentSession(
         marker: RuntimeDiagnosticsMarker,
         now: Date = Date()
@@ -164,9 +157,9 @@ enum RuntimeDiagnosticsStore {
         return context
     }
 
-    private static func runtimeContext(
+    static func runtimeContext(
         for marker: RuntimeDiagnosticsMarker,
-        now: Date
+        now: Date = Date()
     ) -> [String: String] {
         var context = [
             "app_version": marker.appVersion,

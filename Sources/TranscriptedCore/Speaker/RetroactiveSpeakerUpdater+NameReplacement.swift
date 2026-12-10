@@ -369,32 +369,16 @@ extension TranscriptSaver {
 
     // extractYAMLQuotedString moved to RetroactiveSpeakerUpdater+Scanning.swift.
 
-    static func updateFrontmatterSpeakerMetadata(
-        in content: inout String,
-        update: SpeakerNameUpdate
-    ) {
-        writeFrontmatterSpeakerMetadata(
-            in: &content,
-            diarizerSpeakerId: update.diarizerSpeakerId,
-            channel: update.channel,
-            persistentSpeakerId: update.resolvedPersistentSpeakerId ?? update.persistentSpeakerId,
-            name: update.newName,
-            source: NameSource.userManual
-        )
-    }
-
     /// Rewrites one `speakers:` row (matched by diarizer id and channel) with
-    /// the given db_id, name and source. `nameSource` sets the row's
-    /// `name_source:`; nil removes it, so naming or confirming a voice through
-    /// review drops a `call_app` marker.
+    /// the given db_id, name and source. Any old `name_source:` line is removed,
+    /// so naming or confirming a voice through review drops a `call_app` marker.
     static func writeFrontmatterSpeakerMetadata(
         in content: inout String,
         diarizerSpeakerId: String,
         channel: UtteranceChannel,
         persistentSpeakerId: UUID,
         name: String,
-        source: String,
-        nameSource: String? = nil
+        source: String
     ) {
         guard let frontmatterRange = frontmatterContentRange(in: content) else { return }
 
@@ -428,8 +412,7 @@ extension TranscriptSaver {
                 continue
             }
 
-            // Drop the old `name_source:` first; it is re-added after `source:`
-            // when this write still has one.
+            // Drop the old `name_source:`.
             var blockEnd = nextEntryIndex
             if lineIndex + 1 < blockEnd {
                 for index in stride(from: blockEnd - 1, to: lineIndex, by: -1)
@@ -486,17 +469,10 @@ extension TranscriptSaver {
                 nextInsertIndex += 1
             }
 
-            let writtenSourceIndex: Int
             if let sourceIndex {
                 lines[sourceIndex] = sourceLine
-                writtenSourceIndex = sourceIndex
             } else {
                 lines.insert(sourceLine, at: nextInsertIndex)
-                writtenSourceIndex = nextInsertIndex
-            }
-
-            if let nameSource {
-                lines.insert("    name_source: \(nameSource)", at: writtenSourceIndex + 1)
             }
 
             content.replaceSubrange(frontmatterRange, with: lines.joined(separator: "\n"))
@@ -633,8 +609,8 @@ extension TranscriptSaver {
     }
 
     // rewriteFullTranscriptSection and its legacy/styled transcript-section helpers
-    // moved to RetroactiveSpeakerUpdater+TranscriptRewrite.swift. rewriteRemoteSpeakerBreakdown,
-    // rewriteLocalSpeakerBreakdownIfPresent, and rewriteSpeakerBreakdown moved to
+    // moved to RetroactiveSpeakerUpdater+TranscriptRewrite.swift. rewriteSpeakerBreakdownIfPresent
+    // moved to
     // RetroactiveSpeakerUpdater+BreakdownRewrite.swift. (audit 2026-07-08 wave 2)
 
     static func isObsidianFormatted(_ content: String) -> Bool {

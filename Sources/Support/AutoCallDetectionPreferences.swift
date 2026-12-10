@@ -32,7 +32,6 @@ enum AutoCallDetectionPreferences {
         private let lock = NSLock()
         private let userDefaults: UserDefaults
         private let notificationCenter: NotificationCenter
-        private let customReader: (@Sendable () -> Bool)?
         private let refreshQueue: DispatchQueue
         private var cachedValue: Bool?
         private var generation: UInt64 = 0
@@ -41,12 +40,10 @@ enum AutoCallDetectionPreferences {
 
         init(
             userDefaults: UserDefaults,
-            notificationCenter: NotificationCenter = .default,
-            readValue: (@Sendable () -> Bool)? = nil
+            notificationCenter: NotificationCenter = .default
         ) {
             self.userDefaults = userDefaults
             self.notificationCenter = notificationCenter
-            self.customReader = readValue
             self.refreshQueue = DispatchQueue(
                 label: "com.transcripted.auto-call-detection-prefs-cache",
                 qos: .utility
@@ -94,27 +91,6 @@ enum AutoCallDetectionPreferences {
             return result
         }
 
-        func warmAsync() {
-            let startGeneration: UInt64
-            lock.lock()
-            if cachedValue != nil {
-                lock.unlock()
-                return
-            }
-            startGeneration = generation
-            lock.unlock()
-
-            refreshQueue.async { [weak self] in
-                guard let self else { return }
-                let fresh = self.readFromBackingStore()
-                self.lock.lock()
-                if self.generation == startGeneration && self.cachedValue == nil {
-                    self.cachedValue = fresh
-                }
-                self.lock.unlock()
-            }
-        }
-
         func updateForDirectWrite(_ enabled: Bool, perform: () -> Void) {
             lock.lock()
             generation &+= 1
@@ -128,10 +104,6 @@ enum AutoCallDetectionPreferences {
                 lock.unlock()
             }
             perform()
-        }
-
-        func waitForPendingRefreshForTesting() {
-            refreshQueue.sync {}
         }
 
         private func scheduleBackgroundRefresh() {
@@ -175,10 +147,7 @@ enum AutoCallDetectionPreferences {
         }
 
         private func readFromBackingStore() -> Bool {
-            if let customReader {
-                return customReader()
-            }
-            return AutoCallDetectionPreferences.readUncached(from: userDefaults)
+            AutoCallDetectionPreferences.readUncached(from: userDefaults)
         }
     }
 

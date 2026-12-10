@@ -16,11 +16,21 @@ import Security
 /// Only `[]` or `kSecCSStrictValidate` are valid flags for a running
 /// process; the nested-code and all-architecture flags return -67070.
 enum OwnSigningTeam {
-    private static let memo = NonNilMemo<String>()
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var cached: String?
 
     /// Resolved once per process. A nil answer isn't remembered, so a later
-    /// call asks again.
-    static var current: String? { memo.value(resolve) }
+    /// call asks again. The lock is not held while resolving; the first
+    /// stored answer wins.
+    static var current: String? {
+        if let cached = lock.withLock({ cached }) { return cached }
+        guard let resolved = resolve() else { return nil }
+        return lock.withLock {
+            if let cached { return cached }
+            cached = resolved
+            return resolved
+        }
+    }
 
     static func resolve() -> String? {
         var code: SecCode?
@@ -40,23 +50,5 @@ enum OwnSigningTeam {
               let team = values[kSecCodeInfoTeamIdentifier] as? String,
               !team.isEmpty else { return nil }
         return team
-    }
-}
-
-/// Remembers the first non-nil answer for the life of the process. A nil
-/// answer is never remembered, so the next call resolves again. The lock is
-/// not held while resolving.
-final class NonNilMemo<Value: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: Value?
-
-    func value(_ resolve: () -> Value?) -> Value? {
-        if let stored = lock.withLock({ stored }) { return stored }
-        guard let resolved = resolve() else { return nil }
-        return lock.withLock {
-            if let stored { return stored }
-            stored = resolved
-            return resolved
-        }
     }
 }

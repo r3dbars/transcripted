@@ -1,8 +1,3 @@
-// MeetingMicBoostPromptPolicy.swift
-// Decides whether the in-meeting "Boost mic?" consent prompt (issue #500)
-// may be presented after Core's mic-attenuation cue fires. Dependency-free
-// so the fast-test runner compiles it standalone.
-
 /// Per-recording prompt state. The rawValues are a persisted contract:
 /// they're written into transcript frontmatter (`mic_boost_prompt`) and the
 /// Home scanner reads the literal "accepted".
@@ -25,11 +20,7 @@ enum MeetingMicBoostPromptPolicy {
     /// A late cue can land mid-stop; `isRecording` here is expected to be the
     /// caller's single steady-state-recording signal (state == .recording),
     /// so it already reads false once a stop/cancel/termination teardown
-    /// starts — see MeetingSessionController.isRecording. Before the 2026-08
-    /// state collapse this took three separate signals (a capture-level
-    /// mirror, an `isFinishingRecording` flag, and the session state check)
-    /// because those could disagree with each other; now that the session
-    /// controller has one source of truth, they're the same boolean.
+    /// starts — see MeetingSessionController.isRecording.
     static func shouldPresent(
         isRecording: Bool,
         voiceProcessingPreferenceEnabled: Bool,

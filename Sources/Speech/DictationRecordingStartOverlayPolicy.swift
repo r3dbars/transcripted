@@ -98,8 +98,7 @@ struct DictationStartAvailabilityPolicy {
     static let meetingFinishingMessage = "The meeting is starting or stopping. Try dictation again in a moment."
     static func unavailableReason(
         hasActiveMeetingCapture: Bool,
-        canShareMeetingMic: Bool,
-        isSpeakerReviewPending: Bool
+        canShareMeetingMic: Bool
     ) -> String? {
         // Active meeting capture is a supported source: dictation borrows the
         // meeting mic stream instead of opening another audio graph. During
@@ -108,7 +107,6 @@ struct DictationStartAvailabilityPolicy {
         if hasActiveMeetingCapture, !canShareMeetingMic {
             return meetingFinishingMessage
         }
-        _ = isSpeakerReviewPending
         return nil
     }
 }
@@ -165,28 +163,10 @@ struct DictationMicrophoneTimeoutPresentationPolicy {
     }
 }
 
-/// What to tell a user whose own hotkey ended a dictation session before the
-/// microphone finished opening — the single message emitted by
-/// `DictationSessionController.cancelPendingDictationStartAfterEarlyRelease`.
-///
-/// "Mic wasn't ready yet" is the right line when a start was genuinely still
-/// working, and the wrong one in the case #1743 turned out to be. That
-/// reporter had Push to Talk configured and was tapping the key rather than
-/// holding it, so every session ended a few milliseconds after it began. His
-/// own logs closed it: three failures at 76ms, 22ms and 72ms, each with the
-/// input format already reported ready. Because the message named the
-/// microphone as the thing at fault, he swapped built-in for USB mics,
-/// suspected his machine's EDR software, and spent five days on a setting.
-///
-/// So below `shortTapThresholdMs`, in Push to Talk, the key was tapped and
-/// the microphone had nothing to do with it — say that instead. The threshold
-/// sits well above an observed tap (tens of milliseconds) and well below a
-/// deliberate hold, so a real stalled start still gets the honest line.
-///
-/// Hands-free is deliberately excluded. Its second press arrives through the
-/// same branch, but a press that fast is a double-tap, and telling someone to
-/// hold a key they are meant to press twice would be worse than saying
-/// nothing specific at all.
+/// What to tell a user whose own hotkey ended a dictation start before the
+/// mic opened. A Push to Talk release under `shortTapThresholdMs` was a tap,
+/// not a mic failure, so it is told to hold the key. Hands-free is excluded:
+/// a fast second press there is a double-tap, not a hold.
 struct DictationEarlyReleasePresentationPolicy {
     /// Under this, a Push to Talk release is a tap, not a hold.
     static let shortTapThresholdMs = 250
@@ -234,25 +214,6 @@ struct DictationEarlyReleaseCancelReport: Equatable {
     /// counter (PostHog) and Sentry. The user asked to dictate, saw an error,
     /// and lost the attempt, the same as `microphone_start_timeout`.
     static let level: EventLevel = .error
-
-    /// Sentry gets this event only when the user saw "Mic wasn't ready", the
-    /// same split `DictationEarlyReleasePresentationPolicy` makes for the
-    /// message. A tapped Push to Talk key (under 250 ms) was told to hold the
-    /// key; it isn't a mic failure, and it was most of Sentry issue 2J's
-    /// volume. It still goes out as `.error`, so the local log, the
-    /// reliability packet and PostHog's `reliability_failure_observed` count
-    /// are the same for every early release.
-    static func forwardsToSentry(
-        shortcutMode: DictationShortcutMode?,
-        pendingForMs: Int,
-        pendingStage: DictationPendingStartStage? = nil
-    ) -> Bool {
-        DictationEarlyReleasePresentationPolicy.blamesMicrophone(
-            shortcutMode: shortcutMode,
-            pendingForMs: pendingForMs,
-            pendingStage: pendingStage
-        )
-    }
 
     /// `pending_for_ms` is how long the start had been running when the
     /// hotkey ended it (seconds means a stalled mic open, ~100 ms means a quick

@@ -218,7 +218,4 @@ final class TranscriptedSettingsWindowController: NSWindowController, NSWindowDe
     func windowDidChangeOcclusionState(_ notification: Notification) {
         contentHost.detachIfHidden()
     }
-
-    /// True while the SwiftUI root is in the window (tests).
-    var isContentAttachedForTesting: Bool { contentHost.isContentAttached }
 }

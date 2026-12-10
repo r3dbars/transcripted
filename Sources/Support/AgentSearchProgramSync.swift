@@ -15,8 +15,6 @@ enum AgentSearchProgramSync {
     static let programName = (AgentSearchPaths.programPath as NSString).lastPathComponent
 
     enum Outcome: Equatable {
-        /// The feature is switched off in this build; nothing copied.
-        case featureOff
         /// This app build has no program next to its helper.
         case bundledProgramMissing
         /// The installed copy already matches and the helper can run it.
@@ -43,13 +41,11 @@ enum AgentSearchProgramSync {
     static func sync(
         bundledHelperURL: URL?,
         installedHelperURL: URL,
-        featureAvailable: Bool = AgentSearchFeature.bundledServerCanLoadSearchModel,
         fileManager: FileManager = .default
     ) -> Outcome {
         sync(
             bundledHelperURL: bundledHelperURL,
             programURL: installedProgramURL(besideInstalledHelper: installedHelperURL),
-            featureAvailable: featureAvailable,
             fileManager: fileManager
         )
     }
@@ -59,10 +55,8 @@ enum AgentSearchProgramSync {
     static func sync(
         bundledHelperURL: URL?,
         programURL destination: URL,
-        featureAvailable: Bool = AgentSearchFeature.bundledServerCanLoadSearchModel,
         fileManager: FileManager = .default
     ) -> Outcome {
-        guard featureAvailable else { return .featureOff }
         guard let bundledHelperURL else { return .bundledProgramMissing }
         let source = bundledProgramURL(besideBundledHelper: bundledHelperURL)
         guard fileManager.isExecutableFile(atPath: source.path) else { return .bundledProgramMissing }

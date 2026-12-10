@@ -1,37 +1,16 @@
 // MeetingSessionController+Telemetry.swift
 // Capture analytics properties, the capture-health report, saved-transcript
-// analytics, and the start-failure and status-copy wrappers.
+// analytics.
 
 import AppKit
 import Combine
 import Foundation
 import TranscriptedCore
 
-@available(macOS 14.0, *)
 @MainActor
 extension MeetingSessionController {
     func boolString(_ value: Bool) -> String {
         value ? "true" : "false"
-    }
-
-    func meetingStartFailureKind(
-        from message: String,
-        stage: String? = nil,
-        microphoneGranted: Bool? = nil,
-        explicitMicrophoneDenial: Bool = false
-    ) -> String {
-        MeetingStartFailureClassifier.kind(
-            from: message,
-            stage: stage,
-            microphoneGranted: microphoneGranted,
-            explicitMicrophoneDenial: explicitMicrophoneDenial
-        )
-    }
-
-    func microphoneGrantedFromSnapshot() -> Bool? {
-        MeetingStartFailureClassifier.microphoneGranted(
-            from: TelemetryPermissionSnapshot.shared.current()
-        )
     }
 
     func meetingCaptureAnalyticsProperties(snapshot: AudioPipelineDiagnosticsSnapshot, telemetryIdentity: UUID? = nil) -> [String: String] {
@@ -260,9 +239,5 @@ extension MeetingSessionController {
         }
 
         return properties
-    }
-
-    func systemAudioStatusMessage(for status: SystemAudioStatus) -> String {
-        MeetingSystemAudioStatusCopy.message(for: status)
     }
 }

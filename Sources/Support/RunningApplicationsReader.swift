@@ -1,15 +1,9 @@
 // RunningApplicationsReader.swift
 // Reads the running apps' bundle IDs off the main thread.
 //
-// `NSRunningApplication.bundleIdentifier` can make a synchronous
-// LaunchServices call the first time it is read for an app. On one 1.1.66
-// Mac that call blocked the main thread for 5+ seconds, several times in
-// half an hour, inside an async job on the main actor (meeting detection's
-// scan or its app-launch handler; the app frame was unsymbolicated). These
-// reads now run on one serial queue, so a slow LaunchServices reply only
-// delays that work and never freezes the app. Reading here also warms each
-// app's cached info, so a later main-thread read is usually instant. A serial queue (not a detached task)
-// keeps a stuck reply from tying up Swift's shared thread pool.
+// `NSRunningApplication.bundleIdentifier` can block on a synchronous
+// LaunchServices call, so reads run on one serial queue (not a detached
+// task, which a stuck reply would let tie up Swift's shared thread pool).
 
 import AppKit
 

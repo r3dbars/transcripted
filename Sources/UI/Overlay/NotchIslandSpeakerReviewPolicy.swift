@@ -341,7 +341,7 @@ enum NotchIslandSpeakerReviewPolicy {
     /// The invitee chips fade in under the name field only while it has the
     /// keyboard and nothing is typed; typing swaps them for the list.
     static func showsInviteeChips(typed: String, focused: Bool) -> Bool {
-        focused && showsInviteeChips(typed: typed)
+        focused && typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// The invitees to offer as one-tap names: people not already named in
@@ -368,12 +368,6 @@ enum NotchIslandSpeakerReviewPolicy {
     struct Suggestion: Equatable {
         var label: String
         var detail: String
-    }
-
-    /// The invitee chips cover the empty box. Once something is typed they
-    /// step aside and the list under the box takes their place.
-    static func showsInviteeChips(typed: String) -> Bool {
-        typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// What the name box offers for `query`: saved people and invitees that

@@ -144,28 +144,7 @@ struct ListDictations: ParsableCommand {
         )
         let searchedDirectories = searchedDirectoryPaths(in: directories, kind: .dictation)
 
-        if json {
-            if days.isEmpty {
-                try printEmptyResultsJSON(searchedDirectories: searchedDirectories, notes: [])
-                return
-            }
-            let data = try JSONEncoder.contextPretty.encode(days)
-            print(String(data: data, encoding: .utf8) ?? "[]")
-            return
-        }
-
-        if days.isEmpty {
-            printEmptyResultsToStandardError(searchedDirectories: searchedDirectories)
-            return
-        }
-
-        for day in days {
-            let titles = day.titles.prefix(3).joined(separator: " | ")
-            print("[\(day.date)] \(day.filename)  \(day.entryCount) \(day.entryCount == 1 ? "entry" : "entries")  \(day.sourceApps.joined(separator: ", "))")
-            if !titles.isEmpty {
-                print("  \(titles)")
-            }
-        }
+        try printDaySummaries(days, asJSON: json, searchedDirectories: searchedDirectories)
     }
 }
 
@@ -203,27 +182,43 @@ struct ListWriting: ParsableCommand {
         )
         let searchedDirectories = searchedDirectoryPaths(in: directories, kind: .writing)
 
-        if json {
-            if days.isEmpty {
-                try printEmptyResultsJSON(searchedDirectories: searchedDirectories, notes: [])
-                return
-            }
-            let data = try JSONEncoder.contextPretty.encode(days)
-            print(String(data: data, encoding: .utf8) ?? "[]")
-            return
-        }
+        try printDaySummaries(days, asJSON: json, searchedDirectories: searchedDirectories)
+    }
+}
 
+/// Fields `list-dictations` and `list-writing` print for each day file.
+private protocol CLIDaySummary: Encodable {
+    var filename: String { get }
+    var date: String { get }
+    var entryCount: Int { get }
+    var titles: [String] { get }
+    var sourceApps: [String] { get }
+}
+
+extension CLIDictationDaySummary: CLIDaySummary {}
+extension CLIWritingDaySummary: CLIDaySummary {}
+
+private func printDaySummaries<T: CLIDaySummary>(_ days: [T], asJSON json: Bool, searchedDirectories: [String]) throws {
+    if json {
         if days.isEmpty {
-            printEmptyResultsToStandardError(searchedDirectories: searchedDirectories)
+            try printEmptyResultsJSON(searchedDirectories: searchedDirectories, notes: [])
             return
         }
+        let data = try JSONEncoder.contextPretty.encode(days)
+        print(String(data: data, encoding: .utf8) ?? "[]")
+        return
+    }
 
-        for day in days {
-            let titles = day.titles.prefix(3).joined(separator: " | ")
-            print("[\(day.date)] \(day.filename)  \(day.entryCount) \(day.entryCount == 1 ? "entry" : "entries")  \(day.sourceApps.joined(separator: ", "))")
-            if !titles.isEmpty {
-                print("  \(titles)")
-            }
+    if days.isEmpty {
+        printEmptyResultsToStandardError(searchedDirectories: searchedDirectories)
+        return
+    }
+
+    for day in days {
+        let titles = day.titles.prefix(3).joined(separator: " | ")
+        print("[\(day.date)] \(day.filename)  \(day.entryCount) \(day.entryCount == 1 ? "entry" : "entries")  \(day.sourceApps.joined(separator: ", "))")
+        if !titles.isEmpty {
+            print("  \(titles)")
         }
     }
 }

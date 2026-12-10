@@ -6,7 +6,6 @@ import FluidAudio
 import Foundation
 import TranscriptedCore
 
-@available(macOS 14.0, *)
 @MainActor
 final class MeetingSTTAdapter: ObservableObject, SpeechToTextEngine {
 
@@ -15,7 +14,7 @@ final class MeetingSTTAdapter: ObservableObject, SpeechToTextEngine {
     private var preparedModel: TranscriptionModelChoice?
     private var preparedLeaseModel: TranscriptionModelChoice?
     private var activeJobModel: TranscriptionModelChoice?
-    private var preparationGeneration = TranscriptionModelPreparationGeneration()
+    private var preparationGeneration = SupersessionEpoch()
     private var pendingModelOwnership = TranscriptionPendingModelOwnership()
 
     init(router: STTRouter) {
@@ -208,7 +207,6 @@ final class MeetingSTTAdapter: ObservableObject, SpeechToTextEngine {
     }
 
     var packedSegmentWindowSamples: Int? {
-        guard Self.packingEnabled else { return nil }
         return router.packedSegmentWindowSamples(for: activeJobModel ?? preparedModel ?? router.selectedMeetingModel)
     }
 
@@ -217,7 +215,7 @@ final class MeetingSTTAdapter: ObservableObject, SpeechToTextEngine {
         source: AudioSource,
         language: TranscriptionLanguageContext
     ) async throws -> [String]? {
-        guard Self.packingEnabled, segments.count > 1 else { return nil }
+        guard segments.count > 1 else { return nil }
         let model = activeJobModel ?? preparedModel ?? router.selectedMeetingModel
         if model.isWhisper {
             return try await transcribeWhisperBatch(segments, source: source, model: model, language: language)
@@ -238,7 +236,7 @@ final class MeetingSTTAdapter: ObservableObject, SpeechToTextEngine {
                 model: model,
                 language: language
             )
-            packedTokens = speechTokens.map(MeetingTimedTokenBridge.coreTokens)
+            packedTokens = speechTokens.map { $0.map { TimedTranscriptToken(text: $0.text, startSeconds: $0.startSeconds) } }
         } catch {
             // A packed call that throws still spent its time before the fallback.
             recordCall()
@@ -281,12 +279,6 @@ final class MeetingSTTAdapter: ObservableObject, SpeechToTextEngine {
         }
         if texts != nil { recordCall() }
         return texts
-    }
-
-    /// Packing is on unless `TRANSCRIPTED_MEETING_STT_PACKING=0`, which turns
-    /// it off for a before/after speed comparison or if it ever misbehaves.
-    static var packingEnabled: Bool {
-        ProcessInfo.processInfo.environment["TRANSCRIPTED_MEETING_STT_PACKING"] != "0"
     }
 
     /// Adds one speech-to-text call to the meeting job's timings, when a job

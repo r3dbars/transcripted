@@ -147,18 +147,14 @@ enum EmbeddingIdleDecision: Equatable {
 }
 
 enum EmbeddingIdlePolicy {
-    /// `lastUsed` is the `last-used` file's time (wall clock, written by
-    /// clients). `unchangedFor` is how long, on the supervisor's monotonic
-    /// clock, that time has not moved: it stops a server whose idle window
-    /// would otherwise stretch when the wall clock is set back.
-    static func decide(now: Date, lastUsed: Date?, unchangedFor: TimeInterval, idle: TimeInterval) -> EmbeddingIdleDecision {
-        decide(now: now, lastUsed: lastUsed, lastQueryUsed: lastUsed, unchangedFor: unchangedFor, idle: idle, backgroundIdle: idle)
-    }
-
     /// Separate query and background-indexing windows: an interactive search
     /// query keeps the server warm for `idle` (3 min on <32 GB, 10 min on
     /// 32 GB+), while background document indexing alone only lingers for
-    /// `min(backgroundIdle, idle)` (60 s in production).
+    /// `min(backgroundIdle, idle)` (60 s in production). `lastUsed` is the
+    /// `last-used` file's time (wall clock, written by clients).
+    /// `unchangedFor` is how long, on the supervisor's monotonic clock, that
+    /// time has not moved: it stops a server whose idle window would
+    /// otherwise stretch when the wall clock is set back.
     static func decide(
         now: Date,
         lastUsed: Date?,
@@ -203,11 +199,7 @@ enum EmbeddingHealthProbe {
         var limit = timeval(tv_sec: Int(timeout), tv_usec: Int32((timeout - floor(timeout)) * 1_000_000))
         setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
-        var address = sockaddr_in()
-        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = in_port_t(UInt16(port).bigEndian)
-        address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        var address = EmbeddingProcesses.loopbackAddress(port: port)
         let connected = withUnsafePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                 connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))

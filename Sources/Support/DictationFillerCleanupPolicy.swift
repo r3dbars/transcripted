@@ -82,7 +82,7 @@ enum DictationFillerCleanupPolicy {
             let beforeOpener = working
             working = removingLeadingOpenerIfSafe(from: working, removedCount: &removedCount, protectedTerms: protectedTerms)
             if working != beforeOpener {
-                working = DictationSpokenCleanupRules.capitalizeSentenceStarts(in: working, protectedTerms: protectedTerms)
+                working = DictationSpokenCleanupRules.sentenceCapitals(in: working, protectedTerms: protectedTerms)
             }
         }
 

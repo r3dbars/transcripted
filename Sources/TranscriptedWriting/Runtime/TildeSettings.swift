@@ -5,71 +5,58 @@ import Foundation
 
 /// Settings shared between Transcripted and its capture keyboard process.
 struct TildeSettings {
-    enum KeyboardKey: String {
-        case pausedUntil = "GhostPausedUntil"
-        case personalHistory = "PersonalHistoryEnabled"
-        case personalHistoryExcludedApps = "PersonalHistoryExcludedApps"
-        case personalHistoryIdentifier = "PersonalHistoryIdentifier"
-        case personalHistoryConsentIdentifier = "PersonalHistoryConsentIdentifier"
-    }
-
     static let keyboardSuiteName = PersonalHistorySettingsContract.keyboardSuiteName
 
     private let keyboard: UserDefaults
-    private let app: UserDefaults
 
-    init(
-        keyboard: UserDefaults? = UserDefaults(suiteName: TildeSettings.keyboardSuiteName),
-        app: UserDefaults = .standard
-    ) {
+    init(keyboard: UserDefaults? = UserDefaults(suiteName: TildeSettings.keyboardSuiteName)) {
         self.keyboard = keyboard ?? .standard
-        self.app = app
     }
 
     var personalHistoryEnabled: Bool {
-        get { keyboard.bool(forKey: KeyboardKey.personalHistory.rawValue) }
-        nonmutating set { keyboard.set(newValue, forKey: KeyboardKey.personalHistory.rawValue) }
+        get { keyboard.bool(forKey: PersonalHistorySettingsContract.enabledKey) }
+        nonmutating set { keyboard.set(newValue, forKey: PersonalHistorySettingsContract.enabledKey) }
     }
 
     var personalHistoryExcludedApps: Set<String> {
         get {
             Set(PersonalHistoryCapturePolicy.normalizedExcludedApps(
-                keyboard.stringArray(forKey: KeyboardKey.personalHistoryExcludedApps.rawValue) ?? []
+                keyboard.stringArray(forKey: PersonalHistorySettingsContract.excludedAppsKey) ?? []
             ))
         }
         nonmutating set {
             keyboard.set(
                 PersonalHistoryCapturePolicy.normalizedExcludedApps(newValue),
-                forKey: KeyboardKey.personalHistoryExcludedApps.rawValue
+                forKey: PersonalHistorySettingsContract.excludedAppsKey
             )
         }
     }
 
     var personalHistoryIdentifier: String? {
         get {
-            guard let value = keyboard.string(forKey: KeyboardKey.personalHistoryIdentifier.rawValue),
+            guard let value = keyboard.string(forKey: PersonalHistorySettingsContract.historyIdentifierKey),
                   PersonalHistoryEvent.validIdentifier(value) else { return nil }
             return value
         }
         nonmutating set {
-            keyboard.set(newValue, forKey: KeyboardKey.personalHistoryIdentifier.rawValue)
+            keyboard.set(newValue, forKey: PersonalHistorySettingsContract.historyIdentifierKey)
         }
     }
 
     var personalHistoryConsentIdentifier: String? {
         get {
             guard let value = keyboard.string(
-                forKey: KeyboardKey.personalHistoryConsentIdentifier.rawValue
+                forKey: PersonalHistorySettingsContract.consentIdentifierKey
             ), PersonalHistoryEvent.validIdentifier(value) else { return nil }
             return value
         }
         nonmutating set {
-            keyboard.set(newValue, forKey: KeyboardKey.personalHistoryConsentIdentifier.rawValue)
+            keyboard.set(newValue, forKey: PersonalHistorySettingsContract.consentIdentifierKey)
         }
     }
 
     var pausedUntil: Date? {
-        let stamp = keyboard.double(forKey: KeyboardKey.pausedUntil.rawValue)
+        let stamp = keyboard.double(forKey: PersonalHistorySettingsContract.pausedUntilKey)
         guard stamp > 0 else { return nil }
         let date = Date(timeIntervalSince1970: stamp)
         return date > Date() ? date : nil
@@ -78,11 +65,11 @@ struct TildeSettings {
     func pause(for interval: TimeInterval, now: Date = Date()) {
         keyboard.set(
             now.addingTimeInterval(interval).timeIntervalSince1970,
-            forKey: KeyboardKey.pausedUntil.rawValue
+            forKey: PersonalHistorySettingsContract.pausedUntilKey
         )
     }
 
     func resume() {
-        keyboard.set(0, forKey: KeyboardKey.pausedUntil.rawValue)
+        keyboard.set(0, forKey: PersonalHistorySettingsContract.pausedUntilKey)
     }
 }

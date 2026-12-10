@@ -20,14 +20,9 @@ final class LiveMeetingPCMDelivery: @unchecked Sendable {
     private let previewEpoch = Atomic<UInt64>(0)
     private let pendingBytes = Atomic<Int>(0)
     private let droppedBuffers = Atomic<Int>(0)
-    private let byteLimit: Int
+    private let byteLimit = 2 * 1_024 * 1_024
     /// The host's consumer; set once before capture, read on the enqueue path.
     var handler: Handler?
-
-    init(byteLimit: Int = 2 * 1_024 * 1_024) {
-        precondition(byteLimit > 0)
-        self.byteLimit = byteLimit
-    }
 
     func setEnabled(_ value: Bool, captureGeneration: UInt64 = 0, previewEpoch: UInt64 = 0) {
         enabled.store(false, ordering: .releasing)

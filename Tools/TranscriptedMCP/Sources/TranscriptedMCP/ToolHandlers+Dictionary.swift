@@ -45,8 +45,7 @@ struct AddDictionaryWordsReply: Codable, Equatable {
 
 func handleAddDictionaryWords(
     params: CallTool.Parameters,
-    location provider: DictionaryLocationProvider,
-    now: Date = Date()
+    location provider: DictionaryLocationProvider
 ) throws -> CallTool.Result {
     let additions: [CustomDictionaryAddition]
     do {
@@ -65,7 +64,7 @@ func handleAddDictionaryWords(
 
     let report: CustomDictionaryAddReport
     do {
-        report = try CustomDictionaryStore.requestApproval(additions, at: location, now: now)
+        report = try CustomDictionaryStore.requestApproval(additions, at: location, now: Date())
     } catch let error as CustomDictionaryInputError {
         return invalidAgentCaptureQueryInputResult(error.message)
     }

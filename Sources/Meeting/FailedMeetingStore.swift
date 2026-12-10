@@ -1,13 +1,5 @@
 // FailedMeetingStore.swift
-// Failed-meeting queue/persistence/retry bookkeeping extracted from
-// MeetingSessionController (audit 2026-07-08 wave 2, W2-B). This is a plain
-// owned object (not an ObservableObject); runtime behavior stays unchanged.
-// MeetingSessionController still owns the `@Published var failedMeetings`
-// surface and supplies narrow callbacks for the state transitions it owns.
-//
-// The row type itself lives in FailedMeetingItem.swift. This store and
-// MeetingSessionController keep a `FailedMeetingItem` typealias so every
-// existing call site (Settings/Home UI) keeps compiling unchanged.
+// Owns the failed-meeting queue: persistence, retry bookkeeping and usable-audio probes.
 
 import Foundation
 import TranscriptedCore
@@ -15,8 +7,6 @@ import TranscriptedCore
 @available(macOS 14.0, *)
 @MainActor
 final class FailedMeetingStore {
-    typealias FailedMeetingItem = FailedMeetingPresentation.FailedMeetingItem
-
     private let taskManager: TranscriptionTaskManager
     private let failedManager: FailedTranscriptionManager
     private let canRetry: () -> Bool
@@ -249,7 +239,6 @@ final class FailedMeetingStore {
         meetingTitle: String?,
         sourceApp: String? = nil,
         recordingDate: Date? = nil,
-        archiveAudio: Bool = true,
         splitLocalSpeakers: Bool = false,
         languageSelection: TranscriptionLanguageSelection = .automatic,
         micOnlyByChoice: Bool = false,
@@ -263,7 +252,7 @@ final class FailedMeetingStore {
             meetingTitle: meetingTitle,
             sourceApp: sourceApp,
             recordingDate: recordingDate,
-            archiveAudio: archiveAudio,
+            archiveAudio: true,
             splitLocalSpeakers: splitLocalSpeakers,
             languageSelection: languageSelection,
             micOnlyByChoice: micOnlyByChoice,
@@ -284,7 +273,6 @@ final class FailedMeetingStore {
         meetingTitle: String?,
         sourceApp: String? = nil,
         recordingDate: Date? = nil,
-        archiveAudio: Bool = true,
         splitLocalSpeakers: Bool = false,
         languageSelection: TranscriptionLanguageSelection = .automatic,
         micOnlyByChoice: Bool = false
@@ -297,7 +285,7 @@ final class FailedMeetingStore {
             meetingTitle: meetingTitle,
             sourceApp: sourceApp,
             recordingDate: recordingDate,
-            archiveAudio: archiveAudio,
+            archiveAudio: true,
             splitLocalSpeakers: splitLocalSpeakers,
             languageSelection: languageSelection,
             micOnlyByChoice: micOnlyByChoice
@@ -385,12 +373,9 @@ final class FailedMeetingStore {
             scheduleTimedOutJournalRecovery(in: scratchDirectory)
             return
         }
-        switch ExpiredTimedOutCompletionFallback.action(
-            hasMatchingJournal: hasMatchingJournal
-        ) {
-        case .recoverJournal:
+        if hasMatchingJournal {
             scheduleTimedOutJournalRecovery(in: scratchDirectory)
-        case .discardFinalizedAudio:
+        } else {
             discardFinalizedTimedOutAudio(result)
         }
     }

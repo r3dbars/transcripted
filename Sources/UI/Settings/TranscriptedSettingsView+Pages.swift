@@ -13,7 +13,7 @@ extension TranscriptedSettingsView {
             Spacer().frame(height: 6)
 
             VStack(spacing: 1) {
-                sidebarRows(for: SettingsSidebarSection.primarySection.pages)
+                sidebarRows(for: SettingsSidebarSection.primaryPages)
             }
             .padding(.horizontal, 8)
 
@@ -41,7 +41,7 @@ extension TranscriptedSettingsView {
             SettingsSidebarRowLabel(
                 title: TranscriptedSettingsPage.general.title,
                 systemImage: "gearshape",
-                isSelected: SettingsSidebarSection.isSettingsPage(navigation.selectedPage),
+                isSelected: navigation.selectedPage == .general,
                 help: "Settings  ⌘,"
             )
         }
@@ -288,7 +288,7 @@ extension TranscriptedSettingsView {
             transcriptionActivity: homeTranscriptionActivity,
             transcriptionActivityIsCancellable: homeTranscriptionActivityIsCancellable,
             recordingElapsed: meetingSession.isRecording
-                ? QuietWorkingRow.formatElapsed(meetingSession.recordingDuration)
+                ? HomeRecordingElapsed.text(meetingSession.recordingDuration)
                 : nil,
             libraryTotals: headerLibraryTotals,
             homeFindIsVisible: $homeFindIsVisible,
@@ -314,7 +314,7 @@ extension TranscriptedSettingsView {
             },
             onRetryScanWarning: {
                 trackSettingsAction("home_scan_warning_retry", page: .home)
-                homeViewModel.retryScan()
+                homeViewModel.refresh()
             },
             onRevealScanWarning: {
                 trackSettingsAction("home_scan_warning_reveal", page: .home)
@@ -506,7 +506,7 @@ extension TranscriptedSettingsView {
     /// Expands the meeting the pill's Open asked for, once it is in the list.
     private func revealPendingHomeMeeting(in sections: [HomeDaySection<RecentMeetingItem>]) {
         guard navigation.isWindowOpen,
-              SettingsRecentCaptureRefreshPolicy.mode(for: navigation.selectedPage) == .homeDashboard,
+              SettingsRecentCaptureRefreshPolicy.loadsHomeDashboard(navigation.selectedPage),
               let key = homePendingRevealMeetingKey else { return }
         guard let item = sections.lazy
             .flatMap(\.items)
@@ -559,27 +559,6 @@ extension TranscriptedSettingsView {
             },
             windowIsOpen: { [navigation] in navigation.isWindowOpen }
         )
-        .task(id: navigation.dictationRevealToken) {
-            guard navigation.dictationRevealToken > dictationRevealConsumedToken,
-                  let entryID = navigation.dictationRevealEntryID else { return }
-            dictationRevealConsumedToken = navigation.dictationRevealToken
-            dictationPendingReveal = DictationPendingReveal(entryID: entryID)
-            revealPendingDictation(in: homeViewModel.dictationDaySections)
-            // Older entries may take a few pages to load. Stop waiting after
-            // a while so a much later load never scrolls out of nowhere.
-            try? await Task.sleep(for: TodayDictationRevealPolicy.giveUpAfter)
-            guard !Task.isCancelled else { return }
-            dictationPendingReveal = nil
-        }
-        .onReceive(homeViewModel.$dictationDaySections) { _ in
-            // The list publishes before its load flags settle (same pass),
-            // so look once that pass is over.
-            guard dictationPendingReveal != nil else { return }
-            Task { @MainActor in
-                revealPendingDictation(in: homeViewModel.dictationDaySections)
-            }
-        }
-        .onDisappear { dictationPendingReveal = nil }
     }
 
     /// Quiet-library delete for a dictation entry: the day file is rewritten
@@ -678,10 +657,6 @@ extension TranscriptedSettingsView {
         speakerPeopleModel.refresh()
         speakerPeopleModel.searchText = ""
         navigation.select(.people, source: .settingsAction)
-        requestSpeakerInboxFocus()
-    }
-
-    private func requestSpeakerInboxFocus() {
         speakerInboxScrollRequest += 1
     }
 
@@ -711,7 +686,6 @@ extension TranscriptedSettingsView {
             effectiveTranscriptionModel: effectiveTranscriptionModel,
             separateDictationModel: sttRouter.selectedModel != sttRouter.selectedMeetingModel ? sttRouter.selectedModel : nil,
             meetingTitlesModelIsReclaimable: !MeetingTitlesController.shared.sharedModelIsInUse,
-            agentSearchIsAvailable: AgentSearchModelController.shared.isFeatureAvailable,
             agentSearchModelIsReclaimable: !AgentSearchModelController.shared.modelIsInUse,
             onChooseCaptureLibrary: {
                 trackSettingsAction("choose_capture_library", page: .general)
@@ -771,7 +745,7 @@ extension TranscriptedSettingsView {
             updateActionEnabled: { status in updateActionEnabled(for: status) },
             updateBlockedDetail: { status in
                 UpdateActionSafetyPolicy.blockedDetail(
-                    state: updateActionSafetyState(for: status.state),
+                    state: status.actionSafetyState,
                     reason: updateBlockedReason
                 )
             },

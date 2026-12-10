@@ -5,15 +5,8 @@ import Foundation
 
 /// Plays one persisted speaker sample clip at a time.
 ///
-/// An `ObservableObject` singleton so SwiftUI rows can observe playback
-/// directly: `@Published activeURL` invalidates every observing view on
-/// play/stop/finish, guaranteed by the framework. This replaced a
-/// notification + version-counter scheme after a traced repro showed the
-/// state bump landing in the hosting section without the `LazyVStack` rows
-/// ever re-rendering — the play buttons stayed on the play glyph while
-/// audio was audibly playing. The static facade and the state-change
-/// notification remain for the AppKit consumer
-/// (`NotchIslandSpeakerReviewControls`) and existing call sites.
+/// SwiftUI rows observe the `@Published` state; `stateDidChangeNotification`
+/// serves `NotchIslandVoiceRowView`.
 @MainActor
 final class SpeakerClipPlayback: ObservableObject {
     static let shared = SpeakerClipPlayback()
@@ -27,23 +20,7 @@ final class SpeakerClipPlayback: ObservableObject {
     /// Quote validated against the same wav bytes that started playing.
     /// Nil when the sidecar does not describe those bytes, or nothing is playing.
     @Published private(set) var activeValidatedQuote: String?
-    /// SHA-256 of the wav `Data` this play loaded. Same bytes as the quote
-    /// and the `NSSound`. Nil when nothing is playing.
-    private(set) var activeWavSHA256: String?
-    /// The wav bytes `play` loaded for the current clip. Quote and sound
-    /// both come from this `Data`. Tests replace the file after load and
-    /// still read this, not a live reread.
-    private(set) var lastLoadedPlay: LoadedPlay?
-    /// Test seam: start playback of already-loaded wav bytes. Production
-    /// leaves this nil and uses `NSSound`.
-    var playLoadedWavData: ((Data) -> Bool)?
     @Published private(set) var activeRetainedSample: SpeakerRetainedAudioSample?
-
-    struct LoadedPlay {
-        let wavData: Data
-        let quote: String?
-        let sha256: String
-    }
 
     private final class PlaybackDelegate: NSObject, NSSoundDelegate {
         func sound(_ sound: NSSound, didFinishPlaying flag: Bool) {
@@ -56,29 +33,16 @@ final class SpeakerClipPlayback: ObservableObject {
     private let playbackDelegate = PlaybackDelegate()
     private var activeSound: NSSound?
     private var pendingLoadURL: URL?
-    private let retainedAudioPlayer: SpeakerRetainedAudioPlayer
+    private let retainedAudioPlayer = AVPlayerRetainedAudioPlayer()
     /// Bumped on every retained-range start and stop. Player callbacks carry
     /// the value they were made under and are dropped once it moves on, so a
     /// superseded seek or a late end never stops or restarts the current sample.
     private var retainedPlaybackGeneration = 0
 
-    /// Pauses meeting audio (never stops it, never resumes it) when a voice
-    /// sample starts, so the sample isn't heard on top of the meeting.
-    private let pauseMeetingAudio: @MainActor () -> Void
-
-    init(
-        retainedAudioPlayer: SpeakerRetainedAudioPlayer = AVPlayerRetainedAudioPlayer(),
-        pauseMeetingAudio: @escaping @MainActor () -> Void = { MeetingAudioPlayback.shared.pause() }
-    ) {
-        self.retainedAudioPlayer = retainedAudioPlayer
-        self.pauseMeetingAudio = pauseMeetingAudio
-    }
-
     // MARK: - Static facade (AppKit consumers, existing call sites)
 
     static func play(_ url: URL) { shared.play(url) }
     static func isPlaying(_ url: URL) -> Bool { shared.isPlaying(url) }
-    static func progress(of url: URL) -> Double? { shared.progress(of: url) }
     static func stop() { shared.stop() }
 
     // MARK: - Instance API
@@ -90,19 +54,6 @@ final class SpeakerClipPlayback: ObservableObject {
         }
 
         stop()
-        if let playLoadedWavData {
-            guard let wavData = try? Data(contentsOf: url), !wavData.isEmpty else { return }
-            let digest = SpeakerClipSidecarQuote.sha256Hex(wavData)
-            let quote = SpeakerClipSidecarQuote.validatedText(nextTo: url, byteCount: wavData.count, digest: digest)
-            lastLoadedPlay = LoadedPlay(wavData: wavData, quote: quote, sha256: digest)
-            pauseMeetingAudio()
-            guard playLoadedWavData(wavData) else { return }
-            activeURL = url
-            activeValidatedQuote = quote
-            activeWavSHA256 = digest
-            notifyStateDidChange()
-            return
-        }
 
         // Load WAV bytes, SHA-256 sidecar verification, and NSSound off the
         // main thread so VoicePrint playback clicks never hitch UI animation.
@@ -128,12 +79,12 @@ final class SpeakerClipPlayback: ObservableObject {
                 self.pendingLoadURL = nil
                 guard let sound else { return }
                 sound.delegate = self.playbackDelegate
-                self.pauseMeetingAudio()
+                // Pause (never stop or resume) meeting audio so the sample
+                // isn't heard on top of the meeting.
+                MeetingAudioPlayback.shared.pause()
                 if sound.play() {
-                    self.lastLoadedPlay = LoadedPlay(wavData: wavData, quote: quote, sha256: digest)
                     self.activeURL = url
                     self.activeValidatedQuote = quote
-                    self.activeWavSHA256 = digest
                     self.activeSound = sound
                     self.notifyStateDidChange()
                 } else {
@@ -146,13 +97,6 @@ final class SpeakerClipPlayback: ObservableObject {
 
     func isPlaying(_ url: URL) -> Bool {
         activeURL == url
-    }
-
-    /// How far the clip at `url` has played, 0...1, or nil when it isn't the
-    /// clip playing. Drives the island's ring around a playing sample.
-    func progress(of url: URL) -> Double? {
-        guard activeURL == url, let activeSound, activeSound.duration > 0 else { return nil }
-        return min(1, max(0, activeSound.currentTime / activeSound.duration))
     }
 
     /// Stream a short range from retained audio instead of loading a long
@@ -180,7 +124,7 @@ final class SpeakerClipPlayback: ObservableObject {
                 self.stop()
                 return
             }
-            self.pauseMeetingAudio()
+            MeetingAudioPlayback.shared.pause()
             self.retainedAudioPlayer.play()
             self.notifyStateDidChange()
         }
@@ -197,8 +141,6 @@ final class SpeakerClipPlayback: ObservableObject {
         activeSound = nil
         activeURL = nil
         activeValidatedQuote = nil
-        activeWavSHA256 = nil
-        lastLoadedPlay = nil
         retainedPlaybackGeneration += 1
         retainedAudioPlayer.unload()
         activeRetainedSample = nil
@@ -211,8 +153,6 @@ final class SpeakerClipPlayback: ObservableObject {
         activeSound = nil
         activeURL = nil
         activeValidatedQuote = nil
-        activeWavSHA256 = nil
-        lastLoadedPlay = nil
         notifyStateDidChange()
     }
 
@@ -225,47 +165,24 @@ final class SpeakerClipPlayback: ObservableObject {
 }
 
 /// Streams one range of a retained recording for `SpeakerClipPlayback`.
-/// Production uses `AVPlayerRetainedAudioPlayer`; tests drive a fake on a
-/// virtual clock. Callbacks arrive on the main actor and may be late: they
-/// can fire after a newer `load` or after `unload`, and the caller drops them.
-@MainActor
-protocol SpeakerRetainedAudioPlayer: AnyObject {
-    /// Replace whatever is loaded with `url`, ending at `endTime` seconds.
-    /// `onEnd` fires when playback reaches the end, the file fails to load,
-    /// or playback fails partway.
-    func load(_ url: URL, endTime: Double, onEnd: @escaping @MainActor @Sendable () -> Void)
-    /// Seek exactly to `time`. `completion(false)` means it was superseded or failed.
-    func seek(to time: Double, completion: @escaping @MainActor @Sendable (Bool) -> Void)
-    func play()
-    /// Pause and release the loaded recording.
-    func unload()
-}
-
+/// Callbacks arrive on the main actor and may be late: they can fire after a
+/// newer `load` or after `unload`, and the caller drops them.
 ///
 /// The `AVPlayer` is made on the first `load` and let go on `unload`, so the
 /// shared clip player (which the main window's close stops) never stands up
-/// AVFoundation playback for someone who never plays a retained sample. A
-/// player passed to `init` (tests) is kept for the object's life.
+/// AVFoundation playback for someone who never plays a retained sample.
 @MainActor
-final class AVPlayerRetainedAudioPlayer: SpeakerRetainedAudioPlayer {
-    private let injectedPlayer: AVPlayer?
-    private var lazyPlayer: AVPlayer?
+final class AVPlayerRetainedAudioPlayer {
+    private var player: AVPlayer?
     private var observers: [NSObjectProtocol] = []
     private var statusObserver: NSKeyValueObservation?
 
-    nonisolated init(player: AVPlayer? = nil) {
-        injectedPlayer = player
-    }
-
-    /// True while a player exists (for tests).
-    var hasPlayer: Bool { injectedPlayer != nil || lazyPlayer != nil }
-
-    private var currentPlayer: AVPlayer? { injectedPlayer ?? lazyPlayer }
+    nonisolated init() {}
 
     private func playerForLoad() -> AVPlayer {
-        if let player = currentPlayer { return player }
+        if let player { return player }
         let player = AVPlayer()
-        lazyPlayer = player
+        self.player = player
         return player
     }
 
@@ -291,7 +208,7 @@ final class AVPlayerRetainedAudioPlayer: SpeakerRetainedAudioPlayer {
     }
 
     func seek(to time: Double, completion: @escaping @MainActor @Sendable (Bool) -> Void) {
-        guard let player = currentPlayer else {
+        guard let player else {
             Task { @MainActor in completion(false) }
             return
         }
@@ -305,15 +222,15 @@ final class AVPlayerRetainedAudioPlayer: SpeakerRetainedAudioPlayer {
     }
 
     func play() {
-        currentPlayer?.play()
+        player?.play()
     }
 
     func unload() {
         removeObservers()
-        guard let player = currentPlayer else { return }
+        guard let player else { return }
         player.pause()
         player.replaceCurrentItem(with: nil)
-        lazyPlayer = nil
+        self.player = nil
     }
 
     private func removeObservers() {

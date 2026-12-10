@@ -91,9 +91,9 @@ enum WhisperCachedModelStore {
     }
 
     /// Regular files under `folder`, keyed by path relative to it.
-    static func regularFileSizes(in folder: URL, fileManager: FileManager = .default) -> [String: Int64] {
+    static func regularFileSizes(in folder: URL) -> [String: Int64] {
         let root = folder.resolvingSymlinksInPath().standardizedFileURL
-        guard let enumerator = fileManager.enumerator(
+        guard let enumerator = FileManager.default.enumerator(
             at: root,
             includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
             options: [.skipsHiddenFiles]
@@ -129,8 +129,7 @@ enum WhisperCachedModelStore {
         repo: String,
         variant: String,
         revision: String,
-        requireCurrentRevision: Bool = true,
-        fileManager: FileManager = .default
+        requireCurrentRevision: Bool = true
     ) -> URL? {
         let data = try? Data(contentsOf: manifestURL(downloadBase: downloadBase, variant: variant))
         guard
@@ -144,7 +143,7 @@ enum WhisperCachedModelStore {
             repo: repo,
             variant: variant,
             revision: revision,
-            filesOnDisk: regularFileSizes(in: folder, fileManager: fileManager),
+            filesOnDisk: regularFileSizes(in: folder),
             requireCurrentRevision: requireCurrentRevision
         )
         guard case .useCached = decision else { return nil }
@@ -158,11 +157,10 @@ enum WhisperCachedModelStore {
         repo: String,
         variant: String,
         revision: String,
-        modelFolder: URL,
-        fileManager: FileManager = .default
+        modelFolder: URL
     ) throws {
         guard let relative = relativeFolder(modelFolder, under: downloadBase) else { return }
-        let files = regularFileSizes(in: modelFolder, fileManager: fileManager)
+        let files = regularFileSizes(in: modelFolder)
         guard !files.isEmpty else { return }
         let manifest = WhisperCachedModelManifest(
             schema: WhisperCachedModelManifest.currentSchema,
@@ -173,7 +171,7 @@ enum WhisperCachedModelStore {
             files: files
         )
         let url = manifestURL(downloadBase: downloadBase, variant: variant)
-        try fileManager.createDirectory(
+        try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
@@ -182,10 +180,10 @@ enum WhisperCachedModelStore {
         try encoder.encode(manifest).write(to: url, options: .atomic)
     }
 
-    static func removeManifest(downloadBase: URL, variant: String, fileManager: FileManager = .default) {
+    static func removeManifest(downloadBase: URL, variant: String) {
         let url = manifestURL(downloadBase: downloadBase, variant: variant)
-        guard fileManager.fileExists(atPath: url.path) else { return }
-        try? fileManager.removeItem(at: url)
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        try? FileManager.default.removeItem(at: url)
     }
 }
 
@@ -197,7 +195,6 @@ enum WhisperCachedModelLoad {
     struct Outcome<Pipe> {
         let pipe: Pipe
         let modelFolder: URL
-        let usedCache: Bool
     }
 
     /// - Returns: nil when `isCurrent` turned false before a load finished.
@@ -233,7 +230,7 @@ enum WhisperCachedModelLoad {
             willLoad(cachedFolder, true)
             do {
                 let pipe = try await load(cachedFolder)
-                return Outcome(pipe: pipe, modelFolder: cachedFolder, usedCache: true)
+                return Outcome(pipe: pipe, modelFolder: cachedFolder)
             } catch {
                 if error is CancellationError || Task.isCancelled || !isCurrent() { throw error }
                 // A corrupt or partial cache heals the same way it did before
@@ -291,7 +288,7 @@ enum WhisperCachedModelLoad {
                 modelFolder: folder
             )
         }.value
-        return Outcome(pipe: pipe, modelFolder: folder, usedCache: false)
+        return Outcome(pipe: pipe, modelFolder: folder)
     }
 
     /// The post-update refresh failed: load the folder an older build recorded,
@@ -322,7 +319,7 @@ enum WhisperCachedModelLoad {
         willLoad(fallback, true)
         do {
             let pipe = try await load(fallback)
-            return Outcome(pipe: pipe, modelFolder: fallback, usedCache: true)
+            return Outcome(pipe: pipe, modelFolder: fallback)
         } catch {
             if error is CancellationError || Task.isCancelled || !isCurrent() { throw error }
             await removeManifest(downloadBase: downloadBase, variant: variant)

@@ -198,7 +198,6 @@ extension TranscriptedAppDelegate {
         PasteLastDictationFeedbackPresenter.shared.present(.presentation(for: outcome))
     }
 
-    @available(macOS 14.0, *)
     func applyAutoCallDetectionPreference() {
         let isEnabled = AutoCallDetectionPreferences.isEnabled()
         defer { lastAppliedAutoCallDetectionEnabled = isEnabled }
@@ -222,7 +221,6 @@ extension TranscriptedAppDelegate {
         }
     }
 
-    @available(macOS 14.0, *)
     func observeAutoCallDetectionPreference() {
         guard micPreferenceObserver == nil else { return }
         micPreferenceObserver = NotificationCenter.default.addObserver(

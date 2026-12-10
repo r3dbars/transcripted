@@ -1,14 +1,3 @@
-// PipelineFailureDisplayCopy.swift
-// Per-flow user-facing failure copy keyed by the typed `PipelineErrorKind`
-// classification. This table replaced the pair of structurally identical
-// string-matching chains that used to re-derive the failure bucket from the
-// diagnostic message text inside `TranscriptionTaskManager`.
-//
-// This file must depend only on `PipelineErrorKind` (Models/FailedTranscription.swift):
-// the root fast-test runner compiles it flatly next to
-// Tests/PipelineErrorKindContractTests.swift, which pins the full per-kind
-// copy table for both flows.
-
 enum PipelineFailureDisplayCopy {
 
     /// Saved language is immutable on retry; the selected engine must support it.
@@ -92,9 +81,6 @@ enum PipelineFailureDisplayCopy {
                 savedAudioRetranscription: "The local transcription model couldn't process that saved audio. Try again, or start a new recording if the retained audio is damaged."
             )
         case .missingSystemAudio, .microphoneAudioUnusable, .pipelineFailed:
-            // No kind-specific copy: the old string-matching chains had no
-            // branch for these buckets either, so they keep the generic
-            // per-flow fallback they always showed.
             return Copy(
                 importedAudio: "Transcripted couldn't transcribe that audio file. Try converting it to WAV or M4A and import again.",
                 savedAudioRetranscription: "Transcripted couldn't transcribe that saved audio again. Try again, or start a new recording if the retained audio is damaged."

@@ -112,7 +112,6 @@ private actor AppLogSinkFileWriter {
 
 @MainActor
 class AppLogSink {
-    private let logFilePath: String
     private let fileWriter = AppLogSinkFileWriter()
     private var pendingWrite: Task<Void, Never>?
 
@@ -127,28 +126,13 @@ class AppLogSink {
         timestampFormatterLock.withLock { timestampFormatter.string(from: date) }
     }
 
-    nonisolated static func defaultLogFileURL() -> URL {
-        FileManager.default.transcriptedLogsDirURL
-            .appendingPathComponent("debug.log", isDirectory: false)
-    }
-
-    /// The app uses the default debug.log; tests may supply an owned file and
-    /// hold initialization behind an explicit dependency.
-    init(
-        logFileURL: URL = AppLogSink.defaultLogFileURL(),
-        initialWriteDependency: Task<Void, Never>? = nil
-    ) {
-        logFilePath = logFileURL.path
-        let path = logFilePath
+    init() {
+        let path = FileManager.default.transcriptedLogsDirURL
+            .appendingPathComponent("debug.log", isDirectory: false).path
         pendingWrite = Task.detached(priority: .utility) { [fileWriter] in
-            await initialWriteDependency?.value
             await fileWriter.reset(at: path)
             await fileWriter.append("\n--- Session started \(ISO8601DateFormatter().string(from: Date())) ---\n")
         }
-    }
-
-    nonisolated static func sanitizedLogMessage(_ message: String) -> String {
-        ObservabilityTextRedactor.redact(message)
     }
 
     func log(_ message: String) {
@@ -164,7 +148,7 @@ class AppLogSink {
         let previousWrite = pendingWrite
         pendingWrite = Task.detached(priority: .utility) { [fileWriter] in
             let raw = buildMessage()
-            let sanitized = raw.isEmpty ? "" : Self.sanitizedLogMessage(raw)
+            let sanitized = raw.isEmpty ? "" : ObservabilityTextRedactor.redact(raw)
             let line: String? = sanitized.isEmpty
                 ? nil
                 : "[\(Self.formatTimestamp(capturedAt))] \(sanitized)\n"

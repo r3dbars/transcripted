@@ -7,11 +7,10 @@ func handleStatus(
     index: TranscriptIndex,
     directories: TranscriptedDataDirectories,
     time: MCPTimeContext = .live(),
-    meaningState: MeaningState? = nil,
     sources: MCPSearchSourcesConfig = .allEnabled
 ) throws -> CallTool.Result {
     // The same state the search reply reads, so the two cannot disagree.
-    let meaning = meaningState ?? index.meaningState
+    let meaning = index.meaningState
     let counts = try index.counts()
     let newest = try index.newestCaptures()
     let result = StatusResult(

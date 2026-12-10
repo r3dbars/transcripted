@@ -254,7 +254,6 @@ enum NotchIslandLiveValue: Equatable {
     case dictationTimer
     case meetingTimer
     case loadingPercent
-    case callSeconds
 }
 
 enum NotchIslandChipStyle: Equatable {

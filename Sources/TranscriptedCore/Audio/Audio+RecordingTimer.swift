@@ -13,7 +13,7 @@ extension Audio {
                 self.recordingDuration = Date().timeIntervalSince(start)
             }
 
-            // Live issue #500 attenuation detection. Always drain (even when
+            // Live attenuation detection. Always drain (even when
             // not recording) so an interval never spans ticks. Forcing
             // sawBuffer false while isMicRecovering resets the streak across
             // deliberate/automatic engine restarts. The cue fires directly
@@ -48,20 +48,14 @@ extension Audio {
     /// checks instead of piling up blocked utility threads, but the next
     /// recording starts with its own slot, and the stuck stat finishing late
     /// never frees a newer recording's slot.
-    ///
-    /// Returns whether a stat was started. `readFreeSpace` is a test seam
-    /// (a fake volume that hangs or reports a number); the app uses the
-    /// default.
-    @discardableResult
-    func checkFreeDiskSpaceOffMain(
-        readFreeSpace: @escaping @Sendable (String) -> Int64? = { Audio.freeDiskSpace(atPath: $0) }
-    ) -> Bool {
+    func checkFreeDiskSpaceOffMain() {
         let generation = recordingSessionGeneration
-        guard diskSpaceCheckInFlightGeneration != generation else { return false }
+        guard diskSpaceCheckInFlightGeneration != generation else { return }
         diskSpaceCheckInFlightGeneration = generation
         let path = paths.audioCaptures.path
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let freeSpace = readFreeSpace(path)
+            let attrs = try? FileManager.default.attributesOfFileSystem(forPath: path)
+            let freeSpace = attrs?[FileAttributeKey.systemFreeSize] as? Int64
             DispatchQueue.main.async {
                 guard let self else { return }
                 if self.diskSpaceCheckInFlightGeneration == generation {
@@ -71,13 +65,6 @@ extension Audio {
                 self.reactToFreeDiskSpace(freeSpace)
             }
         }
-        return true
-    }
-
-    /// Free bytes on the volume holding `path`, or nil if the stat fails.
-    static func freeDiskSpace(atPath path: String) -> Int64? {
-        let attrs = try? FileManager.default.attributesOfFileSystem(forPath: path)
-        return attrs?[FileAttributeKey.systemFreeSize] as? Int64
     }
 
     /// What the ~30 s disk check does with the free bytes it read on the

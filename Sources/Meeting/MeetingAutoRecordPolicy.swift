@@ -148,19 +148,6 @@ enum MeetingAutoRecordPolicy {
             : .runtimeSuppressed
     }
 
-    /// Setting is on and the call would auto-start once the evidence has
-    /// been held long enough. The detector waits instead of prompting.
-    static func shouldWaitForEvidenceHold(_ request: Request) -> Bool {
-        guard request.autoRecordEnabled, !request.autoStartBlockedThisCall else { return false }
-        guard request.evidenceAge < evidenceHoldDuration else { return false }
-        var held = request
-        held.evidenceAge = evidenceHoldDuration
-        held.otherCaptureActive = false
-        held.microphoneGranted = true
-        held.systemAudioGranted = true
-        return isCallProven(held)
-    }
-
     /// Native Zoom or Teams on the mic and playing call audio. Mic alone is
     /// the pre-join mic meter or "Test mic"; a joined call also plays output.
     private static func isProvenNativeApp(_ request: Request) -> Bool {

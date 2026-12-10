@@ -47,20 +47,6 @@ struct AVFoundationMeetingAudioPlaybackMixer: MeetingAudioPlaybackMixing {
         destinationURL: URL,
         fileManager: FileManager
     ) async throws {
-        try mix(
-            microphoneURL: microphoneURL,
-            systemURL: systemURL,
-            destinationURL: destinationURL,
-            fileManager: fileManager
-        )
-    }
-
-    private func mix(
-        microphoneURL: URL,
-        systemURL: URL,
-        destinationURL: URL,
-        fileManager: FileManager
-    ) throws {
         let microphoneFile = try AVAudioFile(forReading: microphoneURL)
         let systemFile = try AVAudioFile(forReading: systemURL)
         let microphoneFormat = microphoneFile.processingFormat

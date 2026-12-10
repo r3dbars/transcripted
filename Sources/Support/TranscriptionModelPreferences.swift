@@ -115,21 +115,6 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
         }
     }
 
-    var shortTitle: String {
-        switch self {
-        case .parakeetTDTv3:
-            return "Parakeet V3"
-        case .whisperLargeV3Turbo:
-            return "Whisper Turbo"
-        case .parakeetUltraExperimental:
-            return "Parakeet Ultra"
-        case .cohereNano:
-            return "Cohere Nano"
-        case .cohereTranscribe2B:
-            return "Cohere 2B"
-        }
-    }
-
     var summary: String {
         switch self {
         case .parakeetTDTv3:
@@ -214,21 +199,6 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
         case .cohereTranscribe2B:
             return "cohere_transcribe_2b"
         }
-    }
-
-    /// Historical engine identifiers from retired models so older saved
-    /// transcripts still show the model that made them.
-    private static let legacyEngineShortTitles: [String: String] = [
-        "parakeet_v2_local": "Parakeet V2",
-        "whisper_large_v3_local": "Whisper",
-        "apple_speech_local": "Apple Speech",
-    ]
-
-    /// Short model name for a saved transcript's `transcription_engine` id,
-    /// or nil for an id this build doesn't know.
-    static func shortTitle(forTranscriptionEngineIdentifier identifier: String) -> String? {
-        allCases.first { $0.transcriptionEngineIdentifier == identifier }?.shortTitle
-            ?? legacyEngineShortTitles[identifier]
     }
 
     var transcriptionEngineIdentifier: String {

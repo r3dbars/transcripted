@@ -137,7 +137,7 @@ extension TranscriptSaver {
                 }
                 do {
                     try TranscriptFileRewrite.write(staged.updated, to: staged.url)
-                    restrictTranscriptToOwnerOnly(staged.url)
+                    FileManager.default.restrictToOwnerOnly(atPath: staged.url.path)
                     written.append((url: staged.url, original: staged.original))
                 } catch {
                     AppLogger.pipeline.warning("Failed to update deferred speaker transcript", [
@@ -228,7 +228,7 @@ extension TranscriptSaver {
                     continue
                 }
                 try TranscriptFileRewrite.write(content, to: fileURL)
-                restrictTranscriptToOwnerOnly(fileURL)
+                FileManager.default.restrictToOwnerOnly(atPath: fileURL.path)
                 updatedCount += 1
             } catch {
                 AppLogger.pipeline.warning("Failed to update transcript retroactively", ["file": fileURL.lastPathComponent, "error": error.localizedDescription])
@@ -335,7 +335,7 @@ extension TranscriptSaver {
     ) -> Bool {
         do {
             try TranscriptFileRewrite.write(update.original, to: update.url)
-            restrictTranscriptToOwnerOnly(update.url)
+            FileManager.default.restrictToOwnerOnly(atPath: update.url.path)
             return true
         } catch {
             AppLogger.pipeline.error("Failed to roll back deferred speaker transcript", [
@@ -385,7 +385,7 @@ extension TranscriptSaver {
 
             do {
                 try TranscriptFileRewrite.write(content, to: fileURL)
-                restrictTranscriptToOwnerOnly(fileURL)
+                FileManager.default.restrictToOwnerOnly(atPath: fileURL.path)
                 updatedCount += 1
             } catch {
                 AppLogger.pipeline.warning("Failed to update merged speaker transcript", [
@@ -558,7 +558,7 @@ extension TranscriptSaver {
 
             do {
                 try TranscriptFileRewrite.write(content, to: transcriptURL)
-                restrictTranscriptToOwnerOnly(transcriptURL)
+                FileManager.default.restrictToOwnerOnly(atPath: transcriptURL.path)
             } catch {
                 AppLogger.pipeline.error("Failed to write deferred speaker review metadata", ["error": error.localizedDescription])
                 return false
@@ -609,7 +609,7 @@ extension TranscriptSaver {
             // Atomic write back
             do {
                 try TranscriptFileRewrite.write(content, to: transcriptURL)
-                restrictTranscriptToOwnerOnly(transcriptURL)
+                FileManager.default.restrictToOwnerOnly(atPath: transcriptURL.path)
             } catch {
                 AppLogger.pipeline.error("Failed to write updated transcript", ["error": error.localizedDescription])
                 return false
@@ -640,7 +640,14 @@ extension TranscriptSaver {
         )
 
         for update in updates {
-            updateFrontmatterSpeakerMetadata(in: &content, update: update)
+            writeFrontmatterSpeakerMetadata(
+                in: &content,
+                diarizerSpeakerId: update.diarizerSpeakerId,
+                channel: update.channel,
+                persistentSpeakerId: update.resolvedPersistentSpeakerId ?? update.persistentSpeakerId,
+                name: update.newName,
+                source: NameSource.userManual
+            )
         }
 
         if !rewriteFullTranscriptSection(
@@ -664,9 +671,10 @@ extension TranscriptSaver {
             }
         }
 
-        if !rewriteRemoteSpeakerBreakdown(
+        if !rewriteSpeakerBreakdownIfPresent(
             in: &content,
             result: transcriptionResult,
+            channel: .system,
             updatesByChannelKey: updatesByChannelKey
         ) {
             AppLogger.pipeline.warning("Falling back to scoped remote speaker breakdown updates", [
@@ -685,9 +693,10 @@ extension TranscriptSaver {
             }
         }
 
-        if !rewriteLocalSpeakerBreakdownIfPresent(
+        if !rewriteSpeakerBreakdownIfPresent(
             in: &content,
             result: transcriptionResult,
+            channel: .mic,
             updatesByChannelKey: updatesByChannelKey
         ) {
             AppLogger.pipeline.warning("Falling back to scoped local speaker breakdown updates", [
@@ -711,10 +720,6 @@ extension TranscriptSaver {
         // e.g. "Timothy", producing duplicate lines in the breakdown.
         content = SpeakerBreakdownConsolidator.consolidate(content)
         return true
-    }
-
-    static func restrictTranscriptToOwnerOnly(_ transcriptURL: URL) {
-        FileManager.default.restrictToOwnerOnly(atPath: transcriptURL.path)
     }
 
 }

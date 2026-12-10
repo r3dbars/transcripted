@@ -6,20 +6,17 @@ final class TranscriptedOnboardingWindowController: NSWindowController, NSWindow
     private let makeView: () -> PermissionsOnboardingView
     private let onPresent: (String) -> Void
     private let onDidClose: () -> Void
-    private let isOnboardingCompleted: () -> Bool
     private var hostingController: NSHostingController<PermissionsOnboardingView>?
     private var presentationGeneration: UInt64 = 0
 
     init(
         makeView: @escaping () -> PermissionsOnboardingView,
-        onPresent: @escaping (String) -> Void = { _ in },
-        onDidClose: @escaping () -> Void = {},
-        isOnboardingCompleted: @escaping () -> Bool = { PermissionsOnboardingPreferences.hasCompleted() }
+        onPresent: @escaping (String) -> Void,
+        onDidClose: @escaping () -> Void
     ) {
         self.makeView = makeView
         self.onPresent = onPresent
         self.onDidClose = onDidClose
-        self.isOnboardingCompleted = isOnboardingCompleted
         // Defer NSWindow + NSHostingController creation until `present`:
         // avoids creating an NSWindow on unused reads or during quit
         // (Sidecar XPC hang APPLE-MACOS-3K) and allows full teardown on close.
@@ -94,9 +91,9 @@ final class TranscriptedOnboardingWindowController: NSWindowController, NSWindow
     private func teardownIfHidden(expectedGeneration: UInt64) {
         guard presentationGeneration == expectedGeneration else { return }
         guard let window = self.window, !window.isVisible else { return }
-        guard OnboardingPermissionLifecyclePolicy.shouldTearDownWindowOnClose(
-            onboardingCompleted: isOnboardingCompleted()
-        ) else { return }
+        // Mid-setup the view keeps in-session state across a close and reopen;
+        // only a finished setup is torn down.
+        guard PermissionsOnboardingPreferences.hasCompleted() else { return }
         window.delegate = nil
         window.contentViewController = nil
         hostingController = nil

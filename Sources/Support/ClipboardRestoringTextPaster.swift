@@ -61,8 +61,6 @@ final class ClipboardRestoringTextPaster {
     private var latestStartedOperation: SupersessionEpoch.Token?
     private(set) var lastConfirmationDiagnostic: ClipboardPasteConfirmationDiagnostic?
     private(set) var lastPasteTiming: ClipboardPasteTiming?
-    /// The delay the latest scheduled restore of the user's clipboard waits.
-    private(set) var scheduledClipboardRestoreDelay: UInt64?
     private lazy var lateConfirmationWatch = ClipboardLateConfirmationWatch()
 
     deinit {
@@ -133,10 +131,6 @@ final class ClipboardRestoringTextPaster {
             return
         }
         await waitForPendingClipboardRestore()
-    }
-
-    func waitForLateConfirmationWatch() async {
-        await lateConfirmationWatch.waitUntilFinished()
     }
 
     /// `endWaitOnLikelyPaste`: the caller needs no confirmed paste (a dictation with Auto Enter not
@@ -651,7 +645,6 @@ final class ClipboardRestoringTextPaster {
     ) {
         guard pasteEpoch.isCurrent(token) else { return }
         clipboardRestoreTask?.cancel()
-        scheduledClipboardRestoreDelay = delay
         pendingClipboardRestore.install(
             PendingClipboardRestore(
                 savedItems: savedItems,

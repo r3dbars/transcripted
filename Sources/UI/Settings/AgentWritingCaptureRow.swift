@@ -30,12 +30,9 @@ struct WritingCaptureEnabledRow: View {
 
                 Text(SearchSettingsCopy.writingSubtitle(
                     searchEnabled: viewModel.sources.writing,
-                    captureEnabled: true,
                     isPaused: model.isPaused,
-                    pauseResumeTime: model.pauseResumeTimeText,
                     dayCount: viewModel.writingDayCount,
-                    pickedAppCount: pickedAppCount,
-                    hasLoadedSnapshot: viewModel.snapshot != nil
+                    pickedAppCount: pickedAppCount
                 ))
                 .font(LibraryTokens.metaNumeric)
                 .foregroundStyle(viewModel.sources.writing ? LibraryTokens.ink2 : LibraryTokens.ink3)

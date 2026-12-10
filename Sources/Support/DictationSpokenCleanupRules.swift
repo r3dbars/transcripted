@@ -101,12 +101,6 @@ enum DictationSpokenCleanupRules {
         return Output(text: working, removedCount: removed)
     }
 
-    /// Exposed so `DictationFillerCleanupPolicy` can capitalize a sentence start if a
-    /// post-cleanup leading-opener strip leaves a lowercase initial word.
-    static func capitalizeSentenceStarts(in text: String, protectedTerms: Set<String> = []) -> String {
-        sentenceCapitals(in: text, protectedTerms: protectedTerms)
-    }
-
     // MARK: - Language gate
 
     /// Two distinct English marker words (or two occurrences of uniquely-English "the" in short
@@ -373,7 +367,7 @@ enum DictationSpokenCleanupRules {
     /// Capitalizes the first word of each sentence, except words that are cased on purpose
     /// (iPhone, macOS), words after an abbreviation ("i.e. the"), custom-dictionary terms,
     /// and anything that looks like a URL, path, handle or file name.
-    private static func sentenceCapitals(in text: String, protectedTerms: Set<String> = []) -> String {
+    static func sentenceCapitals(in text: String, protectedTerms: Set<String> = []) -> String {
         replaceMatches(sentenceStartRegex, in: text) { match in
             let first = match.group(1), rest = match.group(2)
             let token = first + rest

@@ -291,7 +291,6 @@ final class NotchIslandWingView: NSView {
         case .dictationTimer: return NotchIslandPresentation.timerText(live.dictationElapsed)
         case .meetingTimer: return NotchIslandPresentation.timerText(live.meetingElapsed)
         case .loadingPercent: return "\(Int((live.loadingProgress * 100).rounded()))%"
-        case .callSeconds: return "\(max(1, live.callSecondsLeft))s"
         }
     }
 
@@ -300,7 +299,6 @@ final class NotchIslandWingView: NSView {
     static func templateText(_ value: NotchIslandLiveValue, current: String) -> String {
         switch value {
         case .loadingPercent: return "100%"
-        case .callSeconds: return "00s"
         case .dictationTimer, .meetingTimer:
             return String(current.map { $0.isNumber ? "0" : $0 })
         }

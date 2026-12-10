@@ -4,7 +4,6 @@ import Foundation
 // Built on the reader's queue because EKEvent objects must not cross threads.
 // The synthetic evaluator owns URL/provider filtering so tests and production
 // share the same prompt policy.
-@available(macOS 14.0, *)
 private extension MeetingPromptCalendarEventSnapshot {
     init?(event: EKEvent) {
         guard let startDate = event.startDate,
@@ -40,10 +39,7 @@ final class MeetingPromptCalendarReader: @unchecked Sendable {
         /// Rebuilt when calendar access changes: a store made before the
         /// grant can keep returning no events, and the shared one is made at
         /// launch, often before onboarding grants access.
-        private let eventStore = AccessScopedStore<EKEventStore, EKAuthorizationStatus>(
-            make: { EKEventStore() },
-            access: { EKEventStore.authorizationStatus(for: .event) }
-        )
+        private var current: (store: EKEventStore, access: EKAuthorizationStatus)?
 
         func warmUp() {
             queue.async {
@@ -67,7 +63,11 @@ final class MeetingPromptCalendarReader: @unchecked Sendable {
         }
 
         private func storeOnQueue() -> EKEventStore {
-            eventStore.store()
+            let now = EKEventStore.authorizationStatus(for: .event)
+            if let current, current.access == now { return current.store }
+            let store = EKEventStore()
+            current = (store, now)
+            return store
         }
     }
 
@@ -89,26 +89,5 @@ final class MeetingPromptCalendarReader: @unchecked Sendable {
             return eventStore.events(matching: predicate)
                 .compactMap { MeetingPromptCalendarEventSnapshot(event: $0) }
         }
-    }
-}
-
-/// One value, rebuilt whenever the access it was made under changes. Not
-/// thread-safe by itself: the owner calls it from one serial queue.
-final class AccessScopedStore<Store, Access: Equatable> {
-    private let make: () -> Store
-    private let access: () -> Access
-    private var current: (store: Store, access: Access)?
-
-    init(make: @escaping () -> Store, access: @escaping () -> Access) {
-        self.make = make
-        self.access = access
-    }
-
-    func store() -> Store {
-        let now = access()
-        if let current, current.access == now { return current.store }
-        let store = make()
-        current = (store, now)
-        return store
     }
 }

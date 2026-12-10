@@ -4,9 +4,7 @@ import ServiceManagement
 @MainActor
 enum LaunchAtLoginController {
     /// A first guess from saved preferences, with no XPC: what to show until
-    /// `readState()` answers. `SMAppService.status` is a synchronous XPC round
-    /// trip that has frozen the main thread (Sentry APPLE-MACOS-3W), so the
-    /// real status is only ever read off main.
+    /// `readState()` answers (the real status is only ever read off main).
     static var savedChoiceState: LaunchAtLoginState {
         LaunchAtLoginState(status: LaunchAtLoginPreferences.expectedEnabled() ? .enabled : .notRegistered)
     }
@@ -19,9 +17,7 @@ enum LaunchAtLoginController {
         qos: .userInitiated
     )
 
-    /// Reads the status off the main thread. A slow `SMAppService.status` reply
-    /// once froze the app on the Settings window, so refreshes that run on
-    /// every app activation use this.
+    /// Reads the status off the main thread; app-activation refreshes use this.
     nonisolated static func readState() async -> LaunchAtLoginState {
         await withCheckedContinuation { continuation in
             statusQueue.async {
@@ -42,9 +38,7 @@ enum LaunchAtLoginController {
 
     /// The launch-time sync: the saved opt-out, then the one-time default
     /// enable. The choice is made from saved preferences here; the
-    /// `SMAppService` calls run on `statusQueue`, because `status` is a
-    /// blocking XPC call that has frozen launch for 5 s+ on the main thread
-    /// (Sentry APPLE-MACOS-3W).
+    /// `SMAppService` calls run on `statusQueue`.
     static func applyStartupState(onboardingCompleted: Bool) async -> StartupSyncResult {
         let hasExplicitChoice = LaunchAtLoginPreferences.hasExplicitChoice()
         let optOut = hasExplicitChoice && !LaunchAtLoginPreferences.isEnabled()

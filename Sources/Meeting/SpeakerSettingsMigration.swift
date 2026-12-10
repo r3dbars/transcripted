@@ -42,7 +42,7 @@ struct SpeakerSettingsMigration {
 extension MeetingSessionController {
     func speakerStoreForSettings() -> SpeakerSettingsStore {
         SpeakerSettingsStore(
-            speakerDatabase: speakerDatabaseForSettings(),
+            speakerDatabase: speakerDatabase,
             transcriptDirectory: MeetingStoragePaths.transcriptsFolder,
             preferredClipsDirectory: MeetingStoragePaths.speakerClipsFolder)
     }

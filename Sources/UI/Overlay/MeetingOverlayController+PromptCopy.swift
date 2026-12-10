@@ -1,8 +1,8 @@
 // MeetingOverlayController+PromptCopy.swift
 // Prompt copy for the meeting overlay: the system-audio, audio-inactivity,
-// Bluetooth-route, mic-boost and missed-call prompts, plus the shared duration
-// formatter they use. These builders read only their parameters, so they live in
-// their own file to keep MeetingOverlayController inside its file-size baseline.
+// Bluetooth-route, mic-boost and missed-call prompts. These builders read only
+// their parameters, so they live in their own file to keep
+// MeetingOverlayController inside its file-size baseline.
 
 import Foundation
 
@@ -59,7 +59,7 @@ extension MeetingOverlayController {
         return PromptDisplay(
             title: warning.kind == .callEnded ? "Call ended" : "No sound",
             // "Call ended" says it all; the countdown is the ring on Stop.
-            detail: warning.kind == .callEnded ? "" : "Nothing heard for \(formatInactiveDuration(warning.inactiveDuration)).",
+            detail: warning.kind == .callEnded ? "" : "Nothing heard for \(MeetingDurationFormatter.formatInactiveDuration(warning.inactiveDuration)).",
             // A warning that won't stop on its own shows no countdown.
             countdownText: warning.automaticStopAllowed ? "Stops in \(max(0, countdownSeconds))s" : "",
             secondaryTitle: NotchIslandDropButtons.dismissTitle,
@@ -136,7 +136,7 @@ extension MeetingOverlayController {
         let surface = call.isGenericBrowserCall
             ? "Browser call"
             : "\(call.provider.displayName) call"
-        let length = formatInactiveDuration(call.duration)
+        let length = MeetingDurationFormatter.formatInactiveDuration(call.duration)
         let shortcut = PhysicalDictationTriggerPreferences.displayString(
             for: PhysicalDictationTriggerPreferences.meetingBinding()
         )
@@ -149,9 +149,5 @@ extension MeetingOverlayController {
             primaryTitle: NotchIslandDropButtons.dismissTitle,
             primaryAccessibilityLabel: "Dismiss missed-call reminder"
         )
-    }
-
-    func formatInactiveDuration(_ duration: TimeInterval) -> String {
-        MeetingDurationFormatter.formatInactiveDuration(duration)
     }
 }

@@ -7,16 +7,6 @@ enum SpeakerDuplicateReason: Int {
     case similarName
     case voiceMatch
 
-    var title: String {
-        switch self {
-        case .sameNameAndVoice: return "Same name and voice"
-        case .sameName: return "Same name"
-        case .similarNameAndVoice: return "Similar name and voice"
-        case .similarName: return "Similar names"
-        case .voiceMatch: return "Voices match"
-        }
-    }
-
     var includesVoiceMatch: Bool {
         switch self {
         case .sameNameAndVoice, .similarNameAndVoice, .voiceMatch:

@@ -6,7 +6,6 @@ import AppKit
 
 extension ContextCaptureEngine {
     func handlePhysicalDictationPushToTalkPress() {
-        guard isHotkeyRoutingActive else { return }
         let frontApp = NSWorkspace.shared.frontmostApplication
         guard let session = sessionController else { return }
         // Skip frontApp.localizedName / bundleIdentifier here: both keys are
@@ -81,7 +80,6 @@ extension ContextCaptureEngine {
     }
 
     func handlePhysicalDictationHandsFreePress() {
-        guard isHotkeyRoutingActive else { return }
         handsFreePressStartedSessionID = nil
         guard shouldAcceptHotkeyAction(.dictationHandsFree) else {
             DiagnosticsTrail.record(
@@ -119,7 +117,7 @@ extension ContextCaptureEngine {
 
     func routeHandsFreeToggle(sourceApp: NSRunningApplication?) {
         let trigger = DictationTrigger.physicalKey
-        guard isHotkeyRoutingActive, let session = sessionController else { return }
+        guard let session = sessionController else { return }
         // Skip sourceApp.localizedName / bundleIdentifier here: both keys are
         // dropped/redacted by observability sanitizers anyway, and reading
         // them synchronously on @MainActor on key press risks blocking

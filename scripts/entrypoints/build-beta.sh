@@ -7,7 +7,7 @@
 # Prerequisites:
 # - Developer ID Application certificate installed
 # - Notarization credentials stored locally via xcrun notarytool
-# - NOTARY_PROFILE set to the local keychain profile name for notarytool
+# - notarization happens in the Release Candidate workflow, not here
 # - optional: brew install create-dmg for the fastest DMG layout path
 
 set -euo pipefail
@@ -16,33 +16,14 @@ ENTRYPOINT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$ENTRYPOINT_DIR/../.." && pwd)"
 cd "$REPO_ROOT"
 
-source "$ENTRYPOINT_DIR/lib/beta-build-arguments.sh"
-parse_beta_build_arguments "$@"
-# Release guard: the lab control channel (#if TRANSCRIPTED_LAB_CONTROL) must
-# never ship. Refuse the lab flag here; the binary is checked after compile.
-if [ "${TRANSCRIPTED_LAB_BUILD:-0}" != "0" ]; then
-    echo "❌ TRANSCRIPTED_LAB_BUILD is set. Lab builds (build.sh --lab) are local-only; unset it for beta/release builds."
-    exit 1
-fi
-# Same for the debug-only test control surface. Local `build.sh` sets
-# TRANSCRIPTED_DEBUG_CONTROL; beta/release must not.
-if [ "${TRANSCRIPTED_DEBUG_CONTROL:-0}" != "0" ]; then
-    echo "❌ TRANSCRIPTED_DEBUG_CONTROL is set. The test control surface is debug-only; unset it for beta/release builds."
-    exit 1
-fi
-SKIP_NOTARIZATION="${SKIP_NOTARIZATION:-0}"
-TRANSCRIPTED_HEADLESS_PACKAGE_SMOKE="${TRANSCRIPTED_HEADLESS_PACKAGE_SMOKE:-0}"
-if [ "$TRANSCRIPTED_HEADLESS_PACKAGE_SMOKE" = "1" ] && [ "$SKIP_NOTARIZATION" != "1" ]; then
-    echo "Headless packaging is local smoke only; set SKIP_NOTARIZATION=1."
-    exit 1
-fi
+# `--user-name <name>` or the legacy `<ignored> <name>`: the name only labels the output.
+USER_NAME="${2:-}"
 REQUIRE_BUNDLED_PARAKEET_MODELS="${REQUIRE_BUNDLED_PARAKEET_MODELS:-1}"
 BUNDLE_PARAKEET_MODELS="${BUNDLE_PARAKEET_MODELS:-1}"
 REQUIRE_BUNDLED_DIARIZER_MODELS="${REQUIRE_BUNDLED_DIARIZER_MODELS:-1}"
 BUNDLE_DIARIZER_MODELS="${BUNDLE_DIARIZER_MODELS:-1}"
 REQUIRE_BUNDLED_VOICEPRINT_MODEL="${REQUIRE_BUNDLED_VOICEPRINT_MODEL:-1}"
 BUNDLE_VOICEPRINT_MODEL="${BUNDLE_VOICEPRINT_MODEL:-1}"
-REGISTER_SENTRY_RELEASE="${REGISTER_SENTRY_RELEASE:-0}"
 GENERATE_DSYM="${GENERATE_DSYM:-1}"
 SWIFTC_NUM_THREADS="${SWIFTC_NUM_THREADS:-$(sysctl -n hw.ncpu 2>/dev/null || printf '8')}"
 SENTRY_METADATA="$(python3 scripts/release/sentry-release-metadata.py --format shell Info.plist)"
@@ -148,27 +129,6 @@ cleanup_swift_saved_temps() {
 }
 
 trap cleanup_swift_saved_temps EXIT
-
-validate_notarized_artifacts() {
-    echo "Validating Gatekeeper acceptance..."
-    spctl -a -t exec -vv "$APP_BUNDLE"
-    xcrun stapler validate "$BUILD_DIR/$DMG_NAME"
-
-    local dmg_check_output
-    if dmg_check_output="$(spctl -a -t open -vv "$BUILD_DIR/$DMG_NAME" 2>&1)"; then
-        printf '%s\n' "$dmg_check_output"
-        return 0
-    fi
-
-    printf '%s\n' "$dmg_check_output"
-    if printf '%s' "$dmg_check_output" | grep -q "source=Insufficient Context"; then
-        echo "⚠️  DMG open assessment returned Insufficient Context after stapling."
-        echo "   Treating stapler validation as the source of truth for the signed disk image."
-        return 0
-    fi
-
-    return 1
-}
 
 bundle_mcp_server() {
     echo "Building Transcripted MCP server..."
@@ -338,23 +298,6 @@ else
     fi
 fi
 
-# Bundle the ERes2Net speaker-embedding CoreML model — OFF by default for
-# DISTRIBUTION builds. The weights derive from VoxCeleb2 (research-only license),
-# so a shipped/notarized build must NOT redistribute them. The app resolves the
-# model from the FluidAudio Models cache at runtime for local testing. Only set
-# TRANSCRIPTED_BUNDLE_ERES2NET=1 for a private local build you do not distribute.
-ERES2NET_SRC="$HOME/Library/Application Support/FluidAudio/Models/eres2net-embedding"
-ERES2NET_DEST="$APP_BUNDLE/Contents/Resources/eres2net-embedding"
-if [ "${TRANSCRIPTED_BUNDLE_ERES2NET:-0}" = "1" ] && [ -d "$ERES2NET_SRC/Model.mlmodelc" ]; then
-    echo "⚠️  Bundling ERes2Net model into a distribution build (TRANSCRIPTED_BUNDLE_ERES2NET=1) — do not redistribute VoxCeleb2-derived weights."
-    mkdir -p "$ERES2NET_DEST"
-    rm -rf "$ERES2NET_DEST/Model.mlmodelc"
-    ditto "$ERES2NET_SRC/Model.mlmodelc" "$ERES2NET_DEST/Model.mlmodelc"
-    MODEL_MANIFEST_ARGS+=(--model eres2net-embedding "$ERES2NET_SRC" "$ERES2NET_DEST")
-else
-    echo "ℹ️  ERes2Net model not bundled (default; VoxCeleb2 research-only license)."
-fi
-
 # Bundle the ReDimNet2 b4 voiceprint model, the default speaker voiceprint.
 # Without it the app falls back to its previous voiceprint model, which names
 # people worse, so distribution builds require it. MIT weights (Palabra.ai)
@@ -489,18 +432,6 @@ if [ ! -x "$APP_BINARY" ]; then
     exit 1
 fi
 
-# The env var name is a string literal only inside the #if-guarded channel, so
-# it is in the binary only when the channel was compiled in. grep reads the
-# file directly (no pipe, so pipefail/SIGPIPE cannot mask a match).
-if grep -a -q -F "TRANSCRIPTED_LAB_CONTROL_DIR" "$APP_BINARY"; then
-    echo "❌ The app binary contains the lab control channel. Beta/release builds must not define TRANSCRIPTED_LAB_CONTROL."
-    exit 1
-fi
-if grep -a -q -F "TRANSCRIPTED_DEBUG_CONTROL_DIR" "$APP_BINARY"; then
-    echo "❌ The app binary contains the debug test control surface. Beta/release builds must not define TRANSCRIPTED_DEBUG_CONTROL."
-    exit 1
-fi
-
 if [ "$GENERATE_DSYM" = "1" ]; then
     if ! command -v dsymutil >/dev/null 2>&1; then
         echo "❌ dsymutil is required to generate Sentry debug symbols."
@@ -566,53 +497,6 @@ check_performance_budget
 create_release_dmg
 sign_release_dmg "$SIGNING_IDENTITY"
 
-# Notarize (only with Developer ID — Apple Development certs can't be notarized)
-if [ "$SKIP_NOTARIZATION" = "1" ]; then
-    echo "⚠️  Skipping notarization (SKIP_NOTARIZATION=1)"
-    echo "   Expect Gatekeeper to reject the Developer ID app until it is notarized."
-elif [[ "$SIGNING_DISPLAY_NAME" == Developer\ ID* ]]; then
-    if [ -z "$NOTARY_PROFILE" ]; then
-        echo "❌ NOTARY_PROFILE is not set."
-        echo "   Store credentials with: xcrun notarytool store-credentials <profile-name> ..."
-        echo "   Then run: NOTARY_PROFILE=<profile-name> ./build-beta.sh --user-name <user-name>"
-        exit 1
-    fi
-
-    echo "Submitting for notarization (this takes 1-5 minutes)..."
-    xcrun notarytool submit "$BUILD_DIR/$DMG_NAME" \
-        --keychain-profile "$NOTARY_PROFILE" \
-        --wait
-
-    echo "Stapling notarization ticket..."
-    xcrun stapler staple "$BUILD_DIR/$DMG_NAME"
-    validate_notarized_artifacts
-else
-    echo "⚠️  Skipping notarization (using development cert — local testing only)"
-fi
-
-if [ "$REGISTER_SENTRY_RELEASE" = "1" ]; then
-    echo "Registering Sentry release..."
-    SENTRY_REQUIRE_DEBUG_FILES="${SENTRY_REQUIRE_DEBUG_FILES:-1}" \
-        SENTRY_APP_BINARY_PATH="${SENTRY_APP_BINARY_PATH:-$APP_BINARY}" \
-        SENTRY_DEBUG_FILES_PATH="${SENTRY_DEBUG_FILES_PATH:-$APP_DSYM}" \
-        bash scripts/release/register-sentry-release.sh "$APP_VERSION"
-fi
-
 echo ""
-echo "✅ Done! DMG ready: $BUILD_DIR/$DMG_NAME"
-echo "   Size: $(du -sh "$BUILD_DIR/$DMG_NAME" | cut -f1)"
-echo "   User: $USER_NAME"
-echo "   Sentry release: $SENTRY_RELEASE"
-echo "   Sentry dist: $SENTRY_DIST"
-if [ "$GENERATE_DSYM" = "1" ]; then
-    echo "   Sentry debug symbols: $APP_DSYM"
-fi
-if [ "$REGISTER_SENTRY_RELEASE" != "1" ]; then
-    echo "   Sentry registration: bash scripts/release/register-sentry-release.sh $APP_VERSION"
-fi
-if [ "$SKIP_NOTARIZATION" = "1" ] || [[ ! "$SIGNING_DISPLAY_NAME" == Developer\ ID* ]]; then
-    echo "   Note: this build is not notarized yet, so Gatekeeper rejection is still expected."
-else
-    echo "   Note: notarized downloads still show the standard macOS first-open confirmation once."
-fi
-echo "   If this build should update existing installs, publish it through the Release Candidate workflow (it builds and signs the appcast.xml release asset)."
+echo "✅ Done! DMG ready: $BUILD_DIR/$DMG_NAME ($(du -sh "$BUILD_DIR/$DMG_NAME" | cut -f1))"
+echo "   Not notarized: shipping builds come from the Release Candidate workflow, which notarizes and publishes the appcast."

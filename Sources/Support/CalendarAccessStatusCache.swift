@@ -20,11 +20,10 @@ import EventKit
 import Foundation
 
 // @unchecked Sendable is safe because `granted` is only touched under `lock`
-// and the status provider only runs on `queue`.
+// and EventKit is only asked on `queue`.
 final class CalendarAccessStatusCache: @unchecked Sendable {
     static let shared = CalendarAccessStatusCache()
 
-    private let statusProvider: @Sendable () -> EKAuthorizationStatus
     private let queue = DispatchQueue(
         label: "com.transcripted.calendar-access-status",
         qos: .utility
@@ -32,13 +31,7 @@ final class CalendarAccessStatusCache: @unchecked Sendable {
     private let lock = NSLock()
     private var granted = false
 
-    init(
-        statusProvider: @escaping @Sendable () -> EKAuthorizationStatus = {
-            EKEventStore.authorizationStatus(for: .event)
-        }
-    ) {
-        self.statusProvider = statusProvider
-    }
+    private init() {}
 
     /// The last answer `refresh()` read. Never calls EventKit, so it is safe
     /// on the main actor.
@@ -53,7 +46,7 @@ final class CalendarAccessStatusCache: @unchecked Sendable {
     func refresh() async -> Bool {
         await withCheckedContinuation { continuation in
             queue.async {
-                let value = Self.isGranted(self.statusProvider())
+                let value = Self.isGranted(EKEventStore.authorizationStatus(for: .event))
                 // Set on the serial queue, so a later read never loses to an
                 // earlier one that happened to resume late.
                 self.lock.lock()

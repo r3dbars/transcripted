@@ -37,11 +37,6 @@ extension SpeakerPeopleSettingsViewModel {
         return hasher.finalize()
     }
 
-    /// Everyone with a name, for "People Transcripted knows · 14".
-    var knownPeopleCount: Int {
-        profiles.filter { $0.displayName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }.count
-    }
-
     // MARK: Meetings page
 
     func voicesToName(forTranscript transcriptURL: URL) -> Int {

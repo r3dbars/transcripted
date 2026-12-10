@@ -142,8 +142,7 @@ extension Transcription {
         var standaloneGhosts: [SystemSpeakerIdentityPlan.StandaloneGhost] = []
         var unmatchedSpeakers: [SystemSpeakerIdentityPlan.UnmatchedSpeaker] = []
         // Session mean embedding actually matched for each non-ghost speaker, kept so the
-        // cross-cluster link/merge step can compare clusters directly to each other (#8)
-        // instead of relying only on "matched the same profile".
+        // cross-cluster link/merge step can compare clusters directly to each other.
         var matchedMeanPerSpeaker: [Int: [Float]] = [:]
 
         // Pre-compute unweighted means for non-ghost speakers so the ghost merge inner
@@ -213,14 +212,9 @@ extension Transcription {
             }
         }
 
-        // Cross-cluster link/merge (#8): two diarizer clusters that matched the SAME DB profile
-        // are candidates for fusion into one transcript row. The 0.70 attach floor that bound
-        // each cluster to the profile is too loose to ALSO prove they are the same person — two
-        // distinct people who each merely resemble one profile would be silently fused, then
-        // named once in review. Decouple it: only fuse clusters that are directly similar to
-        // EACH OTHER (cross-cluster cosine ≥ link floor — the genuine over-segmentation
-        // signature). A cluster that matched the same profile but is a distinct voice is spun
-        // off to its own profile so it stays independently nameable.
+        // Cross-cluster link/merge: fuse clusters that matched the same DB profile only when
+        // their cross-cluster cosine is >= the link floor; a distinct voice that merely
+        // resembles the profile is spun off to its own profile so it stays nameable.
         let linkPlan = Self.planCrossClusterLinks(
             matchedProfileBySpeaker: speakerMatchResults.mapValues { $0.persistentId },
             matchSimilarityBySpeaker: speakerMatchResults.mapValues { $0.similarity },
@@ -247,14 +241,8 @@ extension Transcription {
             speakerIdRemap[other] = rep
             speakerMatchResults.removeValue(forKey: other)
         }
-        // Collapse chains before anything reads this map. The ghost-merge
-        // pass above can point G at B while this pass points B at A, and
-        // every read site does a single dictionary lookup — so G would
-        // resolve to B, which was just removed from both
-        // speakerMatchResults and speakerNewProfiles. Those utterances
-        // would end up with no persistent id at all, surfacing as an extra
-        // unnameable "Speaker N" block in the saved transcript whose lines
-        // belong to someone already named in the same file.
+        // Collapse G->B->A chains before anything reads this map (read sites do one lookup),
+        // so no utterance loses its persistent id.
         speakerIdRemap = Self.resolvingRemapChains(speakerIdRemap)
         if !linkPlan.remaps.isEmpty {
             AppLogger.transcription.info("Merged speaker IDs with same DB profile", [
@@ -328,11 +316,9 @@ extension Transcription {
             speakerNewProfiles[spinOff.speakerId] = spinoff.id
         }
 
-        // Deferred write-back (#6): blend each surviving matched cluster's session mean into its
-        // profile under the write-time contamination gate. A weak or ambiguous match freezes the
-        // voiceprint (alpha 0) — still recorded as an appearance, never silently drifting the
-        // stored fingerprint. Spun-off clusters were removed from matchResults above and so never
-        // contaminate the shared profile.
+        // Deferred write-back: blend each surviving matched cluster's mean into its profile under
+        // the contamination gate; a weak or ambiguous match freezes the voiceprint (alpha 0).
+        // Spun-off clusters were removed from matchResults and never touch the shared profile.
         for speakerId in plan.matchResults.keys.sorted() {
             guard let match = plan.matchResults[speakerId],
                   let meanEmbedding = plan.matchedMeanPerSpeaker[speakerId] else { continue }
@@ -403,29 +389,6 @@ extension Transcription {
             newProfiles: speakerNewProfiles,
             idRemap: plan.idRemap,
             speakerContexts: systemSpeakerContexts
-        )
-    }
-
-    /// Convenience wrapper that plans and commits system-channel speaker identities in one call.
-    nonisolated static func resolveSystemSpeakerIdentities(
-        speakerSegments: [SpeakerSegment],
-        existingProfiles: [SpeakerProfile],
-        negativeExemplarsByProfile: [UUID: [[Float]]],
-        speakerThresholds: SpeakerEmbeddingThresholds,
-        speakerDB: any SpeakerStore,
-        micActiveFraction: (_ startTime: Double, _ endTime: Double) -> Double
-    ) -> SystemSpeakerIdentities {
-        let plan = planSystemSpeakerIdentities(
-            speakerSegments: speakerSegments,
-            existingProfiles: existingProfiles,
-            negativeExemplarsByProfile: negativeExemplarsByProfile,
-            speakerThresholds: speakerThresholds,
-            micActiveFraction: micActiveFraction
-        )
-        return commitSystemSpeakerIdentities(
-            plan,
-            existingProfiles: existingProfiles,
-            speakerDB: speakerDB
         )
     }
 }

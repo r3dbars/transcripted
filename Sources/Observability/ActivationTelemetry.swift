@@ -95,11 +95,6 @@ enum ActivationTelemetry {
         case localAgent = "local_agent"
     }
 
-    enum AgentPromptActionKind: String {
-        case copied
-        case opened
-    }
-
     enum AgentPromptResult: String {
         case success
         case fallbackCopied = "fallback_copied"
@@ -359,14 +354,13 @@ enum ActivationTelemetry {
 
     static func trackAgentPromptAction(
         promptKind: AgentPromptKind,
-        actionKind: AgentPromptActionKind,
         agentTarget: AgentTarget,
         surface: Surface,
         result: AgentPromptResult = .success,
         artifactKind: ArtifactKind? = nil
     ) {
         var properties = [
-            "action_kind": actionKind.rawValue,
+            "action_kind": "copied",
             "agent_target": agentTarget.rawValue,
             "prompt_kind": promptKind.rawValue,
             "result": result.rawValue,

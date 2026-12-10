@@ -3,7 +3,7 @@
 // view; nothing here hosts SwiftUI inside the island. Change `celebrateToken`
 // to play the match animation up to `model.litRings`; any other model change
 // redraws without animation. The diameter is fixed when the view is made.
-// Leave VoicePrintView.cascadeOutset(diameter:) unclipped around it.
+// Leave the cascade's outset unclipped around it.
 
 import SwiftUI
 

@@ -1,44 +1,9 @@
 import Foundation
 
 public enum SpeakerNamingPolicy {
-    /// Cosine-similarity bar above which a returning known speaker is auto-accepted
-    /// (silently named) without asking the user to confirm.
-    ///
-    /// Raised 0.88 → 0.92 and decoupled from `EmbeddingClusterer.sameVoiceConsolidationThreshold`
-    /// (which stays 0.88). The multi-meeting × audio-quality eval (SpeakerEvalHarness
-    /// LADDER_SWEEP_REPORT.md §11 — NOT on main; that report lives only on the unmerged
-    /// `eval/ladder-sweep-multi-meeting` branch, commit af869864) showed the old 0.88 bar
-    /// silently mislabels 8–72% of auto-names
-    /// on compressed/telephone/noisy audio; a higher bar + the margin guard below holds
-    /// false-auto near 0 across all tested qualities (AMI-full N=175: 148 autos, 0 wrong).
-    /// Within-meeting consolidation legitimately uses a *lower* bar (0.88) — it has
-    /// temporal/contextual evidence two same-meeting clusters are one speaker — so the
-    /// invariant is now `sameVoiceConsolidationThreshold <= autoAcceptSimilarityThreshold`.
-    ///
-    /// Per model: `SpeakerEmbeddingThresholds.autoAcceptSimilarity` (the pipeline passes the
-    /// active model's set). This static is the WeSpeaker value.
-    public static let autoAcceptSimilarityThreshold: Double = SpeakerEmbeddingThresholds.weSpeaker.autoAcceptSimilarity
-
-    /// Minimum required gap between the best and second-best profile similarity before a
-    /// returning speaker is auto-accepted. Degraded audio inflates the top similarity but
-    /// rarely the *gap* to the runner-up, so this "clear winner" margin is the primary guard
-    /// against silently naming the wrong person. A nil/absent runner-up (only one candidate
-    /// cleared the match floor) is treated as unambiguous and passes.
-    /// Per model: `SpeakerEmbeddingThresholds.autoAcceptMarginMin`; this is the WeSpeaker value.
-    public static let autoAcceptMarginMin: Double = SpeakerEmbeddingThresholds.weSpeaker.autoAcceptMarginMin
-
     /// A person must be explicitly confirmed in this many distinct meetings
     /// before Transcripted may silently apply their name.
     public static let requiredConfirmedMeetings = 5
-
-    /// Lower similarity floor for opt-in likely names (`import-audio
-    /// --name-likely-speakers`). Same bar the app already uses for lineup /
-    /// expected people (`inviteeSimilarity`).
-    public static func likelySimilarityFloor(
-        thresholds: SpeakerEmbeddingThresholds = .weSpeaker
-    ) -> Double {
-        thresholds.inviteeSimilarity
-    }
 
     /// Whether an opt-in likely name may be written. Silent naming still uses
     /// `shouldAutoAccept`. Likely naming never relaxes health, unknown
@@ -51,7 +16,8 @@ public enum SpeakerNamingPolicy {
         thresholds: SpeakerEmbeddingThresholds = .weSpeaker
     ) -> Bool {
         guard !blockers.isEmpty else { return false }
-        let floor = likelySimilarityFloor(thresholds: thresholds)
+        // Lower similarity floor for opt-in likely names: the lineup bar (`inviteeSimilarity`).
+        let floor = thresholds.inviteeSimilarity
         for blocker in blockers {
             switch blocker {
             case .needsConfirmations(let have, _) where have >= 1:
@@ -79,7 +45,7 @@ public enum SpeakerNamingPolicy {
         public var marginMin: Double
         /// When no other saved person came close (no runner-up), the lower
         /// similarity bar alone isn't enough: the match must also clear
-        /// `autoAcceptSimilarityThreshold`. Without an invite the lineup is
+        /// `thresholds.autoAcceptSimilarity`. Without an invite the lineup is
         /// just whoever you heard lately, so a stranger who sounds a bit like
         /// one of them has nobody to lose a margin to.
         public var needsRunnerUpBelowStandardBar: Bool
@@ -105,9 +71,6 @@ public enum SpeakerNamingPolicy {
                 marginMin: thresholds.inviteeMarginMin
             )
         }
-
-        /// The lab-tuned lineup bars at WeSpeaker scale.
-        public static let labTuned = labTuned(for: .weSpeaker)
 
         /// Bars for the no-invite lineup (people heard most recently): the invite
         /// bars, but a lone match below the model's standard auto-accept bar goes to
@@ -216,6 +179,8 @@ public enum SpeakerNamingPolicy {
     ///   - secondBestSimilarity: legacy runner-up similarity used for the margin when
     ///     `marginSimilarities` is not supplied (and the sentinel: `< 0` ⇒ no runner-up, `nil` ⇒
     ///     unknown ⇒ conservative).
+    ///   - recentOutcomes: most-recent-first lifeline outcomes (`SpeakerDatabase.recentMatchOutcomes`).
+    ///     A profile with recent corrections is on probation and routed to confirm.
     ///   - marginSimilarities: when supplied, the best-vs-second **margin** is computed against
     ///     each profile's *average* representative (`best` = winner's cosine to its blended
     ///     average, `secondBest` = highest average cosine among the other candidates, `< 0` ⇒
@@ -232,10 +197,19 @@ public enum SpeakerNamingPolicy {
         profile: SpeakerProfile,
         similarity: Double,
         secondBestSimilarity: Double?,
+        recentOutcomes: [SpeakerMatchOutcomeKind] = [],
         marginSimilarities: (best: Double, secondBest: Double)? = nil,
         inviteeBars: InviteeBars? = nil,
         thresholds: SpeakerEmbeddingThresholds = .weSpeaker
     ) -> Bool {
+        let requiredConfirmations = inviteeBars?.requiredConfirmedMeetings ?? requiredConfirmedMeetings
+        guard isAutoRecognizable(
+            profile: profile,
+            recentOutcomes: recentOutcomes,
+            requiredConfirmations: requiredConfirmations
+        ) else {
+            return false
+        }
         let marginTop = marginSimilarities?.best ?? similarity
         let marginRunnerUp: Double? = marginSimilarities.map { $0.secondBest } ?? secondBestSimilarity
         let marginOK: Bool
@@ -255,41 +229,10 @@ public enum SpeakerNamingPolicy {
         return isAutoRecognizable(
             profile: profile,
             recentOutcomes: [],
-            requiredConfirmations: inviteeBars?.requiredConfirmedMeetings ?? requiredConfirmedMeetings
+            requiredConfirmations: requiredConfirmations
         )
             && similarity > (inviteeBars?.similarity ?? thresholds.autoAcceptSimilarity)
             && marginOK
-    }
-
-    /// Health-aware auto-accept: same gates as above, plus per-profile demotion.
-    /// A profile whose recent lifeline outcomes show corrections is put on
-    /// probation and routed to confirm — it must earn back one explicit
-    /// confirmation before silent recognition resumes. `recentOutcomes` is
-    /// most-recent-first (see `SpeakerDatabase.recentMatchOutcomes`).
-    public static func shouldAutoAccept(
-        profile: SpeakerProfile,
-        similarity: Double,
-        secondBestSimilarity: Double?,
-        recentOutcomes: [SpeakerMatchOutcomeKind],
-        marginSimilarities: (best: Double, secondBest: Double)? = nil,
-        inviteeBars: InviteeBars? = nil,
-        thresholds: SpeakerEmbeddingThresholds = .weSpeaker
-    ) -> Bool {
-        guard isAutoRecognizable(
-            profile: profile,
-            recentOutcomes: recentOutcomes,
-            requiredConfirmations: inviteeBars?.requiredConfirmedMeetings ?? requiredConfirmedMeetings
-        ) else {
-            return false
-        }
-        return shouldAutoAccept(
-            profile: profile,
-            similarity: similarity,
-            secondBestSimilarity: secondBestSimilarity,
-            marginSimilarities: marginSimilarities,
-            inviteeBars: inviteeBars,
-            thresholds: thresholds
-        )
     }
 
     /// High above the model's `highConfidenceSimilarity` for a person heard in more than 3 calls.
@@ -331,20 +274,6 @@ public enum SpeakerNamingPolicy {
             confidence: confidence(similarity: similarity, callCount: profile.callCount, thresholds: thresholds),
             isConfirmedIdentity: true
         )
-    }
-
-    /// A meeting gets a review when a voice needs an answer. When the review
-    /// lists recognized voices (the Notch island's "who was on the call"), a
-    /// meeting where everyone was recognized gets one too, so the person sees
-    /// who was on the call and can correct a wrong name. The review window
-    /// has nothing to show for such a meeting, so without the island the
-    /// meeting finishes saving at once instead of holding a review nobody sees.
-    public static func shouldQueueSpeakerReview(
-        askedVoices: Int,
-        recognizedVoices: Int,
-        reviewListsRecognizedVoices: Bool
-    ) -> Bool {
-        askedVoices > 0 || (reviewListsRecognizedVoices && recognizedVoices > 0)
     }
 
     /// Which review rows go to the naming coordinator when a review closes.

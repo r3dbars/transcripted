@@ -1,35 +1,10 @@
 import Foundation
 
 /// Read-side gate that turns a user's correction into a durable "this voice is NOT this person"
-/// signal.
-///
-/// The positive side of the speaker subsystem answers "does this embedding *sound like* a stored
-/// profile" (cosine to the profile's fingerprint clears an adaptive floor). Corrections carry the
-/// complementary, explicit signal — the user looked at a suggestion and said *no*. Today that
-/// signal only freezes the wrongly-suggested profile (dispute count) and teaches the correct one;
-/// the rejected embedding itself is discarded. `SpeakerNegativeExemplarStore` persists that
-/// rejected embedding as a *negative exemplar* against the profile it was wrongly matched to, and
-/// this policy decides when a later embedding is close enough to a rejected sample to be excluded
-/// from re-matching that same profile.
-///
-/// It is deliberately an **additional** gate, orthogonal to the positive floors, the maturity
-/// bonus, the ambiguity separation check, and the write-path contamination gate. It only ever
-/// *removes* a profile from candidacy — it never lowers a floor or promotes a match — so it can
-/// only make matching more conservative, never less. A profile with no negative exemplars behaves
-/// exactly as before.
-///
-/// Composability note: negative exemplars ("explicitly not this person") are the mirror image of
-/// the positive multi-exemplar voiceprint work ("sounds like this person"). They compose cleanly —
-/// a candidate is scored against a profile's positive fingerprint(s) as usual, and this gate then
-/// vetoes the profile if the candidate resembles one of that profile's rejected samples at least as
-/// much as it resembles the profile itself.
+/// signal. `SpeakerNegativeExemplarStore` keeps rejected embeddings per profile; this policy decides
+/// when a later embedding is close enough to one to drop that profile from candidacy. It only ever
+/// removes candidates, so it can only make matching more conservative.
 public enum SpeakerNegativeExemplarPolicy {
-
-    /// A candidate this close (cosine) to a previously-rejected sample is treated as "probably that
-    /// rejected voice again". Set high — near the strictest positive match floors — so only a strong
-    /// resemblance to an *explicitly rejected* sample can veto. Coincidental similarity never fires.
-    /// Per model: `SpeakerEmbeddingThresholds.negativeVetoFloor`; this is the WeSpeaker value.
-    public static let vetoFloor: Double = SpeakerEmbeddingThresholds.weSpeaker.negativeVetoFloor
 
     /// How far to transport a rejected sample along one of a profile's observed condition shifts when
     /// deriving a cross-condition negative representation (see the transported `maxNegativeSimilarity`
@@ -54,34 +29,10 @@ public enum SpeakerNegativeExemplarPolicy {
         return best
     }
 
-    /// Cross-condition negative similarity: the max cosine of `embedding` against each stored negative
-    /// exemplar **and** against each negative *transported* along the profile's own observed condition
-    /// shifts.
-    ///
-    /// The positive side already fixed the condition gap with multi-exemplar voiceprints — a returning
-    /// owner is scored against its best-fitting capture condition, not one blended centroid. The
-    /// negative side had no analog: a single rejected in-room sample and a later telephone/VoIP sample
-    /// of the *same* rejected impostor sit too far apart in embedding space for the raw cosine to clear
-    /// the veto floor, so a correction made in one condition failed to protect the owner in another
-    /// (see `docs/speaker-eval-exemplar-delta-2026-07.md`, "regime-limited"). This gives the negative
-    /// side the same multi-condition treatment.
-    ///
-    /// Channel/condition shifts (clean → compressed remote → telephone) are largely speaker-independent,
-    /// and the profile has already *observed* several of them as the offset between each of its positive
-    /// exemplars and its blended average (`positiveExemplar − average`). Transporting a rejected sample
-    /// by `crossConditionTransportScale ×` one of those offsets synthesizes "the same rejected voice, in
-    /// a condition this profile has actually seen", so a cross-condition return of that impostor still
-    /// resembles one derived negative ≥ the floor.
-    ///
-    /// It is deliberately conservative and owner-safe:
-    ///   - **Only real, forward shifts.** Transport is along `+(exemplar − average)` — conditions the
-    ///     profile genuinely exhibits — never arbitrary directions. A profile with **no** positive
-    ///     exemplars (single-condition, e.g. a one-utterance profile) derives nothing and this reduces
-    ///     *exactly* to `maxNegativeSimilarity`, so those profiles are byte-for-byte unchanged.
-    ///   - **The owner gate is untouched.** Callers still require the resulting similarity to clear the
-    ///     0.80 floor *and* beat the candidate's own positive similarity (`shouldVeto`), so a genuine
-    ///     owner — closer to its own fingerprint than to a transported *impostor* sample — is never
-    ///     vetoed. Transport widens which *impostor* returns are caught; it does not relax the floor.
+    /// Cross-condition negative similarity: max cosine of `embedding` against each negative exemplar
+    /// and against each negative transported along the profile's own observed condition shifts
+    /// (`positiveExemplar − average`), so a rejected voice returning in another audio condition is still
+    /// caught. No positive exemplars ⇒ exactly `maxNegativeSimilarity`; the owner gate in `shouldVeto` is unchanged.
     public static func maxNegativeSimilarity(
         _ embedding: [Float],
         negativeExemplars: [[Float]],
@@ -133,16 +84,9 @@ public enum SpeakerNegativeExemplarPolicy {
     }
 
     /// Whether a candidate embedding should be excluded from matching a profile because it too
-    /// closely resembles a sample the user already rejected for that profile.
-    ///
-    /// Vetoes only when the candidate resembles a rejected sample **(a)** above an absolute floor
-    /// *and* **(b)** at least as much as it resembles the profile's own fingerprint. Condition (b) is
-    /// what protects the genuine returning owner: their voice is, by definition, closer to their own
-    /// fingerprint than to a *different* voice that was corrected off the profile, so `negativeSimilarity
-    /// < positiveSimilarity` and no veto fires. The target case — the *same* wrongly-matched voice
-    /// returning — has `negativeSimilarity ≈ 1.0`, far above `positiveSimilarity`, so it is reliably
-    /// vetoed. There is deliberately no margin/handicap that could drop a legitimate (if marginal)
-    /// owner match and spawn a duplicate profile.
+    /// closely resembles a sample the user already rejected for that profile. Vetoes only when the
+    /// negative similarity is (a) above the absolute floor and (b) at least the positive similarity;
+    /// (b) protects the genuine returning owner, who is closer to their own fingerprint.
     ///
     /// - Parameters:
     ///   - positiveSimilarity: cosine of the candidate to the profile's fingerprint (the score the

@@ -87,20 +87,6 @@ public enum SystemAudioStatus: Equatable {
         default: return false
         }
     }
-
-    public var isRecovering: Bool {
-        self == .reconnecting
-    }
-
-    public var displayText: String {
-        switch self {
-        case .unknown: return ""
-        case .healthy: return ""
-        case .reconnecting: return "Reconnecting..."
-        case .silent: return "System audio silent"
-        case .failed: return "System audio unavailable \u{2014} try recording again"
-        }
-    }
 }
 
 struct AudioRecordingFormatSnapshot: Equatable {

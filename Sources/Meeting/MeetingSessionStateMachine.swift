@@ -1,66 +1,12 @@
 // MeetingSessionStateMachine.swift
-// Pure, dependency-free (Foundation-only) rules over `MeetingSessionState`
-// (aka `MeetingSessionController.State`), extracted during the 2026-08
-// meeting-state-collapse audit so the legal-transition table and the "what is
-// the meeting doing right now" query properties get direct fast-test
-// coverage instead of living only as ad hoc booleans scattered across
-// MeetingSessionController.
+// Pure (Foundation-only) rules over `MeetingSessionState`.
 //
-// `MeetingSessionController.transition(to:reason:)` is the single writer of
-// `state`. In DEBUG builds it logs (does not crash — the table below is a
-// best-effort model of a very large, permissive hand-written state machine,
-// not a hard invariant worth crashing a recording over) when a transition
-// isn't recognized here. Legitimate new transitions should be added to this
-// table, not worked around at the call site.
-//
-// Legal-transition table, derived from every `state = ...` (now
-// `transition(to:)`) assignment in MeetingSessionController.swift and
-// TranscriptionQueueCoordinator.swift as of this audit:
-//
-//   idle            -> loadingModels
-//   idle            -> ready             (an import in flight is cancelled while a concurrent flow already reset state to idle)
-//   idle            -> transcribing      (a recovered/imported job starts before prepareModels() ever ran)
-//   idle            -> startingRecording (startRecording(); capture never waits on models, which catch up in the background)
-//   loadingModels   -> ready
-//   loadingModels   -> startingRecording (startRecording() while another flow is still loading models)
-//   ready           -> idle              (model selection changed, no active work)
-//   ready           -> loadingModels     (prepareModels() re-run, e.g. speech model swap)
-//   ready           -> startingRecording (startRecording(), permissions confirmed)
-//   ready           -> transcribing      (import / retranscribe / queued job starts)
-//   startingRecording -> recording       (capture confirmed started)
-//   recording       -> stoppingRecording (stopRecording / cancelRecording / prepareForTermination)
-//   stoppingRecording -> transcribing    (stopRecording: mic audio present, job enqueued)
-//   stoppingRecording -> ready           (cancelRecording, no background work left)
-//   transcribing    -> ready             (queue drains with no failure)
-//   transcribing    -> startingRecording (a new recording starts while an earlier one is still transcribing in the background)
-//   error           -> idle              (model selection reset while showing an error)
-//   error           -> loadingModels     (prepareModels() retried from an error)
-//   error           -> ready             (retry / cancel clears the error)
-//   error           -> transcribing      (retry starts a new job from an error)
-//   error           -> startingRecording (startRecording() from an error; a new capture clears it)
-//
-// Two blanket rules on top of the table: any state may transition to itself
-// (idempotent no-op — several callers are intentionally written to be safe
-// no-ops when a transition already happened), and any state may transition
-// to `.error` (the current code has no state-specific guard before
-// surfacing a fatal error message — error reporting must never be blocked
-// by the state machine).
-//
-// The blanket "any state -> error" rule is intentionally permissive at the
-// pure (from, to) level: it can't by itself distinguish a capture session's
-// own failure (legitimate — e.g. startRecording()'s capture-engage failure,
-// or handleUnexpectedCaptureStop's "capture died underneath us") from an
-// UNRELATED failure elsewhere in the app (an import rejected because a
-// meeting is already recording, a completely different queued job's model
-// prep failing in the background) that happens to fire while this session
-// is separately mid-capture. Only the second kind is wrong to let through:
-// letting an unrelated failure overwrite .startingRecording/.recording/
-// .stoppingRecording with .error would silently clear every gate that reads
-// `isCaptureSessionActive` (quit-confirm, dictation-block, mic-share,
-// menubar, force-quit) for a capture that is still physically running.
-// `mayReportUnrelatedFailureAsError` below is the callable, testable rule
-// call sites for THAT class of failure must consult before calling
-// `transition(to: .error(...))`.
+// Any state may move to `.error`, but a failure unrelated to this session's
+// own capture (an import rejected mid-recording, a queued job's model prep
+// failing) must not overwrite .startingRecording/.recording/.stoppingRecording:
+// that would clear every gate reading `isCaptureSessionActive` (quit-confirm,
+// dictation-block, mic-share, menubar, force-quit) for a capture still running.
+// Such call sites consult `mayReportUnrelatedFailureAsError` first.
 import Foundation
 
 /// A suspended saved-audio request belongs to the same action and selection.
@@ -77,36 +23,6 @@ struct SavedAudioReprocessAdmission {
 }
 
 enum MeetingSessionStateMachine {
-    static func isLegalTransition(from: MeetingSessionState, to: MeetingSessionState) -> Bool {
-        if from == to { return true }
-        if case .error = to { return true }
-
-        switch (from, to) {
-        case (.idle, .loadingModels): return true
-        case (.idle, .ready): return true
-        case (.idle, .transcribing): return true
-        case (.idle, .startingRecording): return true
-        case (.loadingModels, .ready): return true
-        case (.loadingModels, .startingRecording): return true
-        case (.ready, .idle): return true
-        case (.ready, .loadingModels): return true
-        case (.ready, .startingRecording): return true
-        case (.ready, .transcribing): return true
-        case (.startingRecording, .recording): return true
-        case (.recording, .stoppingRecording): return true
-        case (.stoppingRecording, .transcribing): return true
-        case (.stoppingRecording, .ready): return true
-        case (.transcribing, .ready): return true
-        case (.transcribing, .startingRecording): return true
-        case (.error, .idle): return true
-        case (.error, .loadingModels): return true
-        case (.error, .ready): return true
-        case (.error, .transcribing): return true
-        case (.error, .startingRecording): return true
-        default: return false
-        }
-    }
-
     /// Recording, starting or stopping one, loading models or transcribing:
     /// on-device meeting titles wait (`MeetingTitlesController`).
     static func keepsTitlesWaiting(_ state: MeetingSessionState) -> Bool {
@@ -164,40 +80,10 @@ enum MeetingSessionStateMachine {
         return isSteadyStateRecording(sessionState)
     }
 
-    /// Does the island's right-click menu carry "Discard Recording…" right now?
-    /// The overlay reads `.recording` through `.stoppingRecording`, so it
-    /// is necessary but not sufficient; the session state decides.
-    static func stripMenuOffersDiscard(overlayIsRecording: Bool, sessionState: MeetingSessionState?) -> Bool {
-        overlayIsRecording && mayDiscardRecording(sessionState: sessionState)
-    }
-
-    /// Runs the same discard flow that the overlay menu invokes. The modal
-    /// confirmation may run an event loop, so read the session again afterward.
-    @MainActor
-    static func discardRecordingIfConfirmed(
-        sessionState: () -> MeetingSessionState?,
-        confirm: () -> Bool,
-        discard: () -> Void
-    ) {
-        guard mayDiscardRecording(sessionState: sessionState()) else { return }
-        guard confirm() else { return }
-        guard mayDiscardRecording(sessionState: sessionState()) else { return }
-        discard()
-    }
-
     /// May a failure that is NOT about this session's own capture pipeline
     /// (an import rejected because a meeting is recording, a queued
     /// transcription job's model prep failing in the background) still force
-    /// `state` to `.error`? No, while capture is live — see the header
-    /// comment. Before the 2026-08 state collapse this was silently
-    /// protected: `isCaptureSessionActive` OR'd in the old `isRecording`
-    /// mirror (tied directly to the capture bridge, independent of `state`),
-    /// so even a call site that carelessly stomped `state` to `.error` left
-    /// the gates reading true because the mirror still reflected the real,
-    /// physically-still-running capture. Now that `isRecording`/
-    /// `isCaptureSessionActive` are both derived purely from `state`, that
-    /// safety net is gone — call sites reporting an unrelated failure must
-    /// check this instead of transitioning unconditionally.
+    /// `state` to `.error`? No, while capture is live.
     static func mayReportUnrelatedFailureAsError(while state: MeetingSessionState) -> Bool {
         !isCaptureSessionActive(state)
     }
@@ -223,9 +109,6 @@ enum MeetingStartAdmission: Equatable {
     case accepted
     case ignoredStartInFlight
     case ignoredActiveCapture
-
-    /// What `startRecording` returns for a request it turns away here.
-    var acceptsRecord: Bool { self == .accepted }
 }
 
 /// How the last finished transcription job ended. The queue settles the

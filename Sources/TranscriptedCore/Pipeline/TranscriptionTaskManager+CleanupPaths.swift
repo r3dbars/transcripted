@@ -117,17 +117,13 @@ extension TranscriptionTaskManager {
         url.standardizedFileURL.resolvingSymlinksInPath()
     }
 
-    nonisolated static func canonicalDirectoryURL(_ url: URL) -> URL {
-        canonicalURL(url)
-    }
-
     nonisolated static func isSymbolicLink(_ url: URL) -> Bool {
         (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
     }
 
     nonisolated static func isFile(_ fileURL: URL, containedIn directoryURL: URL) -> Bool {
         let filePath = canonicalURL(fileURL).path
-        let directoryPath = canonicalDirectoryURL(directoryURL).path
+        let directoryPath = canonicalURL(directoryURL).path
         let normalizedDirectoryPath = directoryPath.hasSuffix("/") ? directoryPath : directoryPath + "/"
         return filePath.hasPrefix(normalizedDirectoryPath)
     }

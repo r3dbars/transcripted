@@ -52,7 +52,6 @@ struct FeedbackPopoverAnchor<Content: View>: NSViewRepresentable {
         private let popover = NSPopover()
         private var hostingController: NSHostingController<AnyView>?
         private weak var parentWindow: NSWindow?
-        private weak var anchorView: AnchorView?
         private var isTearingDown = false
 
         init(isPresented: Binding<Bool>) {
@@ -76,7 +75,6 @@ struct FeedbackPopoverAnchor<Content: View>: NSViewRepresentable {
         }
 
         func updateWindow(for view: AnchorView) {
-            anchorView = view
             guard parentWindow !== view.window else { return }
             NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: parentWindow)
             parentWindow = view.window
@@ -133,7 +131,6 @@ struct FeedbackPopoverAnchor<Content: View>: NSViewRepresentable {
             popover.contentViewController = nil
             hostingController = nil
             parentWindow = nil
-            anchorView = nil
         }
     }
 }

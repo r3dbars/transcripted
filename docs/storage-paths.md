@@ -201,9 +201,9 @@ Claude Desktop integration installs the bundled read-only MCP helper under:
 On launch, the app also removes any leftover `~/Library/Application Support/Transcripted/companion/`
 directory left by earlier experimental builds (verified strictly under the app-support root, never following symlinks).
 
-Script-installed experimental models (never downloaded by the app) live under:
+Hand-installed experimental models (never downloaded by the app) live under:
 
-- Parakeet Ultra: `~/Library/Application Support/Transcripted/models/parakeet-ultra/parakeet-tdt-0.6b-v3/`, installed by `scripts/models/parakeet-ultra/install.sh` and only used when its `transcripted-model.json` marker is present
+- Parakeet Ultra: `~/Library/Application Support/Transcripted/models/parakeet-ultra/parakeet-tdt-0.6b-v3/`, only used when its `transcripted-model.json` marker is present
 
 The ReDimNet2 voiceprint model ships inside the app
 (`Transcripted.app/Contents/Resources/redimnet2-voiceprint/Model.mlmodelc`). The build copies it

@@ -21,35 +21,11 @@ struct DictationAudioLevel: Equatable, Sendable {
 }
 
 enum DictationAudioLevelMeter {
-    static func normalizedLevel(
-        from buffer: AVAudioPCMBuffer,
-        floorDB: Float = TranscriptedConstants.audioLevelFloorDB,
-        ceilingDB: Float = TranscriptedConstants.audioLevelCeilingDB
-    ) -> Float {
-        normalizedLevel(
-            from: buffer,
-            frames: 0..<Int(buffer.frameLength),
-            floorDB: floorDB,
-            ceilingDB: ceilingDB
-        )
-    }
-
-    /// Level of one slice of `buffer`, on the same scale as the whole-buffer
-    /// meter. Borrowed meeting-mic dictation uses it to meter a long relayed
+    /// Level of one slice of `buffer`, on the meter's 0...1 scale. Borrowed meeting-mic dictation uses it to meter a long relayed
     /// buffer in dictation-sized windows.
-    static func normalizedLevel(
-        from buffer: AVAudioPCMBuffer,
-        frames: Range<Int>,
-        floorDB: Float = TranscriptedConstants.audioLevelFloorDB,
-        ceilingDB: Float = TranscriptedConstants.audioLevelCeilingDB
-    ) -> Float {
-        guard ceilingDB > floorDB,
-              let energy = energy(of: buffer, frames: frames) else { return 0 }
-        return normalizedLevel(
-            meanSquare: energy.sumOfSquares / Float(energy.sampleCount),
-            floorDB: floorDB,
-            ceilingDB: ceilingDB
-        )
+    static func normalizedLevel(from buffer: AVAudioPCMBuffer, frames: Range<Int>) -> Float {
+        guard let energy = energy(of: buffer, frames: frames) else { return 0 }
+        return normalizedLevel(meanSquare: energy.sumOfSquares / Float(energy.sampleCount))
     }
 
     /// The sum of squares over every channel of `frames` (per-channel energy,
@@ -81,11 +57,9 @@ enum DictationAudioLevelMeter {
 
     /// The meter's 0...1 scale for a mean square: the dB of its RMS, placed
     /// between the floor and the ceiling.
-    static func normalizedLevel(
-        meanSquare: Float,
-        floorDB: Float = TranscriptedConstants.audioLevelFloorDB,
-        ceilingDB: Float = TranscriptedConstants.audioLevelCeilingDB
-    ) -> Float {
+    static func normalizedLevel(meanSquare: Float) -> Float {
+        let floorDB = TranscriptedConstants.audioLevelFloorDB
+        let ceilingDB = TranscriptedConstants.audioLevelCeilingDB
         guard ceilingDB > floorDB else { return 0 }
         let rms = sqrt(max(0, meanSquare))
         let dB = rms > 0.0001 ? 20.0 * log10(rms) : -60.0
@@ -95,11 +69,8 @@ enum DictationAudioLevelMeter {
 
 /// Meters every buffer a dictation records, for the island's waveform.
 ///
-/// The capture paths used to meter one ~10 ms buffer per 50 ms or more and
-/// skip the rest, so about 80% of the audio never moved the waveform, and
-/// what did was whichever slice happened to be sampled. This adds up every
-/// buffer and hands back a reading once the buffers since the last reading
-/// hold `windowSeconds` of audio (about 25 readings a second): `level` is the
+/// Adds up every buffer and hands back a reading once the buffers since the
+/// last reading hold `windowSeconds` of audio (about 25 readings a second): `level` is the
 /// RMS of all of it and `peak` the loudest single buffer, both on
 /// `DictationAudioLevelMeter`'s scale, so a steady sound reads exactly as it
 /// did. Audio time, not wall time, so a late callback can't stretch or skip
@@ -111,15 +82,11 @@ enum DictationAudioLevelMeter {
 /// threads can't tear the sums.
 final class DictationAudioLevelWindow: @unchecked Sendable {
     private let lock = NSLock()
-    private let windowSeconds: TimeInterval
+    private let windowSeconds = TranscriptedConstants.dictationLevelReadingInterval
     private var seconds: Double = 0
     private var sumOfSquares: Double = 0
     private var sampleCount = 0
     private var loudestMeanSquare: Float = 0
-
-    init(windowSeconds: TimeInterval = TranscriptedConstants.dictationLevelReadingInterval) {
-        self.windowSeconds = windowSeconds
-    }
 
     /// Adds one buffer. Returns a reading once the buffers since the last
     /// reading hold at least `windowSeconds` of audio, else nil. An empty

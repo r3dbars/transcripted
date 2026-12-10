@@ -67,23 +67,6 @@ final class CoreMLVoiceprintFunctionRouter: @unchecked Sendable {
         self.load = load
     }
 
-    /// How many functions are loaded (or failed to load) right now.
-    var loadedCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return loaded.count
-    }
-
-    /// Drops every loaded function; the next call for a length loads it again. A
-    /// call already running keeps its model alive until it returns.
-    func releaseLoadedFunctions() {
-        lock.lock()
-        let count = loaded.count
-        loaded.removeAll()
-        lock.unlock()
-        logRelease(count)
-    }
-
     private func logRelease(_ count: Int) {
         if count > 0 {
             AppLogger.speakers.info("Core ML speaker embedder released idle model functions", ["functions": "\(count)"])

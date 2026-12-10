@@ -44,16 +44,6 @@ enum WritingDayFileRescrubber {
         case skipped
     }
 
-    /// Scrubs every `Writing_*.md` directly inside `directory`, rewriting
-    /// only the ones that change.
-    static func rescrubAll(in directory: URL, timeZone: TimeZone, locale: Locale) -> Outcome {
-        var outcome = Outcome()
-        for name in WritingDayFileStore.dayFileNames(in: directory) {
-            outcome.record(rescrub(dayFile: name, in: directory, timeZone: timeZone, locale: locale))
-        }
-        return outcome
-    }
-
     /// Scrubs one day file. A file that changed on disk between the read
     /// and the write is left alone and counts as a failure, so the next
     /// launch tries again. One that can't be read as a day file at all is

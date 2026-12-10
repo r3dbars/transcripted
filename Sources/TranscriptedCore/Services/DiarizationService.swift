@@ -103,9 +103,7 @@ public class DiarizationService: ObservableObject {
     /// WeSpeaker-native embeddings and `speakers.sqlite`.
     public var injectedSegmentEmbedder: (any SpeakerSegmentEmbedder)? { segmentEmbedder }
 
-    /// - Parameter backend: which diarization model to run. `.nemotron` also reads
-    ///   the lab-only `TRANSCRIPTED_NEMOTRON_PRESET` environment override when it
-    ///   initializes (see `NemotronDiarizationRunner.presetEnvironmentKey`).
+    /// - Parameter backend: which diarization model to run.
     /// - Parameter allowDownload: when false, pyannote loads only from a local
     ///   bundle. A Nemotron failure then errors instead of downloading pyannote.
     public init(
@@ -124,38 +122,11 @@ public class DiarizationService: ObservableObject {
         FluidAudioCompatibility.keepUnpinnedDiarizerCaches()
     }
 
-    /// Cosine thresholds for the active embedding model: the injected embedder's
-    /// calibrated set, or the WeSpeaker defaults when the diarizer's native
-    /// embedding is in use. The Nemotron backend's fallback embedder
-    /// (`FluidWeSpeakerSegmentEmbedder`) is WeSpeaker too, so the default holds
-    /// there as well. `nonisolated` so the off-main-actor pipeline reads it
-    /// without an actor hop.
     /// pyannote may load from a local bundle, or by downloading when allowed.
     /// `--no-download` sets `allowDownload` false, so a Nemotron failure
     /// cannot fetch pyannote.
     public nonisolated static func canLoadPyannote(hasLocalBundle: Bool, allowDownload: Bool) -> Bool {
         hasLocalBundle || allowDownload
-    }
-
-    /// Same rule for Nemotron's WeSpeaker fallback: local bundle, or download
-    /// when allowed. `--no-download` must not call `downloadIfNeeded()`.
-    public nonisolated static func canLoadWeSpeakerFallback(hasLocalBundle: Bool, allowDownload: Bool) -> Bool {
-        canLoadPyannote(hasLocalBundle: hasLocalBundle, allowDownload: allowDownload)
-    }
-
-    /// Nemotron itself: a local bundle (or a cache passed as one) loads without
-    /// HuggingFace. `--no-download` must not call `loadFromHuggingFace`.
-    public nonisolated static func canLoadNemotron(hasLocalBundle: Bool, allowDownload: Bool) -> Bool {
-        hasLocalBundle || allowDownload
-    }
-
-    /// True only when there is no local Nemotron directory and downloads are
-    /// allowed. A cache-only `--no-download` path must stay false.
-    public nonisolated static func nemotronUsesHuggingFaceLoader(
-        hasLocalBundle: Bool,
-        allowDownload: Bool
-    ) -> Bool {
-        !hasLocalBundle && allowDownload
     }
 
     public nonisolated var activeSpeakerThresholds: SpeakerEmbeddingThresholds {
@@ -179,14 +150,9 @@ public class DiarizationService: ObservableObject {
         return DiarizationRunDescriptor(backend: activeBackend, voiceprintModel: voiceprintModel)
     }
 
-    /// The Nemotron preset the `.nemotron` backend loads for `environment`: the lab-only
-    /// `TRANSCRIPTED_NEMOTRON_PRESET` override when it names a known preset, otherwise the
-    /// default (`fast128`). Unknown names fall back to the default, as `initialize()` does.
-    /// Lets tools such as the speaker lab record the preset that actually ran.
-    public nonisolated static func resolvedNemotronPresetName(
-        environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> String {
-        NemotronDiarizationRunner.resolvePresetName(environment: environment)
+    /// The Nemotron preset the `.nemotron` backend loads (`fast128`).
+    public nonisolated static func resolvedNemotronPresetName() -> String {
+        NemotronDiarizationRunner.defaultPresetName
     }
 
     public var isReady: Bool { modelState == .ready && backendModelsLoaded }
@@ -279,8 +245,7 @@ public class DiarizationService: ObservableObject {
     private func initializeOffline() async throws {
         let loadStart = Date()
 
-        // Tuned config with FluidAudio 0.17's two clustering changes undone, plus the
-        // hill-climb lab's LabKnobOverrides knobs; see
+        // Tuned config with FluidAudio 0.17's two clustering changes undone; see
         // FluidAudioCompatibility.tunedOfflineDiarizerConfig().
         let offlineConfig = FluidAudioCompatibility.tunedOfflineDiarizerConfig()
         let manager = OfflineDiarizerManager(config: offlineConfig)
@@ -305,28 +270,7 @@ public class DiarizationService: ObservableObject {
         AppLogger.transcription.info("Offline diarizer models loaded", ["elapsed": elapsed])
     }
 
-    /// Speaker-lab seam (Tools/SpeakerEvalHarness): bounds on how many speakers the
-    /// offline diarizer may return. FluidAudio re-clusters to fit when the count it
-    /// finds falls outside them. The lab sets this per meeting to test a speaker-count
-    /// hint taken from the calendar invite; while set it applies to every offline
-    /// call. The app never sets it.
-    public var labSpeakerBounds: DiarizationSpeakerBounds?
     private var baseOfflineConfig: OfflineDiarizerConfig?
-
-    /// A one-off manager with the loaded settings plus `bounds`, loading models the
-    /// same way `initializeOffline` does (CoreML's compile cache keeps this quick).
-    private func boundedManager(_ bounds: DiarizationSpeakerBounds) async throws -> OfflineDiarizerManager? {
-        guard var config = baseOfflineConfig else { return nil }
-        config.clustering.minSpeakers = bounds.min
-        config.clustering.maxSpeakers = bounds.max
-        let manager = OfflineDiarizerManager(config: config)
-        if let bundlePath = bundleProvider("offline-diarizer-models") {
-            manager.initialize(models: try await OfflineDiarizerModels.load(from: bundlePath))
-        } else {
-            try await manager.prepareModels()
-        }
-        return manager
-    }
 
     /// Managers that differ from the loaded one only in clustering threshold
     /// (`SpeakerSeparationOptions.clusteringThreshold`). They share one copy of the
@@ -363,13 +307,13 @@ public class DiarizationService: ObservableObject {
     /// voiceprints the pipeline cannot give speakers persistent identities.
     private func initializeNemotron() async throws {
         let loadStart = Date()
-        let presetName = NemotronDiarizationRunner.resolvePresetName()
+        let presetName = NemotronDiarizationRunner.defaultPresetName
         AppLogger.transcription.info("Nemotron diarizer initializing", [
             "backend": backend.rawValue, "preset": presetName
         ])
 
         let local = bundleProvider(NemotronDiarizationRunner.bundleDirectoryName)
-        guard Self.canLoadNemotron(hasLocalBundle: local != nil, allowDownload: allowDownload) else {
+        guard Self.canLoadPyannote(hasLocalBundle: local != nil, allowDownload: allowDownload) else {
             throw DiarizationDownloadDisabled(backend: DiarizationBackend.nemotron.rawValue)
         }
         let runner = try await NemotronDiarizationRunner.load(
@@ -380,31 +324,17 @@ public class DiarizationService: ObservableObject {
 
         // Voiceprints come from the same offline WeSpeaker model the pyannote backend
         // uses, so Nemotron turns match the people already in speakers.sqlite
-        // (FluidOfflineWeSpeakerSegmentEmbedder). TRANSCRIPTED_NEMOTRON_EMBEDDER=online
-        // (lab only) switches to #1789's online-model embedder for comparison.
+        // (FluidOfflineWeSpeakerSegmentEmbedder).
         var fallbackEmbedder: (any SpeakerSegmentEmbedder)?
         if segmentEmbedder == nil {
-            if ProcessInfo.processInfo.environment["TRANSCRIPTED_NEMOTRON_EMBEDDER"] == "online" {
-                if let bundleDirectory = bundleProvider(FluidWeSpeakerSegmentEmbedder.bundleDirectoryName) {
-                    fallbackEmbedder = try await FluidWeSpeakerSegmentEmbedder.load(bundleDirectory: bundleDirectory)
-                } else {
-                    guard allowDownload else {
-                        throw DiarizationDownloadDisabled(backend: FluidWeSpeakerSegmentEmbedder.embedderIdentifier)
-                    }
-                    fallbackEmbedder = try await ModelDownloadService.withRetry {
-                        try await FluidWeSpeakerSegmentEmbedder.load(bundleDirectory: nil)
-                    }
-                }
-            } else {
-                let bundled = bundleProvider("offline-diarizer-models")
-                guard Self.canLoadWeSpeakerFallback(
-                    hasLocalBundle: bundled != nil, allowDownload: allowDownload
-                ) else {
-                    throw DiarizationDownloadDisabled(backend: FluidOfflineWeSpeakerSegmentEmbedder.embedderIdentifier)
-                }
-                fallbackEmbedder = try await ModelDownloadService.withRetry {
-                    try await FluidOfflineWeSpeakerSegmentEmbedder.load(directory: bundled)
-                }
+            let bundled = bundleProvider("offline-diarizer-models")
+            guard Self.canLoadPyannote(
+                hasLocalBundle: bundled != nil, allowDownload: allowDownload
+            ) else {
+                throw DiarizationDownloadDisabled(backend: FluidOfflineWeSpeakerSegmentEmbedder.embedderIdentifier)
+            }
+            fallbackEmbedder = try await ModelDownloadService.withRetry {
+                try await FluidOfflineWeSpeakerSegmentEmbedder.load(directory: bundled)
             }
         }
 
@@ -449,10 +379,6 @@ public class DiarizationService: ObservableObject {
         }
         if let clusteringThreshold, let custom = try await self.manager(clusteringThreshold: clusteringThreshold) {
             manager = custom
-        }
-        if let bounds = await MainActor.run(body: { self.labSpeakerBounds }),
-           let bounded = try await self.boundedManager(bounds) {
-            manager = bounded
         }
 
         AppLogger.transcription.info("Offline diarization starting", ["backend": DiarizationBackend.pyannote.rawValue, "samples": "\(samples.count)", "duration": "\(String(format: "%.1f", Double(samples.count) / Double(sampleRate)))s"])
@@ -561,8 +487,6 @@ public class DiarizationService: ObservableObject {
     /// lose their native vector so model-specific speaker databases do not mix
     /// embedding dimensions.
     /// No-op (returns input untouched) when no embedder is injected.
-    /// `internal` (not `private`) so unit tests can exercise the bounds/slicing
-    /// logic directly with a stub embedder, without standing up the real diarizer.
     nonisolated func reembedIfNeeded(segments: [SpeakerSegment], samples: [Float], sampleRate: Int) -> [SpeakerSegment] {
         guard let embedder = segmentEmbedder else { return segments }
         return reembed(segments: segments, samples: samples, sampleRate: sampleRate, using: embedder)
@@ -786,14 +710,3 @@ public class DiarizationService: ObservableObject {
 // Empty extension — protocol signatures match DiarizationService's existing methods exactly.
 
 extension DiarizationService: DiarizationEngine {}
-
-/// Speaker-count bounds for `DiarizationService.labSpeakerBounds` (speaker lab only).
-public struct DiarizationSpeakerBounds: Sendable, Equatable {
-    public let min: Int?
-    public let max: Int?
-
-    public init(min: Int?, max: Int?) {
-        self.min = min
-        self.max = max
-    }
-}

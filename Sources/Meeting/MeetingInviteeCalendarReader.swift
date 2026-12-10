@@ -11,20 +11,8 @@ import Foundation
 // @unchecked Sendable is safe because every EventKit query runs on
 // `MeetingPromptCalendarReader`'s shared serial utility queue and EKEvent
 // objects never leave it.
-@available(macOS 14.0, *)
 final class MeetingInviteeCalendarReader: @unchecked Sendable {
     static let shared = MeetingInviteeCalendarReader()
-
-    /// Everyone but you on the event the recording started with, or an empty
-    /// list when there is no access, no such event, or two of them.
-    func inviteeNames(recordingStart: Date) async -> [String] {
-        guard await CalendarAccessStatusCache.shared.refresh() else { return [] }
-        let events = await eventSnapshots(recordingStart: recordingStart)
-        return MeetingInviteeSuggestionPolicy.matchingEvent(
-            recordingStart: recordingStart,
-            among: events
-        )?.inviteeNames ?? []
-    }
 
     /// The matching event's invitee names and how many people besides you
     /// are on it (`invitedPeopleCount`, so email-only invitees count), from
@@ -37,18 +25,6 @@ final class MeetingInviteeCalendarReader: @unchecked Sendable {
             among: events
         ) else { return nil }
         return (event.inviteeNames, event.invitedPeopleCount ?? event.inviteeNames.count)
-    }
-
-    /// How many people besides you are on that same event, including ones
-    /// with no usable name; nil when there is no access or no single event.
-    func invitedPeopleCount(recordingStart: Date) async -> Int? {
-        guard await CalendarAccessStatusCache.shared.refresh() else { return nil }
-        let events = await eventSnapshots(recordingStart: recordingStart)
-        guard let event = MeetingInviteeSuggestionPolicy.matchingEvent(
-            recordingStart: recordingStart,
-            among: events
-        ) else { return nil }
-        return event.invitedPeopleCount ?? event.inviteeNames.count
     }
 
     /// Every event running at any point in the window where a matching event

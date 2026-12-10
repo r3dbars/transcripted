@@ -1957,7 +1957,7 @@ IN NO EVENT SHALL THE PROVIDERS OF THE MODEL MATERIALS BE LIABLE FOR ANY CLAIM, 
 - **Version:** `b4-vox2-lm` weights from the v1.0.0 release (sha256
   `4f0b1e8bc6bcc10406705996b41a8ed0c71bfcfb7af6fbccd751c2d6a226ef6a`), model code at commit
   `c5bbe0b`. Transcripted converted the weights to a Core ML model (fp16, one fixed-length
-  function per 1, 2, 4 and 8 s input) with `scripts/voiceprint/convert/redimnet_slim.py`; the
+  function per 1, 2, 4 and 8 s input); the
   network and weights are otherwise unchanged.
 - **Upstream:** https://github.com/PalabraAI/redimnet2 (ReDimNet2, by Palabra.ai), which builds on
   ID R&D's ReDimNet (https://github.com/IDRnD/redimnet)

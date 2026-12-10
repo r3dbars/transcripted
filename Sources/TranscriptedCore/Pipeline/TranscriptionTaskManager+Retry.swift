@@ -92,14 +92,6 @@ extension TranscriptionTaskManager {
         var didPublish = false
     }
 
-    /// A retry has no live capture health, so it saves none, except that a
-    /// "Record Just My Mic" row keeps its mic-only marker (with no grade) and
-    /// is not graded degraded for the system track the user chose not to
-    /// record.
-    nonisolated static func retryHealthInfo(for failed: FailedTranscription) -> RecordingHealthInfo? {
-        failed.micOnlyByChoice ? RecordingHealthInfo.micOnlyByChoiceMarker : nil
-    }
-
     private func performRetry(
         failed originalFailed: FailedTranscription,
         failedId: UUID,
@@ -144,7 +136,8 @@ extension TranscriptionTaskManager {
                         systemURL: failed.systemAudioURL,
                         outputFolder: outputFolder,
                         taskId: failedId,
-                        healthInfo: Self.retryHealthInfo(for: failed),
+                        // No live capture health on retry; a mic-only row keeps its marker.
+                        healthInfo: failed.micOnlyByChoice ? RecordingHealthInfo.micOnlyByChoiceMarker : nil,
                         splitLocalSpeakers: failed.splitLocalSpeakers,
                         meetingTitle: failed.meetingTitle,
                         sourceApp: failed.sourceApp,
@@ -174,21 +167,7 @@ extension TranscriptionTaskManager {
                     failedTranscriptionManager.deleteFailedTranscription(id: failedId)
                 }
                 self.activeTasks.removeValue(forKey: failedId)
-                // NOTE: also clears `tasks[failedId]` here — a real behavior fix, not just
-                // internal bookkeeping. When `waitingForSpeakerNames` is true above, the failed
-                // row for `failedId` is deliberately kept, so the *same* `failedId` can be
-                // retried again later. On the pre-refactor code, this success path never cleared
-                // `committedTranscriptTaskIds` for `failedId` — if THIS retry had already been
-                // marked committed before reaching here, that stale membership would survive
-                // into a later retry of the same id. If that later retry was then cancelled via
-                // `cancelAll()` before it ever committed, `finishCancelledTaskIfNeeded` would
-                // still see the stale committed marker and give it precedence over the later
-                // retry's own `CancellationError` — incorrectly publishing "Retry failed" for a
-                // retry that was actually just cleanly cancelled. Clearing `tasks[failedId]` here
-                // closes that: each retry of the same id now starts from a clean
-                // `.active(audio: nil)` state (set in `retryFailedTranscription`), so a stale
-                // commit from an earlier retry of the same id can never leak into a later one.
-                // See `testSecondRetryOfTheSameFailedIdIsCleanlySuppressedWhenCancelledBeforeCommit`.
+                // Clear lifecycle so a later retry of this id starts clean.
                 self.forgetTaskLifecycle(taskId: failedId)
                 // Publish the success BEFORE decrementing the occupancy
                 // counters. `MeetingSessionController` subscribes to
@@ -215,9 +194,6 @@ extension TranscriptionTaskManager {
                 guard !self.finishCancelledTaskIfNeeded(taskId: failedId, error: error) else { return }
 
                 self.activeTasks.removeValue(forKey: failedId)
-                // See the matching NOTE in the success branch above: clears `tasks[failedId]`
-                // here too, so a failed retry of `failedId` also can't leave behind a stale
-                // commit marker for a later retry of the same id to trip over.
                 self.forgetTaskLifecycle(taskId: failedId)
                 self.activeCount = max(0, self.activeCount - 1)
                 self.backgroundTaskCount = max(0, self.backgroundTaskCount - 1)

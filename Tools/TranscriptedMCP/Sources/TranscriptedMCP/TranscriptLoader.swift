@@ -263,13 +263,9 @@ enum TranscriptLoader {
                     String(cString: cStr)
                 }
             }
-            guard name != ".", name != "..", !name.contains("/"),
-                  name.hasSuffix(".md"), name != ".md" else {
-                continue
-            }
+            guard name.hasSuffix(".md"), name != ".md" else { continue }
 
             let childPath = rootPrefix + name
-            guard childPath.hasPrefix(rootPrefix) else { continue }
 
             var info = stat()
             guard lstat(childPath, &info) == 0,
@@ -340,13 +336,6 @@ final class ArtifactKindCache: @unchecked Sendable {
             mtimeNanoseconds = Int(info.st_mtimespec.tv_nsec)
             ctimeSeconds = Int(info.st_ctimespec.tv_sec)
             ctimeNanoseconds = Int(info.st_ctimespec.tv_nsec)
-        }
-
-        /// nil when the file can't be stat'ed; such files are never cached.
-        init?(path: String) {
-            var info = stat()
-            guard lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
-            self.init(statInfo: info)
         }
     }
 

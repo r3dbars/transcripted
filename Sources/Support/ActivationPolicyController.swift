@@ -41,28 +41,14 @@ final class ActivationPolicyController {
     private var isMeetingRecording: Bool = false
     private var isDictationRecording: Bool = false
 
-    /// Indirections so tests can capture policy changes without touching
-    /// NSApp, and so the controller can correct AppKit/updater drift even
-    /// when its cached desired policy has not changed.
-    private let actualPolicy: (@MainActor () -> NSApplication.ActivationPolicy)?
-    private let applyPolicy: @MainActor (NSApplication.ActivationPolicy) -> Void
-
-    init(
-        showInDock: Bool = DockVisibilityPreferences.isVisible(),
-        applyPolicy: @escaping @MainActor (NSApplication.ActivationPolicy) -> Void = { policy in
-            NSApp.setActivationPolicy(policy)
-        },
-        actualPolicy: (@MainActor () -> NSApplication.ActivationPolicy)? = nil
-    ) {
+    init(showInDock: Bool = DockVisibilityPreferences.isVisible()) {
         self.showInDock = showInDock
         self.currentPolicy = ActivationPolicyDecision.desiredPolicy(
             showInDock: showInDock,
             isMeetingRecording: false,
             isDictationRecording: false
         )
-        self.actualPolicy = actualPolicy
-        self.applyPolicy = applyPolicy
-        applyPolicy(currentPolicy)
+        NSApp.setActivationPolicy(currentPolicy)
     }
 
     func setShowInDock(_ visible: Bool) {
@@ -111,11 +97,13 @@ final class ActivationPolicyController {
             return
         }
         currentPolicy = desired
-        applyPolicy(desired)
+        NSApp.setActivationPolicy(desired)
     }
 
+    /// Corrects AppKit/updater drift even when the cached desired policy has
+    /// not changed.
     private func applyIfDrifted(_ desired: NSApplication.ActivationPolicy) {
-        guard let actualPolicy, desired != actualPolicy() else { return }
-        applyPolicy(desired)
+        guard desired != NSApp.activationPolicy() else { return }
+        NSApp.setActivationPolicy(desired)
     }
 }

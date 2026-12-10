@@ -152,8 +152,6 @@ final class PasteLastDictationFeedbackPresenter {
     }
 }
 
-/// Internal (not private) so the fast tests can build one and check it stays
-/// out of screen capture.
 final class PasteLastDictationFeedbackPanel: NSPanel {
     override init(
         contentRect: NSRect,

@@ -47,10 +47,7 @@ final class DictationSmartCleanupService {
 
     static let shared: DictationSmartCleanupService = {
         let store = PinnedModelStore.sharedMeetingTitles
-        let server = DictationSmartCleanupLlamaServer(
-            configuration: .bundled,
-            openModel: { try store.openVerifiedModel() }
-        )
+        let server = DictationSmartCleanupLlamaServer(openModel: { try store.openVerifiedModel() })
         return DictationSmartCleanupService(engine: server, environment: .live(store: store))
     }()
 
@@ -68,7 +65,6 @@ final class DictationSmartCleanupService {
     var isRefining: Bool { activeRefinements > 0 }
     private(set) var isRecording = false
     var isServerWarm: Bool { engine.isWarm }
-    var currentTimingEstimator: DictationSmartCleanupTimingEstimator { estimator }
 
     private var estimator = DictationSmartCleanupTimingEstimator()
     private var prewarmTask: Task<Void, Never>?
@@ -394,12 +390,6 @@ final class DictationSmartCleanupService {
         stopTriggerObservers = []
         engine.stopNow()
     }
-
-    func waitForPrewarmIfNeeded() async {
-        await prewarmTask?.value
-        _ = await activeWarmTask?.value
-    }
-    func waitForIdleTTLIfNeeded() async { await idleTTLTask?.value }
 
     // MARK: - Helpers
 

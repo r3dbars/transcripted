@@ -1,13 +1,5 @@
-// DefaultInputDeviceMonitorSupport.swift
-// Testable types backing DefaultInputDeviceMonitor.swift, split out so the
-// fast-test runner (scripts/entrypoints/run-tests.sh) can compile and exercise
-// observer ordering, self-write classification, and blocked-lookup dispatch
-// without pulling in EventReporter/CoreAudioInputDeviceLookup, the
-// same constraint that keeps DefaultInputDeviceMonitor's @MainActor class
-// itself out of that list. See DefaultInputDeviceMonitor.swift for the
-// CoreAudio-facing facade that owns these. Also holds the off-main HAL
-// listener registration queue and the default-input registration state
-// machine (see "Off-main HAL listener registration" below).
+// Observer registry, self-write tracking and off-main HAL listener
+// registration backing DefaultInputDeviceMonitor.swift.
 
 import CoreAudio
 import Foundation
@@ -22,28 +14,8 @@ struct DefaultInputDeviceObserverToken: Hashable {
 }
 
 /// The narrow surface `MicActivityMonitor` needs from `DefaultInputDeviceMonitor`.
-/// `DefaultInputDeviceMonitor` conforms to this in DefaultInputDeviceMonitor.swift;
-/// `MicActivityMonitor` stores an injected `DefaultInputDeviceSubscribing?`
-/// instead of naming the concrete singleton directly (see
-/// `MicActivityMonitor.defaultInputDeviceMonitor`), so MicActivityMonitor.swift
-/// — which the fast-test runner compiles on its own for its pure attribution
-/// helpers — never has to pull in DefaultInputDeviceMonitor.swift's
-/// EventReporter/CoreAudioInputDeviceLookup dependency graph.
-/// `Sendable` so a reference to it can cross into the `Task { @MainActor in }`
-/// hops `MicActivityMonitor` needs (subscribe/unsubscribe happen from its own
-/// background `queue`). Safe because every conformer is `@MainActor`-isolated
-/// — see `DefaultInputDeviceMonitor`'s `@unchecked Sendable` conformance.
-///
-/// Every observer is notified on every non-self-write-ambiguous change; the
-/// handler receives `isSelfWrite: Bool` instead of the monitor silently
-/// dropping the notification (codex review of PR #1640, P2: a global drop
-/// hid the event from `MicActivityMonitor`, which never wrote the property
-/// and relied on seeing every change, including
-/// `PersistentDictationInputController`'s self-reassertion writes, to
-/// re-point its "running somewhere" listener). Each consumer now makes its
-/// own choice — see the per-consumer handlers in
-/// `PersistentDictationInputController.swift`, `ParakeetDeviceRecovery.swift`,
-/// and `MicActivityMonitor.swift`.
+/// Every observer gets every change with `isSelfWrite` and decides for itself.
+/// `Sendable` is safe because every conformer is `@MainActor`-isolated.
 @MainActor
 protocol DefaultInputDeviceSubscribing: AnyObject, Sendable {
     func start()
@@ -84,10 +56,7 @@ struct DefaultInputDeviceObserverRegistry {
 /// Pure, unit-testable self-write detection for
 /// `DefaultInputDeviceMonitor.setDefaultInputDevice`. See
 /// `TranscriptedConstants.defaultInputDeviceMonitorSelfWriteWindow` for the
-/// window-length rationale. Renamed from the PR #1640 original
-/// `consumeSuppression` — it no longer gates delivery (see
-/// `DefaultInputDeviceObserverRegistry.notifyAll`), it only classifies the
-/// notification so each observer can decide for itself.
+/// window-length rationale.
 struct DefaultInputDevicePendingSelfWrite: Equatable, Sendable {
     let deviceID: AudioDeviceID
     let deadline: CFAbsoluteTime

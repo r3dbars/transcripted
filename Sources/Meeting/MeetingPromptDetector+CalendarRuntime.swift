@@ -166,9 +166,7 @@ extension MeetingPromptDetector {
     ) -> [ScoredCandidate] {
         let runtimeSnapshot = MeetingPromptRuntimeSnapshot(
             runningBundleIDs: runningBundleIDs,
-            frontmostBundleID: frontmostBundleID,
-            recentNativeActivity: recentNativeActivity,
-            runtimeSuppressedUntil: runtimeSuppressedUntil
+            frontmostBundleID: frontmostBundleID
         )
 
         return MeetingPromptCalendarScoring.calendarCandidates(
@@ -176,7 +174,6 @@ extension MeetingPromptDetector {
             now: now,
             runtimeSnapshot: runtimeSnapshot
         )
-        .map { ScoredCandidate(candidate: $0.candidate, score: $0.score) }
     }
 
     private func provider(forBundleIdentifier bundleIdentifier: String) -> MeetingPromptProvider? {

@@ -1,10 +1,6 @@
 import Foundation
 
 /// Name variant expansion for speaker matching.
-///
-/// This is the sole copy of the nickname table: TranscriptedCore's mirror was
-/// deleted when its only consumer (the name-merge API) turned out to be dead
-/// code, so edits here no longer need to be mirrored anywhere.
 enum NameVariants {
     private static let variants: [String: Set<String>] = [
         "mike": ["michael", "mike", "mikey"],
@@ -71,48 +67,10 @@ enum NameVariants {
         "marquez": ["marques", "marquez"],
     ]
 
-    /// Expand a name into all its variants.
-    /// "Mike" -> {"mike", "michael", "mikey"}
-    /// "Mike Smith" -> {"mike smith", "michael smith", "mike", "michael", "mikey"}
-    static func expandName(_ input: String) -> Set<String> {
-        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-
-        let lowered = trimmed.lowercased()
-        var result: Set<String> = [lowered]
-
-        if let group = variants[lowered] {
-            result.formUnion(group)
-        }
-
-        let parts = lowered.components(separatedBy: " ")
-        if parts.count > 1, let firstName = parts.first, let group = variants[firstName] {
-            let lastName = parts.dropFirst().joined(separator: " ")
-            for variant in group {
-                result.insert("\(variant) \(lastName)")
-                result.insert(variant)
-            }
-        }
-
-        return result
-    }
-
     /// The nickname group for one lowercased first name; empty when the table
     /// has none.
     static func variantGroup(_ firstName: String) -> Set<String> {
         variants[firstName] ?? []
-    }
-
-    /// Check if two names are variants of each other.
-    static func areNameVariants(_ name1: String, _ name2: String) -> Bool {
-        let a = name1.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        let b = name2.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !a.isEmpty, !b.isEmpty else { return false }
-        if a == b { return true }
-        if let v = variants[a], v.contains(b) { return true }
-        if let v = variants[b], v.contains(a) { return true }
-        if a.contains(b) || b.contains(a) { return true }
-        return false
     }
 }
 

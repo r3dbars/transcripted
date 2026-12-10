@@ -73,7 +73,7 @@ references, meeting titles, speaker names, local paths, or user identifiers.
    have `~/Library/Application Support/Draft/observability-overrides.plist`.
 5. Run `bash build-deps.sh --force` once to download the pinned Sentry and
    Sparkle frameworks.
-6. Run `bash build.sh --no-open` and `bash run-tests.sh`.
+6. Run `bash build.sh --no-open` and `bash scripts/entrypoints/run-tests.sh`.
 7. In the app, verify onboarding shows the telemetry disclosure ("Anonymous crash and usage stats help us fix bugs. Turn them off in Settings.").
 8. Verify Settings also shows separate toggles for:
    - crash and error reports
@@ -369,8 +369,6 @@ machine-checks the event-name list above and the compiled property taxonomy.
 For each new or changed event:
 
 - document the event name in "Allowlisted analytics events"
-- keep the registry normalized with
-  `python3 scripts/ops/normalize-analytics-taxonomy.py --check`
 - keep event names stable once released; add a new event instead of changing the
   meaning of an old one
 - use enum, bucket, boolean, or count-bucket properties whenever possible
@@ -408,8 +406,8 @@ For each new or changed event:
   formats them. Durations only
 - route activation and return-loop events through `ActivationTelemetry` when
   possible so saved-artifact and agent-payoff signals stay coarse
-- verify `bash run-tests.sh --filter AnalyticsEventPolicy` and
-  `bash run-tests.sh --filter AnalyticsPayloadSanitizer`
+- verify `bash scripts/entrypoints/run-tests.sh --filter AnalyticsEventPolicy` and
+  `bash scripts/entrypoints/run-tests.sh --filter AnalyticsPayloadSanitizer`
 
 Never add analytics properties for:
 
@@ -427,38 +425,7 @@ Never add analytics properties for:
   identity-stitching fields
 - free-form error strings or free-form context blobs
 
-## Nightly guardrail sweep
-
-The nightly security automation should start with the deterministic checker:
-
-```bash
-python3 scripts/ops/nightly-security-check.py --live-release-surfaces --write-report build/nightly-security-report.json
-```
-
-That report is the first pass, not the whole job. It should score the current
-state, flag repo/release/privacy drift, and only then hand the run off to agent
-judgment for a small high-confidence patch or a findings note.
-
-When `Info.plist` has been bumped one patch version ahead for a release
-candidate but the matching Git tag does not exist yet, the appcast should stay
-on the latest published release. The checker reports that as a watch item, not
-a release-integrity failure.
-
-If the run built a fresh app or needs build-output verification, rerun it with:
-
-```bash
-python3 scripts/ops/nightly-security-check.py --live-release-surfaces --app-bundle build/Transcripted.app --write-report build/nightly-security-report.json
-```
-
-For a focused local privacy sweep, run:
-
-```bash
-python3 scripts/ops/privacy-leak-sweep.py --write-report build/privacy-leak-sweep-report.json
-```
-
-That command uses synthetic values only. It covers logs/events/reliability
-JSONL, Sentry/PostHog payloads, QA and local report text, PR/release text, and
-the scanner handoff summary shape.
+## Shared sanitizer corpus
 
 The shared regression corpus for off-device scrubbers lives at
 `Tests/Fixtures/ObservabilitySanitizerCorpus.json`. Both the Sentry and
@@ -515,8 +482,7 @@ Missing descriptors on older events mean legacy data, not measured compatibility
 These descriptors accompany existing capture diagnostics in local logs, support
 packets and the already-allowlisted meeting analytics/failure events. They add no
 process identity, audio content, hardware reads, or newly forwarded events. Live audio
-compatibility requires the receiving-participant checks in
-[Meeting Audio QA](qa-issue-500-meeting-audio.md).
+compatibility still needs receiving-participant checks on a real call.
 
 ## Shared install and failure metadata
 

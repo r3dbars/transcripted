@@ -28,11 +28,6 @@ struct NemotronFrameProbabilities: Sendable {
 
 final class NemotronDiarizationRunner: @unchecked Sendable {
 
-    /// Lab-only override naming a FluidAudio `Nemotron3Config.preset(named:)`
-    /// preset, e.g. `TRANSCRIPTED_NEMOTRON_PRESET=fast32`. Read when the Nemotron
-    /// backend initializes; unknown names fall back to the default with a warning.
-    static let presetEnvironmentKey = "TRANSCRIPTED_NEMOTRON_PRESET"
-
     /// `fast128`: best AMI DER of FluidAudio 0.17.0's streaming presets, largest
     /// chunk that still compiles for the Neural Engine, 10.24 s of audio per call.
     /// We diarize whole recordings, so its ~10 s latency does not matter.
@@ -41,9 +36,8 @@ final class NemotronDiarizationRunner: @unchecked Sendable {
     /// `ModelBundleProvider` key for a bundled copy of one preset. The directory
     /// must hold the preset's `.mlmodelc` (e.g. `Nemotron3Diarizer_fast128.mlmodelc`)
     /// next to `learnable_sil_emb.bin` (plus `pre_encode_proj_t.bin` for split-graph
-    /// presets), flat, as `Nemotron3Models.load(config:directory:)` expects. Nothing
-    /// ships this yet; without it the preset is downloaded into
-    /// `~/Library/Application Support/FluidAudio/Models/nemotron-3-diarization/`.
+    /// presets), flat, as `Nemotron3Models.load(config:directory:)` expects.
+    /// Shipping builds bundle it; without it the preset downloads into FluidAudio's cache.
     static let bundleDirectoryName = "nemotron-diarizer-models"
 
     /// Samples appended to the streaming diarizer per call
@@ -81,32 +75,6 @@ final class NemotronDiarizationRunner: @unchecked Sendable {
         }
     }
 
-    // MARK: - Configuration
-
-    /// The preset to load: the environment override when it names a known preset,
-    /// otherwise `defaultPresetName`.
-    static func resolvePresetName(
-        environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> String {
-        guard let raw = environment[presetEnvironmentKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !raw.isEmpty else {
-            return defaultPresetName
-        }
-        guard Nemotron3Config.preset(named: raw) != nil else {
-            AppLogger.transcription.warning("Unknown Nemotron preset override, using default", [
-                "preset": raw, "default": Self.defaultPresetName
-            ])
-            return Self.defaultPresetName
-        }
-        return raw
-    }
-
-    /// The monolithic `offline` preset fails the Neural Engine compiler and must
-    /// run on CPU+GPU; every other preset can use the ANE.
-    static func computeUnits(forPreset name: String) -> MLComputeUnits {
-        (name == "offline" || name.hasPrefix("offline-")) ? .cpuAndGPU : .all
-    }
-
     // MARK: - Loading
 
     /// Load `presetName` from a local directory when `bundleProvider` has one
@@ -123,7 +91,7 @@ final class NemotronDiarizationRunner: @unchecked Sendable {
                 NSLocalizedDescriptionKey: "Unknown Nemotron diarization preset"
             ])
         }
-        let units = Self.computeUnits(forPreset: presetName)
+        let units: MLComputeUnits = .all
 
         let models: Nemotron3Models
         var stagedLocalDirectory: URL?

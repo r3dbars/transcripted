@@ -11,10 +11,6 @@ struct SpeakerCompactIconLabel: View {
     let foregroundColor: Color
     let fontSize: CGFloat
     let fontWeight: Font.Weight
-    var tone: SettingsInteractionTone = .neutral
-    var normalFill: Color = LibraryTokens.raisedFill
-    var normalStroke: Color = LibraryTokens.raisedStroke
-    var cornerRadius: CGFloat = LibraryTokens.radiusControl
 
     @Environment(\.isEnabled) private var isEnabled
     @State private var isHovering = false
@@ -28,11 +24,11 @@ struct SpeakerCompactIconLabel: View {
                 height: SpeakerPeopleSettingsPolishContract.compactIconVisibleDiameter
             )
             .background(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
                     .fill(fillColor)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
                     .stroke(strokeColor, lineWidth: 1)
             )
             .frame(
@@ -46,15 +42,15 @@ struct SpeakerCompactIconLabel: View {
     }
 
     private var fillColor: Color {
-        guard isEnabled else { return normalFill.opacity(0.65) }
-        if isHovering { return SettingsInteractionPalette.hoverFill(for: tone) }
-        return normalFill
+        guard isEnabled else { return LibraryTokens.raisedFill.opacity(0.65) }
+        if isHovering { return SettingsInteractionPalette.hoverFill(for: .neutral) }
+        return LibraryTokens.raisedFill
     }
 
     private var strokeColor: Color {
-        guard isEnabled else { return normalStroke.opacity(0.5) }
-        if isHovering { return SettingsInteractionPalette.hoverStroke(for: tone) }
-        return normalStroke
+        guard isEnabled else { return LibraryTokens.raisedStroke.opacity(0.5) }
+        if isHovering { return SettingsInteractionPalette.hoverStroke(for: .neutral) }
+        return LibraryTokens.raisedStroke
     }
 }
 
@@ -142,27 +138,6 @@ struct SpeakerPeopleSettingsSection: View {
             // A card finished just before leaving saves now, not in a moment.
             model.saveFinishedMeetingNow()
         }
-    }
-}
-
-/// Quiet text-link action ("This is me", "Skip", "Merge into…") — ink3 at
-/// rest, ink2 on hover, no fill or border. Matches the mockup's `<a>`
-/// affordances and the surface's "color only for action/attention" rule.
-struct SpeakerQuietLinkButton: View {
-    let title: String
-    let action: () -> Void
-
-    @Environment(\.isEnabled) private var isEnabled
-    @State private var isHovering = false
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(LibraryTokens.meta)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(isEnabled && isHovering ? LibraryTokens.ink2 : LibraryTokens.ink3)
-        .onHover { isHovering = $0 }
     }
 }
 

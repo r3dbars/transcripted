@@ -7,7 +7,6 @@ struct MeetingPromptTelemetryReadiness: Equatable {
     let dictationRecordingActive: Bool
 }
 
-@available(macOS 14.0, *)
 enum MeetingPromptTelemetry {
     enum ChoiceKind: String {
         case record
@@ -26,7 +25,6 @@ enum MeetingPromptTelemetry {
         case transcriptFailed = "transcript_failed"
         case transcriptSkipped = "transcript_skipped"
         case speakerFinalizationFailed = "speaker_finalization_failed"
-        case suppressed
     }
 
     static func properties(
@@ -100,15 +98,11 @@ enum MeetingPromptTelemetry {
         for candidate: MeetingPromptDetector.Candidate,
         readiness: MeetingPromptTelemetryReadiness,
         outcomeKind: OutcomeKind,
-        elapsedSeconds: TimeInterval? = nil,
-        suppressionReason: MeetingPromptSuppressionReason? = nil
+        elapsedSeconds: TimeInterval? = nil
     ) -> [String: String] {
         var properties = funnelProperties(for: candidate, readiness: readiness)
         properties["elapsed_bucket"] = elapsedBucket(elapsedSeconds)
         properties["outcome_kind"] = outcomeKind.rawValue
-        if let suppressionReason {
-            properties["suppression_reason"] = suppressionReason.rawValue
-        }
         return properties
     }
 
@@ -120,20 +114,7 @@ enum MeetingPromptTelemetry {
         outcomeKind: OutcomeKind,
         elapsedSeconds: TimeInterval? = nil
     ) -> [String: String]? {
-        guard let promptProperties else { return nil }
-        return outcomeProperties(
-            promptProperties: promptProperties,
-            outcomeKind: outcomeKind,
-            elapsedSeconds: elapsedSeconds
-        )
-    }
-
-    static func outcomeProperties(
-        promptProperties: [String: String],
-        outcomeKind: OutcomeKind,
-        elapsedSeconds: TimeInterval? = nil
-    ) -> [String: String] {
-        var properties = promptProperties
+        guard var properties = promptProperties else { return nil }
         properties["elapsed_bucket"] = elapsedBucket(elapsedSeconds)
         properties["outcome_kind"] = outcomeKind.rawValue
         return properties
@@ -210,7 +191,6 @@ enum MeetingPromptTelemetry {
 /// so tests can check each action sends the right set exactly once. The app
 /// emits them through `emit`, which defaults to AnalyticsReporter and
 /// ActivationTelemetry.
-@available(macOS 14.0, *)
 extension MeetingPromptTelemetry {
     enum PromptAction {
         /// The capture pill actually appeared.
@@ -389,7 +369,6 @@ extension MeetingPromptTelemetry {
     }
 }
 
-@available(macOS 14.0, *)
 private extension MeetingPromptSource {
     var analyticsValue: String {
         switch self {

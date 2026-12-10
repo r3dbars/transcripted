@@ -55,19 +55,11 @@ struct HomeRowActionButtons: View {
     let isCopied: Bool
     let onCopy: () -> Void
     let menuItems: [HomeRowMenuItem]
-    var leadingAccessory: AnyView? = nil
-    /// Page-scoped so AX/automation can tell the Home meeting row's Copy
-    /// apart from the Dictations row's Copy.
-    var copyAutomationIdentifier = "transcripted.home.row.copy"
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 4) {
-            if let leadingAccessory {
-                leadingAccessory
-            }
-
             iconButton(
                 systemName: isCopied ? "checkmark" : "square.on.square",
                 help: isCopied ? "Copied" : "Copy",
@@ -94,7 +86,7 @@ struct HomeRowActionButtons: View {
         .buttonStyle(HomeCompactIconButtonStyle())
         .help(help)
         .accessibilityLabel(Text(help))
-        .accessibilityIdentifier(copyAutomationIdentifier)
+        .accessibilityIdentifier("transcripted.dictations.row.copy")
     }
 }
 
@@ -227,9 +219,7 @@ struct HomeRowMoreMenuButton: NSViewRepresentable {
     ///   1. The item owns its handler instead of pointing `NSMenuItem.target` at
     ///      a separately, weakly-retained object. The `NSMenu` retains its items
     ///      for the whole `popUp` tracking loop, so the handler can't be torn
-    ///      down with the SwiftUI coordinator while the menu is open. (The old
-    ///      design's weak target could deallocate first, so closures silently
-    ///      never fired — delete, reveal, and report all no-op'd.)
+    ///      down with the SwiftUI coordinator while the menu is open.
     ///   2. The handler runs on the next main-runloop turn, *after* `popUp`'s
     ///      modal tracking loop exits. A handler that mutates SwiftUI state to
     ///      present an `.alert(item:)`/`.sheet(item:)` (e.g. the Home delete
@@ -378,7 +368,7 @@ struct HomeRowMoreMenuButton: NSViewRepresentable {
 /// takes Esc and a click on the page exactly like a saved row: the shell
 /// holds one open row for both (`MeetingsPageOpenState.failedMeetingKey`).
 struct HomeFailedMeetingInlineRow: View {
-    let item: MeetingSessionController.FailedMeetingItem
+    let item: FailedMeetingItem
     let canRetry: Bool
     let retryUnavailableReason: String?
     let onRetry: () -> Void
@@ -436,7 +426,7 @@ struct HomeFailedMeetingInlineRow: View {
                     .accessibilityHidden(true)
             }
         }
-        .homeMeetingRowSurface(isOpen: isOpen, horizontalPadding: 0)
+        .homeMeetingRowSurface(isOpen: isOpen)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isOpen)
         .help(item.detail)
         .accessibilityElement(children: .contain)
@@ -735,7 +725,6 @@ extension View {
 struct HomeLoadMoreButton: View {
     let title: String
     let isLoading: Bool
-    var automationIdentifier = "transcripted.home.load-more"
     let action: () -> Void
 
     @State private var isHovering = false
@@ -760,7 +749,7 @@ struct HomeLoadMoreButton: View {
             .disabled(isLoading)
             .onHover { isHovering = $0 }
             .animation(.easeOut(duration: 0.14), value: isHovering)
-            .accessibilityIdentifier(automationIdentifier)
+            .accessibilityIdentifier("transcripted.home.load-more")
 
             Spacer(minLength: 0)
         }

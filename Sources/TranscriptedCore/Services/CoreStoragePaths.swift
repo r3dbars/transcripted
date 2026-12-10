@@ -1,16 +1,6 @@
 import Foundation
 
-/// Centralized filesystem layout for the TranscriptedCore library.
-///
-/// Instead of hard-coding a home-directory Transcripted folder in every
-/// component, each consumer (SpeakerDatabase, StatsDatabase, FailedTranscriptionManager,
-/// TranscriptSaver, SpeakerClipExtractor, FileLogger, Audio mic/system WAV
-/// writers) takes a `CoreStoragePaths` instance at init and uses it to resolve
-/// concrete URLs.
-///
-/// This allows embedders (e.g. the app in this repo) to redirect all Core output to a
-/// different location without patching Core internals. The standalone
-/// Transcripted app uses `.default` which mirrors the historic layout.
+/// Filesystem layout for TranscriptedCore; hosts pass one in to redirect all Core output.
 public struct CoreStoragePaths: Sendable {
     /// Root directory for user-facing meeting capture output.
     public let transcripts: URL
@@ -57,11 +47,6 @@ public struct CoreStoragePaths: Sendable {
         self.audioCaptures = audioCaptures
         self.logs = logs
         self.transcriptsProvider = transcriptsProvider
-    }
-
-    /// `transcriptsProvider`'s folder when the host gave one, else `transcripts`.
-    public var currentTranscripts: URL {
-        transcriptsProvider?() ?? transcripts
     }
 
     /// Default Transcripted layout:

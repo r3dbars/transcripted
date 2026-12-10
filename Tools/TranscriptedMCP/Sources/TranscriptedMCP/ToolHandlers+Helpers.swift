@@ -3,11 +3,6 @@ import MCP
 import TranscriptedCaptureKit
 
 // MARK: - Shared Helpers
-//
-// Small utilities used across the tool-family files in this directory
-// (ToolHandlers+Meetings.swift, +Dictations.swift, +Writing.swift,
-// +Search.swift). Kept internal (not `private`) because `private` is
-// file-scoped in Swift and these are shared across files.
 
 func textResult(_ text: String, isError: Bool = false) -> CallTool.Result {
     .init(content: [.text(text: text, annotations: nil, _meta: nil)], isError: isError)
@@ -142,12 +137,7 @@ func uniquePaths(_ directories: [URL]) -> [String] {
     return paths
 }
 
-/// Resolve a readable file across multiple candidate base directories,
-/// returning the first directory that has it (or `.invalid`/`.missing` per
-/// PathSecurity's single-directory rules). Shared across the Meetings,
-/// Dictations, and Rollups handler files, all of which look up a filename in
-/// a list of meeting/dictation directories — so this extension lives here
-/// rather than `private` in any one of them.
+/// First directory that has the file; `.invalid` stops the search.
 extension PathSecurity {
     static func resolveReadableFile(
         named requestedName: String,
@@ -222,23 +212,21 @@ private struct AgentCaptureQueryDescriptor {
 
 func withAgentCaptureQueryTelemetry(
     params: CallTool.Parameters,
-    clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-    buildIdentity: AgentCaptureQueryBuildIdentity? = nil,
     operation: () throws -> CallTool.Result
 ) rethrows -> CallTool.Result {
     guard let descriptor = AgentCaptureQueryDescriptor(params: params) else {
         return try operation()
     }
 
-    let resolvedBuildIdentity = buildIdentity ?? AgentCaptureQueryTelemetryRuntime.buildIdentity()
+    let resolvedBuildIdentity = AgentCaptureQueryTelemetryRuntime.buildIdentity()
     let invocation = AgentCaptureQueryInvocation(
         toolKind: descriptor.toolKind,
         captureKind: descriptor.captureKind
     )
-    let startedAt = clock()
+    let startedAt = ProcessInfo.processInfo.systemUptime
 
     func emitTerminalObservation() {
-        let elapsed = max(0, clock() - startedAt)
+        let elapsed = max(0, ProcessInfo.processInfo.systemUptime - startedAt)
         let latencyMilliseconds = Int((elapsed * 1_000).rounded())
         AgentCaptureQueryTelemetryRuntime.recorder.track(
             AgentCaptureQueryObservation(

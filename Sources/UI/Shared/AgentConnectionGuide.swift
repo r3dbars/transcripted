@@ -2,7 +2,6 @@ import Foundation
 
 struct AgentConnectionStarterSkill {
     let id: String
-    let symbolName: String
     let title: String
     let version: String
     let detail: String
@@ -42,14 +41,12 @@ enum AgentConnectionGuide {
     static let starterSkills = [
         AgentConnectionStarterSkill(
             id: "transcripted-summarize",
-            symbolName: "doc.text",
             title: "Summarize",
             version: "0.1.0",
             detail: "Create a cited brief from meetings, dictations, or a date range."
         ),
         AgentConnectionStarterSkill(
             id: "transcripted-search-memory",
-            symbolName: "magnifyingglass",
             title: "Search Memory",
             version: "0.1.0",
             detail: "Find what was said, when it happened, and where it came from."
@@ -57,46 +54,16 @@ enum AgentConnectionGuide {
     ]
 
     static var agentSkillsFolder: URL {
-        let fileManager = FileManager.default
-
-        if let resourceURL = Bundle.main.resourceURL {
-            let bundledURL = resourceURL.appendingPathComponent("AgentSkills", isDirectory: true)
-            if fileManager.fileExists(atPath: bundledURL.path) {
-                return bundledURL
-            }
-        }
-
-        let repoURL = URL(fileURLWithPath: fileManager.currentDirectoryPath, isDirectory: true)
-            .appendingPathComponent("Resources", isDirectory: true)
-            .appendingPathComponent("AgentSkills", isDirectory: true)
-
-        if fileManager.fileExists(atPath: repoURL.path) {
-            return repoURL
-        }
-
-        return (Bundle.main.resourceURL ?? repoURL.deletingLastPathComponent())
+        (Bundle.main.resourceURL ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
             .appendingPathComponent("AgentSkills", isDirectory: true)
     }
-
-    static let directToolNames = [
-        "list_meetings",
-        "read_meeting",
-        "list_dictations",
-        "read_dictation",
-        "list_writing",
-        "read_writing",
-        "search",
-        "recent_context",
-        "who_is",
-        "status",
-    ]
 
     static func skillFileURL(for skill: AgentConnectionStarterSkill) -> URL {
         agentSkillsFolder.appendingPathComponent(skill.relativeSkillPath, isDirectory: false)
     }
 
-    /// The two tools a fresh agent should reach for first. The full set is
-    /// `directToolNames`; an agent with the tools connected already sees them.
+    /// The two tools a fresh agent should reach for first; an agent with the
+    /// tools connected already sees the full set.
     static let starterToolNames = ["recent_context", "search"]
 
     static func starterPrompt(filename: String?) -> String {

@@ -1,21 +1,6 @@
 // CaptureLibraryChangeBroadcaster.swift
-// Single source of truth for "the saved meeting capture files just changed on
-// disk" notifications.
-//
-// Background post-save work mutates the on-disk artifacts of an already-saved
-// meeting: `MeetingAudioStorageManager` recompresses retained WAV audio to M4A
-// (deleting the WAV), and `MeetingTranscriptStyler` can rename the transcript
-// `.md` plus its `audio/<stem>_audio/` directory. Home scans the capture folder
-// once and caches each meeting's transcript + audio URLs, so those mutations can
-// leave Home holding URLs that no longer exist (stale-reveal / rename races).
-//
-// Producers call `noteArtifactsChanged(transcriptURLs:)` after they change files.
-// The broadcaster coalesces bursts (recompression fires once per file and again
-// during launch/settings backfill) into a single debounced
-// `.meetingCaptureArtifactsDidChange` notification so Home can re-resolve its
-// cache from disk. Passing an empty `transcriptURLs` means "something changed but
-// the exact transcripts are unknown" (a library-wide backfill) and asks
-// subscribers to refresh everything they show.
+// Coalesces "a saved meeting's files changed on disk" (recompression, renames,
+// backfills) into one debounced notification so Home re-resolves its cache.
 
 import Foundation
 
@@ -50,37 +35,11 @@ enum CaptureLibraryChange {
 final class CaptureLibraryChangeBroadcaster {
     static let shared = CaptureLibraryChangeBroadcaster()
 
-    private let notificationCenter: NotificationCenter
-    private let debounceInterval: TimeInterval
-    private let scheduleFlush: (@escaping @MainActor () -> Void) -> Void
-
     private var pendingIDs: Set<String> = []
     private var hasLibraryWidePending = false
     private var isFlushScheduled = false
 
-    /// - Parameters:
-    ///   - debounceInterval: trailing-edge coalescing window for the default
-    ///     scheduler.
-    ///   - scheduleFlush: injection seam for tests — receives the flush work and
-    ///     decides when to run it. Defaults to a `Task.sleep`-based trailing
-    ///     debounce on the main actor.
-    init(
-        notificationCenter: NotificationCenter = .default,
-        debounceInterval: TimeInterval = 0.25,
-        scheduleFlush: ((@escaping @MainActor () -> Void) -> Void)? = nil
-    ) {
-        self.notificationCenter = notificationCenter
-        self.debounceInterval = debounceInterval
-        self.scheduleFlush = scheduleFlush ?? { work in
-            let nanoseconds = UInt64(max(0, debounceInterval) * 1_000_000_000)
-            Task { @MainActor in
-                if nanoseconds > 0 {
-                    try? await Task.sleep(nanoseconds: nanoseconds)
-                }
-                work()
-            }
-        }
-    }
+    private init() {}
 
     /// Record that the on-disk artifacts for the given saved transcripts changed.
     /// An empty array signals a library-wide change of unknown scope. Repeated
@@ -107,14 +66,16 @@ final class CaptureLibraryChangeBroadcaster {
         guard !isFlushScheduled else { return }
         guard hasLibraryWidePending || !pendingIDs.isEmpty else { return }
         isFlushScheduled = true
-        scheduleFlush { [weak self] in
+        // Trailing 0.25 s debounce on the main actor.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
             self?.flush()
         }
     }
 
     /// Emit the coalesced notification for everything noted since the last flush.
     /// Idempotent: a flush with nothing pending posts nothing.
-    func flush() {
+    private func flush() {
         isFlushScheduled = false
         guard hasLibraryWidePending || !pendingIDs.isEmpty else { return }
 
@@ -122,7 +83,7 @@ final class CaptureLibraryChangeBroadcaster {
         pendingIDs.removeAll(keepingCapacity: true)
         hasLibraryWidePending = false
 
-        notificationCenter.post(
+        NotificationCenter.default.post(
             name: .meetingCaptureArtifactsDidChange,
             object: nil,
             userInfo: [CaptureLibraryChange.affectedTranscriptIDsKey: ids]

@@ -1,11 +1,6 @@
 import CoreAudio
 import Foundation
 
-// The production wiring for `PersistentDictationInputController`. Kept out of
-// the controller file so the fast test runner can compile the controller
-// against fakes without CoreAudio's HAL, `DefaultInputDeviceMonitor`, or
-// `EventReporter`.
-
 extension PersistentDictationInputController {
     convenience init(
         isDictationActive: @escaping () -> Bool = { false },

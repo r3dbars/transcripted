@@ -3,17 +3,6 @@ import TranscriptedWritingCore
 #endif
 import Foundation
 
-protocol PersonalHistoryIngesting: Sendable {
-    func ingest(_ events: [PersonalHistoryEvent]) async -> Bool
-    func recordingResponse(_ events: [PersonalHistoryEvent]) async -> GhostBrainResponse
-}
-
-extension PersonalHistoryIngesting {
-    func recordingResponse(_ events: [PersonalHistoryEvent]) async -> GhostBrainResponse {
-        await ingest(events) ? .recorded : .error
-    }
-}
-
 /// Save my writing inside the app: keyboard events in, Markdown day files
 /// out. Gates every batch (Save my writing on, the current history and
 /// consent, the app scope), composes entries, scrubs secrets, and appends each
@@ -499,7 +488,7 @@ final class WritingDayFileRecorder: @unchecked Sendable {
 
 /// What the socket server ingests. Every batch goes to the day files'
 /// recorder, re-checking the app scope the keyboard already applied.
-struct WritingHistoryIngest: PersonalHistoryIngesting {
+struct WritingHistoryIngest: Sendable {
     let dayFiles: WritingDayFileRecorder
     let appScope: @Sendable () -> WritingAppScope
 

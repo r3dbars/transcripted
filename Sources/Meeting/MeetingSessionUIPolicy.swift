@@ -1,29 +1,5 @@
 import Foundation
 
-enum MeetingSessionUIPolicy {
-    static func shouldShowTranscribing(
-        activeTranscriptions: Int,
-        queuedTranscriptions: Int
-    ) -> Bool {
-        activeTranscriptions > 0 || queuedTranscriptions > 0
-    }
-
-    static func canStartQueuedTranscription(
-        activeTranscriptions: Int,
-        isPreparingQueuedTranscriptionStart: Bool
-    ) -> Bool {
-        activeTranscriptions == 0
-            && !isPreparingQueuedTranscriptionStart
-    }
-
-    static func shouldClearTranscriptionTriggerAfterBackgroundWork(
-        hasTerminalOutcome: Bool,
-        hasSpeakerReviewWork: Bool = false
-    ) -> Bool {
-        hasTerminalOutcome && !hasSpeakerReviewWork
-    }
-}
-
 enum MeetingRecordingTitlePolicy {
     static func resolve(explicitTitle: String?, calendarTitle: String?) -> String? {
         normalized(explicitTitle) ?? normalized(calendarTitle)

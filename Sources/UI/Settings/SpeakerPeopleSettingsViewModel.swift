@@ -123,24 +123,6 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
     private let snapshotQueue = DispatchQueue(label: "Transcripted.SpeakerPeople.snapshot", qos: .userInitiated)
     private let duplicateCache = SpeakerDuplicateSnapshotCache()
 
-    convenience init(
-        speakerDatabase: SpeakerSettingsStore,
-        transcriptDirectory: URL = SpeakerSettingsStore.defaultTranscriptDirectory,
-        preferredClipsDirectory: URL,
-        legacyClipsDirectory: URL = SpeakerSettingsStore.defaultLegacyClipsDirectory,
-        voiceprintMigrationGate: SpeakerSettingsMigration? = nil,
-        reviewDefaults: UserDefaults = .standard
-    ) {
-        self.init(
-            speakerDatabase: speakerDatabase,
-            transcriptDirectoryProvider: { transcriptDirectory },
-            preferredClipsDirectory: preferredClipsDirectory,
-            legacyClipsDirectory: legacyClipsDirectory,
-            voiceprintMigrationGate: voiceprintMigrationGate,
-            reviewDefaults: reviewDefaults
-        )
-    }
-
     init(
         speakerDatabase: SpeakerSettingsStore,
         transcriptDirectoryProvider: @escaping @Sendable () -> URL?,
@@ -417,24 +399,7 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
         }
     }
 
-    /// "This is me" for a queued voice: assigns the shared owner identity
-    /// (`SpeakerNameSelectionPolicy.ownerLabel`, "You") used consistently
-    /// across Settings and the post-meeting naming sheet.
-    ///
-    /// There is no `collapsedToMe`/"Keep as You" mechanism reachable from
-    /// this model — that logic lives in `SpeakerNamingCoordinator`, and only
-    /// runs against a single in-progress meeting's `SpeakerNamingSheet`
-    /// review (it deletes or restores one specific mic-channel profile
-    /// created *during that meeting*). This queue instead scans *saved*
-    /// transcripts across every past meeting (`SpeakerReviewQueueScanner`),
-    /// so there is no coordinator instance to hand this off to. Per the task
-    /// spec's fallback, this reuses the confirmed existing "You" semantic
-    /// (`SpeakerNameSelectionPolicy.ownerLabel`, already used by the naming
-    /// sheet's autocomplete for local-mic entries) through the model's own
-    /// existing naming write paths: when a "You" profile already exists the
-    /// voice joins it in one transaction (`mergePendingReviewItem`, the same
-    /// path as naming a voice after a saved person), so the identity stays
-    /// singular; otherwise it is named "You" like typing it and pressing Enter.
+    /// "This is me" for a queued voice: joins an existing You profile in one transaction, else names it `SpeakerNameSelectionPolicy.ownerLabel`, so the owner identity stays singular.
     func markPendingReviewItemAsMe(
         _ item: SpeakerPendingReviewItem,
         completion: (@MainActor @Sendable (Bool) -> Void)? = nil
@@ -514,13 +479,6 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
         runEditInBackground(completion: completion) { speakerDatabase in
             speakerDatabase.merge(sourceId: sourceId, targetId: targetId)
         }
-    }
-
-    /// Deletes the voice behind a pending review group. Thin wrapper over
-    /// `delete(profile:)` so the "voices to name" overflow menu shares the same
-    /// real deletion path as the all-speakers list.
-    func deleteVoice(_ group: SpeakerPendingVoiceGroup, completion: ((Bool) -> Void)? = nil) {
-        delete(profile: group.representative.profile, completion: completion)
     }
 
     func delete(profile: SpeakerProfile, completion: ((Bool) -> Void)? = nil) {

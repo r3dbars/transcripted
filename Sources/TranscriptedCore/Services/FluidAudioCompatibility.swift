@@ -43,32 +43,24 @@ public enum FluidAudioCompatibility {
         return max(0, 2 - 2 * clamped).squareRoot()
     }
 
-    /// The grid-searched cosine threshold (0.6) as a 0.17 cut distance.
-    public static let tunedClusteringDistanceThreshold: Double = clusteringDistance(fromCosineSimilarity: 0.6)
-
     /// The meeting diarizer's tuned config, with the two 0.17 changes undone so it
     /// matches the 0.15.x behavior the grid search was run against.
     ///
     /// Optimized config from DER grid search (v2, 100 iterations across 16 Zoom
     /// meetings). Key win: Fa 0.07 -> 0.25 (~halves DER by letting VBx reconsider
     /// speaker assignments).
-    ///
-    /// The four LabKnobOverrides values return these exact defaults unless the
-    /// hill-climb lab sets TRANSCRIPTED_LAB_KNOBS_FILE (see LabKnobOverrides.swift).
-    /// The clustering knob stays a cosine similarity, like every lab result recorded
-    /// against it, and is converted to 0.17's cut distance here.
     public static func tunedOfflineDiarizerConfig() -> OfflineDiarizerConfig {
         var config = OfflineDiarizerConfig(
             clusteringThreshold: clusteringDistance(
-                fromCosineSimilarity: LabKnobOverrides.double("diarization.clustering_threshold", default: 0.6)
+                fromCosineSimilarity: 0.6
             ),
-            Fa: LabKnobOverrides.double("diarization.vbx_fa", default: 0.25),
-            Fb: LabKnobOverrides.double("diarization.vbx_fb", default: 0.63),
+            Fa: 0.25,
+            Fb: 0.63,
             windowDuration: 10.0,
             segmentationStepRatio: 0.266,
             embeddingBatchSize: 32,
             embeddingExcludeOverlap: true,
-            minSegmentDuration: LabKnobOverrides.double("diarization.min_segment_duration", default: 1.1821),
+            minSegmentDuration: 1.1821,
             minGapDuration: 0.2874,
             speechOnsetThreshold: 0.4472,
             speechOffsetThreshold: 0.4472,

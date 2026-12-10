@@ -4,10 +4,7 @@ import Combine
 extension Audio {
     func ensureCaptureInfrastructureConfigured() {
         installMicEngineConfigurationChangeObserver()
-        // Preserve an injected backend. A fresh session has detached its raw
-        // predecessor, so installation no longer depends on keeping it alive.
-        guard systemAudioCapture == nil,
-              reserveSystemAudioInfrastructureInstallation() else { return }
+        guard reserveSystemAudioInfrastructureInstallation() else { return }
         installWorkspaceSleepWakeObservers()
     }
 

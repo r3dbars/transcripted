@@ -266,7 +266,7 @@ enum HomeMeetingSpeakerNamingPolicy {
         return remapped
     }
 
-    private static func normalize(_ raw: String) -> String {
+    static func normalize(_ raw: String) -> String {
         raw
             .components(separatedBy: .newlines)
             .joined(separator: " ")
@@ -364,14 +364,6 @@ struct HomeMeetingPreviewContent {
     /// Precomputed count of lines with a non-empty speaker label so the
     /// opened card's menu check never scans 2,000+ rows on `@MainActor`.
     let speakerLineCount: Int
-
-    init(fallbackText: String, transcriptLines: [HomeMeetingTranscriptLine], speakerLineCount: Int? = nil) {
-        self.fallbackText = fallbackText
-        self.transcriptLines = transcriptLines
-        self.speakerLineCount = speakerLineCount ?? transcriptLines.reduce(into: 0) { count, line in
-            if !line.speaker.isEmpty { count += 1 }
-        }
-    }
 
     static func make(from markdown: String) -> HomeMeetingPreviewContent {
         // v2 rows (`[01:43] **You:** text`) carry no channel; read them as
@@ -499,11 +491,7 @@ struct HomeMeetingPreviewContent {
     }
 
     private static func parseBracketTimestampMarker(_ line: String) -> TranscriptMarker? {
-        // Defensive parity with RecentCaptureScanners' sibling parser: this function
-        // assumes a leading "[". Without the hasPrefix guard, firstIndex(of: "]")
-        // landing at startIndex (a line that never had a leading "[") would make
-        // line.index(after: line.startIndex) step past it, producing an inverted
-        // range and trapping.
+        // Needs a leading [ or the range inverts.
         guard line.hasPrefix("["), let timeEnd = line.firstIndex(of: "]") else { return nil }
         let time = String(line[line.index(after: line.startIndex)..<timeEnd])
         guard looksLikeTimestamp(time) else { return nil }
@@ -710,20 +698,13 @@ struct HomeMeetingTranscriptLine: Equatable {
     var speaker: String { identity.displayName }
 
     /// Offset into the meeting audio for `time`, or nil when the clock string
-    /// isn't a usable `M:SS` / `H:MM:SS` value.
+    /// isn't a usable `M:SS` / `H:MM:SS` value. The transcript writer truncates
+    /// to whole seconds, so a fractional clock is not a seek offset. Each whole
+    /// part is capped at a few digits so a corrupted transcript can't overflow
+    /// the multiply.
     var startSeconds: TimeInterval? {
-        HomeMeetingTranscriptClock.seconds(from: time)
-    }
-}
-
-enum HomeMeetingTranscriptClock {
-    /// Parses `MM:SS` or `H:MM:SS`. The transcript writer truncates to whole
-    /// seconds, so a fractional clock is not a seek offset.
-    /// Each whole part is capped at a few digits so a corrupted transcript
-    /// can't overflow the multiply.
-    static func seconds(from value: String) -> TimeInterval? {
-        if value.contains(".") { return nil }
-        let parts = value.split(separator: ":", omittingEmptySubsequences: false)
+        if time.contains(".") { return nil }
+        let parts = time.split(separator: ":", omittingEmptySubsequences: false)
         guard parts.count == 2 || parts.count == 3 else { return nil }
 
         guard parts.allSatisfy({

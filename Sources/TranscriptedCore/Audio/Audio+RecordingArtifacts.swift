@@ -112,18 +112,9 @@ extension Audio {
         }
     }
 
-    func assignSystemAudioFileURLIfCurrent(_ fileURL: URL, sessionGeneration: UInt64) {
-        guard recordingSessionGeneration == sessionGeneration else { return }
-
-        originalSystemAudioFileURL = fileURL
-        systemAudioFileURL = fileURL
-        recordingJournal.recordSystemAudio(fileURL, session: journalSession)
-        restoreSystemAudioHealthyStatusAfterSuccessfulStart()
-    }
-
-    /// Journal + publish the system URL as soon as the WAV exists. Generation
-    /// guarded like `assignSystemAudioFileURLIfCurrent`. The published
-    /// assignment hops to main; the original/journal write happens now.
+    /// Journal + publish the system URL as soon as the WAV exists, guarded by
+    /// the session generation. The published assignment hops to main; the
+    /// original/journal write happens now.
     func publishSystemAudioFileURLAtCreation(_ fileURL: URL, sessionGeneration: UInt64) {
         guard recordingSessionGeneration == sessionGeneration else { return }
         originalSystemAudioFileURL = fileURL

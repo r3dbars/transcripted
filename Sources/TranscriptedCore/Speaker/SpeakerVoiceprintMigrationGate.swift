@@ -67,8 +67,7 @@ public final class SpeakerVoiceprintMigrationGate: ObservableObject {
         sourceDatabaseURL: URL,
         targetDatabase: SpeakerDatabase,
         embedder: any SpeakerSegmentEmbedder,
-        sources: SpeakerVoiceprintMigrationSources,
-        options: SpeakerVoiceprintMigrationOptions = .init()
+        sources: SpeakerVoiceprintMigrationSources
     ) {
         guard case .idle = phase, runTask == nil else { return }
         guard FileManager.default.fileExists(atPath: sourceDatabaseURL.path) else { return }
@@ -79,8 +78,7 @@ public final class SpeakerVoiceprintMigrationGate: ObservableObject {
                 sourceDatabaseURL: sourceDatabaseURL,
                 targetDatabase: targetDatabase,
                 embedder: embedder,
-                sources: sources,
-                options: options
+                sources: sources
             )
         } catch {
             fail(error)
@@ -121,9 +119,6 @@ public final class SpeakerVoiceprintMigrationGate: ObservableObject {
         }
         return true
     }
-
-    /// Callers currently held.
-    var waitingCount: Int { waiters.count }
 
     // MARK: - Run bookkeeping
 

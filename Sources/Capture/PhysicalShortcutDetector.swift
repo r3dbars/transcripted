@@ -14,12 +14,6 @@ import Darwin
 // routing-gate policies can be fast-tested independently of this CGEventTap engine.
 
 final class PhysicalShortcutDetector: @unchecked Sendable { // tap thread + main; state behind stateLock
-    /// Shared with `ContextCaptureEngine.updateAccessibilityRetryMonitor()`,
-    /// which matches on this exact message to decide whether to poll for
-    /// Accessibility permission. Keep both call sites on this constant so a
-    /// wording change here can't silently break that retry.
-    static let accessibilityPermissionErrorMessage = PhysicalShortcutTriggerStatus.accessibilityPermissionErrorMessage
-
     private struct CompiledBindings {
         let bindings: [PhysicalShortcutBinding]
         let keyDownKeyCodes: Set<UInt32>
@@ -653,14 +647,8 @@ final class PhysicalShortcutDetector: @unchecked Sendable { // tap thread + main
                 // tap consumed the modifier's flagsChanged, so that state
                 // never saw it go down, and a shared modifier (Right Option
                 // vs Option+M) never started dictation.
-                let shouldActivate = PhysicalShortcutMatcher.shouldActivateDelayedModifierPress(
-                    current: currentPress,
-                    expected: press
-                )
-                if currentPress == press {
-                    self.pendingModifierShortcut = nil
-                }
-                guard shouldActivate else { return }
+                guard currentPress == press else { return }
+                self.pendingModifierShortcut = nil
                 self.activePushToTalkKeyCode = keyCode
                 self.pushToTalkTap.pressed(at: pressUptime)
                 // Keep press delivery inside the same lock-protected transition as

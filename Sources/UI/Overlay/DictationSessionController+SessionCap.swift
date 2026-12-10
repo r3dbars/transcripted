@@ -4,12 +4,6 @@
 import AppKit
 
 extension DictationSessionController {
-    /// Max duration for a listening session before the cap saves it (15 minutes).
-    /// Prevents stuck sessions when the user walks away from the computer.
-    /// Derived from the shared constant so the speech engine's audio buffer
-    /// sizing stays in lockstep with the cap.
-    private static let sessionTimeoutInterval: TimeInterval =
-        TranscriptedConstants.dictationSessionMaxDuration
     /// Cap on each polling sleep so a wake from system sleep gets a chance to
     /// re-evaluate the uptime-based deadline before firing the cancel branch.
     private static let sessionTimeoutPollIntervalNanos: UInt64 = 30 * 1_000_000_000
@@ -21,7 +15,7 @@ extension DictationSessionController {
     /// immediately on wake when Task.sleep's wall-clock deadline expires.
     func installSessionTimeout() {
         sessionTimeoutTask?.cancel()
-        var timeout = DictationSessionTimeout(timeoutInterval: Self.sessionTimeoutInterval)
+        var timeout = DictationSessionTimeout(timeoutInterval: TranscriptedConstants.dictationSessionMaxDuration)
         timeout.start(at: ProcessInfo.processInfo.systemUptime)
         sessionTimeoutTask = Task { [weak self] in
             // DictationSessionCapTimer sleeps until the last 30 seconds, then

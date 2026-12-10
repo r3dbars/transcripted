@@ -4,17 +4,9 @@
 // turns on and Transcripted is not already recording, that is strong evidence a
 // meeting just started (a video call you joined camera-first, possibly muted).
 //
-// API choice (researched, not guessed): CoreMediaIO has NO public per-process
-// camera-attribution API — there is no CMIO analog of Core Audio's
-// kAudioHardwarePropertyProcessObjectList / kAudioProcessPropertyBundleID. The
-// one public, on-device, metadata-only, TCC-free signal is the per-device
-// boolean kCMIODevicePropertyDeviceIsRunningSomewhere ('gone') — the exact camera
-// analog of kAudioDevicePropertyDeviceIsRunningSomewhere. Reading
-// kCMIOHardwarePropertyDevices + that boolean enumerates and watches cameras
-// without ever opening a stream, so it needs NO camera permission and NO
-// NSCameraUsageDescription / com.apple.security.device.camera entitlement
-// (same posture as the mic monitor; confirmed against OverSight/Guard, which
-// detect camera-on exactly this way and read no frames). We never read video.
+// Reads only kCMIODevicePropertyDeviceIsRunningSomewhere per camera (CMIO has
+// no per-process attribution). It never opens a stream, needs no camera
+// permission or entitlement, and never reads video.
 //
 // Because the boolean has no attribution ("a camera is on" but not "which app"),
 // the monitor emits only that boolean; MeetingPromptDetector attributes it to a
@@ -35,7 +27,6 @@
 import CoreMediaIO
 import Foundation
 
-@available(macOS 14.0, *)
 final class CameraActivityMonitor: @unchecked Sendable {
     /// Delivered on the main actor: `true` when at least one camera has been
     /// running continuously for `sustainInterval`, `false` on the inactive edge.
@@ -44,9 +35,9 @@ final class CameraActivityMonitor: @unchecked Sendable {
     var onCallCameraActivity: (@MainActor @Sendable (Bool?, TimeInterval) -> Void)?
 
     private let queue = DispatchQueue(label: "CameraActivityMonitor.cmio-devices", qos: .utility)
-    private let debounceInterval: TimeInterval
-    private let pollInterval: TimeInterval
-    private let sustainInterval: TimeInterval
+    private let debounceInterval: TimeInterval = 1.0
+    private let pollInterval: TimeInterval = 5.0
+    private let sustainInterval: TimeInterval = 3.0
 
     /// Single key fed into the sustain confirmer: the camera signal is a boolean,
     /// so "in use" is modeled as the presence of one sentinel key.
@@ -61,16 +52,6 @@ final class CameraActivityMonitor: @unchecked Sendable {
     private var sustainWorkItem: DispatchWorkItem?
     private var activeSince: [String: Date] = [:]
     private var lastEmitted: Bool?
-
-    init(
-        debounceInterval: TimeInterval = 1.0,
-        pollInterval: TimeInterval = 5.0,
-        sustainInterval: TimeInterval = 3.0
-    ) {
-        self.debounceInterval = debounceInterval
-        self.pollInterval = pollInterval
-        self.sustainInterval = sustainInterval
-    }
 
     deinit {
         backstopTimer?.cancel()
@@ -141,16 +122,6 @@ final class CameraActivityMonitor: @unchecked Sendable {
         }
     }
 
-    // MARK: - Pure decision helper (unit-tested; no CMIO)
-
-    /// `true` when any enumerated camera reports running. Pulled out of the CMIO
-    /// path so the aggregation rule is testable without live hardware. The
-    /// "is this sustained, not a blip?" decision lives in
-    /// `SustainedActivityConfirmer`; provider attribution lives in the detector.
-    static func isCameraInUse(deviceRunningStates: [Bool]) -> Bool {
-        deviceRunningStates.contains(true)
-    }
-
     // MARK: - Scanning (on `queue`)
 
     private func scheduleDebouncedScan() {
@@ -169,7 +140,7 @@ final class CameraActivityMonitor: @unchecked Sendable {
             let callActivity = MeetingCallActivitySnapshot.cameraInUse(readings: readings)
             let activityCallback = onCallCameraActivity
             DispatchQueue.main.async { activityCallback?(callActivity, sampledAt) }
-            let inUse = Self.isCameraInUse(deviceRunningStates: (readings ?? []).map { $0 ?? false })
+            let inUse = readings?.contains(true) ?? false
             let now = Date()
             let outcome = SustainedActivityConfirmer.confirm(
                 raw: inUse ? [Self.cameraKey] : [],

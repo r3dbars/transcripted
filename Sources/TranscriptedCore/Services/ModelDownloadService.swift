@@ -11,7 +11,6 @@ public enum DownloadErrorKind: Equatable {
     case tlsFailure
     case timeout
     case diskSpace
-    case serverError(statusCode: Int)
     case unknown(String)
 
     public var title: String {
@@ -20,7 +19,6 @@ public enum DownloadErrorKind: Equatable {
         case .tlsFailure: return "Secure Connection Failed"
         case .timeout: return "Download Timed Out"
         case .diskSpace: return "Not Enough Disk Space"
-        case .serverError: return "Server Error"
         case .unknown: return "Download Failed"
         }
     }
@@ -35,8 +33,6 @@ public enum DownloadErrorKind: Equatable {
             return "The download took too long. Try again or check your connection speed."
         case .diskSpace:
             return "Free up at least 1 GB of disk space and try again."
-        case .serverError(let code):
-            return "The download server returned an error (\(code)). This is usually temporary — try again in a few minutes."
         case .unknown(let message):
             return message
         }
@@ -46,11 +42,9 @@ public enum DownloadErrorKind: Equatable {
 /// Structured download error with classification
 public struct ModelDownloadError: Error, LocalizedError {
     public let kind: DownloadErrorKind
-    public let underlyingError: Error?
 
-    public init(kind: DownloadErrorKind, underlyingError: Error?) {
+    public init(kind: DownloadErrorKind) {
         self.kind = kind
-        self.underlyingError = underlyingError
     }
 
     public var errorDescription: String? {
@@ -114,12 +108,11 @@ public enum ModelDownloadService {
     /// Classifies errors on each attempt and only retries transient failures.
     /// Cancellation escapes without retrying or wrapping it as a download failure.
     public static func withRetry<T>(
-        maxAttempts: Int = maxRetries,
         operation: @escaping () async throws -> T
     ) async throws -> T {
         var lastError: Error?
 
-        for attempt in 0..<maxAttempts {
+        for attempt in 0..<maxRetries {
             try Task.checkCancellation()
             do {
                 return try await operation()
@@ -132,31 +125,26 @@ public enum ModelDownloadService {
                 // Don't retry permanent failures
                 switch kind {
                 case .diskSpace:
-                    throw ModelDownloadError(kind: kind, underlyingError: error)
+                    throw ModelDownloadError(kind: kind)
                 default:
                     break
                 }
 
                 // Log retry
-                AppLogger.services.warning("Download attempt \(attempt + 1)/\(maxAttempts) failed", [
+                AppLogger.services.warning("Download attempt \(attempt + 1)/\(maxRetries) failed", [
                     "error": error.localizedDescription,
                     "kind": kind.title
                 ])
 
                 // Wait before retrying (unless this was the last attempt)
-                if attempt < maxAttempts - 1 {
+                if attempt < maxRetries - 1 {
                     let delay = retryDelays[min(attempt, retryDelays.count - 1)]
                     try await Task.sleep(nanoseconds: delay)
                 }
             }
         }
 
-        // All retries exhausted — guard handles the edge case where maxAttempts is 0
-        // (loop never runs, lastError stays nil); force-unwrap here would be a DoS vector
-        guard let exhaustedError = lastError else {
-            throw ModelDownloadError(kind: .unknown("No download was attempted (maxAttempts was 0)"), underlyingError: nil)
-        }
-        let kind = classifyError(exhaustedError)
-        throw ModelDownloadError(kind: kind, underlyingError: exhaustedError)
+        // All retries exhausted; the loop always runs, so lastError is set.
+        throw ModelDownloadError(kind: classifyError(lastError!))
     }
 }

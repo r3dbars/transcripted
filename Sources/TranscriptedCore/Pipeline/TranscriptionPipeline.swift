@@ -162,27 +162,14 @@ extension Transcription {
                 ? .usable
                 : .unusable
             if !hasUsableSystemAudio {
-                // The mic side degrades gracefully twice above; this side used
-                // to throw even with a full-length mic track sitting next to
-                // it — and `startTranscription` admits exactly that
-                // combination by design (`hasUsableMicAudio` alone passes its
-                // gate). `recordingTooShort` is both non-retryable and
-                // non-recoverable, so that turned a good recording into a dead
-                // failed-queue row the user could only dismiss. Route to the
-                // mic-only pipeline instead, and only fail when neither track
-                // has usable audio. `micSampleCount` is already 0 when the mic
-                // track has no usable capture signal, so this reads real
-                // usability rather than mere presence.
+                // A usable mic track still makes a meeting: use the mic phase
+                // below and fail only when neither track is usable.
                 if micURL != nil, micSampleCount >= 16000 {
                     AppLogger.transcription.warning("System audio too short or empty; transcribing microphone only", [
                         "systemSamples": "\(systemSamples.count)",
                         "micSamples": "\(micSampleCount)",
                         "fallback": "microphone_only"
                     ])
-                    // Keep processing in this pipeline rather than delegating to
-                    // the legacy single-"You" helper. The mic phase below
-                    // preserves `splitLocalSpeakers`, including local diarization
-                    // and speaker review when the user enabled it.
                     systemSamples = []
                 } else {
                     AppLogger.transcription.error("System audio too short or empty", [
@@ -222,20 +209,17 @@ extension Transcription {
             var diarizationRun: DiarizationRunDescriptor?
             let rawSegments: [SpeakerSegment]
             if hasUsableSystemAudio {
-                diarizationRun = await Self.diarizationRunDescriptor(of: diarization)
+                diarizationRun = await MainActor.run { diarization.activeRunDescriptor }
                 do {
-                    rawSegments = try await Self.diarizeSystemAudio(
+                    rawSegments = try await diarization.diarizeOffline(
                         samples: systemSamples,
-                        diarization: diarization,
-                        hasMicTrack: micURL != nil && micTrackPresent,
+                        sampleRate: 16000,
                         clusteringThreshold: speakerSeparation?.clusteringThreshold
                     )
                 } catch let error where Self.isExplicitNoSpeechError(error) {
-                    // No mic track to carry the meeting. The diarizer's own
-                    // speech detector can miss quiet or distant voices, so do
-                    // not give up here: continue with no system segments and
-                    // let the last-chance pass at the end look again. It
-                    // throws the same `noSpeechDetected` when it finds nothing.
+                    // The diarizer's speech detector can miss quiet or distant
+                    // voices, so continue with no system segments and let the
+                    // mic track and the last-chance pass at the end carry it.
                     AppLogger.transcription.info("Diarizer found no speech in system audio; deferring to the last-chance pass")
                     rawSegments = []
                 }
@@ -265,7 +249,6 @@ extension Transcription {
             let speakerSegments = EmbeddingClusterer.postProcess(
                 segments: separatedSegments,
                 existingProfiles: existingProfiles,
-                pairwiseMergeThreshold: nil,
                 consolidationThreshold: speakerThresholds.consolidation,
                 thresholds: speakerThresholds
             )
@@ -293,8 +276,8 @@ extension Transcription {
             var detectedSpeech = LowSpeechSkipGate.DetectedSpeech(system: LowSpeechSkipGate.spans(of: rawSegments + speakerSegments))
             let totalSegments = speakerSegments.count
 
-            // Finish every throwing/cancellable STT step before mutating `speakerDB`
-            // (mirrors `processMicChannelWithDiarization`). If system STT fails or the
+            // Finish every throwing/cancellable STT step before mutating `speakerDB`.
+            // If system STT fails or the
             // task is cancelled, no new profiles, call-count bumps, or voiceprint blends
             // are persisted.
             func recordTranscribedSystemSegment(_ segment: SpeakerSegment, text: String) {
@@ -399,7 +382,7 @@ extension Transcription {
                         // storage so gain does not allocate a second full-track buffer.
                         AudioSignalRecovery.normalizeForSpeechInPlace(samples: &micSamples, sampleRate: 16_000, analysis: micSignalAnalysis)
                         if diarizationRun == nil {
-                            diarizationRun = await Self.diarizationRunDescriptor(of: diarization)
+                            diarizationRun = await MainActor.run { diarization.activeRunDescriptor }
                         }
                         let micPlan = try await Self.planMicChannelWithDiarization(
                             samples: micSamples,
@@ -538,13 +521,7 @@ extension Transcription {
                     // result and keeps the original artifact for retry.
                     try Task.checkCancellation()
                     if Self.isExplicitNoSpeechError(error) {
-                        // The mic diarizer's speech detector found nothing.
-                        // That is an empty mic channel, not a broken one, and
-                        // it used to end the whole meeting as "No speech
-                        // found" even with a loud mic. Keep the outcome
-                        // usable so the last-chance pass below can still
-                        // silence-split the mic track. The diarizer throws
-                        // before any speaker profile is written.
+                        // Empty mic, not broken: keep it usable for the last-chance pass; no profile was written.
                         micSamples = []
                         micUtterances = []
                         micSpeakerContexts = [:]
@@ -618,9 +595,7 @@ extension Transcription {
                     newlyCreatedMicProfileIds = []
                     pendingMicPlan = nil
                 } else if micDiarizerFoundNoSpeech, (!transcribedSystemSegments.isEmpty || !systemUtterances.isEmpty) {
-                    // Nothing recoverable in the room either. Say so in the
-                    // saved transcript's health, as before this pass existed,
-                    // instead of listing a healthy mic with no lines.
+                    // Nothing recoverable in the room either: mark the mic unusable in the transcript's health.
                     microphoneAudioOutcome = .unusable
                 }
             }

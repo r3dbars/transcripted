@@ -540,11 +540,6 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
         seek(attachment, progress: targetTime / effectiveDuration)
     }
 
-    func progress(for attachment: MeetingAudioAttachment) -> Double {
-        guard isActive(attachment), duration > 0 else { return 0 }
-        return min(max(currentTime / duration, 0), 1)
-    }
-
     /// The playhead read straight from the players while this meeting plays,
     /// so a view redrawing every frame (`TimelineView(.animation)`) moves
     /// smoothly between the published quarter-second ticks. 0 when another
@@ -742,10 +737,8 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
     }
 
     /// "0:19", "32:10", "1:02:03": the clock the Meetings card bar and its transcript times show.
-    nonisolated static func clockText(_ time: TimeInterval) -> String { formatTime(time) }
-
-    private nonisolated static func formatTime(_ time: TimeInterval) -> String {
-        let totalSeconds = max(0, Int(time.rounded(.down)))
+    nonisolated static func clockText(_ time: TimeInterval) -> String {
+        let totalSeconds = max(0, Int(time.isFinite ? time.rounded(.down) : 0))
         let hours = totalSeconds / 3600
         let minutes = (totalSeconds % 3600) / 60
         let seconds = totalSeconds % 60

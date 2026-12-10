@@ -59,14 +59,14 @@ public class FailedTranscriptionManager: ObservableObject {
         self.transcriptsProvider = paths.transcriptsProvider
         self.pendingDeletionURL = paths.failedQueue.deletingLastPathComponent()
             .appendingPathComponent(Self.pendingDeletionFilename)
-        self.audioArchiveRoot = Self.canonicalDirectoryURL(
+        self.audioArchiveRoot = Self.canonicalFileURL(
             paths.transcripts.appendingPathComponent("audio", isDirectory: true)
         )
         self.allowedAudioRoots = [
             paths.audioCaptures,
             paths.transcripts
                 .appendingPathComponent("audio", isDirectory: true),
-        ].map(Self.canonicalDirectoryURL)
+        ].map(Self.canonicalFileURL)
 
         // Configure date encoding/decoding
         encoder.dateEncodingStrategy = .iso8601
@@ -84,7 +84,7 @@ public class FailedTranscriptionManager: ObservableObject {
     /// audio. Earlier roots stay allowed.
     func refreshAudioArchiveRoot() {
         guard let transcriptsProvider else { return }
-        let current = Self.canonicalDirectoryURL(
+        let current = Self.canonicalFileURL(
             transcriptsProvider().appendingPathComponent("audio", isDirectory: true)
         )
         audioArchiveRoot = current

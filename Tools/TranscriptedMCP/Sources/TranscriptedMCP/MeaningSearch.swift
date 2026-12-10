@@ -520,18 +520,6 @@ final class MeaningSearch: @unchecked Sendable {
         )
     }
 
-    /// Which query terms each passage holds, through the passages' own
-    /// full-text table (same stemming and word rules as word search).
-    func coverage(for query: SearchQuery) -> [Int64: Set<Int>] {
-        var found: [Int64: Set<Int>] = [:]
-        for index in query.terms.indices {
-            for id in store.passageIDs(matching: query.matchExpression(forTermAt: index)) {
-                found[id, default: []].insert(index)
-            }
-        }
-        return found
-    }
-
     // MARK: - Cross-process lock
 
     /// Non-blocking: nil when another helper holds it (or it cannot be

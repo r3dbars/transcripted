@@ -4,7 +4,7 @@
 // MeetingSessionController.swift (start/stop) and the other +*.swift files.
 //
 // Top-level @MainActor ObservableObject that wires TranscriptedCore into the app.
-// Owns Core's DI container (AppServices), the capture bridge, the task manager,
+// Owns Core's services, the capture bridge, the task manager,
 // and the model downloader. Exposes @Published state for the meeting UI to
 // bind against.
 //
@@ -16,16 +16,12 @@ import AppKit
 import Combine
 import Foundation
 import TranscriptedCore
-@available(macOS 14.0, *)
 @MainActor
 final class MeetingSessionController: ObservableObject {
     static var runtimeDiagnosticsRecorder: RuntimeDiagnostics?
     typealias ModelWarmupStatus = MeetingWarmupStatus
-    // Moved to FailedMeetingStore.swift / TranscriptionQueueCoordinator.swift
-    // (audit 2026-07-08 wave 2, W2-B). Typealiases keep every existing
-    // reference — including `MeetingSessionController.FailedMeetingItem` in
-    // UI files — resolving unchanged.
-    typealias FailedMeetingItem = FailedMeetingStore.FailedMeetingItem
+    // Moved to TranscriptionQueueCoordinator.swift (audit 2026-07-08 wave 2,
+    // W2-B). Typealiases keep existing references resolving unchanged.
     typealias QueuedTranscriptionJob = TranscriptionQueueCoordinator.QueuedTranscriptionJob
     typealias BackgroundTranscriptionWorkSnapshot = TranscriptionQueueCoordinator.BackgroundTranscriptionWorkSnapshot
     // Members without `private` below are internal only so the
@@ -118,7 +114,6 @@ final class MeetingSessionController: ObservableObject {
     private let storagePaths: CoreStoragePaths
     let sttRouter: STTRouter
     let capture: MeetingCaptureBridge
-    let services: AppServices
     let taskManager: TranscriptionTaskManager
     let failedManager: FailedTranscriptionManager
     let diarization: DiarizationService
@@ -154,7 +149,7 @@ final class MeetingSessionController: ObservableObject {
     /// shown when the queue settles. `lastImportFailureMessage` is cleared per batch.
     var pendingImportFailureMessage: String?
     var lastImportFailureMessage: String?
-    var lastTerminalTranscriptionOutcome: TerminalTranscriptionOutcome? {
+    var lastTerminalTranscriptionOutcome: MeetingTerminalTranscriptionOutcome? {
         didSet { cancelFailureRestore.terminalOutcomeChanged() }
     }
     var cancelFailureRestore = MeetingCancelFailureRestore()
@@ -202,16 +197,6 @@ final class MeetingSessionController: ObservableObject {
     /// Whether the speech and speaker models were already loaded when the
     /// last start began capture (the launch warmup's job).
     var meetingModelsWarmAtStart = false
-    /// Answers the start's question when macOS says system audio is off:
-    /// the macOS allow box the first time, otherwise record and let the
-    /// Notch island ask while recording. Swappable for tests and harnesses.
-    var systemAudioAccessPrompter: @MainActor (MeetingSystemAudioAccessPromptCopy) async -> MeetingSystemAudioAccessChoice = {
-        $0 == .notYetAllowed ? .turnOn : .askWhileRecording
-    }
-    /// True when the prompter asks while the meeting records (the Notch
-    /// island) instead of blocking the start. Then a mic-only start is never
-    /// remembered, so every meeting asks again about call audio.
-    var systemAudioAccessAsksWhileRecording: @MainActor () -> Bool = { false }
     var activeRecordingStartedAt: Date?
     let callSpeakerNames = MeetingCallSpeakerNames()  // +CallSpeakerNames
     /// What the controller saw the moment capture stopped underneath it
@@ -244,10 +229,6 @@ final class MeetingSessionController: ObservableObject {
     var activeStoppedAudioRecovery: DictationStoppedAudioRecovery?
     var stoppedAudioRecoveryRetryRegistry = DictationStoppedAudioRecoveryRetryRegistry()
     private var acknowledgedArtifactRecoveryJournalDirectories: Set<String> = []
-
-    var shouldConfirmQuitForActiveCapture: Bool {
-        isCaptureSessionActive
-    }
 
     func clearArtifactRecoveryAlert(_ alert: MeetingArtifactRecoveryAlert) {
         guard artifactRecoveryAlert == alert else { return }
@@ -284,14 +265,6 @@ final class MeetingSessionController: ObservableObject {
             || !transcriptionQueue.queuedTranscriptionJobs.isEmpty
     }
 
-    var shouldBlockDictationForActiveMeetingCapture: Bool {
-        isCaptureSessionActive
-    }
-
-    var canShareMicWithDictation: Bool {
-        isRecording
-    }
-
     /// Check capture ownership and arm borrowed dictation without an `await`
     /// between those actions, so meeting stop cannot slip into the handoff.
     ///
@@ -309,7 +282,7 @@ final class MeetingSessionController: ObservableObject {
     /// orphaned claim from an earlier, already-ended recording read as
     /// alive just because something is active again.
     func startDictationFromActiveMeetingMic() -> Bool {
-        guard canShareMicWithDictation, let activeRecordingIdentity else { return false }
+        guard isRecording, let activeRecordingIdentity else { return false }
         let mintedIdentity = activeRecordingIdentity
         let claim = SharedMeetingMicClaim(
             sessionIdentity: mintedIdentity,
@@ -335,33 +308,13 @@ final class MeetingSessionController: ObservableObject {
     /// that mutates the meeting session's state machine (audit 2026-08
     /// state-collapse: this replaces the old `setState`/`setDisplayStatus`
     /// seam that let the coordinator drive `state` directly from a sibling
-    /// file). In DEBUG builds, a transition `MeetingSessionStateMachine`
-    /// doesn't recognize is logged rather than asserted — see that type's
-    /// header comment for why a hand-written table this permissive isn't
-    /// worth crashing a recording over.
+    /// file).
     func transition(
         to newState: State,
         reason: StaticString,
         systemAudioPermissionRecoveryNeeded: Bool = false,
         microphonePermissionRecoveryNeeded: Bool = false
     ) {
-        #if DEBUG
-        if !MeetingSessionStateMachine.isLegalTransition(from: state, to: newState) {
-            DiagnosticsTrail.record(
-                level: .error,
-                engine: "meeting",
-                event: "meeting_state_illegal_transition",
-                message: "Meeting state transition not recognized by MeetingSessionStateMachine",
-                context: baseDiagnosticsContext(
-                    extra: [
-                        "from": state.diagnosticName,
-                        "to": newState.diagnosticName,
-                        "reason": "\(reason)"
-                    ]
-                )
-            )
-        }
-        #endif
         if MeetingSessionStateMachine.isCaptureSessionActive(newState) || newState == .transcribing {
             meetingActionIdentity = UUID()
         }
@@ -471,7 +424,7 @@ final class MeetingSessionController: ObservableObject {
         // Build app-owned CoreStoragePaths so captures and internal state stay split.
         self.storagePaths = CoreStoragePaths(
             transcripts: MeetingStoragePaths.transcriptsFolder,
-            speakerDB: SpeakerEmbedderFactory.speakerDBURL(for: segmentEmbedder, diarizationBackend: diarizationBackend),
+            speakerDB: SpeakerEmbedderFactory.speakerDBURL(for: segmentEmbedder),
             statsDB: MeetingStoragePaths.statsDatabase,
             failedQueue: MeetingStoragePaths.failedTranscriptionsFile,
             speakerClips: MeetingStoragePaths.speakerClipsFolder,
@@ -519,7 +472,7 @@ final class MeetingSessionController: ObservableObject {
         // by `refreshFailedMeetings()` (subscribed to
         // `failedManager.$failedTranscriptions`) and surfaced in Settings →
         // Meetings → "Needs Attention", with retry / delete actions wired
-        // through `retryFailedMeeting` and `deleteFailedMeeting`.
+        // through `failedMeetingStore`.
         self.failedManager = FailedTranscriptionManager(paths: storagePaths)
         // The failed queue holds the only copy of a meeting that never got a
         // transcript, so the user's audio-retention choice applies here too,
@@ -534,19 +487,12 @@ final class MeetingSessionController: ObservableObject {
             olderThanDays: failedMeetingRetentionDays
         )
 
-        // DI container — the protocol-typed "what Core sees" surface.
-        self.services = AppServices(
-            speechToText: sttAdapter,
-            diarization: diarization,
-            speakerStore: speakerDatabase
-        )
-
         // Task manager drives the pipeline and publishes progress.
         self.taskManager = TranscriptionTaskManager(
             failedTranscriptionManager: failedManager,
-            speechToText: services.speechToText,
-            diarization: services.diarization,
-            speakerStore: services.speakerStore,
+            speechToText: sttAdapter,
+            diarization: diarization,
+            speakerStore: speakerDatabase,
             speakerClipsDirectory: storagePaths.speakerClips,
             cleanupDirectories: [storagePaths.audioCaptures, storagePaths.speakerClips],
             retainedAudioDirectoryProvider: { MeetingStoragePaths.audioArchiveFolder },
@@ -774,14 +720,6 @@ final class MeetingSessionController: ObservableObject {
 // `private(set)`, so the subscription and transcription-request extensions
 // write them only through these.
 extension MeetingSessionController {
-    func mirrorMicLevel(_ level: Float) {
-        audioLevels.updateMic(level)
-    }
-
-    func mirrorSystemLevel(_ level: Float) {
-        audioLevels.updateSystem(level)
-    }
-
     func mirrorRecordingDuration(_ duration: TimeInterval) {
         recordingDuration = duration
     }

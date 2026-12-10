@@ -1,7 +1,6 @@
 // FloatingOverlayController+Escape.swift
 // Esc during a dictation: cancels a short take, asks before discarding a
-// long one, and closes a message. Split out of FloatingOverlayController.swift
-// to keep that file inside its size limit.
+// long one, and closes a message.
 
 import AppKit
 

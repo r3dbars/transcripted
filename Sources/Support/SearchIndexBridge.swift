@@ -58,24 +58,6 @@ struct SearchIndexSkippedFile: Codable, Equatable, Identifiable, Sendable {
     let reason: String
     let actionable: Bool
 
-    init(
-        id: String,
-        displayName: String,
-        kind: String = "meeting",
-        path: String,
-        folderPath: String,
-        reason: String,
-        actionable: Bool = true
-    ) {
-        self.id = id
-        self.displayName = displayName
-        self.kind = kind
-        self.path = path
-        self.folderPath = folderPath
-        self.reason = reason
-        self.actionable = actionable
-    }
-
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
@@ -95,41 +77,6 @@ struct SearchIndexProgress: Codable, Equatable, Sendable {
     let total: Int?
 }
 
-struct SearchCompareHit: Codable, Equatable, Identifiable, Sendable {
-    let kind: String
-    let title: String
-    let filename: String
-    let entryId: String?
-    let date: String
-    let quote: String
-
-    init(
-        kind: String,
-        title: String,
-        filename: String,
-        entryId: String? = nil,
-        date: String,
-        quote: String
-    ) {
-        self.kind = kind
-        self.title = title
-        self.filename = filename
-        self.entryId = entryId
-        self.date = date
-        self.quote = quote
-    }
-
-    var id: String { "\(kind)|\(filename)|\(entryId ?? "")|\(quote)" }
-}
-
-struct SearchCompareResult: Codable, Equatable, Sendable {
-    let query: String
-    let smarterSearchAvailable: Bool
-    let meaningState: String
-    let wordsOnly: [SearchCompareHit]
-    let withSmarterSearch: [SearchCompareHit]?
-}
-
 enum SearchIndexBridgeError: Error, Equatable {
     case helperUnavailable
     case timedOut
@@ -142,7 +89,6 @@ enum SearchIndexBridgeError: Error, Equatable {
 ///
 /// Performance & safety contract:
 /// - Never runs on the main actor; never blocks Swift cooperative pool threads.
-/// - Passes search queries via stdin (never argv) so queries stay out of process lists.
 /// - Respects `TRANSCRIPTED_CONTAINER_DIR` and custom `supportRoot` so automated
 ///   harnesses never read or write real user state.
 /// - Cancelling the caller's Swift `Task` sends `SIGTERM` (escalating to `SIGKILL`
@@ -157,7 +103,6 @@ struct SearchIndexBridge: Sendable {
 
     static func forSupportRoot(
         _ supportRoot: URL,
-        captureLibraryDir: URL? = nil,
         helperExecutableURL: @escaping @Sendable () -> URL? = { Self.resolveHelperExecutable() }
     ) -> SearchIndexBridge {
         var overrides: [String: String] = [
@@ -169,7 +114,7 @@ struct SearchIndexBridge: Sendable {
         let isIsolated = AutomatedLaunchEnvironment.isActive()
             || supportRoot.standardizedFileURL.path != defaultRoot
         if isIsolated {
-            let dataDir = captureLibraryDir ?? supportRoot.appendingPathComponent("captures", isDirectory: true)
+            let dataDir = supportRoot.appendingPathComponent("captures", isDirectory: true)
             let indexDir = supportRoot.appendingPathComponent("cache", isDirectory: true)
             overrides["TRANSCRIPTED_DATA_DIR"] = dataDir.path
             overrides["TRANSCRIPTED_INDEX_DIR"] = indexDir.path
@@ -193,7 +138,7 @@ struct SearchIndexBridge: Sendable {
     }
 
     func inspectIndex(timeout: Duration = .seconds(15)) async throws -> SearchIndexSnapshot {
-        let output = try await runProcess(arguments: ["--inspect-index"], stdinData: nil, timeout: timeout, onLine: nil)
+        let output = try await runProcess(arguments: ["--inspect-index"], timeout: timeout, onLine: nil)
         guard let decoded = try? JSONDecoder().decode(SearchIndexSnapshot.self, from: output) else {
             throw SearchIndexBridgeError.invalidOutput
         }
@@ -205,28 +150,13 @@ struct SearchIndexBridge: Sendable {
         onProgress: @escaping @Sendable (SearchIndexProgress) -> Void
     ) async throws -> SearchIndexProgress? {
         let lastEvent = LockedBox<SearchIndexProgress?>(nil)
-        _ = try await runProcess(arguments: ["--index-now"], stdinData: nil, timeout: timeout) { line in
+        _ = try await runProcess(arguments: ["--index-now"], timeout: timeout) { line in
             guard let data = line.data(using: .utf8),
                   let event = try? JSONDecoder().decode(SearchIndexProgress.self, from: data) else { return }
             lastEvent.set(event)
             onProgress(event)
         }
         return lastEvent.get()
-    }
-
-    func compareSearch(query: String, timeout: Duration = .seconds(20)) async throws -> SearchCompareResult {
-        // Send the query over stdin rather than argv so user search text
-        // never appears in process listings or exec-audit telemetry.
-        let output = try await runProcess(
-            arguments: ["--compare-search"],
-            stdinData: Data(query.utf8),
-            timeout: timeout,
-            onLine: nil
-        )
-        guard let decoded = try? JSONDecoder().decode(SearchCompareResult.self, from: output) else {
-            throw SearchIndexBridgeError.invalidOutput
-        }
-        return decoded
     }
 
     // MARK: - Subprocess runner
@@ -239,7 +169,6 @@ struct SearchIndexBridge: Sendable {
 
     private func runProcess(
         arguments: [String],
-        stdinData: Data?,
         timeout: Duration,
         onLine: (@Sendable (String) -> Void)?
     ) async throws -> Data {
@@ -252,8 +181,6 @@ struct SearchIndexBridge: Sendable {
         process.arguments = arguments
 
         var env = ProcessInfo.processInfo.environment
-        env["TRANSCRIPTED_MCP_DISABLE_ANALYTICS"] = "1"
-        env["TRANSCRIPTED_MCP_INTERNAL_CALLER"] = "1"
         for (k, v) in environmentOverrides {
             env[k] = v
         }
@@ -265,15 +192,7 @@ struct SearchIndexBridge: Sendable {
         // avoids pipe overhead, EOF spin-loops, and full-buffer deadlocks.
         process.standardError = FileHandle.nullDevice
 
-        let stdinPipe: Pipe?
-        if stdinData != nil {
-            let pipe = Pipe()
-            process.standardInput = pipe
-            stdinPipe = pipe
-        } else {
-            process.standardInput = FileHandle.nullDevice
-            stdinPipe = nil
-        }
+        process.standardInput = FileHandle.nullDevice
 
         let stdoutBuffer = LockedDataAccumulator(onLine: onLine)
         let timedOut = LockedBox<Bool>(false)
@@ -333,10 +252,6 @@ struct SearchIndexBridge: Sendable {
                     timeoutTask.cancel()
                     try? stdoutPipe.fileHandleForReading.close()
                     try? stdoutPipe.fileHandleForWriting.close()
-                    if let stdinPipe {
-                        try? stdinPipe.fileHandleForReading.close()
-                        try? stdinPipe.fileHandleForWriting.close()
-                    }
                     if finished.swap(true) == false {
                         continuation.resume(throwing: CancellationError())
                     }
@@ -352,10 +267,6 @@ struct SearchIndexBridge: Sendable {
                     timeoutTask.cancel()
                     try? stdoutPipe.fileHandleForReading.close()
                     try? stdoutPipe.fileHandleForWriting.close()
-                    if let stdinPipe {
-                        try? stdinPipe.fileHandleForReading.close()
-                        try? stdinPipe.fileHandleForWriting.close()
-                    }
                     if finished.swap(true) == false {
                         continuation.resume(throwing: error)
                     }
@@ -364,17 +275,6 @@ struct SearchIndexBridge: Sendable {
 
                 // Close parent-side write end of stdout so EOF arrives promptly on child exit.
                 try? stdoutPipe.fileHandleForWriting.close()
-                // Close parent-side read end of stdin, write query, and close write end.
-                if let stdinPipe {
-                    try? stdinPipe.fileHandleForReading.close()
-                    let payload = stdinData ?? Data()
-                    Self.readQueue.async {
-                        if !payload.isEmpty {
-                            try? stdinPipe.fileHandleForWriting.write(contentsOf: payload)
-                        }
-                        try? stdinPipe.fileHandleForWriting.close()
-                    }
-                }
 
                 // Single dedicated reader for stdout — eliminates any readabilityHandler
                 // vs terminationHandler close race or chunk reordering.

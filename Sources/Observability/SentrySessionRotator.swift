@@ -10,12 +10,7 @@ protocol SentrySessionSink: Sendable {
 /// Owns the Release Health session state and makes every session call on a
 /// private serial queue, never on the caller's thread.
 ///
-/// `SentrySDK.startSession` / `endSession` write the session envelope to disk.
-/// They used to run on main inside the sleep/wake observers and the rotation
-/// timer, and that file write showed up as main-thread hangs around sleep and
-/// wake. Callers (main-thread observers, the timer, Settings) only enqueue now.
-/// The Sentry SDK's session calls are thread-safe (the hub guards them with its
-/// own lock), so a background queue is fine for them.
+/// Session calls write to disk, so keep them off main; callers only enqueue.
 ///
 /// The decision itself stays in `SentrySessionRotationPolicy`.
 final class SentrySessionRotator: @unchecked Sendable {

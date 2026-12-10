@@ -55,8 +55,6 @@ import ApplicationServices
 final class CallSpeakerAXTreeReader: CallSpeakerWindowReading, @unchecked Sendable {
     static let readDeadline: TimeInterval = 1.5
     static let messagingTimeout: TimeInterval = 0.25
-    static let maxWindowsPerApp = CallSpeakerReadPlan.maxWindowsPerApp
-    static let maxSlackWindows = CallSpeakerReadPlan.maxSlackWindows
     static let maxNodesPerWindow = CallSpeakerReadPlan.maxNodesPerWindow
     static let maxDepth = 60
     /// How long a "does Slack hold the mic" answer is reused.
@@ -101,16 +99,6 @@ final class CallSpeakerAXTreeReader: CallSpeakerWindowReading, @unchecked Sendab
     private static let videoRenderRoleDescription = "video render"
 
     private let queue: DispatchQueue
-    private let hostClock: CallSpeakerHostClock
-    private let readOperations: ReadOperations?
-
-    /// Native operations are injected only by deterministic owned fixtures;
-    /// queueing, timestamp capture and result delivery remain the real path.
-    struct ReadOperations: Sendable {
-        var isTrusted: @Sendable () -> Bool
-        var applications: @Sendable () async -> [HostApp]
-        var scan: @Sendable ([HostApp], UUID) -> CallSpeakerReadResult
-    }
     // Confined to `queue`.
     private var manualAccessibilitySession: UUID?
     private var manualAccessibilityPIDs = Set<pid_t>()
@@ -118,12 +106,8 @@ final class CallSpeakerAXTreeReader: CallSpeakerWindowReading, @unchecked Sendab
     private let slackHoldsMicrophone: @Sendable () -> Bool
 
     init(slackHoldsMicrophone: @escaping @Sendable () -> Bool = CallSpeakerAXTreeReader.liveSlackMicrophoneCheck,
-         hostClock: CallSpeakerHostClock = .live,
-         readOperations: ReadOperations? = nil,
          queue: DispatchQueue = DispatchQueue(label: "com.transcripted.call-speaker-ax", qos: .utility)) {
         self.slackHoldsMicrophone = slackHoldsMicrophone
-        self.hostClock = hostClock
-        self.readOperations = readOperations
         self.queue = queue
     }
 
@@ -167,19 +151,14 @@ final class CallSpeakerAXTreeReader: CallSpeakerWindowReading, @unchecked Sendab
     }
 
     func read(session: UUID) async -> CallSpeakerReadResult {
-        guard readOperations?.isTrusted() ?? AXIsProcessTrusted() else { return .nothingRunning }
+        guard AXIsProcessTrusted() else { return .nothingRunning }
         // Bundle IDs are read off the main thread: that read can block on
         // LaunchServices.
-        let apps: [HostApp]
-        if let readOperations {
-            apps = await readOperations.applications()
-        } else {
-            apps = await RunningApplicationsReader.applications().compactMap { app in
-                guard app.isRegularApp,
-                      let bundleID = app.bundleIdentifier,
-                      let host = CallSpeakerApp.host(forBundleID: bundleID) else { return nil }
-                return HostApp(pid: app.processIdentifier, bundleID: bundleID, host: host)
-            }
+        let apps: [HostApp] = await RunningApplicationsReader.applications().compactMap { app in
+            guard app.isRegularApp,
+                  let bundleID = app.bundleIdentifier,
+                  let host = CallSpeakerApp.host(forBundleID: bundleID) else { return nil }
+            return HostApp(pid: app.processIdentifier, bundleID: bundleID, host: host)
         }
         guard !apps.isEmpty else { return .nothingRunning }
 
@@ -196,9 +175,8 @@ final class CallSpeakerAXTreeReader: CallSpeakerWindowReading, @unchecked Sendab
                 manualAccessibilitySession = session
                 manualAccessibilityPIDs = []
             }
-            return CallSpeakerReadTiming.measure(clock: hostClock) {
-                if let readOperations { return readOperations.scan(apps, session) }
-                return CallSpeakerReadPlan.scanApps(
+            return CallSpeakerReadTiming.measure {
+                CallSpeakerReadPlan.scanApps(
                     apps,
                     host: { $0.host },
                     deadline: Date().addingTimeInterval(Self.readDeadline),

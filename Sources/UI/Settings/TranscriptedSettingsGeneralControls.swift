@@ -57,7 +57,7 @@ struct SettingsAdvancedDisclosure<Content: View>: View {
     let summary: String
     @ViewBuilder var content: () -> Content
 
-    @AppStorage(SettingsAdvancedDisclosureKey.expanded) private var isExpanded = false
+    @AppStorage("SettingsAdvancedExpanded") private var isExpanded = false
     @State private var isHovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -114,11 +114,6 @@ struct SettingsAdvancedDisclosure<Content: View>: View {
     }
 }
 
-/// The UserDefaults key behind the Advanced disclosure's open state.
-enum SettingsAdvancedDisclosureKey {
-    static let expanded = "SettingsAdvancedExpanded"
-}
-
 /// Small gray section label above a card, mirroring the mock's plain
 /// wayfinding (no icon chips).
 struct SettingsCardLabel: View {
@@ -159,18 +154,7 @@ struct SettingsControlRow<Control: View>: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .generalRowAutomationIdentifier(automationIdentifier)
-    }
-}
-
-private extension View {
-    @ViewBuilder
-    func generalRowAutomationIdentifier(_ identifier: String?) -> some View {
-        if let identifier {
-            accessibilityIdentifier(identifier)
-        } else {
-            self
-        }
+        .homeAutomationIdentifier(automationIdentifier)
     }
 }
 
@@ -323,7 +307,7 @@ struct GeneralToggleRow: View {
                 .accessibilityLabel(Text(title))
                 .accessibilityValue(Text(isOn ? "On" : "Off"))
                 .accessibilityHint(Text(help))
-                .generalAutomationIdentifier(automationIdentifier)
+                .homeAutomationIdentifier(automationIdentifier)
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 44)
@@ -385,18 +369,7 @@ struct GeneralActionRow: View {
         .accessibilityLabel(Text(title))
         .accessibilityValue(Text(value))
         .accessibilityHint(Text(help))
-        .generalAutomationIdentifier(automationIdentifier)
-    }
-}
-
-private extension View {
-    @ViewBuilder
-    func generalAutomationIdentifier(_ identifier: String?) -> some View {
-        if let identifier {
-            accessibilityIdentifier(identifier)
-        } else {
-            self
-        }
+        .homeAutomationIdentifier(automationIdentifier)
     }
 }
 

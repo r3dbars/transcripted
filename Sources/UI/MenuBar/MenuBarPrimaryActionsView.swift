@@ -93,8 +93,7 @@ final class MenuBarPrimaryActionsView: NSView {
         actionRows.map { $0.intrinsicContentSize.height }.max() ?? 0
     }
 
-    /// Buttons in keyboard Tab order, matching
-    /// `FocusOrderContract.menuBarPrimaryOrder`.
+    /// Buttons in keyboard Tab order.
     var keyboardFocusableRows: [MenuBarActionRowView] {
         actionRows
     }

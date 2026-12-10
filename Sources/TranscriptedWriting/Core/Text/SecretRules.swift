@@ -8,8 +8,8 @@ import Foundation
 /// here. Everything here is pure and has no knowledge of where the text
 /// came from or where it is going.
 public enum SecretRules {
-    /// The shape a rule matched. Used both to label the replacement token
-    /// and to identify which rule fired in a `Finding`. Several distinct
+    /// The shape a rule matched. Used to label the replacement token.
+    /// Several distinct
     /// rules (AWS/OpenAI/GitHub/generic high-entropy) share `.apiKey`
     /// because the plan groups them as one "API-key shapes" concept and the
     /// persisted token should not advertise which provider leaked.
@@ -22,16 +22,6 @@ public enum SecretRules {
         case pem = "pem"
         case email = "email"
         case phone = "phone"
-    }
-
-    /// One accepted redaction. Carries only the type, never the matched
-    /// text — findings are safe to log or count.
-    public struct Finding: Equatable, Sendable {
-        public let type: SecretType
-
-        public init(type: SecretType) {
-            self.type = type
-        }
     }
 
     /// Which optional categories participate. Structured secrets (IBAN,
@@ -134,8 +124,8 @@ public enum SecretRules {
         }
     }
 
-    public static func scrub(_ text: String, config: ScrubConfig = .forPersistence) -> (clean: String, findings: [Finding]) {
-        guard !text.isEmpty else { return (text, []) }
+    public static func scrub(_ text: String, config: ScrubConfig = .forPersistence) -> (clean: String, found: Bool) {
+        guard !text.isEmpty else { return (text, false) }
 
         let hints = ByteHints(text)
         var candidates: [(range: Range<String.Index>, type: SecretType, priority: Int)] = []
@@ -144,7 +134,7 @@ public enum SecretRules {
                 candidates.append((range, rule.type, rule.priority))
             }
         }
-        guard !candidates.isEmpty else { return (text, []) }
+        guard !candidates.isEmpty else { return (text, false) }
 
         candidates.sort { lhs, rhs in
             if lhs.range.lowerBound != rhs.range.lowerBound {
@@ -171,19 +161,17 @@ public enum SecretRules {
                 cursor = candidate.range.upperBound
             }
         }
-        guard !accepted.isEmpty else { return (text, []) }
+        guard !accepted.isEmpty else { return (text, false) }
 
         var clean = ""
-        var findings: [Finding] = []
         var walker = text.startIndex
         for match in accepted {
             clean += text[walker..<match.range.lowerBound]
             clean += replacementOpen + match.type.rawValue + replacementClose
-            findings.append(Finding(type: match.type))
             walker = match.range.upperBound
         }
         clean += text[walker...]
-        return (clean, findings)
+        return (clean, true)
     }
 
     // MARK: - Rule table

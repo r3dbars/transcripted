@@ -200,7 +200,7 @@ Transcripted is a native Swift macOS app. Building from source requires an Apple
 ```bash
 bash build-deps.sh
 bash build.sh --no-open
-bash run-tests.sh
+bash check.sh
 ```
 
 - Contributors: [CONTRIBUTING.md](.github/CONTRIBUTING.md)

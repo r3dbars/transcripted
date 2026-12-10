@@ -382,8 +382,8 @@ extension TranscriptedSettingsView {
             let assignment = savedAssignmentsInCommitOrder[index]
             prepareSilentNameCorrections([assignment], in: preview) { properties in
                 applySavedMeetingSpeakerAssignment(assignment) { didSave in
-                    SpeakerSilentNameCorrectionTelemetry.track(
-                        SpeakerSilentNameCorrectionTelemetry.committedProperties(properties, didSave: didSave))
+                    // A failed step stays quiet so a retry can't inflate the count.
+                    if didSave { SpeakerSilentNameCorrectionTelemetry.track(properties) }
                     guard didSave else {
                         if savedAssignmentCount > 0 {
                             finishPartialFailure()

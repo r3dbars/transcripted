@@ -214,9 +214,7 @@ extension Audio {
                             operation: attemptOperation,
                             routeWasUnstable: routeWasUnstable
                         )
-                        guard !MeetingInputDeviceSelectionPolicy.shouldAbortMeetingStart(
-                            after: selectionOutcome
-                        ) else {
+                        guard selectionOutcome != .switchFailed else {
                             throw NSError(
                                 domain: "Audio",
                                 code: 4,

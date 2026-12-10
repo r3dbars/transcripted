@@ -154,10 +154,6 @@ public enum WritingSecretScrubber {
     /// Terminals, and editors with a built-in terminal (VS Code, Cursor, Zed,
     /// JetBrains IDEs). Exact bundle IDs, case-insensitive, except the
     /// `com.jetbrains.` prefix every JetBrains IDE shares.
-    public static func isTerminalLike(_ bundleIdentifier: String) -> Bool {
-        terminalKind(bundleIdentifier) != .none
-    }
-
     private static func terminalKind(_ bundleIdentifier: String) -> TerminalKind {
         let id = bundleIdentifier.lowercased()
         if terminalBundleIdentifiers.contains(id) { return .terminal }
@@ -716,7 +712,7 @@ public enum WritingSecretScrubber {
     }
 
     private static func isStructuredSecret(_ line: String) -> Bool {
-        if !SecretRules.scrub(line, config: structuredOnly).findings.isEmpty { return true }
+        if SecretRules.scrub(line, config: structuredOnly).found { return true }
         if lineHoldsCard(line) { return true }
         if line.utf8.count >= 32,
            let match = firstMatch(line, genericTokenPattern), let range = Range(match.range, in: line),
@@ -752,7 +748,7 @@ public enum WritingSecretScrubber {
     /// Whether `range` sits in a URL's path: the run of non-space text
     /// before it has `://` or starts `www.`. A path or ID in a link is an
     /// address, not a secret; links whose path is the secret (webhooks) are
-    /// in `tokenFormatPatterns`, and `?token=` values in the key rule.
+    /// in `tokenFormatRules`, and `?token=` values in the key rule.
     static func isInsideURL(_ range: NSRange, in text: String) -> Bool {
         guard let swiftRange = Range(range, in: text) else { return false }
         let start = swiftRange.lowerBound

@@ -17,22 +17,8 @@ struct CaptureStopResult {
     let micURL: URL?
     let systemURL: URL?
     let didTimeOut: Bool
-    let finalizationOwner: CaptureStopFinalizationOwner
-    let systemAudioTimeline: RecordedSystemAudioTimeline?
-
-    init(
-        micURL: URL?,
-        systemURL: URL?,
-        didTimeOut: Bool,
-        finalizationOwner: CaptureStopFinalizationOwner = .audioFinalizer,
-        systemAudioTimeline: RecordedSystemAudioTimeline? = nil
-    ) {
-        self.micURL = micURL
-        self.systemURL = systemURL
-        self.didTimeOut = didTimeOut
-        self.finalizationOwner = finalizationOwner
-        self.systemAudioTimeline = systemAudioTimeline
-    }
+    var finalizationOwner: CaptureStopFinalizationOwner = .audioFinalizer
+    var systemAudioTimeline: RecordedSystemAudioTimeline? = nil
 }
 
 /// Closure-free identity retained after a timed-out stop callback expires.
@@ -41,15 +27,6 @@ struct CaptureStopResult {
 enum TimedOutStopCompletionOwner: Equatable {
     case failedMeeting(UUID)
     case discard
-}
-
-enum ExpiredTimedOutCompletionFallback: Equatable {
-    case recoverJournal
-    case discardFinalizedAudio
-
-    static func action(hasMatchingJournal: Bool) -> Self {
-        hasMatchingJournal ? .recoverJournal : .discardFinalizedAudio
-    }
 }
 
 /// Orders late stop finalization against failed-row persistence. Audio's
@@ -75,12 +52,6 @@ struct TimedOutFailedMeetingFinalizationHandoff {
     private var states: [UUID: State] = [:]
     private var order: [UUID] = []
 
-    var bufferedResultCount: Int {
-        states.values.reduce(into: 0) { count, state in
-            if case .bufferedBeforePersistence = state { count += 1 }
-            if case .bufferedForPromotion = state { count += 1 }
-        }
-    }
     var persistedOwnershipIDs: Set<UUID> {
         Set(states.compactMap { id, state in
             switch state {
@@ -90,12 +61,6 @@ struct TimedOutFailedMeetingFinalizationHandoff {
                 return nil
             }
         })
-    }
-    var terminalOwnershipCount: Int {
-        states.values.reduce(into: 0) { count, state in
-            if case .discardOnCallback = state { count += 1 }
-            if case .journalOwned = state { count += 1 }
-        }
     }
     func hasOwnership(of id: UUID) -> Bool { states[id] != nil }
 
@@ -274,10 +239,6 @@ struct TimedOutStopCompletionRegistry {
     private var tombstones: [Tombstone] = []
     private var latestExpiredGeneration: UInt64?
 
-    var generations: Set<UInt64> { Set(pending.keys) }
-    var handlerCount: Int { pending.values.filter { $0.handler != nil }.count }
-    var expiredOwnerCount: Int { tombstones.count }
-
     mutating func register(
         generation: UInt64,
         owner: TimedOutStopCompletionOwner? = nil,
@@ -348,33 +309,7 @@ struct TimedOutStopCompletionRegistry {
     }
 }
 
-// @MainActor because every real usage lives inside MeetingCaptureBridge
-// (@MainActor), including its deinit. Without this annotation the type was
-// safe only by convention: nothing stopped a future caller from touching it
-// off-main, and a dropped-without-resume CheckedContinuation is a runtime
-// trap hazard. Marking the class @MainActor makes that confinement
-// compiler-checked instead of relying on every call site staying disciplined.
-//
-// The token/payload shape below is a direct re-expression of the previous
-// `attemptID: UUID?` + `continuation: CheckedContinuation<Output, Never>?`
-// pair using `SupersessionEpoch` + `ClaimSlot` (Sources/TranscriptedCore/
-// Utilities/SupersessionEpoch.swift). This is a safe drop-in, not a
-// behavior change: `attemptID` was only ever minted by `begin()` and
-// compared against `self.attemptID` on the *same* `MeetingCaptureAttempt`
-// instance (never logged, persisted, or compared across bridge instances),
-// so the UUID's global uniqueness was never actually load-bearing — a
-// per-instance monotonic token is observationally identical for every real
-// comparison this type performs.
-//
-// `reset()`/`resetIfCurrent(_:)` return an *array* rather than a single
-// optional continuation because a caller can `joinIfActive(_:)` an
-// already-in-flight attempt instead of starting its own: two overlapping
-// `MeetingCaptureBridge.stopAndAwaitFiles()` calls must resolve to the exact
-// same `CaptureStopResult`, not each mint their own `begin()`/token and race
-// Core's real completion callback against each other. Every element of the
-// returned array must be resumed with the *same* value by the caller, so
-// every waiter observes the one true outcome of the one underlying
-// operation (`audio.stop()` is only ever called once per attempt).
+// Main-actor confined: a dropped CheckedContinuation is a runtime trap.
 @MainActor
 final class MeetingCaptureAttempt<Output> {
     private var epoch = SupersessionEpoch()
@@ -389,10 +324,7 @@ final class MeetingCaptureAttempt<Output> {
 
     func begin(_ continuation: CheckedContinuation<Output, Never>) -> SupersessionEpoch.Token {
         let token = epoch.begin()
-        // Matches the previous behavior exactly: silently displaces whatever
-        // was stashed before. Callers remain responsible for resolving any
-        // outstanding attempt (via `reset()`) — or joining it (via
-        // `joinIfActive(_:)`) — before starting a new one.
+        // Displaces any stashed attempt; callers reset() or joinIfActive(_:) first.
         slot.install(continuation, ownedBy: token)
         waiters.removeAll()
         isActive = true

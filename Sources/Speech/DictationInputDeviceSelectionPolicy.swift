@@ -18,21 +18,7 @@ struct DictationAudioDevice: Equatable {
     let name: String
     let transport: DictationAudioTransport
     let inputChannelCount: UInt32
-    let uid: String?
-
-    init(
-        id: UInt32,
-        name: String,
-        transport: DictationAudioTransport,
-        inputChannelCount: UInt32,
-        uid: String? = nil
-    ) {
-        self.id = id
-        self.name = name
-        self.transport = transport
-        self.inputChannelCount = inputChannelCount
-        self.uid = uid
-    }
+    var uid: String? = nil
 }
 
 enum DictationPreferredInputPolicy {
@@ -57,8 +43,8 @@ enum DictationPreferredInputPolicy {
 /// pick is steering away from a headset, a mic the user chose wins. On a Mac
 /// with no built-in mic (Mac mini, Mac Studio), a wired or USB mic still beats
 /// the headset. When macOS input is already a non-Bluetooth mic, it is
-/// followed, unless the user picked a specific mic in Settings
-/// (`chosenInputAlwaysWins`), which is then recorded whatever macOS has.
+/// followed, unless the user picked a specific mic in Settings, which is
+/// then recorded whatever macOS has.
 enum PinnedDictationInputPolicy {
     /// The recorder is needed when the engine would open a Bluetooth headset
     /// that is the macOS input while we record a different mic, and for a mic
@@ -72,11 +58,11 @@ enum PinnedDictationInputPolicy {
     /// virtual or unknown inputs, keep the engine path. So does a mic whose
     /// speed-only takes kept coming out empty (`PinnedDictationSpeedPath`).
     static func recorderIsNeeded(
-        for selection: DictationInputDeviceSelection,
-        speedPathIsOff: (DictationAudioDevice) -> Bool = { PinnedDictationSpeedPath.isTurnedOff(for: $0) }
+        for selection: DictationInputDeviceSelection
     ) -> Bool {
         if recorderIsRequired(for: selection) { return true }
-        return recorderIsFasterPath(for: selection.selectedInput) && !speedPathIsOff(selection.selectedInput)
+        return recorderIsFasterPath(for: selection.selectedInput)
+            && !PinnedDictationSpeedPath.isTurnedOff(for: selection.selectedInput)
     }
 
     /// Only the recorder can record this selection without touching a
@@ -112,14 +98,13 @@ enum PinnedDictationInputPolicy {
     /// repeat fallback isn't also a cold start.
     static func skipsEngineWarmup(
         for selection: DictationInputDeviceSelection?,
-        afterEngineFallback: Bool,
-        speedPathIsOff: (DictationAudioDevice) -> Bool = { PinnedDictationSpeedPath.isTurnedOff(for: $0) }
+        afterEngineFallback: Bool
     ) -> Bool {
         guard let selection else { return true }
         if DictationInputDeviceSelectionPolicy.deviceClass(for: selection.defaultInput) == "bluetooth" {
             return true
         }
-        return !afterEngineFallback && recorderIsNeeded(for: selection, speedPathIsOff: speedPathIsOff)
+        return !afterEngineFallback && recorderIsNeeded(for: selection)
     }
 
     /// The engine itself will record a Bluetooth headset that is the macOS
@@ -130,14 +115,13 @@ enum PinnedDictationInputPolicy {
     /// failing with "Switching microphone" until then. Replacing the engine
     /// never reads `inputNode`, so the headset isn't opened until the key press.
     static func engineRecordsBluetoothInput(
-        for selection: DictationInputDeviceSelection?,
-        speedPathIsOff: (DictationAudioDevice) -> Bool = { PinnedDictationSpeedPath.isTurnedOff(for: $0) }
+        for selection: DictationInputDeviceSelection?
     ) -> Bool {
         guard let selection,
               DictationInputDeviceSelectionPolicy.deviceClass(for: selection.defaultInput) == "bluetooth" else {
             return false
         }
-        return !recorderIsNeeded(for: selection, speedPathIsOff: speedPathIsOff)
+        return !recorderIsNeeded(for: selection)
     }
 
     /// Inputs to rank when re-picking after `excluded` died or went silent.
@@ -182,7 +166,6 @@ enum PinnedDictationInputPolicy {
             automatic: automatic,
             availableInputs: inputs,
             preferredUID: chosenUID,
-            chosenInputAlwaysWins: true,
             lidClosed: lidClosed
         )
     }
@@ -192,11 +175,10 @@ enum PinnedDictationInputPolicy {
             || automatic.reason == .noBuiltInFallbackAvailable
     }
 
-    static func selection(
+    private static func selection(
         automatic: DictationInputDeviceSelection,
         availableInputs: [DictationAudioDevice],
         preferredUID: String?,
-        chosenInputAlwaysWins: Bool = false,
         lidClosed: Bool = false
     ) -> DictationInputDeviceSelection {
         let chosen = preferredUID.flatMap { preferredUID in
@@ -211,8 +193,7 @@ enum PinnedDictationInputPolicy {
         guard mayReplace(automatic) else {
             // Following a safe macOS input, or the headset on purpose. Only a
             // mic picked in Settings replaces the first.
-            guard chosenInputAlwaysWins,
-                  automatic.reason == .defaultIsSafe,
+            guard automatic.reason == .defaultIsSafe,
                   let chosen,
                   chosen.id != automatic.defaultInput.id else {
                 return automatic
@@ -291,14 +272,10 @@ struct PinnedDictationWarmupState: Equatable {
         fellBackToEngine = false
     }
 
-    func skipsEngineWarmup(
-        for selection: DictationInputDeviceSelection?,
-        speedPathIsOff: (DictationAudioDevice) -> Bool = { PinnedDictationSpeedPath.isTurnedOff(for: $0) }
-    ) -> Bool {
+    func skipsEngineWarmup(for selection: DictationInputDeviceSelection?) -> Bool {
         PinnedDictationInputPolicy.skipsEngineWarmup(
             for: selection,
-            afterEngineFallback: fellBackToEngine,
-            speedPathIsOff: speedPathIsOff
+            afterEngineFallback: fellBackToEngine
         )
     }
 }
@@ -448,7 +425,7 @@ enum DictationInputDeviceSelectionPolicy {
         _ defaultInput: DictationAudioDevice,
         defaultOutput: DictationAudioDevice?
     ) -> Bool {
-        guard isBluetoothHeadsetInput(defaultInput) else { return false }
+        guard isBluetoothAudioDevice(defaultInput) else { return false }
 
         guard let defaultOutput else {
             return true
@@ -522,10 +499,6 @@ enum DictationInputDeviceSelectionPolicy {
         }
 
         return Int.max
-    }
-
-    private static func isBluetoothHeadsetInput(_ device: DictationAudioDevice) -> Bool {
-        isBluetoothAudioDevice(device)
     }
 
     private static func isBluetoothAudioDevice(_ device: DictationAudioDevice) -> Bool {

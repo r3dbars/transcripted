@@ -1,7 +1,6 @@
 // SecureEventInputSource.swift
-// Live Carbon / IOKit / AppKit adapters behind the protocols the warning
-// policy and monitor use. Fast tests inject fakes and never call this file's
-// live types; the parser for IOConsoleUsers lives on the policy.
+// Live Carbon / IOKit / AppKit reads the Secure Keyboard Entry monitor uses.
+// The parser for IOConsoleUsers lives on the policy.
 
 import AppKit
 import Carbon
@@ -19,22 +18,7 @@ struct SecureEventInputProcessIdentity: Equatable, Hashable, Sendable {
     let startTime: SecureEventInputProcessStartTime?
 }
 
-protocol SecureEventInputReading: AnyObject {
-    func isEnabled() -> Bool
-    func ownerProcessID() -> Int32?
-}
-
-protocol SecureEventInputProcessNaming {
-    func runningApplicationDisplayName(forProcessID pid: Int32) -> String?
-    func processName(forProcessID pid: Int32) -> String?
-    func processStartTime(forProcessID pid: Int32) -> SecureEventInputProcessStartTime?
-}
-
-extension SecureEventInputProcessNaming {
-    func processStartTime(forProcessID pid: Int32) -> SecureEventInputProcessStartTime? { nil }
-}
-
-final class LiveSecureEventInputSource: SecureEventInputReading {
+final class LiveSecureEventInputSource {
     /// Carbon's public on/off. While this is true, session-level event taps
     /// do not receive standard keystrokes (Apple TN2150).
     func isEnabled() -> Bool {
@@ -46,19 +30,7 @@ final class LiveSecureEventInputSource: SecureEventInputReading {
     }
 }
 
-struct LiveSecureEventInputProcessNamer: SecureEventInputProcessNaming {
-    func runningApplicationDisplayName(forProcessID pid: Int32) -> String? {
-        NSRunningApplication(processIdentifier: pid_t(pid))?.localizedName
-    }
-
-    func processName(forProcessID pid: Int32) -> String? {
-        Self.readProcessName(forProcessID: pid)
-    }
-
-    func processStartTime(forProcessID pid: Int32) -> SecureEventInputProcessStartTime? {
-        Self.readProcessStartTime(forProcessID: pid)
-    }
-
+struct LiveSecureEventInputProcessNamer {
     /// Resolves the owner's display name off the main thread so a slow
     /// LaunchServices reply (`NSRunningApplication.localizedName`) never
     /// blocks the main actor (Sentry APPLE-MACOS-7F).
@@ -68,7 +40,6 @@ struct LiveSecureEventInputProcessNamer: SecureEventInputProcessNaming {
         )
         let processName = readProcessName(forProcessID: pid)
         return SecureKeyboardEntryWarningPolicy.resolveOwnerDisplayName(
-            processID: pid,
             runningApplicationName: runningApplicationName,
             processName: processName
         )

@@ -35,39 +35,20 @@ struct AgentMCPConnectorPaths {
     let homeDirectory: URL
     let applicationDirectories: [URL]
     let systemBinaryDirectories: [URL]
-    let searchEnvironmentPATH: Bool
-    let loginShellPATHLookup: (() -> [URL])?
     let appSupportRoot: URL
 
-    init(
-        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
-        applicationDirectories: [URL]? = nil,
-        systemBinaryDirectories: [URL] = [
-            URL(fileURLWithPath: "/opt/homebrew/bin", isDirectory: true),
-            URL(fileURLWithPath: "/usr/local/bin", isDirectory: true),
-        ],
-        searchEnvironmentPATH: Bool? = nil,
-        loginShellPATHLookup: (() -> [URL])? = nil,
-        appSupportRoot: URL? = nil
-    ) {
+    init() {
+        let homeDirectory = FileManager.default.homeDirectoryForCurrentUser
         self.homeDirectory = homeDirectory.standardizedFileURL
-        self.applicationDirectories = applicationDirectories ?? [
+        self.applicationDirectories = [
             URL(fileURLWithPath: "/Applications", isDirectory: true),
             homeDirectory.appendingPathComponent("Applications", isDirectory: true),
         ]
-        self.systemBinaryDirectories = systemBinaryDirectories
-        self.searchEnvironmentPATH = searchEnvironmentPATH ?? !systemBinaryDirectories.isEmpty
-        self.loginShellPATHLookup = loginShellPATHLookup
-        let defaultHome = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
-        if let appSupportRoot {
-            self.appSupportRoot = appSupportRoot.standardizedFileURL
-        } else if self.homeDirectory == defaultHome {
-            self.appSupportRoot = FileManager.default.transcriptedAppSupportRootURL.standardizedFileURL
-        } else {
-            self.appSupportRoot = self.homeDirectory
-                .appendingPathComponent("Library/Application Support/Transcripted", isDirectory: true)
-                .standardizedFileURL
-        }
+        self.systemBinaryDirectories = [
+            URL(fileURLWithPath: "/opt/homebrew/bin", isDirectory: true),
+            URL(fileURLWithPath: "/usr/local/bin", isDirectory: true),
+        ]
+        self.appSupportRoot = FileManager.default.transcriptedAppSupportRootURL.standardizedFileURL
     }
 
     var claudeCodeUserConfigURL: URL {
@@ -200,7 +181,11 @@ enum AgentMCPConnector {
         case .claudeDesktop:
             return paths.applicationExists(named: "Claude.app", fileManager: fileManager)
         case .claudeCode:
-            return claudeCodeBinary(paths: paths, fileManager: fileManager) != nil
+            return resolveClaudeCodeBinary(
+                paths: paths,
+                fileManager: fileManager,
+                allowLoginShellLookup: false
+            ) != nil
                 || fileManager.fileExists(atPath: paths.claudeCodeStateDirectory.path)
                 || fileManager.fileExists(atPath: paths.claudeCodeUserConfigURL.path)
         case .codex:
@@ -256,7 +241,6 @@ enum AgentMCPConnector {
         installedBinaryURL: URL = ClaudeDesktopIntegrationInstaller.installedMCPBinaryURL,
         observabilityConfigURL: URL = ClaudeDesktopIntegrationInstaller.mcpObservabilityConfigURL,
         infoDictionary: [String: Any]? = Bundle.main.infoDictionary,
-        agentSearchProgramEnabled: Bool = AgentSearchFeature.bundledServerCanLoadSearchModel,
         fileManager: FileManager = .default
     ) throws -> AgentMCPHelperInstallResult {
         guard let bundledBinaryURL,
@@ -286,7 +270,6 @@ enum AgentMCPConnector {
         AgentSearchProgramSync.sync(
             bundledHelperURL: bundledBinaryURL,
             installedHelperURL: installedBinaryURL,
-            featureAvailable: agentSearchProgramEnabled,
             fileManager: fileManager
         )
         return AgentMCPHelperInstallResult(helperURL: installedBinaryURL, action: action)
@@ -301,8 +284,7 @@ enum AgentMCPConnector {
         _ agent: AgentMCPAgent,
         helperCommandPath: String = ClaudeDesktopIntegrationInstaller.installedMCPBinaryURL.path,
         paths: AgentMCPConnectorPaths = AgentMCPConnectorPaths(),
-        fileManager: FileManager = .default,
-        cliTimeout: TimeInterval = defaultCLITimeout
+        fileManager: FileManager = .default
     ) throws -> AgentMCPConnectResult {
         switch agent {
         case .claudeDesktop:
@@ -313,8 +295,7 @@ enum AgentMCPConnector {
             try connectClaudeCode(
                 helperCommandPath: helperCommandPath,
                 paths: paths,
-                fileManager: fileManager,
-                cliTimeout: cliTimeout
+                fileManager: fileManager
             )
             return AgentMCPConnectResult(replacedConfigBackupURL: nil)
         case .codex:
@@ -331,13 +312,6 @@ enum AgentMCPConnector {
             )
             return AgentMCPConnectResult(replacedConfigBackupURL: backupURL)
         }
-    }
-
-    /// Notice for the agent row after a connect had to replace an unreadable
-    /// config. The backup must be named in UI — without it the rewrite
-    /// silently drops every other MCP server the user had configured.
-    static func replacedConfigNotice(for agent: AgentMCPAgent, backupURL: URL) -> String {
-        "Your previous \(agent.displayName) config wasn't readable, so it was backed up as \(backupURL.lastPathComponent) next to the config file and replaced. Re-add any other tools you'd added there from that backup."
     }
 
     // MARK: - Codex

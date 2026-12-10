@@ -15,7 +15,7 @@ final class GhostBrainServerHost: @unchecked Sendable {
     private static let connectionSlots = DispatchSemaphore(value: 4)
     private static let retiringPorts = DispatchGroup()
 
-    private let personalHistory: any PersonalHistoryIngesting
+    private let personalHistory: WritingHistoryIngest
     private let service: String
     private let authorize: @Sendable (Data) -> Bool
     private var source: DispatchSourceMachReceive?
@@ -23,7 +23,7 @@ final class GhostBrainServerHost: @unchecked Sendable {
     private var session: Session?
 
     init(
-        personalHistory: any PersonalHistoryIngesting,
+        personalHistory: WritingHistoryIngest,
         service: String = GhostBrainMachTransport.service,
         authorize: @escaping @Sendable (Data) -> Bool = { GhostBrainServerHost.authorizeKeyboard($0) }
     ) {
@@ -59,7 +59,7 @@ final class GhostBrainServerHost: @unchecked Sendable {
 
     static func personalHistoryResponse(
         _ events: [PersonalHistoryEvent],
-        ingest: any PersonalHistoryIngesting
+        ingest: WritingHistoryIngest
     ) async -> GhostBrainResponse {
         await ingest.recordingResponse(events)
     }
@@ -100,11 +100,6 @@ final class GhostBrainServerHost: @unchecked Sendable {
     }
 
     private static func authorizeKeyboard(_ sender: Data) -> Bool {
-#if DEBUG
-        if ProcessInfo.processInfo.environment["TRANSCRIPTED_WRITING_ALLOW_UNSIGNED_LOCAL_PEER"] == "1" {
-            return true
-        }
-#endif
         return keyboardIdentity?.matches(sender) == true
     }
 
@@ -114,12 +109,12 @@ final class GhostBrainServerHost: @unchecked Sendable {
 
     private final class Session: @unchecked Sendable {
         private let secret: Data
-        private let ingest: any PersonalHistoryIngesting
+        private let ingest: WritingHistoryIngest
         private let authorize: @Sendable (Data) -> Bool
         private let state = NSLock()
         private var active = true
 
-        init(secret: Data, ingest: any PersonalHistoryIngesting, authorize: @escaping @Sendable (Data) -> Bool) {
+        init(secret: Data, ingest: WritingHistoryIngest, authorize: @escaping @Sendable (Data) -> Bool) {
             self.secret = secret
             self.ingest = ingest
             self.authorize = authorize

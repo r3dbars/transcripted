@@ -3,12 +3,8 @@ import Foundation
 // MARK: - Start flows: live, imported, and saved-audio retranscription jobs, plus the accidental-start gate
 
 extension TranscriptionTaskManager {
-    /// Priority for every transcription job (meetings, imports, retranscriptions).
-    /// Utility, not the main actor's user-initiated: after Stop the person is back
-    /// in their other apps, and on a smaller Mac a long meeting keeps the CPU,
-    /// Neural Engine and GPU busy for minutes. Their apps and the window server go
-    /// first. The cost is a slower job while other work competes: a 56-min import
-    /// took 39 s instead of 25 s on a busy M5 Max (December 2026).
+    /// Priority for every transcription job: utility, so the person's other apps
+    /// and the window server go first while a long meeting keeps the Mac busy.
     nonisolated static let pipelinePriority: TaskPriority = .utility
 
     // MARK: - Task Lifecycle
@@ -76,22 +72,9 @@ extension TranscriptionTaskManager {
                 "systemDuration": systemDuration.map { String(format: "%.1fs", $0) } ?? "none"
             ])
 
-            // Deliberate: this gate deletes live-capture scratch outright instead of
-            // archiving it into the failed queue the way the transcription failure paths
-            // below do — do not "fix" it to retain the audio.
-            // `testStartTranscriptionRejectsTooShortLiveAudioWithoutQueueingRetry` pins
-            // both halves (scratch removed, failed queue left empty).
-            //
-            // This gate means the whole capture *file* is under 2s, which in practice is
-            // an accidental hotkey bump. `recordingTooShort` is non-retryable, so a failed
-            // row here would be a dead entry the user can only dismiss — junk in the
-            // failed-meetings list for every mis-trigger.
-            //
-            // The same-named error thrown deeper (`PipelineError.recordingTooShort` in
-            // TranscriptionPipeline) IS retained by the catch block, and that is not an
-            // inconsistency: it fires on decoded *sample* count after a full-length
-            // recording turned out to be empty, which is a real capture failure worth
-            // keeping. Same name, different situation.
+            // Deliberate: this gate deletes live-capture scratch and never queues a
+            // retry row (a sub-2s file is an accidental bump; do not "fix" it to retain
+            // audio). The pipeline's sample-count `recordingTooShort` is retained on purpose.
             //
             // It is reported as a discarded accidental start, not a failure (no
             // error in the overlay, no failed row, and hosts log it as a cancel),
@@ -143,22 +126,10 @@ extension TranscriptionTaskManager {
         let effectiveHealthInfo = micURL == nil && systemURL != nil
             ? (healthInfo ?? .perfect).markingMicrophoneAudioUnusable()
             : healthInfo
-        let task = TranscriptionTask(
-            id: taskId,
-            micURL: micURL,
-            systemURL: systemURL,
-            outputFolder: outputFolder,
-            healthInfo: effectiveHealthInfo,
-            splitLocalSpeakers: splitLocalSpeakers,
-            meetingTitle: meetingTitle,
-            sourceApp: sourceApp,
-            recordingDate: recordingDate,
-            languageSelection: languageSelection
-        )
 
         activeCount += 1
         backgroundTaskCount += 1
-        beginTaskLifecycle(taskId: task.id, audio: ActiveTaskAudio(
+        beginTaskLifecycle(taskId: taskId, audio: ActiveTaskAudio(
             micURL: micURL,
             systemURL: systemURL,
             meetingTitle: meetingTitle,
@@ -172,7 +143,7 @@ extension TranscriptionTaskManager {
         publishNonFailureStatus(.gettingReady)
 
         AppLogger.pipeline.info("Starting transcription task", [
-            "taskId": "\(task.id)",
+            "taskId": "\(taskId)",
             "activeCount": "\(activeCount)",
             "splitLocalSpeakers": "\(splitLocalSpeakers)"
         ])
@@ -190,22 +161,22 @@ extension TranscriptionTaskManager {
                             micURL: micURL,
                             systemURL: systemURL,
                             outputFolder: outputFolder,
-                            taskId: task.id,
-                            healthInfo: task.healthInfo,
-                            splitLocalSpeakers: task.splitLocalSpeakers,
-                            meetingTitle: task.meetingTitle,
-                            sourceApp: task.sourceApp,
-                            recordingDate: task.recordingDate,
-                            languageSelection: task.languageSelection,
+                            taskId: taskId,
+                            healthInfo: effectiveHealthInfo,
+                            splitLocalSpeakers: splitLocalSpeakers,
+                            meetingTitle: meetingTitle,
+                            sourceApp: sourceApp,
+                            recordingDate: recordingDate,
+                            languageSelection: languageSelection,
                             minimumSpeechSeconds: minimumSpeechSeconds
                         )
                     }
                 }
 
                 await MainActor.run {
-                    guard !self.finishCancelledTaskIfNeeded(taskId: task.id) else { return }
-                    self.publishTranscriptSaved(from: transcriptURL, taskId: task.id, timings: timings.snapshot())
-                    self.handleTaskCompletion(taskId: task.id)
+                    guard !self.finishCancelledTaskIfNeeded(taskId: taskId) else { return }
+                    self.publishTranscriptSaved(from: transcriptURL, taskId: taskId, timings: timings.snapshot())
+                    self.handleTaskCompletion(taskId: taskId)
                 }
 
             } catch let skip as LowSpeechSkip {
@@ -219,12 +190,12 @@ extension TranscriptionTaskManager {
                 // runs off the main actor; a cancel during it ends the task
                 // without the skip pill.
                 let ownsAudio = await MainActor.run { () -> Bool in
-                    if self.consumePreservedForShutdownMarker(taskId: task.id) {
-                        self.handleTaskCompletion(taskId: task.id)
+                    if self.consumePreservedForShutdownMarker(taskId: taskId) {
+                        self.handleTaskCompletion(taskId: taskId)
                         return false
                     }
-                    guard !self.finishCancelledTaskIfNeeded(taskId: task.id, error: skip) else { return false }
-                    self.beginLowSpeechDiscard(taskId: task.id)
+                    guard !self.finishCancelledTaskIfNeeded(taskId: taskId, error: skip) else { return false }
+                    self.beginLowSpeechDiscard(taskId: taskId)
                     self.lowSpeechDiscardWillDeleteObserver?()
                     return true
                 }
@@ -233,9 +204,9 @@ extension TranscriptionTaskManager {
                     self.removeLowSpeechScratch(micURL: micURL, systemURL: systemURL)
                 }.value
                 await MainActor.run {
-                    guard !self.finishCancelledTaskIfNeeded(taskId: task.id) else { return }
+                    guard !self.finishCancelledTaskIfNeeded(taskId: taskId) else { return }
                     self.publishLowSpeechSkip(minimumSeconds: skip.minimumSeconds)
-                    self.handleTaskCompletion(taskId: task.id)
+                    self.handleTaskCompletion(taskId: taskId)
                 }
                 return
             } catch {
@@ -247,24 +218,24 @@ extension TranscriptionTaskManager {
                     error: error,
                     recordingLength: verifiedRecordingLength,
                     sessionLength: sessionLength,
-                    healthInfo: task.healthInfo
+                    healthInfo: effectiveHealthInfo
                 ), !Self.tracksHaveSpeechLikeSignal([micURL, systemURL].compactMap { $0 }) {
                     await MainActor.run {
                         // Same ownership checks as the failure path below: a
                         // shutdown that already preserved this audio, or a
                         // cancellation, wins over the discard.
-                        if self.consumePreservedForShutdownMarker(taskId: task.id) {
-                            self.handleTaskCompletion(taskId: task.id)
+                        if self.consumePreservedForShutdownMarker(taskId: taskId) {
+                            self.handleTaskCompletion(taskId: taskId)
                             return
                         }
-                        guard !self.finishCancelledTaskIfNeeded(taskId: task.id, error: error) else { return }
+                        guard !self.finishCancelledTaskIfNeeded(taskId: taskId, error: error) else { return }
                         self.discardAccidentalStart(micURL: micURL, systemURL: systemURL, reason: "short_no_speech")
-                        self.handleTaskCompletion(taskId: task.id)
+                        self.handleTaskCompletion(taskId: taskId)
                     }
                     return
                 }
 
-                AppLogger.pipeline.error("Transcription task failed", ["taskId": "\(task.id)", "error": "\(error.localizedDescription)"])
+                AppLogger.pipeline.error("Transcription task failed", ["taskId": "\(taskId)", "error": "\(error.localizedDescription)"])
 
                 // Computed once, here, while the typed error is still in hand — threaded
                 // through to both the live display state and the persisted failed-queue
@@ -272,11 +243,11 @@ extension TranscriptionTaskManager {
                 let errorKind = Self.failureKind(for: error)
 
                 let shouldPreserveFailedAudio = await MainActor.run { () -> Bool in
-                    if self.consumePreservedForShutdownMarker(taskId: task.id) {
-                        self.handleTaskCompletion(taskId: task.id)
+                    if self.consumePreservedForShutdownMarker(taskId: taskId) {
+                        self.handleTaskCompletion(taskId: taskId)
                         return false
                     }
-                    guard !self.finishCancelledTaskIfNeeded(taskId: task.id, error: error) else { return false }
+                    guard !self.finishCancelledTaskIfNeeded(taskId: taskId, error: error) else { return false }
 
                     self.publishFailure(
                         displayMessage: "Transcription failed",
@@ -292,24 +263,24 @@ extension TranscriptionTaskManager {
                     micAudioURL: micURL,
                     systemAudioURL: systemURL,
                     errorMessage: error.localizedDescription,
-                    taskId: task.id,
-                    meetingTitle: task.meetingTitle,
-                    sourceApp: task.sourceApp,
-                    recordingDate: task.recordingDate,
+                    taskId: taskId,
+                    meetingTitle: meetingTitle,
+                    sourceApp: sourceApp,
+                    recordingDate: recordingDate,
                     errorKind: errorKind,
-                    splitLocalSpeakers: task.splitLocalSpeakers,
-                    languageSelection: task.languageSelection,
-                    micOnlyByChoice: task.healthInfo?.systemAudioSkippedByChoice == true
+                    splitLocalSpeakers: splitLocalSpeakers,
+                    languageSelection: languageSelection,
+                    micOnlyByChoice: effectiveHealthInfo?.systemAudioSkippedByChoice == true
                 )
 
                 await MainActor.run {
                     self.sendFailureNotification(errorMessage: error.localizedDescription)
-                    self.handleTaskCompletion(taskId: task.id)
+                    self.handleTaskCompletion(taskId: taskId)
                 }
             }
         }
 
-        activeTasks[task.id] = asyncTask
+        activeTasks[taskId] = asyncTask
     }
 
     // MARK: - Accidental starts

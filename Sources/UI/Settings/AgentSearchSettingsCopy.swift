@@ -48,12 +48,10 @@ enum AgentSearchSettingsCopy {
 
     static let storageTitle = "Smart search"
 
-    /// The Free up space breakdown line, sized like the other models. In a
-    /// build without the feature it shows only when an old download is
-    /// still on disk. No Remove of its own: the app would download a model
-    /// in use again at the next launch.
-    static func storageLine(bytes: Int64, featureAvailable: Bool, isReclaimable: Bool) -> String? {
-        guard featureAvailable || bytes > 0 else { return nil }
+    /// The Free up space breakdown line, sized like the other models. No
+    /// Remove of its own: the app would download a model in use again at
+    /// the next launch.
+    static func storageLine(bytes: Int64, isReclaimable: Bool) -> String? {
         guard bytes > 0 else { return "None" }
         let size = ModelCacheInventory.formattedByteCount(bytes)
         return isReclaimable ? "\(size), can go" : "\(size), in use"

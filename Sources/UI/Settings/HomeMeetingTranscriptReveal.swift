@@ -22,7 +22,6 @@ struct HomeMeetingTranscriptReveal: View {
     let isLoading: Bool
     /// False = compact scrollable viewport (up to 156 pt); true = tall expanded viewport (up to 420 pt).
     let isShown: Bool
-    let showsAllLines: Bool
     let knownPeople: [SpeakerNameChoice]
     let savedSpeakerIDs: Set<UUID>
     /// Monotonic speaker-profile version so `HomeMeetingTranscriptLineRow.==`
@@ -31,7 +30,6 @@ struct HomeMeetingTranscriptReveal: View {
     /// Live active line index while scrubbing the rail above, or nil when not scrubbing.
     var scrubActiveLineIndex: Int? = nil
     let onToggle: () -> Void
-    let onShowAll: () -> Void
     let onAssignSpeakers: ([HomeMeetingSpeakerAssignment], @escaping (Bool) -> Void) -> Void
 
     /// Play/pause and which meeting is loaded. The playhead itself comes from
@@ -492,7 +490,6 @@ struct HomeMeetingTranscriptLineRow: View, Equatable {
                     knownPeopleProvider: { knownPeople },
                     isSavedPerson: isSavedPerson,
                     columnWidth: nameColumnWidth,
-                    showsChevronAtRest: false,
                     onAssign: onAssign
                 )
             }

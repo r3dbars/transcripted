@@ -42,7 +42,6 @@ final class MeetingDontKeepAudioSweeper {
     private var isSweeping = false
     private var busyRetryPending = false
     private var sweepAgain = false
-    private(set) var completedSweeps = 0
 
     init(
         windowProvider: @escaping @MainActor () -> AudioRetentionWindow = { AudioStoragePreferences.deleteAudioAfter() },
@@ -145,7 +144,6 @@ final class MeetingDontKeepAudioSweeper {
         isSweeping = true
         let removed = await sweep(contextProvider?())
         isSweeping = false
-        completedSweeps += 1
         if removed > 0 { onRemoved(removed) }
         if sweepAgain {
             sweepAgain = false

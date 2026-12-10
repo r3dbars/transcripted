@@ -4,15 +4,6 @@ extension MeaningSearch {
     /// What one query got: a vector, a failure (meaning search is paused),
     /// or no turn because too many other searches were already waiting.
     enum QueryOutcome { case vector([Float]), failed, busy }
-
-    /// Searches waiting for the query that is with the embedder.
-    var queriesWaiting: Int { queryGate.waitingCount }
-
-    /// The query's vector, or nil when `query` got none.
-    func queryVector(_ text: String) -> [Float]? {
-        if case .vector(let vector) = query(text) { return vector }
-        return nil
-    }
 }
 
 /// Lets one meaning query reach the embedder at a time. A search that
@@ -51,13 +42,6 @@ final class MeaningQueryGate: @unchecked Sendable {
     init(maxWaiting: Int, longestTurn: TimeInterval) {
         self.maxWaiting = max(0, maxWaiting)
         self.longestTurn = max(0, longestTurn)
-    }
-
-    /// Searches waiting for their turn.
-    var waitingCount: Int {
-        condition.lock()
-        defer { condition.unlock() }
-        return waiting
     }
 
     /// Waits for the turn: `go` once no query runs.

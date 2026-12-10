@@ -125,7 +125,7 @@ extension TranscriptedSettingsView {
                     detail: status.card.detail,
                     tone: tone(for: status.card.tone),
                     progress: status.card.progress,
-                    actionTitle: modelDownloadActionTitle(for: status),
+                    actionTitle: modelStatusAction(for: status)?.title,
                     action: modelDownloadAction(for: status, page: .general)
                 )
                 .padding(14)

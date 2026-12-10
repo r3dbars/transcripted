@@ -18,32 +18,6 @@ struct MeetingTitlesFields: Equatable, Sendable, Codable {
 
     static let empty = MeetingTitlesFields()
 
-    init(
-        aiTitle: String? = nil,
-        aiTitleReplaces: String? = nil,
-        line: String? = nil,
-        summary: String? = nil,
-        model: String? = nil,
-        titleSetByUser: Bool = false
-    ) {
-        self.aiTitle = aiTitle
-        self.aiTitleReplaces = aiTitleReplaces
-        self.line = line
-        self.summary = summary
-        self.model = model
-        self.titleSetByUser = titleSetByUser
-    }
-
-    /// `values` are `TranscriptFrontmatter` values (already unquoted).
-    init(frontmatterValues values: [String: String]) {
-        aiTitle = Self.nonEmpty(values[MeetingTitlesKeys.title])
-        aiTitleReplaces = values[MeetingTitlesKeys.titleReplaces].map(MeetingTitlesKeys.normalizedTitle)
-        line = Self.nonEmpty(values[MeetingTitlesKeys.line])
-        summary = Self.nonEmpty(values[MeetingTitlesKeys.summary])
-        model = Self.nonEmpty(values[MeetingTitlesKeys.model])
-        titleSetByUser = values[MeetingTitlesKeys.titleSetByUser] == "true"
-    }
-
     func displayTitle(savedTitle: String) -> String {
         guard !titleSetByUser, let aiTitle, let aiTitleReplaces,
               MeetingTitlesKeys.normalizedTitle(savedTitle) == aiTitleReplaces else { return savedTitle }
@@ -54,12 +28,26 @@ struct MeetingTitlesFields: Equatable, Sendable, Codable {
     /// or summary and the file names it.
     var modelCredit: String? {
         guard let model, line != nil || summary != nil else { return nil }
-        return "Summary by \(MeetingTitlesModelName.displayName(for: model))"
+        return "Summary by \(model == "gemma-4-e2b-it-q4km" ? "Gemma 4 E2B" : model)"
     }
 
     private static func nonEmpty(_ value: String?) -> String? {
         guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
         return trimmed
+    }
+}
+
+extension MeetingTitlesFields {
+    /// `values` are `TranscriptFrontmatter` values (already unquoted).
+    init(frontmatterValues values: [String: String]) {
+        self.init(
+            aiTitle: Self.nonEmpty(values[MeetingTitlesKeys.title]),
+            aiTitleReplaces: values[MeetingTitlesKeys.titleReplaces].map(MeetingTitlesKeys.normalizedTitle),
+            line: Self.nonEmpty(values[MeetingTitlesKeys.line]),
+            summary: Self.nonEmpty(values[MeetingTitlesKeys.summary]),
+            model: Self.nonEmpty(values[MeetingTitlesKeys.model]),
+            titleSetByUser: values[MeetingTitlesKeys.titleSetByUser] == "true"
+        )
     }
 }
 
@@ -110,16 +98,5 @@ enum MeetingTitlesKeys {
     /// name shows them.
     static func normalizedTitle(_ title: String) -> String {
         title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-    }
-}
-
-/// A readable name for the `ai_summary_model` id a meeting was labeled with.
-/// Unknown ids (a model this build doesn't know) show as written.
-enum MeetingTitlesModelName {
-    static func displayName(for id: String) -> String {
-        switch id {
-        case "gemma-4-e2b-it-q4km": return "Gemma 4 E2B"
-        default: return id
-        }
     }
 }

@@ -1,11 +1,6 @@
 import Foundation
 
-/// What started (or stopped) a dictation. The raw values are telemetry and
-/// diagnostics values, so renaming one silently breaks dashboards and
-/// `DictationStartReadinessPolicy.hotkeyTriggerRawValues`.
-///
-/// Top-level (it used to be nested in `DictationSessionController`) so the
-/// fast tests can check those raw values against the real enum.
+/// What started (or stopped) a dictation. Raw values are telemetry values; don't rename them.
 enum DictationTrigger: String {
     case physicalKey = "physical_key"
     case overlayButton = "overlay_button"
@@ -23,10 +18,6 @@ enum DictationTrigger: String {
 /// tap.
 enum DictationHoldKeyTapPolicy {
     static let tapThresholdSeconds: TimeInterval = 0.3
-
-    static func isTap(heldSeconds: TimeInterval, otherKeyPressed: Bool) -> Bool {
-        release(heldSeconds: heldSeconds, otherKeyPressed: otherKeyPressed) == .tap
-    }
 
     /// Tap, hold, or chord. A chord (another key or modifier went down while
     /// it was held) is still stopped like a hold; it is named apart only so

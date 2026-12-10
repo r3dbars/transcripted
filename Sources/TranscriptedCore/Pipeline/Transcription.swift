@@ -4,7 +4,6 @@ import Accelerate
 
 // MARK: - Transcription Service (Local Pipeline)
 
-@available(macOS 14.0, *)
 @MainActor
 public class Transcription: ObservableObject {
     @Published public var isProcessing: Bool = false
@@ -49,9 +48,7 @@ public class Transcription: ObservableObject {
     /// generously as a recorded call. Callers that need the raw diarizer
     /// labels can still pass `speakerSeparation: nil` to `transcribeMultichannel`.
     public nonisolated func transcribeAudioFile(
-        at audioURL: URL,
-        languageSelection: TranscriptionLanguageSelection = .automatic,
-        onProgress: ((Double) -> Void)? = nil
+        at audioURL: URL
     ) async throws -> TranscriptionResult {
         try await ensureModelsReadyForPipeline()
         let (backend, thresholds) = await MainActor.run {
@@ -60,9 +57,9 @@ public class Transcription: ObservableObject {
         return try await transcribeMultichannel(
             micURL: nil,
             systemURL: audioURL,
-            languageSelection: languageSelection,
+            languageSelection: .automatic,
             speakerSeparation: .tuned(for: backend, invitedPeople: nil, thresholds: thresholds),
-            onProgress: onProgress
+            onProgress: nil
         )
     }
 

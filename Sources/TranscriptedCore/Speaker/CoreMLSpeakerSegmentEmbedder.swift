@@ -23,9 +23,8 @@
 // ReDimNet2 builds' `len_<samples>` functions; weights shared) accepts exactly its
 // functions' lengths. Each call runs on the function whose input has that call's
 // length (`MLModelConfiguration.functionName`); each function is loaded on first use
-// (or by a prewarm) and kept. Function names are read from the model, else from
-// `CoreMLSpeakerEmbedderConfiguration.functionsByLength`. A single-function model
-// lists no functions and is loaded as before.
+// (or by a prewarm) and kept. Function names are read from the model. A
+// single-function model lists no functions and is loaded as before.
 // A window whose output is the wrong size, NaN/Inf, or all zeros counts as failed;
 // `embed` returns nil when every window failed, and DiarizationService then drops
 // that segment's embedding rather than mixing models.
@@ -55,10 +54,6 @@ public struct CoreMLSpeakerEmbedderConfiguration: Sendable, Equatable {
     public var dimension: Int
     /// Cosine bars calibrated for this model (see `SpeakerEmbeddingThresholds.load`).
     public var thresholds: SpeakerEmbeddingThresholds
-    /// Model input name; nil picks `audio`, or the model's only input.
-    public var inputName: String?
-    /// Model output name; nil picks `embedding`, or the model's only output.
-    public var outputName: String?
     /// Fewest samples one model call takes; nil reads the model's input shape.
     public var minSamples: Int?
     /// Most samples one model call takes; nil reads the model's input shape.
@@ -69,10 +64,6 @@ public struct CoreMLSpeakerEmbedderConfiguration: Sendable, Equatable {
     public var hopSamples: Int?
     public var pooling: SpeakerEmbeddingPooling
     public var computeUnits: MLComputeUnits
-    /// Multifunction model only: the function to run for each input length, in
-    /// samples. Used when the model's own function list can't be read or has fewer
-    /// than two functions; nil for a single-function model.
-    public var functionsByLength: [Int: String]?
     /// Multifunction model only: release every loaded function after this many
     /// seconds without a call (they reload on the next call). A loaded function costs
     /// a few MB; its GPU memory comes with its first prediction (ReDimNet2: about
@@ -85,30 +76,24 @@ public struct CoreMLSpeakerEmbedderConfiguration: Sendable, Equatable {
         identifier: String,
         dimension: Int,
         thresholds: SpeakerEmbeddingThresholds,
-        inputName: String? = nil,
-        outputName: String? = nil,
         minSamples: Int? = nil,
         maxSamples: Int? = nil,
         windowSamples: Int? = nil,
         hopSamples: Int? = nil,
         pooling: SpeakerEmbeddingPooling = .talkTimeWeighted,
         computeUnits: MLComputeUnits = .all,
-        functionsByLength: [Int: String]? = nil,
         idleReleaseSeconds: TimeInterval? = nil
     ) {
         self.modelURL = modelURL
         self.identifier = identifier
         self.dimension = dimension
         self.thresholds = thresholds
-        self.inputName = inputName
-        self.outputName = outputName
         self.minSamples = minSamples
         self.maxSamples = maxSamples
         self.windowSamples = windowSamples
         self.hopSamples = hopSamples
         self.pooling = pooling
         self.computeUnits = computeUnits
-        self.functionsByLength = functionsByLength
         self.idleReleaseSeconds = idleReleaseSeconds
     }
 }
@@ -250,7 +235,6 @@ public struct CoreMLSpeakerEmbeddingPlan: Sendable, Equatable {
     }
 }
 
-@available(macOS 14.0, *)
 public final class CoreMLSpeakerSegmentEmbedder: SpeakerSegmentLengthPrewarming, @unchecked Sendable {
     public static let sampleRate = 16_000
 
@@ -258,9 +242,6 @@ public final class CoreMLSpeakerSegmentEmbedder: SpeakerSegmentLengthPrewarming,
     public let identifier: String
     public let thresholds: SpeakerEmbeddingThresholds
     public let plan: CoreMLSpeakerEmbeddingPlan
-    /// Multifunction model: the function each input length runs on. nil for a
-    /// single-function model.
-    public let functionsByLength: [Int: String]?
 
     /// One model call: exactly one window's samples in, the raw output out.
     private let predict: @Sendable ([Float]) -> [Float]?
@@ -274,9 +255,7 @@ public final class CoreMLSpeakerSegmentEmbedder: SpeakerSegmentLengthPrewarming,
     /// Loads `configuration.modelURL` and checks it against the configuration.
     public convenience init(configuration: CoreMLSpeakerEmbedderConfiguration) throws {
         let functions = try CoreMLVoiceprintFunctions.resolve(
-            modelFunctions: CoreMLVoiceprintFunctions.readModelFunctions(
-                at: configuration.modelURL, inputName: configuration.inputName),
-            configured: configuration.functionsByLength)
+            modelFunctions: CoreMLVoiceprintFunctions.readModelFunctions(at: configuration.modelURL))
         if let functions {
             let lengthByName = Dictionary(functions.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
             let router = CoreMLVoiceprintFunctionRouter(
@@ -297,7 +276,7 @@ public final class CoreMLSpeakerSegmentEmbedder: SpeakerSegmentLengthPrewarming,
             try router.preload(length: plan.windowSamples)
             try self.init(
                 identifier: configuration.identifier, dimension: configuration.dimension,
-                thresholds: configuration.thresholds, plan: plan, functionsByLength: functions,
+                thresholds: configuration.thresholds, plan: plan,
                 predict: { router.predict($0) },
                 prewarm: { router.preloadAll() },
                 warmCallLengths: { router.warm(lengths: $0) })
@@ -343,9 +322,7 @@ public final class CoreMLSpeakerSegmentEmbedder: SpeakerSegmentLengthPrewarming,
             let what = functionName.map { "Core ML model function \($0)" } ?? "Core ML model"
             throw CoreMLSpeakerEmbedderError("\(what) failed to load (\(nsError.domain) \(nsError.code))")
         }
-        return try CoreMLVoiceprintModel(
-            model: model, inputName: configuration.inputName, outputName: configuration.outputName,
-            dimension: configuration.dimension)
+        return try CoreMLVoiceprintModel(model: model, dimension: configuration.dimension)
     }
 
     /// The model-free core, so the fitting and pooling can be exercised with a
@@ -355,7 +332,6 @@ public final class CoreMLSpeakerSegmentEmbedder: SpeakerSegmentLengthPrewarming,
         dimension: Int,
         thresholds: SpeakerEmbeddingThresholds,
         plan: CoreMLSpeakerEmbeddingPlan,
-        functionsByLength: [Int: String]? = nil,
         predict: @escaping @Sendable ([Float]) -> [Float]?,
         prewarm: (@Sendable () -> Void)? = nil,
         warmCallLengths: (@Sendable (Set<Int>) -> Void)? = nil
@@ -370,7 +346,6 @@ public final class CoreMLSpeakerSegmentEmbedder: SpeakerSegmentLengthPrewarming,
         self.dimension = dimension
         self.thresholds = thresholds
         self.plan = plan
-        self.functionsByLength = functionsByLength
         self.predict = predict
         self.prewarmWindowFunction = prewarm
         self.warmCallLengths = warmCallLengths
@@ -461,15 +436,6 @@ public final class CoreMLSpeakerSegmentEmbedder: SpeakerSegmentLengthPrewarming,
         return out
     }
 
-    /// Unit-length copy of `v`; the zero vector stays zero.
-    static func l2Normalize(_ v: [Float]) -> [Float] {
-        var norm: Float = 0
-        for x in v { norm += x * x }
-        norm = norm.squareRoot()
-        guard norm > 0 else { return v }
-        return v.map { $0 / norm }
-    }
-
     /// Unit-length copy of `v`, or nil when it has NaN/Inf or no length.
     static func unitVector(_ v: [Float]) -> [Float]? {
         guard !v.isEmpty, v.allSatisfy(\.isFinite) else { return nil }
@@ -490,11 +456,6 @@ public final class CoreMLSpeakerSegmentEmbedder: SpeakerSegmentLengthPrewarming,
         return acc
     }
 
-    /// Mean of already-normalized vectors, L2-normalized; [] for no vectors.
-    static func meanPoolNormalized(_ vectors: [[Float]]) -> [Float] {
-        l2Normalize(weightedSum(vectors.map { (vector: $0, weight: Float(1)) }))
-    }
-
     /// Combines per-window unit vectors into one voiceprint. One window passes
     /// through; none, or a pool that cancels to zero, is nil.
     static func pool(_ pieces: [(vector: [Float], weight: Float)], pooling: SpeakerEmbeddingPooling) -> [Float]? {
@@ -513,7 +474,6 @@ public final class CoreMLSpeakerSegmentEmbedder: SpeakerSegmentLengthPrewarming,
 
 /// One loaded fused voiceprint model: resolves its input/output features and runs
 /// one window per call. Predictions are serialized on a lock.
-@available(macOS 14.0, *)
 final class CoreMLVoiceprintModel: @unchecked Sendable {
     let inputName: String
     let outputName: String
@@ -525,13 +485,12 @@ final class CoreMLVoiceprintModel: @unchecked Sendable {
     private let inputType: MLMultiArrayDataType
     private let lock = NSLock()
 
-    init(model: MLModel, inputName: String?, outputName: String?, dimension: Int) throws {
+    init(model: MLModel, dimension: Int) throws {
         self.model = model
         let inputs = model.modelDescription.inputDescriptionsByName
         let outputs = model.modelDescription.outputDescriptionsByName
-        self.inputName = try Self.pickFeature(inputName, preferred: "audio", from: Array(inputs.keys), kind: "input")
-        self.outputName = try Self.pickFeature(
-            outputName, preferred: "embedding", from: Array(outputs.keys), kind: "output")
+        self.inputName = try Self.pickFeature(preferred: "audio", from: Array(inputs.keys), kind: "input")
+        self.outputName = try Self.pickFeature(preferred: "embedding", from: Array(outputs.keys), kind: "output")
         guard let input = inputs[self.inputName]?.multiArrayConstraint else {
             throw CoreMLSpeakerEmbedderError("input \(self.inputName) is not a multiarray")
         }
@@ -581,13 +540,7 @@ final class CoreMLVoiceprintModel: @unchecked Sendable {
         }
     }
 
-    static func pickFeature(_ requested: String?, preferred: String, from names: [String], kind: String) throws -> String {
-        if let requested {
-            guard names.contains(requested) else {
-                throw CoreMLSpeakerEmbedderError("model has no \(kind) named \(requested) (has \(names.sorted()))")
-            }
-            return requested
-        }
+    static func pickFeature(preferred: String, from names: [String], kind: String) throws -> String {
         if names.contains(preferred) { return preferred }
         if names.count == 1, let only = names.first { return only }
         throw CoreMLSpeakerEmbedderError("model \(kind)s \(names.sorted()) are ambiguous; name the \(kind)")
@@ -635,11 +588,10 @@ enum CoreMLVoiceprintFunctions {
     /// The length -> function map to run, or nil for a single-function model.
     /// A model that lists two or more functions wins: each is keyed by the one input
     /// length it declares, else the length in its `len_<samples>` name, and functions
-    /// with neither are left out. Otherwise the configured map is used. Throws when
-    /// two functions take the same length, when none of the model's functions has a
-    /// length, or when the configured map has a non-positive length or empty name.
+    /// with neither are left out. Throws when two functions take the same length, or
+    /// when none of the model's functions has a length.
     static func resolve(
-        modelFunctions: [(name: String, inputLength: Int?)]?, configured: [Int: String]?
+        modelFunctions: [(name: String, inputLength: Int?)]?
     ) throws -> [Int: String]? {
         if let modelFunctions, modelFunctions.count >= 2 {
             var map: [Int: String] = [:]
@@ -658,18 +610,14 @@ enum CoreMLVoiceprintFunctions {
             }
             return map
         }
-        guard let configured else { return nil }
-        guard !configured.isEmpty, configured.allSatisfy({ $0.key > 0 && !$0.value.isEmpty }) else {
-            throw CoreMLSpeakerEmbedderError("functionsByLength needs positive lengths and function names")
-        }
-        return configured
+        return nil
     }
 
     /// The compiled model's functions, each with the one input length its input
     /// declares (nil when that input takes several lengths). A single-function model
     /// lists at most one function; nil when the list can't be read. Only listed
     /// names are ever asked about: Core ML raises an exception for an unknown one.
-    static func readModelFunctions(at url: URL, inputName: String?) -> [(name: String, inputLength: Int?)]? {
+    static func readModelFunctions(at url: URL) -> [(name: String, inputLength: Int?)]? {
         guard let asset = try? MLModelAsset(url: url) else { return nil }
         let reply: [String]?? = waitForCallback { done in
             asset.functionNames { functionNames, _ in done(functionNames) }
@@ -682,7 +630,7 @@ enum CoreMLVoiceprintFunctions {
             let declared: Int?? = waitForCallback { done in
                 asset.modelDescription(ofFunctionNamed: functionName) { modelDescription, _ in
                     done(modelDescription.flatMap {
-                        CoreMLVoiceprintFunctions.fixedInputLength(of: $0, inputName: inputName)
+                        CoreMLVoiceprintFunctions.fixedInputLength(of: $0)
                     })
                 }
             }
@@ -691,10 +639,9 @@ enum CoreMLVoiceprintFunctions {
     }
 
     /// The one length the voiceprint input of `description` takes, if it takes one.
-    static func fixedInputLength(of description: MLModelDescription, inputName: String?) -> Int? {
+    static func fixedInputLength(of description: MLModelDescription) -> Int? {
         let inputs = description.inputDescriptionsByName
-        let feature = inputName.flatMap { inputs[$0] } ?? inputs["audio"]
-            ?? (inputs.count == 1 ? inputs.values.first : nil)
+        let feature = inputs["audio"] ?? (inputs.count == 1 ? inputs.values.first : nil)
         guard let constraint = feature?.multiArrayConstraint else { return nil }
         return CoreMLVoiceprintModel.inputLengths(of: constraint)?.fixedLength
     }

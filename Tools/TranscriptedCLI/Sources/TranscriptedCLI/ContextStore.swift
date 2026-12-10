@@ -2,58 +2,7 @@ import ArgumentParser
 import Foundation
 import TranscriptedCaptureKit
 
-struct CLIContextDirectories {
-    let meetingDirs: [URL]
-    let dictationDirs: [URL]
-    /// Writing day files. Empty when meetings or dictations were pointed at
-    /// specific folders without `--writing-dir` (see CaptureLibraryResolver).
-    let writingDirs: [URL]
-
-    var meetingsDir: URL {
-        meetingDirs[0]
-    }
-
-    var dictationsDir: URL {
-        dictationDirs[0]
-    }
-
-    init(meetingsDir: URL, dictationsDir: URL, writingDir: URL? = nil) {
-        self.meetingDirs = [meetingsDir]
-        self.dictationDirs = [dictationsDir]
-        self.writingDirs = writingDir.map { [$0] } ?? []
-    }
-
-    init(meetingDirs: [URL], dictationDirs: [URL], writingDirs: [URL] = []) {
-        self.meetingDirs = meetingDirs
-        self.dictationDirs = dictationDirs
-        self.writingDirs = writingDirs
-    }
-
-    static func resolve(
-        dataDir: String?,
-        meetingsDir: String?,
-        dictationsDir: String?,
-        writingDir: String? = nil,
-        environment: [String: String] = ProcessInfo.processInfo.environment,
-        fileManager: FileManager = .default,
-        homeDirectory: URL? = nil
-    ) -> CLIContextDirectories {
-        let resolved = CaptureLibraryResolver.resolve(
-            dataDir: dataDir,
-            meetingsDir: meetingsDir,
-            dictationsDir: dictationsDir,
-            writingDir: writingDir,
-            environment: environment,
-            fileManager: fileManager,
-            homeDirectory: homeDirectory
-        )
-        return CLIContextDirectories(
-            meetingDirs: resolved.meetingDirs,
-            dictationDirs: resolved.dictationDirs,
-            writingDirs: resolved.writingDirs
-        )
-    }
-}
+typealias CLIContextDirectories = ResolvedCaptureDirectories
 
 struct CLIContextPathOptions: ParsableArguments {
     @Option(name: .long, help: "Shared context directory containing meetings, dictations, and writing.")
@@ -69,7 +18,7 @@ struct CLIContextPathOptions: ParsableArguments {
     var writingDir: String?
 
     var resolved: CLIContextDirectories {
-        CLIContextDirectories.resolve(
+        CaptureLibraryResolver.resolve(
             dataDir: dataDir,
             meetingsDir: meetingsDir,
             dictationsDir: dictationsDir,
@@ -226,7 +175,7 @@ enum CLIContextStore {
                 }
                 let textMatch = meeting.utterances.first { utterance in
                     utterance.text.localizedCaseInsensitiveContains(normalizedQuery)
-                        && (speaker == nil || speakerMatches(filter: speaker!, speakerName: utterance.speakerId))
+                        && (speaker == nil || utterance.speakerId.localizedCaseInsensitiveContains(speaker!))
                 }
                 let metadataMatch = meeting.title.localizedCaseInsensitiveContains(normalizedQuery)
                     || meeting.speakers.contains(where: { $0.localizedCaseInsensitiveContains(normalizedQuery) })
@@ -300,7 +249,7 @@ enum CLIContextStore {
         var invalidPathRequested = false
         var markdownURL: URL?
         for directory in directories.meetingDirs {
-            switch CLIPathSecurity.resolveReadableFile(named: requestedName, in: directory) {
+            switch CapturePathSecurity.resolveReadableFile(named: requestedName, in: directory) {
             case .valid(let safeURL):
                 markdownURL = safeURL
             case .missing:
@@ -337,7 +286,7 @@ enum CLIContextStore {
         var invalidPathRequested = false
         var markdownURL: URL?
         for directory in directories.writingDirs {
-            switch CLIPathSecurity.resolveReadableFile(named: requestedName, in: directory) {
+            switch CapturePathSecurity.resolveReadableFile(named: requestedName, in: directory) {
             case .valid(let safeURL):
                 markdownURL = safeURL
             case .missing:
@@ -394,7 +343,7 @@ enum CLIContextStore {
         var invalidPathRequested = false
         var markdownURL: URL?
         for directory in directories.dictationDirs {
-            switch CLIPathSecurity.resolveReadableFile(named: requestedName, in: directory) {
+            switch CapturePathSecurity.resolveReadableFile(named: requestedName, in: directory) {
             case .valid(let safeURL):
                 markdownURL = safeURL
             case .missing:
@@ -680,7 +629,7 @@ enum CLIContextStore {
 
         return files.compactMap { url in
             guard url.pathExtension == "md" else { return nil }
-            switch CLIPathSecurity.validateExistingFile(url, under: directory) {
+            switch CapturePathSecurity.validateExistingFile(url, under: directory) {
             case .valid(let safeURL): return safeURL
             case .missing, .invalid: return nil
             }
@@ -748,7 +697,7 @@ enum CLIContextStore {
     private static func recentMeetingPreview(for meeting: MeetingRecord, preferredSpeaker: String? = nil) -> String {
         if let preferredSpeaker,
            let matchingSpeakerUtterance = meeting.utterances.first(where: { utterance in
-               speakerMatches(filter: preferredSpeaker, speakerName: utterance.speakerId)
+               utterance.speakerId.localizedCaseInsensitiveContains(preferredSpeaker)
                    && !utterance.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
            }) {
             return String(matchingSpeakerUtterance.text.prefix(220))
@@ -767,10 +716,6 @@ enum CLIContextStore {
         if let dateFrom, date < dateFrom { return false }
         if let dateTo, date > dateTo { return false }
         return true
-    }
-
-    private static func speakerMatches(filter: String, speakerName: String) -> Bool {
-        speakerName.localizedCaseInsensitiveContains(filter)
     }
 
     private static func uniqueSpeakerNames(from names: [String]) -> [String] {

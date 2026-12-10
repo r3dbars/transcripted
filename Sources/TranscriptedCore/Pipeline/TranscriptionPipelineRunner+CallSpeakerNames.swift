@@ -12,8 +12,6 @@ extension TranscriptionTaskManager {
         var hintNamesBySpeakerId: [String: String] = [:]
         /// Named voices by how the call-app name compares with the voiceprint.
         var agreements: [CallAppSpeakerEvidence.Agreement: Int] = [:]
-        /// Voices withheld by the policy for a reason worth saving.
-        var withheldRecorded = 0
         /// Voices with evidence but no speaker row to save it on.
         var noSpeakerRow = 0
     }
@@ -80,7 +78,6 @@ extension TranscriptionTaskManager {
                 continue
             }
             speakerMappings[key]?.callAppEvidence = CallAppSpeakerEvidence(withheld: reason)
-            recorded.withheldRecorded += 1
         }
         return recorded
     }
@@ -101,49 +98,10 @@ extension TranscriptionTaskManager {
         }
     }
 
-    /// The whole call-app evidence step without the host: runs the policy
-    /// on this meeting's activity, looks up the voiceprint's answer for each
-    /// named voice (its saved mapping name, then classification knowledge,
-    /// then the voice's profile through `profileName`), and records the
-    /// evidence (`recordCallSpeakerEvidence`). Imports never get call-app
-    /// evidence: an import's date can't name a call. Returns nil when
-    /// nothing ran.
-    nonisolated static func callSpeakerEvidence(
-        isImport: Bool,
-        activity: CallSpeakerActivity?,
-        systemUtterances: [TranscriptionUtterance],
-        dbKnowledge: [SpeakerClassificationKnowledge],
-        profileName: (UUID) -> String?,
-        speakerMappings: inout [String: SpeakerMapping]
-    ) -> (outcome: CallSpeakerAttributionPolicy.Outcome, recorded: CallSpeakerEvidenceRecorded)? {
-        guard !isImport, let activity, !activity.isEmpty else { return nil }
-        let outcome = CallSpeakerAttributionPolicy.attribute(
-            activity: activity,
-            clusters: callSpeakerClusters(from: systemUtterances)
-        )
-        var voiceprintNames: [String: String] = [:]
-        for speakerId in outcome.names.keys {
-            if let name = speakerMappings["system_\(speakerId)"]?.identifiedName,
-               !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                voiceprintNames[speakerId] = name
-            } else if let entry = dbKnowledge.first(where: { $0.speakerId == speakerId }) {
-                voiceprintNames[speakerId] = entry.profile.displayName
-            } else if let profileId = systemUtterances.first(where: {
-                String($0.speakerId) == speakerId && $0.persistentSpeakerId != nil
-            })?.persistentSpeakerId {
-                voiceprintNames[speakerId] = profileName(profileId)
-            }
-        }
-        let recorded = recordCallSpeakerEvidence(
-            outcome,
-            voiceprintNames: voiceprintNames,
-            speakerMappings: &speakerMappings
-        )
-        return (outcome, recorded)
-    }
-
     /// Asks the host for this meeting's call-app activity and saves what it
-    /// shows as evidence (`callSpeakerEvidence`). Live meetings only; the
+    /// shows as evidence (`recordCallSpeakerEvidence`), compared with the
+    /// voiceprint's answer for each named voice (its saved mapping name, then
+    /// classification knowledge, then the voice's profile). Live meetings only; the
     /// provider isn't even asked for an import. Returns the review hints.
     /// Logs counts and reason codes, never names.
     nonisolated func resolveCallSpeakerEvidence(
@@ -157,18 +115,30 @@ extension TranscriptionTaskManager {
         guard !isImport, let provider = await MainActor.run(body: { self.callSpeakerActivityProvider }) else {
             return [:]
         }
-        let activity = await provider(recordingDate)
-        guard let resolved = Self.callSpeakerEvidence(
-            isImport: isImport,
+        guard let activity = await provider(recordingDate), !activity.isEmpty else { return [:] }
+        let systemUtterances = result.systemUtterances
+        let outcome = CallSpeakerAttributionPolicy.attribute(
             activity: activity,
-            systemUtterances: result.systemUtterances,
-            dbKnowledge: dbKnowledge,
-            profileName: { speakerDB.getSpeaker(id: $0)?.displayName },
-            speakerMappings: &speakerMappings
-        ) else {
-            return [:]
+            clusters: Self.callSpeakerClusters(from: systemUtterances)
+        )
+        var voiceprintNames: [String: String] = [:]
+        for speakerId in outcome.names.keys {
+            if let name = speakerMappings["system_\(speakerId)"]?.identifiedName,
+               !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                voiceprintNames[speakerId] = name
+            } else if let entry = dbKnowledge.first(where: { $0.speakerId == speakerId }) {
+                voiceprintNames[speakerId] = entry.profile.displayName
+            } else if let profileId = systemUtterances.first(where: {
+                String($0.speakerId) == speakerId && $0.persistentSpeakerId != nil
+            })?.persistentSpeakerId {
+                voiceprintNames[speakerId] = speakerDB.getSpeaker(id: profileId)?.displayName
+            }
         }
-        let (outcome, recorded) = resolved
+        let recorded = Self.recordCallSpeakerEvidence(
+            outcome,
+            voiceprintNames: voiceprintNames,
+            speakerMappings: &speakerMappings
+        )
         var reasonCounts: [String: Int] = [:]
         for reason in outcome.withheld.values { reasonCounts[reason.rawValue, default: 0] += 1 }
         AppLogger.speakers.info("Call app speaker evidence", [
@@ -179,7 +149,7 @@ extension TranscriptionTaskManager {
             "noVoiceprintGuess": "\(recorded.agreements[.noVoiceprintGuess] ?? 0)",
             "noSpeakerRow": "\(recorded.noSpeakerRow)",
             "withheldReasons": reasonCounts.keys.sorted().map { "\($0)=\(reasonCounts[$0] ?? 0)" }.joined(separator: ","),
-            "indicatorSeen": "\(activity?.sawSpeakingIndicator ?? false)"
+            "indicatorSeen": "\(activity.sawSpeakingIndicator)"
         ])
         return recorded.hintNamesBySpeakerId
     }

@@ -6,12 +6,10 @@ import TranscriptedCore
 #endif
 #endif
 
-/// Engine choice and windowing shared by every CLI diarization path
-/// (`import-audio`, `diarize`, `batch`). One source so the two pyannote
-/// configs cannot drift the way 1431 vs 1903 windows did.
+/// Engine choice shared by every CLI diarization path
+/// (`import-audio`, `diarize`, `batch`).
 enum CLIDiarization {
     static let engineChoices = ["app", "nemotron", "pyannote"]
-    static let defaultEngineChoice = "app"
 #if TRANSCRIPTEDCLI_WITH_MEETING_IMPORT && canImport(TranscriptedCore)
     static let preferenceKey = DiarizationBackend.preferenceKey
     static let environmentKey = DiarizationBackend.environmentKey
@@ -22,51 +20,6 @@ enum CLIDiarization {
     /// Same domain the app writes (`SpeakerVoiceprintSelection.appDefaultsDomain`).
     static let appDefaultsDomain = "com.justinbetker.draft"
 #endif
-
-    struct Windowing: Equatable {
-        var windowDuration: Double
-        var segmentationStepRatio: Double
-        var nemotronSliceSeconds: Double
-
-        func pyannoteWindowCount(audioDurationSeconds: Double) -> Int {
-            CLIDiarization.windowCount(
-                audioDurationSeconds: audioDurationSeconds,
-                windowDuration: windowDuration,
-                stepRatio: segmentationStepRatio
-            )
-        }
-    }
-
-    /// App-tuned pyannote knobs (`FluidAudioCompatibility.tunedOfflineDiarizerConfig`
-    /// when Core is linked) plus Nemotron's shared feed-slice length.
-    static var windowing: Windowing {
-        #if TRANSCRIPTEDCLI_WITH_MEETING_IMPORT && canImport(TranscriptedCore) && canImport(FluidAudio)
-        let config = FluidAudioCompatibility.tunedOfflineDiarizerConfig()
-        return Windowing(
-            windowDuration: config.windowDuration,
-            segmentationStepRatio: config.segmentationStepRatio,
-            nemotronSliceSeconds: DiarizationBackend.nemotronSliceSeconds
-        )
-        #elseif TRANSCRIPTEDCLI_WITH_MEETING_IMPORT && canImport(TranscriptedCore)
-        return Windowing(
-            windowDuration: 10.0,
-            segmentationStepRatio: 0.266,
-            nemotronSliceSeconds: DiarizationBackend.nemotronSliceSeconds
-        )
-        #else
-        return Windowing(windowDuration: 10.0, segmentationStepRatio: 0.266, nemotronSliceSeconds: 10.0)
-        #endif
-    }
-
-    static func windowCount(
-        audioDurationSeconds: Double,
-        windowDuration: Double,
-        stepRatio: Double
-    ) -> Int {
-        let hop = windowDuration * stepRatio
-        guard hop > 0, audioDurationSeconds > 0 else { return 0 }
-        return Int((audioDurationSeconds / hop).rounded())
-    }
 
     /// `app` follows the same rule the Mac app uses: environment, then the
     /// stored preference, then Nemotron. An explicit `nemotron` or `pyannote`

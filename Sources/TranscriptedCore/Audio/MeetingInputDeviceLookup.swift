@@ -35,7 +35,7 @@ enum MeetingInputDeviceLookup {
             availableInputs.first { (try? $0.id.readString(kAudioDevicePropertyDeviceUID)) == uid }?.id
         }
 
-        return MeetingInputDeviceSelectionPolicy.selectionForMeetingStart(
+        return MeetingInputDeviceSelectionPolicy.selection(
             defaultInput: defaultInput,
             defaultOutput: defaultOutput,
             availableInputs: availableInputs,

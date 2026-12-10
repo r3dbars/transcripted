@@ -7,7 +7,6 @@
 import AppKit
 import TranscriptedCore
 
-@available(macOS 14.0, *)
 extension NotchIslandVoiceRowView {
     func wireNameField() {
         nameField.delegate = self

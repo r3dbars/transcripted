@@ -601,8 +601,6 @@ extension WritingSecretScrubber {
         ("/api/webhooks/", nil, regex(#"discord(?:app)?\.com/api/webhooks/\d+/[A-Za-z0-9_-]{20,}"#)),
     ]
 
-    static let tokenFormatPatterns: [NSRegularExpression] = tokenFormatRules.map(\.pattern)
-
     /// `scheme://user:PASS@host`.
     private static let urlCredentialPattern = regex(#"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s:/@]+:([^\s@/]+)@"#)
 

@@ -164,7 +164,7 @@ extension DictationSessionController {
                 },
                 showTimeout: { retry in
                     overlayController.showError(
-                        microphoneTimeoutMessage(
+                        DictationMicrophoneTimeoutPresentationPolicy.message(
                             deviceName: appState.sttRouter.inputDeviceName,
                             startAttempts: 0,
                             inputFormatReady: appState.sttRouter.inputFormatReady,
@@ -184,7 +184,8 @@ extension DictationSessionController {
             // admission, but keep the policy as the final ownership check.
             return
         }
-        releaseDictationMuffleForStop()
+        // Stop admitted: bring the music back now, not after the mic drains.
+        DictationAudioMuffler.shared.micClosed()
         sessionTimeoutTask?.cancel()
         sessionTimeoutTask = nil
         clearSessionCapCountdown()
@@ -410,7 +411,7 @@ extension DictationSessionController {
                         closeLikeCancel: {
                             NotificationCenter.default.post(name: .dictationNoSpeechDetected, object: nil)
                             AppSoundPlayer.shared.play(.dictationCancelled)
-                            overlayController.hideWithCancelAnimation()
+                            overlayController.hide()
                         },
                         showNoSpeechAndDismiss: {
                             NotificationCenter.default.post(name: .dictationNoSpeechDetected, object: nil)
@@ -479,31 +480,20 @@ extension DictationSessionController {
             let recovery = self.stoppedAudioRecovery
             let saveContext = self.dictationSaveContext(text: text)
             stopTiming.finalizationStartedAt = CFAbsoluteTimeGetCurrent()
-            let finalization = await DictationStopFinalizer.finalize(
-                startSaving: {
-                    return self.startPersistingDictationTranscript(
-                        text: text,
-                        delivery: pasteOutcome.delivery,
-                        recovery: recovery
-                    )
-                },
-                finishSaving: { saveTask in
-                    let result = await saveTask.value
-                    self.publishDictationTranscriptPersistence(result, delivery: pasteOutcome.delivery, context: saveContext)
-                    return result
-                },
-                performAutoEnter: {
-                    stopTiming.autoEnterStartedAt = CFAbsoluteTimeGetCurrent()
-                    let outcome = await self.performAutoEnterIfNeeded(
-                        pasteOutcome: pasteOutcome,
-                        sessionID: taskSessionID
-                    )
-                    stopTiming.autoEnterFinishedAt = CFAbsoluteTimeGetCurrent()
-                    return outcome
-                }
+            // Start the save off the main actor, send Auto Enter, then await the save.
+            let saveTask = self.startPersistingDictationTranscript(
+                text: text,
+                delivery: pasteOutcome.delivery,
+                recovery: recovery
             )
-            let autoSendOutcome = finalization.autoEnterOutcome
-            let saveResult = finalization.saveResult
+            stopTiming.autoEnterStartedAt = CFAbsoluteTimeGetCurrent()
+            let autoSendOutcome = await self.performAutoEnterIfNeeded(
+                pasteOutcome: pasteOutcome,
+                sessionID: taskSessionID
+            )
+            stopTiming.autoEnterFinishedAt = CFAbsoluteTimeGetCurrent()
+            let saveResult = await saveTask.value
+            self.publishDictationTranscriptPersistence(saveResult, delivery: pasteOutcome.delivery, context: saveContext)
             guard DictationSessionCompletionPolicy.canPublish(
                 sessionID: taskSessionID, currentSessionID: self.currentDictationSessionID,
                 isDictating: self.isDictating, cancelled: Task.isCancelled
@@ -577,34 +567,7 @@ extension DictationSessionController {
                 autoSendExpected: self.autoSendRequestDecision.expected,
                 autoSendKey: self.autoSendRequestDecision.key
             ).addingPendingAudioNotice(saveResult.pendingAudioRetention != nil)
-            DictationQueuedStartPolicy.presentDelivery(
-                deliveryPresentation,
-                DictationQueuedStartPolicy.DeliveryOverlaySteps(
-                    showSuccess: { overlayController.showSuccessAndDismiss(title: $0) },
-                    // The kind says whether a press for the next take can replace it.
-                    showClipboardNotice: { overlayController.showClipboardNotice($0, kind: $1) },
-                    // The island also shows the words and a Paste button.
-                    showNotPasted: { message, unconfirmed in
-                        self.showNotPasted(
-                            text,
-                            message: message,
-                            unconfirmed: unconfirmed,
-                            overlayController: overlayController
-                        )
-                    },
-                    // The words never went on the clipboard; offer them back.
-                    showClipboardBusy: {
-                        self.showClipboardBusy(
-                            text,
-                            message: $0,
-                            hint: $1,
-                            wordsSaved: saveFailureMessage == nil,
-                            overlayController: overlayController
-                        )
-                    },
-                    showError: { overlayController.showError($0) }
-                )
-            )
+            self.presentDelivery(deliveryPresentation, of: text, wordsSaved: saveFailureMessage == nil)
             if deliveryPresentation.canOfferAudioRetentionRetry { self.showPendingAudioRetention(saveResult) }
             isDictating = false
             appState.logger.log("DICTATION | completed with outcome \(pasteOutcome)")

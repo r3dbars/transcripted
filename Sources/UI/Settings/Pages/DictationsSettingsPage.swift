@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// The Settings > Dictations page. One card per saved dictation, grouped by
@@ -13,7 +14,7 @@ struct DictationsSettingsPage: View {
     @ObservedObject var homeViewModel: HomeViewModel
     let homeCopiedRowID: String?
     /// All-time totals from the Stats snapshot; nil until it has loaded.
-    var libraryTotals: StatsLibraryTotals? = nil
+    let libraryTotals: StatsLibraryTotals?
     let onStartDictation: () -> Void
     /// The dictation key and how it starts (hold or tap), for the empty state.
     let keyHint: TodayKeyHint
@@ -22,18 +23,17 @@ struct DictationsSettingsPage: View {
     let dictationRowMenuItems: (SavedDictationEntry) -> [HomeRowMenuItem]
     /// Deletes a single dictation entry reversibly and stages the undo offer
     /// with `CaptureUndoManager.shared` (the shell owns the disk mutation).
-    /// `nil` hides Delete from the card's ⋯ menu entirely.
-    var onDeleteDictation: ((SavedDictationEntry) -> Void)? = nil
+    let onDeleteDictation: (SavedDictationEntry) -> Void
     /// Why Transcribe again can't run right now (dictating, recording,
     /// loading models, finishing a meeting), or nil when it can.
     var transcribeAgainUnavailableReason: String? = nil
-    /// Local STT over 16 kHz mono samples. nil hides Transcribe again.
-    var transcribeSamples: (([Float]) async throws -> String)? = nil
+    /// Local STT over 16 kHz mono samples.
+    let transcribeSamples: ([Float]) async throws -> String
     /// Shows a Transcribe again failure; the closure retries, and is nil when
     /// trying again can't help (the audio or the entry is gone).
-    var onTranscribeAgainFailure: ((String, (() -> Void)?) -> Void)? = nil
+    let onTranscribeAgainFailure: (String, (() -> Void)?) -> Void
     /// Read when the page disappears: false means the window closed.
-    var windowIsOpen: () -> Bool = { true }
+    let windowIsOpen: () -> Bool
 
     @StateObject private var playback = DictationPlaybackController()
     @StateObject private var audioInfo = DictationAudioInfoStore()
@@ -89,13 +89,11 @@ struct DictationsSettingsPage: View {
             clock = .current()
             search.resumeIfStale()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in
-            clock = .current()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange).receive(on: DispatchQueue.main)) { _ in
-            clock = .current()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification).receive(on: DispatchQueue.main)) { _ in
+        .onReceive(Publishers.Merge3(
+            NotificationCenter.default.publisher(for: .NSCalendarDayChanged),
+            NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange),
+            NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification)
+        ).receive(on: DispatchQueue.main)) { _ in
             clock = .current()
         }
         // Session changes affect the two card shells involved. Seeks and
@@ -236,17 +234,16 @@ struct DictationsSettingsPage: View {
     private func transcribeAgainAvailability(for entry: SavedDictationEntry) -> DictationTranscribeAgainPolicy.Availability {
         DictationTranscribeAgainPolicy.availability(
             entryID: entry.id,
-            hasAudio: transcribeSamples != nil && audioInfo.info(for: entry)?.isAvailable == true,
+            hasAudio: audioInfo.info(for: entry)?.isAvailable == true,
             runningEntryID: transcribeAgain.runningEntryID,
             globalUnavailableReason: transcribeAgainUnavailableReason
         )
     }
 
     private func startTranscribeAgain(_ entry: SavedDictationEntry) {
-        guard let transcribeSamples,
-              DictationTranscribeAgainPolicy.isEnabled(transcribeAgainAvailability(for: entry)) else { return }
+        guard transcribeAgainAvailability(for: entry) == .available else { return }
         guard let url = audioInfo.playableURL(for: entry) else {
-            onTranscribeAgainFailure?(DictationTranscribeAgainPolicy.missingAudio.message, nil)
+            onTranscribeAgainFailure(DictationTranscribeAgainPolicy.missingAudio.message, nil)
             return
         }
         transcribeAgain.start(
@@ -254,7 +251,7 @@ struct DictationsSettingsPage: View {
             audioURL: url,
             transcribe: transcribeSamples,
             onFailure: { failure in
-                onTranscribeAgainFailure?(failure.message, failure.canRetry ? { startTranscribeAgain(entry) } : nil)
+                onTranscribeAgainFailure(failure.message, failure.canRetry ? { startTranscribeAgain(entry) } : nil)
             }
         )
     }
@@ -273,7 +270,7 @@ struct DictationsSettingsPage: View {
                 HomeRowMenuItem(
                     title: title,
                     symbolName: "arrow.clockwise",
-                    isEnabled: DictationTranscribeAgainPolicy.isEnabled(availability),
+                    isEnabled: availability == .available,
                     automationIdentifier: DictationRowMenuIdentifier.transcribeAgain
                 ) {
                     startTranscribeAgain(entry)
@@ -292,14 +289,12 @@ struct DictationsSettingsPage: View {
             )
         })
 
-        if let onDeleteDictation {
-            items.append(
-                HomeRowMenuItem(title: "Delete", symbolName: "trash", isDestructive: true) {
-                    playback.stop(entryID: entry.id)
-                    onDeleteDictation(entry)
-                }
-            )
-        }
+        items.append(
+            HomeRowMenuItem(title: "Delete", symbolName: "trash", isDestructive: true) {
+                playback.stop(entryID: entry.id)
+                onDeleteDictation(entry)
+            }
+        )
 
         return items
     }

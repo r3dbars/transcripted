@@ -11,9 +11,6 @@ struct QuietMeetingSpeakerLabel: View {
     /// The fixed name column, or nil to size to the name (the Meetings card's
     /// inline "Name text" lines).
     var columnWidth: CGFloat? = 116
-    /// The faint chevron beside the name when the pointer is elsewhere. The
-    /// Meetings transcript hides it until hover, so lines read as "Name words".
-    var showsChevronAtRest = true
     let onAssign: (HomeMeetingSpeakerAssignment, @escaping (Bool) -> Void) -> Void
 
     init(
@@ -21,14 +18,12 @@ struct QuietMeetingSpeakerLabel: View {
         knownPeople: [SpeakerNameChoice],
         isSavedPerson: Bool,
         columnWidth: CGFloat? = 116,
-        showsChevronAtRest: Bool = true,
         onAssign: @escaping (HomeMeetingSpeakerAssignment, @escaping (Bool) -> Void) -> Void
     ) {
         self.identity = identity
         self.knownPeopleProvider = { knownPeople }
         self.isSavedPerson = isSavedPerson
         self.columnWidth = columnWidth
-        self.showsChevronAtRest = showsChevronAtRest
         self.onAssign = onAssign
     }
 
@@ -37,14 +32,12 @@ struct QuietMeetingSpeakerLabel: View {
         knownPeopleProvider: @escaping () -> [SpeakerNameChoice],
         isSavedPerson: Bool,
         columnWidth: CGFloat? = 116,
-        showsChevronAtRest: Bool = true,
         onAssign: @escaping (HomeMeetingSpeakerAssignment, @escaping (Bool) -> Void) -> Void
     ) {
         self.identity = identity
         self.knownPeopleProvider = knownPeopleProvider
         self.isSavedPerson = isSavedPerson
         self.columnWidth = columnWidth
-        self.showsChevronAtRest = showsChevronAtRest
         self.onAssign = onAssign
     }
 
@@ -70,7 +63,7 @@ struct QuietMeetingSpeakerLabel: View {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 8, weight: .semibold))
                         .foregroundStyle(speakerColor.opacity(0.75))
-                        .opacity((isHovering || showsPicker) ? 1 : (showsChevronAtRest ? 0.34 : 0))
+                        .opacity((isHovering || showsPicker) ? 1 : 0)
                 }
             }
             .frame(maxWidth: columnWidth == nil ? nil : .infinity, alignment: .leading)

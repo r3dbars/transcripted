@@ -8,7 +8,6 @@
 import AppKit
 import TranscriptedCore
 
-@available(macOS 14.0, *)
 extension NotchIslandSpeakerReviewView {
     // MARK: Recognized names without a clip
 

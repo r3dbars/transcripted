@@ -23,7 +23,6 @@ final class LiveMeetingCaptionSampleQueue: @unchecked Sendable {
     }
 
     var count: Int { lock.withLock { stored } }
-    var allocatedCapacity: Int { lock.withLock { ring.count } }
 
     func append(_ newSamples: [Float]) {
         guard !newSamples.isEmpty else { return }

@@ -31,81 +31,69 @@ extension EmbeddingClusterer {
     static let collapsedSplitInterleavedRunCount = 3
     static let collapsedSplitMinSegmentsPerGroup = 2
     static let collapsedSplitMinSecondsPerGroup = 8.0
-    /// One pass over the IDs that already exist. Newly created IDs and an ID
-    /// that just split are not visited again, so one collapsed cluster cannot
-    /// fragment into 3–5 speakers across rounds.
-    static let collapsedSplitMaxRounds = 1
 
-    /// Split speaker IDs whose per-segment embeddings are bimodal.
+    /// Split speaker IDs whose per-segment embeddings are bimodal. One pass over
+    /// the IDs that already exist: newly created IDs and an ID that just split are
+    /// not visited again, so one collapsed cluster cannot fragment into 3–5 speakers.
     static func splitCollapsedSpeakers(
         segments: [SpeakerSegment],
         maxBetween: Float,
         minSeparation: Float = collapsedSplitMinSeparation,
         minSegmentsPerGroup: Int = collapsedSplitMinSegmentsPerGroup,
-        minSecondsPerGroup: Double = collapsedSplitMinSecondsPerGroup,
-        maxRounds: Int = collapsedSplitMaxRounds
+        minSecondsPerGroup: Double = collapsedSplitMinSecondsPerGroup
     ) -> [SpeakerSegment] {
         guard segments.count >= minSegmentsPerGroup * 2 else { return segments }
         var result = segments
         var nextSpeakerId = (segments.map(\.speakerId).max() ?? 0) + 1
-        var alreadySplit: Set<Int> = []
 
-        for _ in 0..<maxRounds {
-            let groups = Dictionary(grouping: result.indices, by: { result[$0].speakerId })
-            var didSplit = false
-            for speakerId in groups.keys.sorted() {
-                guard !alreadySplit.contains(speakerId) else { continue }
-                guard let indices = groups[speakerId] else { continue }
-                let usable = usableMembers(indices: indices, segments: result, minCount: minSegmentsPerGroup * 2)
-                guard usable.count >= minSegmentsPerGroup * 2 else { continue }
-                let embeddings = usable.map(\.embedding)
-                let weights = usable.map(\.duration)
-                guard let part = SpeakerEmbeddingBimodality.partition(
-                    embeddings: embeddings,
-                    maxBetween: maxBetween,
-                    minSeparation: minSeparation,
-                    minCount: minSegmentsPerGroup,
-                    weights: weights
-                ) else { continue }
+        let groups = Dictionary(grouping: result.indices, by: { result[$0].speakerId })
+        for speakerId in groups.keys.sorted() {
+            guard let indices = groups[speakerId] else { continue }
+            let usable = usableMembers(indices: indices, segments: result, minCount: minSegmentsPerGroup * 2)
+            guard usable.count >= minSegmentsPerGroup * 2 else { continue }
+            let embeddings = usable.map(\.embedding)
+            let weights = usable.map(\.duration)
+            guard let part = SpeakerEmbeddingBimodality.partition(
+                embeddings: embeddings,
+                maxBetween: maxBetween,
+                minSeparation: minSeparation,
+                minCount: minSegmentsPerGroup,
+                weights: weights
+            ) else { continue }
 
-                let leftSeconds = part.left.reduce(0.0) { $0 + usable[$1].duration }
-                let rightSeconds = part.right.reduce(0.0) { $0 + usable[$1].duration }
-                guard leftSeconds >= minSecondsPerGroup, rightSeconds >= minSecondsPerGroup else { continue }
+            let leftSeconds = part.left.reduce(0.0) { $0 + usable[$1].duration }
+            let rightSeconds = part.right.reduce(0.0) { $0 + usable[$1].duration }
+            guard leftSeconds >= minSecondsPerGroup, rightSeconds >= minSecondsPerGroup else { continue }
 
-                let runs = temporalRunCount(
-                    left: part.left,
-                    right: part.right,
-                    members: usable,
-                    segments: result
-                )
-                let requiredSeparation = runs >= collapsedSplitInterleavedRunCount
-                    ? minSeparation
-                    : max(minSeparation, collapsedSplitSegregatedMinSeparation)
-                guard part.separation >= requiredSeparation else { continue }
+            let runs = temporalRunCount(
+                left: part.left,
+                right: part.right,
+                members: usable,
+                segments: result
+            )
+            let requiredSeparation = runs >= collapsedSplitInterleavedRunCount
+                ? minSeparation
+                : max(minSeparation, collapsedSplitSegregatedMinSeparation)
+            guard part.separation >= requiredSeparation else { continue }
 
-                let (keep, splitOff) = part.left.count >= part.right.count
-                    ? (part.left, part.right)
-                    : (part.right, part.left)
-                let newId = nextSpeakerId
-                nextSpeakerId += 1
-                for local in splitOff {
-                    let index = usable[local].index
-                    result[index] = result[index].withSpeakerId(newId)
-                }
-                alreadySplit.insert(speakerId)
-                alreadySplit.insert(newId)
-                didSplit = true
-                AppLogger.transcription.info("Split collapsed speaker cluster", [
-                    "originalSpk": "spk\(speakerId)",
-                    "newSpk": "spk\(newId)",
-                    "kept": "\(keep.count)",
-                    "split": "\(splitOff.count)",
-                    "between": String(format: "%.3f", part.between),
-                    "separation": String(format: "%.3f", part.separation),
-                    "runs": "\(runs)"
-                ])
+            let (keep, splitOff) = part.left.count >= part.right.count
+                ? (part.left, part.right)
+                : (part.right, part.left)
+            let newId = nextSpeakerId
+            nextSpeakerId += 1
+            for local in splitOff {
+                let index = usable[local].index
+                result[index] = result[index].withSpeakerId(newId)
             }
-            if !didSplit { break }
+            AppLogger.transcription.info("Split collapsed speaker cluster", [
+                "originalSpk": "spk\(speakerId)",
+                "newSpk": "spk\(newId)",
+                "kept": "\(keep.count)",
+                "split": "\(splitOff.count)",
+                "between": String(format: "%.3f", part.between),
+                "separation": String(format: "%.3f", part.separation),
+                "runs": "\(runs)"
+            ])
         }
         return result
     }

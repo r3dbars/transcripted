@@ -72,17 +72,6 @@ final class BrowserShortcutLookupCache {
         }
     }
 
-    /// Also accepts a known classification from the detector's existing entry point.
-    func noteActivation(bundleID: String, provider: MeetingPromptProvider, at: Date) {
-        if entries[bundleID]?.task != nil || entries[bundleID]?.provider != provider {
-            entries[bundleID]?.task?.cancel()
-            let entry = Entry()
-            entry.provider = provider
-            entries[bundleID] = entry
-        }
-        recordActivation(bundleID: bundleID, provider: provider, at: at)
-    }
-
     private func recordActivation(bundleID: String, provider: MeetingPromptProvider, at: Date) {
         guard recentActivation.map({ at >= $0.at }) ?? true else { return }
         recentActivation = Activation(bundleID: bundleID, provider: provider, at: at)

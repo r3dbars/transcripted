@@ -1,82 +1,9 @@
 import Foundation
 
-/// A pure, allocation-free "is this async completion still current, or has it been
-/// superseded" counter.
-///
-/// The tree re-implements this exact question — "did something newer start before
-/// my async work finished?" — roughly three dozen times as raw `Int`/`UInt64`
-/// fields with hand-placed `guard x == y` checks (e.g. `NotchIslandController
-/// .hideGeneration`, `HomeViewModel.refreshGeneration`, `STTRouter
-/// .backgroundWarmupGeneration`, `WhisperEngine.initializationGeneration`). Every
-/// one of those sites hand-rolls the same three moves — bump, capture, compare —
-/// with subtly different semantics at the edges (does a bump also fence out
-/// current holders? does a successful comparison consume anything?). This type
-/// names those moves once so a reader only has to learn the vocabulary a single
-/// time.
-///
-/// `SupersessionEpoch` intentionally carries **no isolation opinion** — no lock,
-/// no `@MainActor`. Every migrated call site so far is a `@MainActor`-hosted
-/// field (mirroring `ParakeetRecoveryState`, which is a plain `Equatable` struct
-/// mutated only under its host's own confinement). The host is responsible for
-/// serializing access, exactly as it already does for the raw counter it
-/// replaces.
-///
-/// ### Vocabulary
-///
-/// - `begin()` — "I am starting a new unit of work; give me a token that proves
-///   I am the current owner." Mirrors the bump-then-capture pairs at
-///   `HomeViewModel.loadCurrentLimits` (`refreshGeneration += 1; let generation =
-///   refreshGeneration`), `SpeakerPeopleSettingsViewModel.refresh`,
-///   `TranscriptedSettingsView.refreshHomeDashboard`, `STTRouter
-///   .scheduleSelectedModelWarmup`, and `WhisperEngine.initialize`.
-/// - `snapshot()` — "let me read the current token without claiming ownership of
-///   anything." For a caller that captures the current token before kicking
-///   off an animation, purely to compare against later — the capture site
-///   never "began" a unit of work via a bump of its own.
-/// - `isCurrent(_:)` — a pure, repeatable "is this token still the live one?"
-///   check. Mirrors the several independent guard checks scattered through
-///   `WhisperEngine.load(model:generation:)`, each of which re-checks the same
-///   captured generation at a different suspension point without consuming
-///   anything.
-/// - `invalidate()` — "something reset or is starting over, and nobody in
-///   particular owns the new epoch." Mirrors the bare `hideGeneration += 1` when
-///   `NotchIslandController` shows the island, and the `cleanup()`/`cancel()`
-///   bumps in `STTRouter`, `WhisperEngine`,
-///   and `HomeViewModel` that exist purely to fence out whatever async work was
-///   previously in flight.
-/// - `finishIfCurrent(_:)` — "my owned unit of work reached its terminal
-///   outcome; tell me whether I am still allowed to publish it." Does **not**
-///   bump — the epoch stays open for whatever comes next. Mirrors the
-///   `generation == self.refreshGeneration` / `generation == self
-///   .backgroundWarmupGeneration` checks that gate applying a `Task`'s result in
-///   `HomeViewModel`, `SpeakerPeopleSettingsViewModel`, `TranscriptedSettingsView
-///   .refreshHomeDashboard`, and `STTRouter.scheduleSelectedModelWarmup`, and the
-///   `initializationGeneration == generation` check at the very end of
-///   `WhisperEngine.initialize` that decides whether the caller still owns
-///   clearing its own tracking fields.
-/// - `supersedeIfCurrent(_:)` — a terminal outcome that must also fence out every
-///   other holder of the current token, e.g. a timeout that "wins" the race and
-///   needs to make sure the original attempt can no longer publish anything late.
-///   Mirrors `ParakeetRecoveryState.timeoutRecovery(generation:)`, which compares
-///   against the current generation and then bumps it in the same operation
-///   (`guard generation == self.generation, isRecovering else { return false };
-///   self.generation &+= 1; ...; return true`).
-/// - `predictedNext()` — names the "predict the generation a stop is about to
-///   mint" pattern used at `MeetingCaptureBridge.stopAndAwaitFiles`, which reads
-///   `audio.currentRecordingSessionGeneration &+ 1` to pre-register the
-///   generation a synchronous `audio.stop()` call is about to produce, before
-///   that call actually bumps it. **Hazard:** the prediction is only valid if
-///   nothing else can bump the epoch between the call to `predictedNext()` and
-///   the actual `begin()`/bump that is expected to produce the predicted value
-///   — exactly as `MeetingCaptureBridge` relies on `audio.stop()` being the very
-///   next synchronous statement after computing `stopGeneration`. Do not cache a
-///   `predictedNext()` result across a suspension point or any code that could
-///   itself call `begin()`/`invalidate()`/`supersedeIfCurrent(_:)`.
-///
-/// All arithmetic uses `&+` — this is a long-running counter for in-process
-/// liveness checks, not an identity that must never repeat, so overflow wrapping
-/// (once every ~584 billion years at 1 bump/ns) is an accepted, deliberate
-/// behavior rather than a bug to guard against.
+/// A pure, allocation-free "has this async completion been superseded?" counter:
+/// bump (`begin`/`invalidate`), capture (`snapshot`), compare (`isCurrent`).
+/// It carries no isolation of its own; the host serializes access. All arithmetic
+/// uses `&+`, so the counter wraps rather than traps on overflow.
 public struct SupersessionEpoch: Equatable, Sendable {
     /// An opaque, comparable point-in-time reading of a `SupersessionEpoch`.
     ///
@@ -84,13 +11,7 @@ public struct SupersessionEpoch: Equatable, Sendable {
     /// `begin()`, `snapshot()`, or `predictedNext()`), which keeps arbitrary code
     /// from constructing a token that happens to compare equal by accident.
     ///
-    /// `rawValue` is exposed read-only for logging/telemetry interop — several
-    /// existing call sites already thread a raw `UInt64` generation number
-    /// through structured log context (e.g. `MeetingCaptureBridge`'s
-    /// `"stopGeneration"` / `"currentGeneration"` log fields, and
-    /// `ParakeetZombieRecoveryTerminal.generation`). Migrated call sites that
-    /// need to log a generation number can read `token.rawValue` instead of
-    /// reintroducing a parallel raw counter just for logging.
+    /// `rawValue` is exposed read-only for logging.
     public struct Token: Equatable, Sendable {
         public let rawValue: UInt64
 
@@ -105,14 +26,6 @@ public struct SupersessionEpoch: Equatable, Sendable {
 
     public init() {
         current = Token(rawValue: 0)
-    }
-
-    /// Test-only escape hatch for constructing an epoch already positioned at an
-    /// arbitrary raw generation, so wraparound behavior can be exercised without
-    /// looping `begin()` `UInt64.max` times. Not public — reachable only from
-    /// within this module, e.g. via `@testable import`.
-    init(testRawValue: UInt64) {
-        current = Token(rawValue: testRawValue)
     }
 
     /// Starts a new epoch that the caller now owns, and returns the token that
@@ -210,23 +123,6 @@ public struct ClaimSlot<Payload> {
         let displaced = entry?.payload
         entry = (token, payload)
         return displaced
-    }
-
-    /// Removes and returns the stored payload only if it is currently owned by
-    /// `token`; leaves the slot untouched and returns `nil` otherwise. The
-    /// compare-and-consume operation — call this from the one place that is
-    /// allowed to claim the payload for `token`.
-    public mutating func takeIfOwned(by token: SupersessionEpoch.Token) -> Payload? {
-        guard let entry, entry.token == token else { return nil }
-        self.entry = nil
-        return entry.payload
-    }
-
-    /// Reads the stored payload without removing it, only if it is currently
-    /// owned by `token`.
-    public func peekIfOwned(by token: SupersessionEpoch.Token) -> Payload? {
-        guard let entry, entry.token == token else { return nil }
-        return entry.payload
     }
 
     /// Removes and returns whatever is stored, regardless of which token owns

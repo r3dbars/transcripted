@@ -4,18 +4,9 @@ import Observation
 @Observable
 @MainActor
 final class TranscriptedSettingsNavigationModel {
-    typealias PageViewSink = @MainActor (TranscriptedSettingsPage, String) -> Void
-    typealias NavigationSink = @MainActor (
-        ProductUsageTelemetry.Destination,
-        ProductUsageTelemetry.Destination,
-        ProductUsageTelemetry.NavigationSource
-    ) -> Void
-
-    private let pageViewSink: PageViewSink
-    private let navigationSink: NavigationSink
-    var selectedPage: TranscriptedSettingsPage
-    var presentedPage: TranscriptedSettingsPage
-    var presentationSource: String
+    var selectedPage: TranscriptedSettingsPage = .home
+    var presentedPage: TranscriptedSettingsPage = .home
+    var presentationSource = "unknown"
     var presentationID = UUID()
     /// True from `present()` until the window closes (not minimized or hidden).
     /// Work done for a window nobody can see is gated on it.
@@ -55,17 +46,6 @@ final class TranscriptedSettingsNavigationModel {
         homeRevealMeetingToken += 1
     }
 
-    /// Bumped by Today's dictation clicks. The shell waits for the entry
-    /// with this id to load on Dictations, then scrolls to it (mount-safe
-    /// `.task(id:)`, like the meeting reveal).
-    var dictationRevealToken = 0
-    private(set) var dictationRevealEntryID: String?
-
-    func requestDictationReveal(entryID: String) {
-        dictationRevealEntryID = entryID
-        dictationRevealToken += 1
-    }
-
     /// Call from a control or window presentation with its known source, never from render callbacks.
     /// A retired page (`.files`) lands on the page that replaced it.
     func select(_ requested: TranscriptedSettingsPage, source: ProductUsageTelemetry.NavigationSource) {
@@ -73,7 +53,7 @@ final class TranscriptedSettingsNavigationModel {
         let previous = selectedPage
         updateSelection(page, source: source)
         if previous != page {
-            pageViewSink(page, "navigation")
+            trackPageView(page, source: "navigation")
         }
     }
 
@@ -105,31 +85,23 @@ final class TranscriptedSettingsNavigationModel {
         presentationSource = source
         presentationID = UUID()
         beforePageView()
-        pageViewSink(page, source)
+        trackPageView(page, source: source)
     }
 
     private func updateSelection(_ page: TranscriptedSettingsPage, source: ProductUsageTelemetry.NavigationSource) {
-        navigationSink(page.telemetryDestination, selectedPage.telemetryDestination, source)
+        ProductUsageTelemetry.trackNavigation(
+            destination: page.telemetryDestination,
+            previous: selectedPage.telemetryDestination,
+            source: source
+        )
         selectedPage = page
         onSelect?()
     }
 
-    init(
-        selectedPage: TranscriptedSettingsPage = .home,
-        pageViewSink: @escaping PageViewSink = { page, source in
-            AnalyticsReporter.track("settings_page_viewed", properties: [
-                "page_id": page.analyticsValue,
-                "source": source,
-            ])
-        },
-        navigationSink: @escaping NavigationSink = { destination, previous, source in
-            ProductUsageTelemetry.trackNavigation(destination: destination, previous: previous, source: source)
-        }
-    ) {
-        self.pageViewSink = pageViewSink
-        self.navigationSink = navigationSink
-        self.selectedPage = selectedPage
-        self.presentedPage = selectedPage
-        self.presentationSource = "unknown"
+    private func trackPageView(_ page: TranscriptedSettingsPage, source: String) {
+        AnalyticsReporter.track("settings_page_viewed", properties: [
+            "page_id": page.analyticsValue,
+            "source": source,
+        ])
     }
 }

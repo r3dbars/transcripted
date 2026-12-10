@@ -1,22 +1,6 @@
-// ParakeetSharedMeetingMicBridge.swift
-// Borrowed-mic dictation bridging for ParakeetEngine, split out of
-// ParakeetEngine.swift (codebase audit 2026-08-05 follow-up wave — same
-// extension-file pattern as ParakeetDeviceRecovery.swift and
-// ParakeetModelLifecycle.swift).
-//
-// When a meeting already owns the microphone, dictation borrows the
-// meeting's live mic stream instead of starting its own AVAudioEngine.
-// This file owns that bridge: starting/finishing a borrowed-mic recording,
-// receiving relayed PCM buffers and level updates, resuming regular mic
-// capture when the meeting ends first, and resolving/finalizing stale
-// claims whose minting meeting session died (see SharedMeetingMicClaim.swift
-// for the handshake rationale).
-//
-// These are internal collaborator methods on ParakeetEngine — ParakeetEngine
-// remains the public-API owner and MainActor home for this state
-// (`sharedMeetingMicClaim`, `sharedMeetingMicRecorder`,
-// `sharedMeetingMicTransition`); this file just groups the shared-mic slice
-// of its implementation.
+// Borrowed-mic dictation: when a meeting already owns the microphone,
+// dictation borrows its live mic stream instead of starting its own
+// AVAudioEngine (see SharedMeetingMicClaim.swift for the handshake).
 
 @preconcurrency import AVFoundation
 import Foundation

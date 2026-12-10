@@ -15,23 +15,13 @@
 //     mic and the shared device hands us a quiet copy). No system-wide side
 //     effects.
 //
-//   - Apple voice processing (VPIO): we enable
-//     setVoiceProcessingEnabled(true) on our AVAudioEngine input nodes so we
-//     get our own AGC'd copy from the OS. This fixes issue #500 most
-//     completely for Safari/Firefox calls. macOS treats any VPIO holder as a
-//     voice-comms app and can duck audio playback from other apps, so a
-//     desktop call app open at start keeps it off. An explicit Boost can
-//     still arm it past an open call app that isn't on the mic, and hands
-//     the mic back if one joins a call (see `MicrophoneSharingPolicy`).
+//   - Apple voice processing (VPIO): our input nodes get the OS's AGC'd copy.
+//     macOS can duck other apps' audio while VPIO is held, so a desktop call
+//     app open at start keeps it off (see `MicrophoneSharingPolicy`).
 //
-// Default-off so existing users on v1.1.24 (where VPIO was unconditionally
-// armed) get the un-ducked behavior on upgrade. Users who specifically need
-// the VPIO path for Safari/Firefox WebRTC meetings can pick it in Settings.
-// The in-meeting Boost Mic prompt arms VPIO for that one meeting only and
-// never saves this preference: before 1.1.63 it did, which left call audio
-// quieter in every later meeting (Matthew) and fought Zoom for the mic (Don).
-// `migrateBoostedVoiceProcessingIfNeeded` moves those saved choices back to
-// software autogain once.
+// The in-meeting Boost Mic prompt arms VPIO for one meeting only and never
+// saves this mode; `migrateBoostedVoiceProcessingIfNeeded` moves older saved
+// Boost choices back to software autogain once.
 
 import Foundation
 
@@ -41,10 +31,6 @@ enum MicrophoneProcessingMode: String, CaseIterable, Identifiable {
     case appleVoiceProcessing = "apple_voice_processing"
 
     var id: String { rawValue }
-
-    var usesSoftwareAutogain: Bool {
-        self == .softwareAGC
-    }
 
     var allowsSoftwareAutogainFallback: Bool {
         self != .none
@@ -106,10 +92,6 @@ enum MicrophoneProcessingPreferences {
         NotificationCenter.default.post(name: .microphoneProcessingPrefsDidChange, object: nil)
     }
 
-    static func isSoftwareAutogainEnabled(userDefaults: UserDefaults = .standard) -> Bool {
-        mode(userDefaults: userDefaults).usesSoftwareAutogain
-    }
-
     /// Whether Apple's AUVoiceProcessingIO (VPIO) is armed on Transcripted's
     /// mic engines. Default: false. Read once at recording start; changes
     /// during a session do not take effect until the next recording, except
@@ -118,13 +100,6 @@ enum MicrophoneProcessingPreferences {
     /// `.standard` global state.
     static func isVoiceProcessingEnabled(userDefaults: UserDefaults = .standard) -> Bool {
         mode(userDefaults: userDefaults).usesAppleVoiceProcessing
-    }
-
-    static func setVoiceProcessingEnabled(
-        _ enabled: Bool,
-        userDefaults: UserDefaults = .standard
-    ) {
-        setMode(enabled ? .appleVoiceProcessing : .softwareAGC, userDefaults: userDefaults)
     }
 
     // MARK: - One-time move off a saved Boost

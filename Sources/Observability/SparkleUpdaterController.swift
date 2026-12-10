@@ -168,10 +168,6 @@ final class SparkleUpdaterController: NSObject, ObservableObject {
         }
     }
 
-    func setBackgroundUpdateCheckDeferral(_ shouldDefer: @escaping () -> Bool) {
-        shouldDeferBackgroundUpdateCheck = shouldDefer
-    }
-
     /// Starts Sparkle if it isn't running yet. Every user update action calls
     /// this first, so a click during the launch quiet period still works.
     func startUpdaterIfNeeded() {
@@ -605,10 +601,6 @@ final class SparkleUpdaterController: NSObject, ObservableObject {
         trackUpdateCheckFinished(result: "up_to_date", state: state, version: nil)
     }
 
-    func markUpdateCheckFailed(from updater: SPUUpdater) {
-        markUpdateCheckFailed(from: updater, error: nil)
-    }
-
     func markUpdateCheckFailed(
         from updater: SPUUpdater,
         error: (any Error)?,
@@ -641,10 +633,6 @@ final class SparkleUpdaterController: NSObject, ObservableObject {
         let canCheckForUpdates = updater.canCheckForUpdates || isAwaitingDeferredStart
         let state: UpdateStatus.State = canCheckForUpdates ? .readyToCheck : .unknown
         setUpdateStatus(state, canCheckForUpdates: canCheckForUpdates)
-    }
-
-    func versionString(for item: SUAppcastItem) -> String {
-        Self.displayVersionString(for: item)
     }
 
     private func scheduleObservedUpdateCheckTimeout() {

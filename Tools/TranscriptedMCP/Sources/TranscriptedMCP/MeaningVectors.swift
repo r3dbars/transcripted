@@ -417,17 +417,6 @@ extension MeaningStore {
         return stamps
     }
 
-    /// Ids of the passages whose text holds an FTS5 match expression.
-    func passageIDs(matching expression: String) -> Set<Int64> {
-        queue.sync {
-            var ids: Set<Int64> = []
-            try? rowsLocked("SELECT rowid FROM meaning_texts_fts WHERE meaning_texts_fts MATCH ?", [.text(expression)]) { stmt in
-                ids.insert(sqlite3_column_int64(stmt, 0))
-            }
-            return ids
-        }
-    }
-
     /// Populates a flat `[UInt16]` term-bitmask array of length `ids.count` for
     /// `expressions` directly inside the SQLite step loop under one queue sync.
     func passageCoverageMasks(

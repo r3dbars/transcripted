@@ -64,19 +64,17 @@ extension Audio {
         }
     }
 
-    /// Internal `@testable` seam only. An unpublished or replaced engine
-    /// returns nil, except while a recovery is still building its graph:
-    /// that engine may be published next, so keep the 6×0.5s
-    /// `waitForRecovery` retry for it. The watchdog covers a still-stopped mic.
-    @discardableResult
+    /// An unpublished or replaced engine is ignored, except while a recovery
+    /// is still building its graph: that engine may be published next, so
+    /// keep the 6×0.5s `waitForRecovery` retry for it. The watchdog covers a
+    /// still-stopped mic.
     func checkMicEngineConfigurationChange(
         changedEngineID: ObjectIdentifier,
         sessionGeneration: UInt64,
         isRecording: Bool,
         bufferCountAtChange: Int,
-        remainingRecoveryWaits: Int,
-        applyRecovery: Bool = true
-    ) -> MicEngineConfigurationChangePolicy.Decision? {
+        remainingRecoveryWaits: Int
+    ) {
         let expectedRate = monoOutputFormat?.sampleRate
         let (matchesPublished, changedEngineIsRunning, liveFormatMatchesRecording) = withAudioGraphLock {
             guard let published = engine, ObjectIdentifier(published) == changedEngineID
@@ -99,7 +97,7 @@ extension Audio {
             guard isMicRecovering,
                   sessionGeneration == recordingSessionGeneration,
                   remainingRecoveryWaits > 0
-            else { return nil }
+            else { return }
             scheduleMicEngineConfigurationCheck(
                 changedEngineID: changedEngineID,
                 sessionGeneration: sessionGeneration,
@@ -107,7 +105,7 @@ extension Audio {
                 delay: MicEngineConfigurationChangePolicy.recoveryWaitSeconds,
                 remainingRecoveryWaits: remainingRecoveryWaits - 1
             )
-            return .waitForRecovery
+            return
         }
         let decision = MicEngineConfigurationChangePolicy.decision(
             sessionIsCurrent: sessionGeneration == recordingSessionGeneration,
@@ -115,10 +113,7 @@ extension Audio {
             isSystemSleeping: isSystemSleepPending(for: sessionGeneration),
             isRecovering: isMicRecovering,
             changedEngineIsRunning: changedEngineIsRunning,
-            deliveredNewBuffer: MicRecoveryReadinessPolicy.deliveredNewBuffer(
-                before: bufferCountAtChange,
-                after: micBufferCount
-            ),
+            deliveredNewBuffer: micBufferCount > bufferCountAtChange,
             liveFormatMatchesRecording: liveFormatMatchesRecording,
             secondsSinceLastRecoveryEnded: lastRecoveryEndTime.map {
                 Date().timeIntervalSince($0)
@@ -153,8 +148,7 @@ extension Audio {
             } else {
                 AppLogger.audioMic.warning("Audio route change stopped the microphone; recovering now")
             }
-            if applyRecovery { recoverFromDeviceChange(sessionGeneration: sessionGeneration) }
+            recoverFromDeviceChange(sessionGeneration: sessionGeneration)
         }
-        return decision
     }
 }

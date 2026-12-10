@@ -27,7 +27,7 @@ final class RuntimeDiagnostics {
 
         if let previous = RuntimeDiagnosticsStore.load(from: markerURL),
            RuntimeDiagnosticsStore.shouldReportUncleanShutdown(previous: previous) {
-            let context = RuntimeDiagnosticsStore.contextForUncleanShutdown(previous: previous)
+            let context = RuntimeDiagnosticsStore.runtimeContext(for: previous)
             EventReporter.shared.capture(
                 level: .warning,
                 engine: "app",

@@ -10,30 +10,15 @@ struct EmbeddingProcessStamp: Codable, Equatable, Sendable {
     var startMicroseconds: Int64
 
     var token: String { "\(pid):\(startSeconds):\(startMicroseconds)" }
+}
 
-    init(pid: Int32, startSeconds: Int64, startMicroseconds: Int64) {
-        self.pid = pid
-        self.startSeconds = startSeconds
-        self.startMicroseconds = startMicroseconds
-    }
-
+extension EmbeddingProcessStamp {
     init?(token: String) {
         let parts = token.split(separator: ":").map(String.init)
         guard parts.count == 3, let pid = Int32(parts[0]), pid > 1,
               let seconds = Int64(parts[1]), let micros = Int64(parts[2]) else { return nil }
         self.init(pid: pid, startSeconds: seconds, startMicroseconds: micros)
     }
-}
-
-/// Answers "is this recorded process still the one that was recorded".
-protocol EmbeddingProcessProbing: Sendable {
-    func isAlive(_ stamp: EmbeddingProcessStamp) -> Bool
-    func isListening(pid: Int32, port: Int) -> Bool
-}
-
-struct EmbeddingSystemProbe: EmbeddingProcessProbing {
-    func isAlive(_ stamp: EmbeddingProcessStamp) -> Bool { EmbeddingProcesses.isAlive(stamp) }
-    func isListening(pid: Int32, port: Int) -> Bool { EmbeddingProcesses.holdsListeningSocket(pid: pid, port: port) }
 }
 
 struct EmbeddingSpawnRequest {
@@ -154,6 +139,16 @@ enum EmbeddingProcesses {
 
     // MARK: - Ports and keys
 
+    /// 127.0.0.1 at `port`.
+    static func loopbackAddress(port: Int) -> sockaddr_in {
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = in_port_t(UInt16(port).bigEndian)
+        address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        return address
+    }
+
     /// A loopback port the kernel picked from its (randomized) ephemeral
     /// range and that nothing held a moment ago. A port taken in between
     /// makes the server exit early; the supervisor tells that apart from a
@@ -162,11 +157,7 @@ enum EmbeddingProcesses {
         let descriptor = socket(AF_INET, SOCK_STREAM, 0)
         guard descriptor >= 0 else { return nil }
         defer { close(descriptor) }
-        var address = sockaddr_in()
-        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = 0
-        address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        var address = loopbackAddress(port: 0)
         let bound = withUnsafePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                 bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
@@ -188,11 +179,7 @@ enum EmbeddingProcesses {
         defer { close(descriptor) }
         var reuse: Int32 = 1
         setsockopt(descriptor, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
-        var address = sockaddr_in()
-        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = in_port_t(UInt16(port).bigEndian)
-        address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        var address = loopbackAddress(port: port)
         let result = withUnsafePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                 bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))

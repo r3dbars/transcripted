@@ -8,6 +8,4 @@ import Foundation
 typealias MeetingTitlesModelAsset = PinnedModelAsset
 typealias MeetingTitlesModelFailure = PinnedModelFailure
 typealias MeetingTitlesModelNetworkPolicy = PinnedModelNetworkPolicy
-typealias MeetingTitlesModelFetching = PinnedModelFetching
-typealias URLSessionMeetingTitlesModelFetcher = URLSessionPinnedModelFetcher
 typealias MeetingTitlesModelStore = PinnedModelStore

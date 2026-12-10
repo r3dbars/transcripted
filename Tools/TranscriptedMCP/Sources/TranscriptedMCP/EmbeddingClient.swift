@@ -110,7 +110,7 @@ final class SharedServerEmbedder: PassageEmbedding, @unchecked Sendable {
         let availability = availability()
         guard availability == .ready else { throw EmbeddingClientError.unavailable(availability) }
         let wait = kind == .query ? timings.queryStartWait : timings.clientWait
-        let deadline = connector.clock.uptime() + wait
+        let deadline = EmbeddingClock.uptime() + wait
         do {
             return try await embedOnce(inputs, kind: kind, deadline: deadline)
         } catch let error as URLError where Self.isConnectionLoss(error) {
@@ -155,7 +155,7 @@ final class SharedServerEmbedder: PassageEmbedding, @unchecked Sendable {
         case .documents:
             return timings.documentsRequest
         case .query:
-            return min(timings.queryRequest, max(1, deadline - connector.clock.uptime()))
+            return min(timings.queryRequest, max(1, deadline - EmbeddingClock.uptime()))
         }
     }
 

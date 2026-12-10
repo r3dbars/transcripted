@@ -225,9 +225,6 @@ extension TranscriptionTaskManager {
                 self?.displayStatus = .transcribing(progress: progress)
             }
         )
-        if let observer = await MainActor.run(body: { self.pipelineResultObserver }) {
-            observer(result)
-        }
 
         // Classify local speakers when local-speaker split ran, mirroring
         // `transcribeMultichannelPipeline`'s Phase 1.6. When `splitLocalSpeakers` is false,
@@ -454,14 +451,7 @@ extension TranscriptionTaskManager {
                 }
                 try await rollback.checkCancellation()
 
-                let reviewListsRecognizedVoices = await MainActor.run {
-                    self.reviewListsRecognizedVoicesProvider?() ?? false
-                }
-                if SpeakerNamingPolicy.shouldQueueSpeakerReview(
-                    askedVoices: namingEntries.count,
-                    recognizedVoices: 0,
-                    reviewListsRecognizedVoices: reviewListsRecognizedVoices
-                ) {
+                if !namingEntries.isEmpty {
                     let allProfiles = speakerDB.allSpeakers()
                     let confirmationIdentity = await MainActor.run { self.confirmationMeetingId(for: taskId) }
                     let earnsConfirmationByProfile = Self.confirmationEligibilityAfterSave(

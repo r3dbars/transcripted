@@ -151,13 +151,6 @@ enum TranscriptionLanguagePreferences {
         normalizedLanguageCode(userDefaults.string(forKey: preferenceKey) ?? automaticValue)
     }
 
-    @discardableResult
-    static func setPreferredLanguageCode(_ rawValue: String, userDefaults: UserDefaults = .standard) -> Bool {
-        guard isSupportedPreference(rawValue) else { return false }
-        userDefaults.set(rawValue, forKey: preferenceKey)
-        return true
-    }
-
     static func effectiveLanguageCode(
         for model: TranscriptionModelChoice,
         userDefaults: UserDefaults = .standard

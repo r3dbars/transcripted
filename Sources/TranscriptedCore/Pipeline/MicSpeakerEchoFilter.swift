@@ -45,17 +45,6 @@ import Foundation
 /// said. A trimmed
 /// line gets the estimated times of the words that stay.
 ///
-/// Measured with the real pipeline (Parakeet, Nemotron) on a three-minute
-/// meeting played through MacBook Pro speakers, with a second voice taking
-/// turns on the mic: duplicated words 265 → 29 at 75% volume and 16 → 19 at
-/// 45%, where it doesn't help (split mode 261 → 16 and 34 → 20). With no echo (the same voice, no
-/// speakers) every transcript came out word for word the same. What's left
-/// is echo the rules above couldn't tell apart from the local user (short
-/// matches, a negation beside an echoed phrase, too little call speech for
-/// the loudness proof); when in doubt, the local user's words are kept. When both sides talk over each other
-/// nonstop the mic follows the local voice, not the call, so most of the
-/// echo there is kept too.
-///
 /// Pure and dependency-free. Text never leaves this type; callers log counts.
 enum MicSpeakerEchoFilter {
     struct Line: Equatable, Sendable {

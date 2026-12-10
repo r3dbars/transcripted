@@ -45,7 +45,7 @@ struct MeetingAudioSourceMenu: View {
             // menu itself, since a borderless menu can drop its label's frame.
             .frame(minHeight: LibraryTokens.minimumHitTarget)
             .contentShape(Rectangle())
-            .help(MeetingAudioSourceTitle.help(sourceStems: choices.map { MeetingAudioPlaybackLoadingPolicy.sourceStem(ofChoiceID: $0.id) }))
+            .help(Self.help(sourceStems: choices.map { MeetingAudioPlaybackLoadingPolicy.sourceStem(ofChoiceID: $0.id) }))
             .accessibilityLabel(Text("Audio track: \(Self.title(for: selectedChoice))"))
             .accessibilityIdentifier("transcripted.home.meeting.audio-source")
         }
@@ -54,25 +54,16 @@ struct MeetingAudioSourceMenu: View {
     /// The mic track is you and call audio is everyone else, so the picker
     /// says that instead of naming devices.
     static func title(for choice: MeetingAudioPlaybackChoice) -> String {
-        MeetingAudioSourceTitle.title(
-            sourceStem: MeetingAudioPlaybackLoadingPolicy.sourceStem(ofChoiceID: choice.id),
-            fallback: choice.title
-        )
-    }
-}
-
-enum MeetingAudioSourceTitle {
-    static func title(sourceStem: String, fallback: String) -> String {
-        switch sourceStem {
+        switch MeetingAudioPlaybackLoadingPolicy.sourceStem(ofChoiceID: choice.id) {
         case "microphone": return "You"
         case "system_audio": return "Others"
-        default: return fallback
+        default: return choice.title
         }
     }
 
     /// The picker's tooltip names only what its menu lists: a meeting with no
     /// kept mix offers just the two tracks.
-    static func help(sourceStems: [String]) -> String {
+    private static func help(sourceStems: [String]) -> String {
         sourceStems.contains("playback")
             ? "Play the mix, just you, or just the others"
             : "Play just you or just the others"
