@@ -739,7 +739,7 @@ struct TranscriptedSettingsView: View {
                 let payload = try await Task.detached(priority: .userInitiated) {
                     try HomeMeetingDeletion.trash(item)
                 }.value
-                libraryTotals.noteLibraryChange()  // it's in the Trash: recount
+                noteLibraryChangeByApp()  // it's in the Trash: recount
                 MeetingAudioPlayback.shared.stopIfActive(attachmentIDs: Set(payload.plan.audioAttachmentIDs))
                 captureUndo.stage(
                     id: item.id,

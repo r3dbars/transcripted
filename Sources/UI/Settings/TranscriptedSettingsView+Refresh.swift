@@ -429,14 +429,24 @@ extension TranscriptedSettingsView {
     /// library, a sync client) post no notification, so the header counts and
     /// Stats would stay on their last read. The watch re-arms when the library
     /// moves (the `.task` id); a hidden window only marks the counts stale.
+    /// The app's own writes are heard too but already re-read the library, so
+    /// only bursts from outside refresh (one save, one read).
     func watchLibraryFolderForOutsideChanges() async {
         // Pure path math from the `.task` id: no disk access on the main actor,
         // and watching never creates the folders.
         let library = captureLibraryURL
         let folders = [FileManager.meetingsDirectory(in: library), FileManager.dictationsDirectory(in: library)]
-        for await _ in LibraryFolderWatcher.changes(in: folders, within: library) {
-            refreshRecentCaptures(isLibraryChange: true)
+        await LibraryOutsideChangeFilter.watch(folders: folders, within: library) { fromOutside in
+            guard fromOutside else { return }
+            refreshRecentCaptures(isLibraryChange: true, heardFromOutside: true)
         }
+    }
+
+    /// The app changed the library outside `refreshRecentCaptures` (a meeting
+    /// going to the Trash): recount, and tell the folder watch it was ours.
+    func noteLibraryChangeByApp() {
+        libraryTotals.noteLibraryChange()
+        NotificationCenter.default.post(name: .captureLibraryChangedByApp, object: nil)
     }
 
     func updateLibraryVisibility() {
@@ -459,7 +469,7 @@ extension TranscriptedSettingsView {
     /// them once, while their last snapshot remains available for the first frame.
     func refreshRecentCaptures(
         force: Bool = false, reloadDashboard: Bool = true, isLibraryChange: Bool = false,
-        preservingVisibleState: Bool = false, recountTotals: Bool = true
+        preservingVisibleState: Bool = false, recountTotals: Bool = true, heardFromOutside: Bool = false
     ) {
         // Saves, deletes, restores and a new presentation can change the
         // counts; mark them stale before showing reads them. `recountTotals:
@@ -467,6 +477,11 @@ extension TranscriptedSettingsView {
         // observes `.dictationTranscriptDidSave` itself, and a meeting delete
         // recounts at trash time), so one change costs one read.
         if recountTotals, force || isLibraryChange { libraryTotals.noteLibraryChange() }
+        // This change is the app's own and re-read here, so the folder watch
+        // doesn't read it again when it hears the same write.
+        if isLibraryChange, !heardFromOutside {
+            NotificationCenter.default.post(name: .captureLibraryChangedByApp, object: nil)
+        }
         updateLibraryVisibility()
         guard navigation.isWindowOpen else { return }
         if navigation.selectedPage == .today {

@@ -299,6 +299,81 @@ func testPageScaffoldPresentation() async {
         }
     }
 
+    await runSuite("Library watch - the app's own save reads the library once; a file from outside still re-reads") {
+        await withLibraryFixtureAsync { root in
+            let meetings = root.appendingPathComponent("meetings", isDirectory: true)
+            let dictations = root.appendingPathComponent("dictations", isDirectory: true)
+            for folder in [meetings, dictations] {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            }
+            let center = NotificationCenter()
+            let probe = LibraryTotalsLoaderProbe()
+            let model = LibraryTotalsModel(loader: probe.loader, notificationCenter: center)
+            model.setShown(true)
+            await model.settle()
+            let bursts = BurstLog()
+            // The shell's wiring: a burst from outside marks the counts stale.
+            let watch = startLibraryWatch(folders: [meetings, dictations], within: root, center: center) { fromOutside in
+                bursts.note(fromOutside: fromOutside)
+                if fromOutside { model.noteLibraryChange() }
+            }
+            defer { watch.cancel() }
+
+            // The watch arms asynchronously; an outside file proves it's live.
+            let heardOutside = await pollUntilBurst(bursts) { attempt in
+                writeFile(in: meetings, attempt: attempt)
+            }
+            assertTrue(heardOutside, "a file arriving from outside is heard")
+            await waitUntilBurstsQuiet(bursts)
+            await model.settle()
+            assertEqual(bursts.outside, bursts.total, "an outside file counts as outside")
+            let beforeSave = probe.loads
+
+            // One in-app dictation save: the writer renames its day file into
+            // dictations/, then the app posts its save notification.
+            let burstsBeforeSave = bursts.total
+            _ = try DictationTranscriptWriter.save(
+                text: "Synthetic fixture words for one save.",
+                sourceAppName: "Fixture App",
+                sourceBundleID: nil,
+                delivery: .pasted,
+                directory: dictations
+            )
+            center.post(name: .dictationTranscriptDidSave, object: nil)
+            let heardSave = await waitForBurst(bursts, after: burstsBeforeSave)
+            assertTrue(heardSave, "the watch hears the app's own write")
+            await waitUntilBurstsQuiet(bursts)
+            await waitForLoads(probe, model: model, atLeast: beforeSave + 1)
+            await yieldToMainActor()
+            await model.settle()
+            assertEqual(probe.loads, beforeSave + 1, "one in-app dictation save reads the library once")
+
+            // A rename the shell refreshes for itself (no save notification).
+            let beforeRename = probe.loads
+            let burstsBeforeRename = bursts.total
+            let renamed = meetings.appendingPathComponent("renamed-by-app.md")
+            try FileManager.default.moveItem(at: meetings.appendingPathComponent("extracted-0.md"), to: renamed)
+            model.noteLibraryChange()
+            center.post(name: .captureLibraryChangedByApp, object: nil)
+            let heardRename = await waitForBurst(bursts, after: burstsBeforeRename)
+            assertTrue(heardRename, "the watch hears the app's own rename")
+            await waitUntilBurstsQuiet(bursts)
+            await yieldToMainActor()
+            await model.settle()
+            assertEqual(probe.loads, beforeRename + 1, "an in-app rename reads the library once")
+
+            // A file synced in from outside, with no notification, still re-reads.
+            let beforeOutside = probe.loads
+            let burstsBeforeOutside = bursts.total
+            try "x".write(to: dictations.appendingPathComponent("synced-in.md"), atomically: true, encoding: .utf8)
+            let heardSync = await waitForBurst(bursts, after: burstsBeforeOutside)
+            assertTrue(heardSync, "the watch hears a file from outside")
+            await waitForLoads(probe, model: model, atLeast: beforeOutside + 1)
+            await model.settle()
+            assertEqual(probe.loads, beforeOutside + 1, "a file from outside re-reads the library")
+        }
+    }
+
     await runSuite("LibraryFolderWatcher - the watch follows a folder that disappears and returns") {
         await withLibraryFixtureAsync { root in
             let meetings = root.appendingPathComponent("meetings", isDirectory: true)
@@ -360,6 +435,62 @@ private func listen(to folders: [URL], within root: URL, count: HeardCount) -> T
     let stream = LibraryFolderWatcher.changes(in: folders, within: root, settleInterval: 0.02)
     return Task.detached {
         for await _ in stream { count.bump() }
+    }
+}
+
+/// The shell's watch, on a private notification center.
+@MainActor
+private func startLibraryWatch(
+    folders: [URL], within root: URL, center: NotificationCenter,
+    onBurst: @escaping @MainActor (_ fromOutside: Bool) -> Void
+) -> Task<Void, Never> {
+    Task { @MainActor in
+        await LibraryOutsideChangeFilter.watch(
+            folders: folders, within: root, notificationCenter: center, settleInterval: 0.05, onBurst: onBurst
+        )
+    }
+}
+
+@MainActor
+private final class BurstLog {
+    private(set) var total = 0
+    private(set) var outside = 0
+    func note(fromOutside: Bool) {
+        total += 1
+        if fromOutside { outside += 1 }
+    }
+}
+
+/// Keeps making the change until one more burst arrives, capped.
+@MainActor
+private func pollUntilBurst(_ bursts: BurstLog, makeChange: (Int) -> Void) async -> Bool {
+    let baseline = bursts.total
+    for attempt in 0..<pollAttempts {
+        makeChange(attempt)
+        try? await Task.sleep(nanoseconds: pollSpacingNanoseconds)
+        if bursts.total > baseline { return true }
+    }
+    return false
+}
+
+/// Waits, by outcome and bounded, for a burst after `count`.
+@MainActor
+private func waitForBurst(_ bursts: BurstLog, after count: Int) async -> Bool {
+    for _ in 0..<pollAttempts where bursts.total <= count {
+        try? await Task.sleep(nanoseconds: pollSpacingNanoseconds)
+    }
+    return bursts.total > count
+}
+
+/// Lets a burst finish arriving before the next step. Bounded.
+@MainActor
+private func waitUntilBurstsQuiet(_ bursts: BurstLog) async {
+    var last = bursts.total
+    var quietTicks = 0
+    for _ in 0..<pollAttempts where quietTicks < 3 {
+        try? await Task.sleep(nanoseconds: pollSpacingNanoseconds)
+        quietTicks = bursts.total == last ? quietTicks + 1 : 0
+        last = bursts.total
     }
 }
 
