@@ -154,12 +154,9 @@ final class MeetingSessionController: ObservableObject {
     /// Failed-meeting queue/persistence/retry bookkeeping (audit 2026-07-08
     /// wave 2, W2-B). Plain owned object — this controller stays the single
     /// ObservableObject; `failedMeetings` below is still published here.
-    /// Laziness lets the store receive narrow weak callbacks after this
-    /// controller has finished initializing, without an unowned back-reference
-    /// or an implicitly-unwrapped stored property.
+    /// Lazy so the store can take weak callbacks once init has finished.
     private(set) lazy var failedMeetingStore = makeFailedMeetingStore()
-    /// Background-transcription queue/dispatch bookkeeping (audit 2026-07-08
-    /// wave 2, W2-B). Plain owned object, same rationale as above.
+    /// Background-transcription queue/dispatch bookkeeping (audit 2026-07-08 W2-B); same rationale.
     private(set) var transcriptionQueue: TranscriptionQueueCoordinator!
 
     var cancellables: Set<AnyCancellable> = []
@@ -178,10 +175,8 @@ final class MeetingSessionController: ObservableObject {
         didSet { cancelFailureRestore.terminalOutcomeChanged() }
     }
     var cancelFailureRestore = MeetingCancelFailureRestore()
-    /// Set when the last finished job was dropped by "skip meetings with no
-    /// real talk" (it ends as `.discarded`): the minimum, in seconds, that it
-    /// fell under. The island reads it for its notice, "Skipped — under 30 s
-    /// of talk". Cleared when the next job starts.
+    /// Set when "skip meetings with no real talk" dropped the last job: the
+    /// minimum seconds it fell under (the island notice). Cleared on the next job.
     var lastLowSpeechSkipSeconds: Int?
     var activeTranscriptionCaptureDiagnostics: [String: String]?
     var activeDetectedPromptRecordingTelemetryProperties: [String: String]?
