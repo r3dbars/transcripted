@@ -34,6 +34,8 @@ public final class SpeakerDatabase: @unchecked Sendable {
     // performMutationBatch. The batch promotes the failure to a thrown error so
     // its caller can roll back related transcript changes.
     var pendingMutationError: SQLiteOperationError?
+    // Nesting depth of `refusingStrayCommits`; only the outermost scope owns the commit hook.
+    var strayCommitGuardDepth = 0
     let dbPath: URL
     /// Cosine bars of the voiceprint model this database holds (one database file per model).
     /// Used by the decisions made inside the store: the multi-exemplar same-condition bar on

@@ -90,6 +90,43 @@ final class SpeakerBatchRollbackTests: XCTestCase {
         XCTAssertEqual(storedOnDisk(created.id)?.disputeCount, 0)
     }
 
+    func testAMergeAfterTheBatchRolledBackDoesNotCommitOnItsOwn() {
+        let database = SpeakerDatabase(path: path)
+        let kept = database.addOrUpdateSpeaker(embedding: vector(0.1))
+        let absorbed = database.addOrUpdateSpeaker(embedding: vector(0.3))
+        let failing = database.addOrUpdateSpeaker(embedding: vector(0.7))
+
+        // Updating `failing` rolls the batch back. The merge that follows then
+        // finds the connection in autocommit and opens its own transaction,
+        // which must not commit while the batch it belongs to has failed.
+        exec(database, """
+        CREATE TRIGGER fail_one BEFORE UPDATE ON speakers
+        WHEN OLD.id = '\(failing.id.uuidString)'
+        BEGIN SELECT RAISE(ROLLBACK, 'forced'); END;
+        """)
+        var mergeError: Error?
+        XCTAssertThrowsError(try database.performMutationBatch {
+            database.incrementDisputeCount(id: failing.id)
+            do {
+                try database.mergeProfiles(sourceId: absorbed.id, into: kept.id)
+            } catch {
+                mergeError = error
+            }
+            database.setDisplayName(id: kept.id, name: "Avery Example")
+        })
+        exec(database, "DROP TRIGGER fail_one")
+
+        XCTAssertNotNil(mergeError)
+        XCTAssertTrue(isAutocommit(database))
+        XCTAssertNotNil(storedOnDisk(absorbed.id))
+        XCTAssertNil(storedOnDisk(kept.id)?.displayName)
+        XCTAssertEqual(storedOnDisk(failing.id)?.disputeCount, 0)
+
+        // The commit guard is gone once the batch ends.
+        database.setDisplayName(id: kept.id, name: "Avery Example")
+        XCTAssertEqual(storedOnDisk(kept.id)?.displayName, "Avery Example")
+    }
+
     func testASpeakerUpdateThatFailsReturnsTheStoredProfile() {
         let database = SpeakerDatabase(path: path)
         let created = database.addOrUpdateSpeaker(embedding: vector(0.1))

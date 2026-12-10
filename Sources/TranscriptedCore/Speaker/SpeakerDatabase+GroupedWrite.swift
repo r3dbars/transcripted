@@ -44,10 +44,23 @@ extension SpeakerDatabase {
     /// own. With the hook in place those commits turn into rollbacks, and the
     /// unit's own `COMMIT` then fails, so it lands whole or not at all. The
     /// hook is gone before the caller's `COMMIT`. Call on `queue`.
+    ///
+    /// Reentrant: after the outer transaction has been rolled back, a nested
+    /// write (a merge inside the batch) sees autocommit and opens its own
+    /// transaction. Only the outermost scope installs and removes the hook, so
+    /// that nested `COMMIT` is refused too instead of landing on its own.
     func refusingStrayCommits(_ body: () throws -> Void) rethrows {
         guard let db else { return try body() }
-        sqlite3_commit_hook(db, { _ in 1 }, nil)
-        defer { sqlite3_commit_hook(db, nil, nil) }
+        if strayCommitGuardDepth == 0 {
+            sqlite3_commit_hook(db, { _ in 1 }, nil)
+        }
+        strayCommitGuardDepth += 1
+        defer {
+            strayCommitGuardDepth -= 1
+            if strayCommitGuardDepth == 0 {
+                sqlite3_commit_hook(db, nil, nil)
+            }
+        }
         try body()
     }
 
