@@ -195,12 +195,28 @@ enum TranscribeOutputBuilder {
         }
     }
 
+    /// The one JSON document `transcribe --json` prints to stdout. One input
+    /// prints its object (nothing if it failed; its own error explains why).
+    /// Several inputs always print an array of the files that finished, even
+    /// when only one or none did, so the shape never depends on failures.
+    static func stdoutJSON(_ outputs: [TranscribeFileOutput], inputCount: Int) throws -> Data? {
+        if inputCount <= 1 {
+            return outputs.isEmpty ? nil : try encodeJSON(outputs)
+        }
+        return try jsonEncoder().encode(outputs)
+    }
+
     static func encodeJSON(_ outputs: [TranscribeFileOutput]) throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let encoder = jsonEncoder()
         if outputs.count == 1, let only = outputs.first {
             return try encoder.encode(only)
         }
         return try encoder.encode(outputs)
+    }
+
+    private static func jsonEncoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return encoder
     }
 }

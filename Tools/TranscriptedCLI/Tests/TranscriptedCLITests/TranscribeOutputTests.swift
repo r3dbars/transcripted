@@ -260,4 +260,31 @@ final class TranscribeOutputTests: XCTestCase {
         let object = try JSONSerialization.jsonObject(with: data)
         XCTAssertEqual((object as? [[String: Any]])?.count, 2)
     }
+
+    // A script reading `transcribe a b --json` iterates an array. The shape
+    // must not flip to a bare object when only one of several inputs finishes.
+    func testStdoutJSONForSeveralInputsIsAlwaysAnArray() throws {
+        let finished = TranscribeFileOutput(
+            file: "/a.wav", text: "a", durationSeconds: 1, processingSeconds: 1,
+            speedFactor: 1, confidence: 1, segments: []
+        )
+        let oneOfTwo = try XCTUnwrap(TranscribeOutputBuilder.stdoutJSON([finished], inputCount: 2))
+        let oneOfTwoArray = try JSONSerialization.jsonObject(with: oneOfTwo) as? [[String: Any]]
+        XCTAssertEqual(oneOfTwoArray?.map { $0["file"] as? String }, ["/a.wav"])
+
+        let noneOfTwo = try XCTUnwrap(TranscribeOutputBuilder.stdoutJSON([], inputCount: 2))
+        XCTAssertEqual((try JSONSerialization.jsonObject(with: noneOfTwo) as? [Any])?.count, 0)
+    }
+
+    func testStdoutJSONForOneInputStaysAnObject() throws {
+        let finished = TranscribeFileOutput(
+            file: "/a.wav", text: "a", durationSeconds: 1, processingSeconds: 1,
+            speedFactor: 1, confidence: 1, segments: []
+        )
+        let data = try XCTUnwrap(TranscribeOutputBuilder.stdoutJSON([finished], inputCount: 1))
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        XCTAssertEqual(object?["file"] as? String, "/a.wav")
+        // A lone input that failed prints nothing; its own error explains it.
+        XCTAssertNil(try TranscribeOutputBuilder.stdoutJSON([], inputCount: 1))
+    }
 }

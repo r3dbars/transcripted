@@ -171,9 +171,11 @@ struct Transcribe: AsyncParsableCommand {
             return nil
         }
 
-        let stdoutJSONOutputs = outcome.outputs.compactMap { $0 }
-        if !stdoutJSONOutputs.isEmpty {
-            let data = try TranscribeOutputBuilder.encodeJSON(stdoutJSONOutputs)
+        if format == .json, output == nil, batchOutputURLs == nil,
+           let data = try TranscribeOutputBuilder.stdoutJSON(
+               outcome.outputs.compactMap { $0 },
+               inputCount: mediaURLs.count
+           ) {
             print(String(data: data, encoding: .utf8)!)
         }
         if let failure = outcome.failures.first {
