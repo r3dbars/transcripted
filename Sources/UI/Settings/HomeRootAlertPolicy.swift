@@ -49,6 +49,11 @@ enum HomeActionFailureCopy {
     static let detailsTitle = "Copy Details"
     static let acknowledgeTitle = "OK"
 
+    /// Alert titles for a failed meeting delete or rename. Every catch reads
+    /// them from here so one branch can't keep older "Could not" wording.
+    static let deleteMeetingTitle = "Couldn't delete meeting"
+    static let renameMeetingTitle = "Couldn't rename meeting"
+
     /// A failure with nothing to retry and no details to copy closes with a
     /// single OK; a second button would do the same thing.
     static func buttons(canRetry: Bool, hasDetails: Bool) -> HomeFailureAlertButtons {
@@ -83,6 +88,6 @@ enum HomeActionFailureCopy {
            let description = renameError.errorDescription {
             return description
         }
-        return message(forFailureTitle: "Could not rename meeting")
+        return message(forFailureTitle: renameMeetingTitle)
     }
 }

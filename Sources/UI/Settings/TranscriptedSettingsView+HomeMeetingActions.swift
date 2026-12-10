@@ -204,7 +204,7 @@ extension TranscriptedSettingsView {
             } catch {
                 refreshRecentCaptures(isLibraryChange: true)
                 presentHomeActionFailure(
-                    title: "Couldn't rename meeting",
+                    title: HomeActionFailureCopy.renameMeetingTitle,
                     message: HomeActionFailureCopy.renameFailureMessage(for: error),
                     details: error.localizedDescription,
                     retry: {

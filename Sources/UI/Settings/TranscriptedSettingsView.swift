@@ -764,21 +764,21 @@ struct TranscriptedSettingsView: View {
                 // Refreshing the list can't help here; trying the delete again
                 // once transcription finishes can.
                 presentHomeActionFailure(
-                    title: "Could not delete meeting",
+                    title: HomeActionFailureCopy.deleteMeetingTitle,
                     message: HomeMeetingDeletionError.retranscriptionInProgress.localizedDescription,
                     retry: { deleteMeetingWithUndo(item) }
                 )
             } catch let error as HomeMeetingDeletionError {
                 refreshRecentCaptures(isLibraryChange: true)
                 presentHomeActionFailure(
-                    title: "Couldn't delete meeting",
+                    title: HomeActionFailureCopy.deleteMeetingTitle,
                     message: error.localizedDescription,
                     retryTitle: "Refresh meetings",
                     retry: { refreshRecentCaptures(isLibraryChange: true) }
                 )
             } catch {
                 presentHomeDeleteFailure(
-                    title: "Couldn't delete meeting",
+                    title: HomeActionFailureCopy.deleteMeetingTitle,
                     error: error,
                     retry: { deleteMeetingWithUndo(item) }
                 )

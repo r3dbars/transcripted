@@ -68,6 +68,32 @@ func testHomeRootAlertPolicy() {
         )
     }
 
+    runSuite("Every failed meeting delete or rename shows a Couldn't title") {
+        // Each delete catch (Transcribe again still running, a missing file,
+        // anything else) and the rename catch read their title from here, so
+        // the wording can't drift back to "Could not" in one branch.
+        assertEqual(
+            HomeActionFailureCopy.deleteMeetingTitle,
+            "Couldn't delete meeting",
+            "every failed meeting delete uses the same Couldn't title"
+        )
+        assertEqual(
+            HomeActionFailureCopy.renameMeetingTitle,
+            "Couldn't rename meeting",
+            "a failed meeting rename uses the Couldn't title"
+        )
+        assertEqual(
+            HomeActionFailureCopy.message(forFailureTitle: HomeActionFailureCopy.deleteMeetingTitle),
+            "Transcripted couldn't remove this item. Check that your capture folder is available, then try again.",
+            "the shared delete title still routes to the delete message"
+        )
+        assertEqual(
+            HomeActionFailureCopy.message(forFailureTitle: HomeActionFailureCopy.renameMeetingTitle),
+            "Transcripted couldn't rename this meeting. Check that the file is still in your capture folder, then try again.",
+            "the shared rename title still routes to the rename message"
+        )
+    }
+
     runSuite("A rename that can't work yet says why instead of pointing at the capture folder") {
         assertEqual(
             HomeActionFailureCopy.renameFailureMessage(for: HomeMeetingRenameError.retranscriptionInProgress),
