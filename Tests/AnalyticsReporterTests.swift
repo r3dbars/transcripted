@@ -648,6 +648,34 @@ func testAnalyticsReporter() {
         )
     }
 
+    runSuite("A request left over from an earlier reporter never takes the next fixture's scripted response") {
+        // An earlier suite's request can reach the fake transport late, after
+        // the next fixture scripted its responses. It must not eat them.
+        let earlier = makeAnalyticsReporterFixture(responses: [])
+        defer { earlier.cleanup() }
+        let fixture = makeAnalyticsReporterFixture(responses: [.networkFailure])
+        defer { fixture.cleanup() }
+
+        earlier.reporter.trackEvent("app_launched")
+        assertTrue(
+            waitUntil {
+                earlier.reporter.persistPendingCapturesNow()
+                return loadBufferedAnalyticsCaptures(from: earlier.bufferURL).first?.attemptCount == 1
+            },
+            "the earlier reporter's late request was answered"
+        )
+
+        fixture.reporter.trackEvent("app_launched")
+        assertTrue(
+            waitUntil {
+                fixture.reporter.persistPendingCapturesNow()
+                return loadBufferedAnalyticsCaptures(from: fixture.bufferURL).first?.attemptCount == 1
+            },
+            "the current fixture still gets its scripted network failure"
+        )
+        assertEqual(AnalyticsReporterTestURLProtocol.requestCount(), 1, "only the current fixture's request is counted")
+    }
+
     runSuite("AnalyticsReporter persists only sanitized allowlisted retry records") {
         let fixture = makeAnalyticsReporterFixture(responses: [.networkFailure])
         defer { fixture.cleanup() }
@@ -1080,7 +1108,10 @@ private func makeAnalyticsReporterFixture(
     followUpTickInterval: TimeInterval = 60,
     maxFollowUpTicks: Int = AnalyticsReporter.defaultMaxFollowUpTicks
 ) -> AnalyticsReporterFixture {
-    AnalyticsReporterTestURLProtocol.reset(responses: responses)
+    // Each fixture posts to its own path, so a request an earlier reporter
+    // starts late can't take this fixture's scripted responses or counts.
+    let route = "fixture-\(UUID().uuidString)"
+    AnalyticsReporterTestURLProtocol.reset(responses: responses, route: route)
 
     let directory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
         .appendingPathComponent("AnalyticsReporterTests-\(UUID().uuidString)", isDirectory: true)
@@ -1104,7 +1135,7 @@ private func makeAnalyticsReporterFixture(
         makeReporter: {
             AnalyticsReporter(
                 apiKey: "test-api-key",
-                captureHost: captureHost,
+                captureHost: captureHost + "/" + route,
                 session: session,
                 bufferStore: store,
                 userDefaults: defaults,
@@ -1174,7 +1205,9 @@ private func readStringIfPresent(_ url: URL) -> String? {
     return String(data: data, encoding: .utf8)
 }
 
-private func waitUntil(timeout: TimeInterval = 2, condition: () -> Bool) -> Bool {
+// Only a ceiling for a broken run; a passing wait returns as soon as the
+// condition holds, so the margin is wide for a busy Mac.
+private func waitUntil(timeout: TimeInterval = 10, condition: () -> Bool) -> Bool {
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
         if condition() {
@@ -1191,6 +1224,10 @@ private final class AnalyticsReporterTestURLProtocol: URLProtocol {
     private static var requests: [URLRequest] = []
     private static var payloads: [[String: Any]] = []
     private static var stopped = 0
+    /// Path segment of the newest fixture; requests without it are strays.
+    private static var activeRoute: String?
+    /// The fixture route this request was recorded under; nil for a stray.
+    private var recordedRoute: String?
 
     static func stoppedCount() -> Int {
         lock.lock()
@@ -1204,8 +1241,9 @@ private final class AnalyticsReporterTestURLProtocol: URLProtocol {
         return payloads
     }
 
-    static func reset(responses: [AnalyticsReporterTestResponse]) {
+    static func reset(responses: [AnalyticsReporterTestResponse], route: String) {
         lock.lock()
+        self.activeRoute = route
         self.responses = responses
         self.requests = []
         self.payloads = []
@@ -1229,8 +1267,14 @@ private final class AnalyticsReporterTestURLProtocol: URLProtocol {
     }
 
     override func startLoading() {
-        let response = Self.nextResponse(recording: request)
-        switch response {
+        guard let recorded = Self.nextResponse(recording: request) else {
+            // A leftover request from an earlier fixture: fail it without
+            // touching the current fixture's script or counts.
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
+        recordedRoute = recorded.route
+        switch recorded.response {
         case .networkFailure:
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
         case .hang:
@@ -1250,11 +1294,15 @@ private final class AnalyticsReporterTestURLProtocol: URLProtocol {
 
     override func stopLoading() {
         Self.lock.lock()
-        Self.stopped += 1
+        // A hung request from an earlier fixture that times out later
+        // doesn't count as this fixture's cancel.
+        if let recordedRoute, recordedRoute == Self.activeRoute {
+            Self.stopped += 1
+        }
         Self.lock.unlock()
     }
 
-    private static func nextResponse(recording request: URLRequest) -> AnalyticsReporterTestResponse {
+    private static func nextResponse(recording request: URLRequest) -> (response: AnalyticsReporterTestResponse, route: String)? {
         var body = request.httpBody ?? Data()
         if body.isEmpty, let stream = request.httpBodyStream {
             stream.open()
@@ -1268,10 +1316,14 @@ private final class AnalyticsReporterTestURLProtocol: URLProtocol {
         }
         let payload = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
         lock.lock()
+        guard let activeRoute, request.url?.path.contains(activeRoute) == true else {
+            lock.unlock()
+            return nil
+        }
         requests.append(request)
         payloads.append(payload)
-        let response = responses.isEmpty ? .status(200) : responses.removeFirst()
+        let response: AnalyticsReporterTestResponse = responses.isEmpty ? .status(200) : responses.removeFirst()
         lock.unlock()
-        return response
+        return (response, activeRoute)
     }
 }
