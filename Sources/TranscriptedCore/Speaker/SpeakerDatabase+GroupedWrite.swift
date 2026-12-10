@@ -36,6 +36,21 @@ extension SpeakerDatabase {
         return (result, false)
     }
 
+    /// Runs the body of an open transaction with every commit refused. Inside a
+    /// live transaction nothing commits anyway, so this changes nothing on the
+    /// normal path. But if a statement error makes SQLite end the transaction
+    /// (disk-full, I/O, a `RAISE(ROLLBACK)`), the connection drops to
+    /// autocommit and each later statement of the unit would commit on its
+    /// own. With the hook in place those commits turn into rollbacks, and the
+    /// unit's own `COMMIT` then fails, so it lands whole or not at all. The
+    /// hook is gone before the caller's `COMMIT`. Call on `queue`.
+    func refusingStrayCommits(_ body: () throws -> Void) rethrows {
+        guard let db else { return try body() }
+        sqlite3_commit_hook(db, { _ in 1 }, nil)
+        defer { sqlite3_commit_hook(db, nil, nil) }
+        try body()
+    }
+
     /// Whether a transaction is open on the connection. Call on `queue`.
     var isInTransaction: Bool {
         db.map { sqlite3_get_autocommit($0) == 0 } ?? false

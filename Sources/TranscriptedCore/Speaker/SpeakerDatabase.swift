@@ -307,7 +307,7 @@ public final class SpeakerDatabase: @unchecked Sendable {
         try executeTransactionControl("BEGIN EXCLUSIVE", operation: "begin speaker transaction")
 
         do {
-            try block()
+            try refusingStrayCommits(block)
         } catch {
             rollbackAfterFailure()
             throw error
@@ -495,24 +495,21 @@ public final class SpeakerDatabase: @unchecked Sendable {
             }
             sqlite3_finalize(statement)
 
+            // The UPDATE did not land, so hand back the profile as stored, never the unsaved blend.
+            guard sqlSucceeded else {
+                AppLogger.speakers.error("CRITICAL: speaker update was NOT persisted to database — returning the stored profile", ["id": existingId.uuidString])
+                return existing
+            }
             var updatedExemplars = existing.exemplars
-            if !sqlSucceeded {
-                AppLogger.speakers.error("CRITICAL: speaker update was NOT persisted to database — returning stale profile", ["id": existingId.uuidString])
-            } else {
-                let inTransaction = isInTransaction
-                recordContributionImpl(profileId: existingId, embedding: embedding, kind: SpeakerProvenanceKind.contribution)
-                // Multi-exemplar voiceprints: fold this confirmed session mean into the profile's
-                // exemplar set so distinct capture conditions (clean in-person vs compressed remote)
-                // are stored separately rather than blended into one mediocre average. Gated on
-                // alpha > 0 — the same write-back quality gate that protects the average — so an
-                // ambiguous/frozen match never seeds or drifts an exemplar either.
-                if alpha > 0, !leftTransaction(since: inTransaction) {
-                    updatedExemplars = updateExemplarsImpl(
-                        profileId: existingId,
-                        newMean: embedding,
-                        average: normalized
-                    )
-                }
+            let inTransaction = isInTransaction
+            recordContributionImpl(profileId: existingId, embedding: embedding, kind: SpeakerProvenanceKind.contribution)
+            // Multi-exemplar voiceprints: fold this confirmed session mean into the profile's
+            // exemplar set so distinct capture conditions (clean in-person vs compressed remote)
+            // are stored separately rather than blended into one mediocre average. Gated on
+            // alpha > 0 — the same write-back quality gate that protects the average — so an
+            // ambiguous/frozen match never seeds or drifts an exemplar either.
+            if alpha > 0, !leftTransaction(since: inTransaction) {
+                updatedExemplars = updateExemplarsImpl(profileId: existingId, newMean: embedding, average: normalized)
             }
 
             return SpeakerProfile(
