@@ -48,9 +48,9 @@ struct SearchInspectFile: Codable {
     let sizeBytes: Int64
     let enabled: Bool
     let indexState: String // "meaning" | "indexing" | "words" | "pending" | "excluded"
-    /// Entries in a dictation or writing day file, from the index; nil for
-    /// meetings and for a file the index hasn't read yet. Additive: the app
-    /// treats a missing key as unknown.
+    /// Entries a dictation or writing day file holds now (from a fresh index
+    /// row, or read from the file when the index is behind); nil for meetings
+    /// and unreadable files. Additive: the app treats a missing key as unknown.
     var entryCount: Int? = nil
 }
 
@@ -400,10 +400,16 @@ enum SearchIndexInspector {
                 indexState = "pending"
             }
 
+            let entryCount = currentEntryCount(
+                url: safeURL,
+                kind: artifactKind,
+                freshEntry: lexicalFresh ? dbEntry : nil
+            )
             let display = displayTitleAndDetail(
                 stem: stem,
                 kind: artifactKind,
                 dbEntry: dbEntry,
+                entryCount: entryCount,
                 parsedTitle: classified.title
             )
 
@@ -419,7 +425,7 @@ enum SearchIndexInspector {
                 sizeBytes: sizeBytes,
                 enabled: enabled,
                 indexState: indexState,
-                entryCount: artifactKind == .meeting ? nil : dbEntry?.entryCount
+                entryCount: entryCount
             ))
         }
 
@@ -469,12 +475,35 @@ enum SearchIndexInspector {
         }
     }
 
+    /// Entries a dictation or writing day file holds right now. A fresh index
+    /// row already knows; a day file that changed since it was indexed, or was
+    /// never indexed, is parsed the same way the indexer reads it, so the
+    /// Agents page never shows an old count or falls back to counting days.
+    private static func currentEntryCount(
+        url: URL,
+        kind: ContextArtifactKind,
+        freshEntry: DatabaseSnapshot.FileInfo?
+    ) -> Int? {
+        guard kind != .meeting else { return nil }
+        if let count = freshEntry?.entryCount { return count }
+        guard let content = CaptureMarkdown.readBoundedContents(of: url) else { return nil }
+        switch kind {
+        case .dictationDay:
+            return CaptureMarkdownParser.parseDictationDay(from: content, markdownURL: url)?.entryCount
+        case .writingDay:
+            return CaptureMarkdownParser.parseWritingDay(from: content, markdownURL: url)?.entryCount
+        case .meeting:
+            return nil
+        }
+    }
+
     // MARK: - Human display formatting
 
     private static func displayTitleAndDetail(
         stem: String,
         kind: ContextArtifactKind,
         dbEntry: DatabaseSnapshot.FileInfo?,
+        entryCount: Int?,
         parsedTitle: String?
     ) -> (title: String, date: String, detail: String) {
         switch kind {
@@ -494,14 +523,14 @@ enum SearchIndexInspector {
         case .dictationDay:
             let date = dbEntry?.date ?? stem.replacingOccurrences(of: "Dictations_", with: "")
             let short = formatShortDate(date) ?? date
-            let count = dbEntry?.entryCount
+            let count = entryCount
             let detail = count.map { $0 == 1 ? "1 note" : "\($0) notes" } ?? short
             return ("\(short) Dictations", date, detail)
 
         case .writingDay:
             let date = dbEntry?.date ?? stem.replacingOccurrences(of: "Writing_", with: "")
             let short = formatShortDate(date) ?? date
-            let count = dbEntry?.entryCount
+            let count = entryCount
             let detail = count.map { $0 == 1 ? "1 note" : "\($0) notes" } ?? short
             return ("\(short) Writing", date, detail)
         }

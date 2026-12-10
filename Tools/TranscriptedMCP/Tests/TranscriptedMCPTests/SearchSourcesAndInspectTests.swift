@@ -210,6 +210,44 @@ final class SearchSourcesAndInspectTests: XCTestCase {
         XCTAssertEqual(snapshot.searchableFiles.first { $0.kind == "dictation" }?.date, "2026-04-07")
     }
 
+    /// A day file that changed after it was indexed (or was never indexed)
+    /// still reports the entries it holds now, so the Agents page cards don't
+    /// show the index's old count or switch to counting days.
+    func testInspectorCountsCurrentEntriesForDayFilesTheIndexHasNotCaughtUpWith() throws {
+        let dictationURL = dictationsDir.appendingPathComponent("Dictations_2026-04-07.md")
+        let oneEntry = [("dictation-20260407-091500-000", "2026-04-07T09:15:00-0500", "Morning note",
+                         "Ship the follow-up note to product today", "Slack", "copied")]
+        try makeDictationDayJSON(entries: oneEntry).write(to: dictationURL, atomically: true, encoding: .utf8)
+        let directories = TranscriptedDataDirectories(
+            meetingDirs: [meetingsDir], dictationDirs: [dictationsDir], writingDirs: [writingDir], indexDir: indexDir
+        )
+        let index = try TranscriptIndex(indexDir: indexDir)
+        try index.reconcile(meetingDirs: [meetingsDir], dictationDirs: [dictationsDir], writingDirs: [writingDir])
+
+        // A second entry lands after indexing; nothing reconciles the index.
+        try makeDictationDayJSON().write(to: dictationURL, atomically: true, encoding: .utf8)
+        let indexedAt = try XCTUnwrap(
+            FileManager.default.attributesOfItem(atPath: dictationURL.path)[.modificationDate] as? Date
+        )
+        try FileManager.default.setAttributes(
+            [.modificationDate: indexedAt.addingTimeInterval(60)], ofItemAtPath: dictationURL.path
+        )
+        // A writing day the index has never read.
+        try makeWritingDayMarkdown().write(
+            to: writingDir.appendingPathComponent("Writing_2026-09-25.md"), atomically: true, encoding: .utf8
+        )
+
+        let snapshot = SearchIndexInspector.inspect(directories: directories, supportRoot: supportRoot)
+        let dictation = try XCTUnwrap(snapshot.searchableFiles.first { $0.kind == "dictation" })
+        XCTAssertEqual(dictation.indexState, "pending")
+        XCTAssertEqual(dictation.entryCount, 2, "counts the day file's entries, not the stale index row")
+        XCTAssertEqual(dictation.detail, "2 notes")
+
+        let writing = try XCTUnwrap(snapshot.searchableFiles.first { $0.kind == "writing" })
+        XCTAssertEqual(writing.indexState, "pending")
+        XCTAssertEqual(writing.entryCount, 2, "an unindexed writing day still reports its entries")
+    }
+
     func testDisabledMeetingsDoNotLeakInReadDictationWhoIsOrEmptyMixedResults() throws {
         try writeSampleLibrary()
 
