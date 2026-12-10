@@ -12,7 +12,9 @@ import Foundation
 /// of files) comes out as one value after the folder has been still for
 /// `settleInterval`. When a folder doesn't exist (yet), the nearest existing
 /// ancestor inside the library root is watched instead, and the watch moves
-/// down onto the folder once it appears.
+/// down onto the folder once it appears. The root itself is watched too, so
+/// the watch follows the library path when the root is deleted, moved aside
+/// or its volume goes away, and picks the library back up when it returns.
 enum LibraryFolderWatcher {
     static let settleInterval: TimeInterval = 0.5
 
@@ -38,6 +40,8 @@ enum LibraryFolderWatcher {
         private var sources: [DispatchSourceFileSystemObject] = []
         private var pending: DispatchWorkItem?
         private var stopped = false
+        /// Whether the last arm found the library root on disk.
+        private var rootPresent = true
 
         init(folders: [URL], root: URL, settleInterval: TimeInterval, onChange: @escaping @Sendable () -> Void) {
             self.folders = folders
@@ -81,12 +85,31 @@ enum LibraryFolderWatcher {
             noteEvent()
         }
 
-        private func pickTargets() -> [String] {
-            var watched: [String] = []
+        private struct Target: Equatable {
+            let path: String
+            /// False for the root when it is watched only for going away.
+            let contents: Bool
+        }
+
+        private func pickTargets() -> [Target] {
+            rootPresent = FileManager.default.fileExists(atPath: root.path)
+            guard rootPresent else {
+                // The library itself is gone (deleted, moved aside, volume
+                // unmounted). Watch the closest folder above it that still
+                // exists, so the watch hears the root come back.
+                return [Target(path: nearestExistingParent(of: root).path, contents: true)]
+            }
+            var watched: [Target] = []
             for folder in folders {
-                let path = nearestExistingAncestor(of: folder).path
+                let target = Target(path: nearestExistingAncestor(of: folder).path, contents: true)
                 // Two folders can resolve to the same ancestor; one fd is enough.
-                if !watched.contains(path) { watched.append(path) }
+                if !watched.contains(target) { watched.append(target) }
+            }
+            // The folder descriptors follow their vnodes, so a root that is
+            // deleted or moved aside would leave them on the old folders. Watch
+            // the root for exactly that, without hearing every change inside it.
+            if !watched.contains(where: { $0.path == root.path }) {
+                watched.append(Target(path: root.path, contents: false))
             }
             return watched
         }
@@ -102,15 +125,27 @@ enum LibraryFolderWatcher {
             return url
         }
 
-        private func makeSource(for path: String) -> DispatchSourceFileSystemObject? {
-            let fd = open(path, O_EVTONLY | O_CLOEXEC)
+        /// The closest existing folder above `url`; `/` at worst.
+        private func nearestExistingParent(of url: URL) -> URL {
+            var parent = url.deletingLastPathComponent()
+            while parent.path != "/", !FileManager.default.fileExists(atPath: parent.path) {
+                parent = parent.deletingLastPathComponent()
+            }
+            return parent
+        }
+
+        private func makeSource(for target: Target) -> DispatchSourceFileSystemObject? {
+            let fd = open(target.path, O_EVTONLY | O_CLOEXEC)
             guard fd >= 0 else { return nil }
-            let source = DispatchSource.makeFileSystemObjectSource(
-                fileDescriptor: fd,
-                eventMask: [.write, .extend, .delete, .rename, .link],
-                queue: queue
-            )
-            source.setEventHandler { [weak self] in self?.noteEvent() }
+            // `.revoke` is the volume going away (an external drive ejected).
+            let mask: DispatchSource.FileSystemEvent = target.contents
+                ? [.write, .extend, .delete, .rename, .link, .revoke]
+                : [.delete, .rename, .revoke]
+            let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: mask, queue: queue)
+            source.setEventHandler { [weak self, weak source] in
+                guard let self else { return }
+                if source?.data.contains(.revoke) == true { self.noteRevoke() } else { self.noteEvent() }
+            }
             source.setCancelHandler { close(fd) }
             source.resume()
             return source
@@ -120,13 +155,41 @@ enum LibraryFolderWatcher {
             guard !stopped else { return }
             pending?.cancel()
             let item = DispatchWorkItem { [weak self] in
-                guard let self, !self.stopped else { return }
                 // The folder may have appeared, moved or been replaced.
-                self.rearm()
-                self.onChange()
+                self?.rearmAndReport()
             }
             pending = item
             queue.asyncAfter(deadline: .now() + settleInterval, execute: item)
+        }
+
+        /// The volume under the watch is going away (an eject or unmount).
+        /// Reopening descriptors on it would keep the unmount busy, so let go
+        /// of everything and wait, a bounded number of settles, for the root
+        /// path to disappear; then the watch moves above it like any missing
+        /// root and hears the volume come back.
+        private func noteRevoke(waitsLeft: Int = 10) {
+            guard !stopped else { return }
+            pending?.cancel()
+            cancelSources()
+            let item = DispatchWorkItem { [weak self] in
+                guard let self, !self.stopped else { return }
+                if waitsLeft > 0, FileManager.default.fileExists(atPath: self.root.path) {
+                    self.noteRevoke(waitsLeft: waitsLeft - 1)
+                } else {
+                    self.rearmAndReport()
+                }
+            }
+            pending = item
+            queue.asyncAfter(deadline: .now() + settleInterval, execute: item)
+        }
+
+        private func rearmAndReport() {
+            guard !stopped else { return }
+            let rootWasPresent = rootPresent
+            rearm()
+            // While the root is missing, only the folder above it is heard;
+            // its other traffic says nothing about the library.
+            if rootWasPresent || rootPresent { onChange() }
         }
     }
 }

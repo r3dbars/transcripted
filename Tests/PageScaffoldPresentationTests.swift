@@ -426,6 +426,52 @@ func testPageScaffoldPresentation() async {
             assertTrue(heardInside, "the watch moved down onto the folder that appeared")
         }
     }
+
+    await runSuite("LibraryFolderWatcher - the watch recovers when the library root is deleted and comes back") {
+        await withLibraryFixtureAsync { fixture in
+            // The library root sits inside the fixture so the root itself can go.
+            let library = fixture.appendingPathComponent("library", isDirectory: true)
+            let meetings = library.appendingPathComponent("meetings", isDirectory: true)
+            let dictations = library.appendingPathComponent("dictations", isDirectory: true)
+            for folder in [meetings, dictations] {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            }
+            let heard = HeardCount()
+            let listener = listen(to: [meetings, dictations], within: library, count: heard)
+            defer { listener.cancel() }
+            let armed = await pollUntilHeard(heard) { attempt in writeFile(in: meetings, attempt: attempt) }
+            assertTrue(armed, "the watch hears the library before the root goes")
+            try FileManager.default.removeItem(at: library)
+            let quietWhileGone = await waitUntilQuiet(heard)
+            assertTrue(quietWhileGone, "a missing library root does not report changes over and over")
+            try FileManager.default.createDirectory(at: meetings, withIntermediateDirectories: true)
+            _ = await waitUntilQuiet(heard)
+            let heardInside = await pollUntilHeard(heard) { attempt in writeFile(in: meetings, attempt: attempt) }
+            assertTrue(heardInside, "a file in the recreated library is reported")
+        }
+    }
+
+    await runSuite("LibraryFolderWatcher - the watch follows the library path when the root is replaced") {
+        await withLibraryFixtureAsync { fixture in
+            let library = fixture.appendingPathComponent("library", isDirectory: true)
+            let meetings = library.appendingPathComponent("meetings", isDirectory: true)
+            try FileManager.default.createDirectory(at: meetings, withIntermediateDirectories: true)
+            let heard = HeardCount()
+            let listener = listen(to: [meetings], within: library, count: heard)
+            defer { listener.cancel() }
+            let armed = await pollUntilHeard(heard) { attempt in writeFile(in: meetings, attempt: attempt) }
+            assertTrue(armed, "the watch hears the library before it is replaced")
+            // Move the whole root aside and put a fresh library at its path.
+            // The old folders still exist (under the moved root), so only a
+            // watch on the root itself can tell the path now means something else.
+            let movedAside = fixture.appendingPathComponent("library-old", isDirectory: true)
+            try FileManager.default.moveItem(at: library, to: movedAside)
+            try FileManager.default.createDirectory(at: meetings, withIntermediateDirectories: true)
+            _ = await waitUntilQuiet(heard)
+            let heardInside = await pollUntilHeard(heard) { attempt in writeFile(in: meetings, attempt: attempt) }
+            assertTrue(heardInside, "a file in the replacement library is reported")
+        }
+    }
 }
 
 private let pollAttempts = 40
@@ -515,8 +561,10 @@ private func pollUntilHeard(_ heard: HeardCount, makeChange: (Int) -> Void) asyn
 
 /// Lets earlier events finish settling (and the watch rearm) so they can't be
 /// mistaken for the change under test. Bounded; a quiet stretch ends it early.
+/// Returns whether the values stopped coming before the bound ran out.
 @MainActor
-private func waitUntilQuiet(_ heard: HeardCount) async {
+@discardableResult
+private func waitUntilQuiet(_ heard: HeardCount) async -> Bool {
     var last = heard.value
     var quietTicks = 0
     for _ in 0..<pollAttempts where quietTicks < 3 {
@@ -525,6 +573,7 @@ private func waitUntilQuiet(_ heard: HeardCount) async {
         quietTicks = now == last ? quietTicks + 1 : 0
         last = now
     }
+    return quietTicks >= 3
 }
 
 private final class HeardCount: @unchecked Sendable {
