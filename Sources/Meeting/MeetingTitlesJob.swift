@@ -233,9 +233,11 @@ enum MeetingTitlesJobRunner {
         }
         let replaceableTitle = work.replaceableTitle
         let length = hooks.summaryOptions.length
+        let answeredModel = engine.answeredModelName ?? MeetingTitlesFrontmatterWriter.model
         let written = await Task.detached(priority: .utility) {
             MeetingTitlesFrontmatterWriter.apply(
                 label, replaceableTitle: replaceableTitle, speakers: speakers, summaryLength: length,
+                modelName: answeredModel,
                 at: url, generatedAt: stamp,
                 shouldWrite: { !flag.isCancelled }, isStillCurrent: { Self.readsTheSame($0, as: input) }
             )

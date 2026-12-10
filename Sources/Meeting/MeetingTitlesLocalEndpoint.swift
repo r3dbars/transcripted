@@ -130,6 +130,8 @@ final class MeetingTitlesLocalEndpointClient: MeetingTitlesEngine, @unchecked Se
 
     static func estimatedTokens(_ text: String) -> Int { (text.utf8.count + 2) / 3 }
 
+    var answeredModelName: String? { endpoint.model }
+
     func countTokens(_ text: String) async throws -> Int { Self.estimatedTokens(text) }
 
     func chat(body: Data) async throws -> String {
@@ -199,6 +201,12 @@ final class MeetingTitlesEndpointRoutingHost: MeetingTitlesEngineHost, @unchecke
 final class MeetingTitlesFallbackEngine: MeetingTitlesEngine, @unchecked Sendable {
     private let primary: any MeetingTitlesEngine
     private let fallback: any MeetingTitlesEngineHost
+    private let modelLock = NSLock()
+    private var lastModelName: String?
+
+    var answeredModelName: String? {
+        modelLock.withLock { lastModelName }
+    }
 
     init(primary: any MeetingTitlesEngine, fallback: any MeetingTitlesEngineHost) {
         self.primary = primary
@@ -213,7 +221,10 @@ final class MeetingTitlesFallbackEngine: MeetingTitlesEngine, @unchecked Sendabl
         let reason: String
         do {
             let reply = try await primary.chat(body: body)
-            if let label = MeetingTitlesGuards.label(fromModelReply: reply), !label.isEmpty { return reply }
+            if let label = MeetingTitlesGuards.label(fromModelReply: reply), !label.isEmpty {
+                modelLock.withLock { lastModelName = primary.answeredModelName }
+                return reply
+            }
             reason = "unusable_reply"
         } catch {
             try Task.checkCancellation()
@@ -227,6 +238,8 @@ final class MeetingTitlesFallbackEngine: MeetingTitlesEngine, @unchecked Sendabl
         _ = reason
         #endif
         let engine = try await fallback.start()
-        return try await engine.chat(body: body)
+        let reply = try await engine.chat(body: body)
+        modelLock.withLock { lastModelName = engine.answeredModelName }
+        return reply
     }
 }

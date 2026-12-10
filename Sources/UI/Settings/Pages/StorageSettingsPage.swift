@@ -26,6 +26,8 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
     let modelCacheCleanupStatusDetails: String?
     /// The selected Voice model. Its download stays; another one's can go.
     let effectiveTranscriptionModel: TranscriptionModelChoice
+    /// Separate dictation model when migrated Nano opt-in differs from meeting model.
+    var separateDictationModel: TranscriptionModelChoice? = nil
     /// Titles and summaries and Smarter cleanup are both off, so the model
     /// they share can go.
     let meetingTitlesModelIsReclaimable: Bool
@@ -284,12 +286,12 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
     }
 
     private var includeWhisperInCleanup: Bool {
-        !effectiveTranscriptionModel.isWhisper
+        !effectiveTranscriptionModel.isWhisper && !(separateDictationModel?.isWhisper ?? false)
     }
 
-    /// The Voice model's Cohere variant, if it is one; other Cohere downloads can go.
-    private var selectedCohereVariant: CohereModelVariant? {
-        effectiveTranscriptionModel.cohereVariant
+    /// Active Cohere variants (meeting and/or migrated dictation model); others can go.
+    private var selectedCohereVariants: Set<CohereModelVariant> {
+        Set([effectiveTranscriptionModel.cohereVariant, separateDictationModel?.cohereVariant].compactMap { $0 })
     }
 
     private func cleanupBytes(in snapshot: ModelCacheSnapshot) -> Int64 {
@@ -297,7 +299,7 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
             includeWhisper: includeWhisperInCleanup,
             includeMeetingTitles: meetingTitlesModelIsReclaimable,
             includeAgentSearch: agentSearchModelIsReclaimable,
-            includeCohere: snapshot.reclaimableCohereVariants(selected: selectedCohereVariant)
+            includeCohere: snapshot.reclaimableCohereVariants(selected: selectedCohereVariants)
         )
     }
 
@@ -325,7 +327,7 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
                         : "\(ModelCacheInventory.formattedByteCount(whisperDisplayBytes)), in use")
                     : "None")
                 ForEach(CohereModelVariant.allCases) { variant in
-                    if let line = snapshot.cohereStorageLine(for: variant, selected: selectedCohereVariant) {
+                    if let line = snapshot.cohereStorageLine(for: variant, selected: selectedCohereVariants) {
                         breakdownLine(variant.modelChoice.title, line)
                     }
                 }
@@ -531,14 +533,14 @@ private extension StorageSettingsPage {
             Text(retentionPrompts.pendingDictation.map(StorageConfirmationPolicy.dictationAudioMessage(for:)) ?? "")
         case .freeUpSpace:
             Text(StorageConfirmationPolicy.freeUpSpaceMessage(
-                whisperIsSelected: effectiveTranscriptionModel.isWhisper,
+                whisperIsSelected: !includeWhisperInCleanup,
                 removesMeetingTitlesModel: meetingTitlesModelIsReclaimable
                     && (modelCacheSnapshot?.meetingTitlesModelBytes ?? 0) > 0,
                 removesWritingModels: (modelCacheSnapshot?.writingModelBytes ?? 0) > 0,
                 removesAgentSearchModel: agentSearchModelIsReclaimable
                     && (modelCacheSnapshot?.agentSearchModelBytes ?? 0) > 0,
                 agentSearchIsAvailable: agentSearchIsAvailable,
-                removedCohereModelTitles: (modelCacheSnapshot?.reclaimableCohereVariants(selected: selectedCohereVariant) ?? [])
+                removedCohereModelTitles: (modelCacheSnapshot?.reclaimableCohereVariants(selected: selectedCohereVariants) ?? [])
                     .map(\.modelChoice.title)
             ))
         }

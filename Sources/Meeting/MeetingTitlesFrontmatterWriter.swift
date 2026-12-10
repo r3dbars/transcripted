@@ -56,6 +56,7 @@ enum MeetingTitlesFrontmatterWriter {
         replaceableTitle: String?,
         speakers: String,
         summaryLength: MeetingTitlesSummaryLength = .short,
+        modelName: String = MeetingTitlesFrontmatterWriter.model,
         at url: URL,
         generatedAt: Date = Date(),
         fileManager: FileManager = .default,
@@ -72,6 +73,7 @@ enum MeetingTitlesFrontmatterWriter {
                     replaceableTitle: replaceableTitle,
                     speakers: speakers,
                     summaryLength: summaryLength,
+                    modelName: modelName,
                     to: raw,
                     generatedAt: generatedAt
                 ), updated != raw else { return .skipped }
@@ -167,6 +169,7 @@ enum MeetingTitlesFrontmatterWriter {
         replaceableTitle: String?,
         speakers: String,
         summaryLength: MeetingTitlesSummaryLength = .short,
+        modelName: String = MeetingTitlesFrontmatterWriter.model,
         to raw: String,
         generatedAt: Date = Date()
     ) -> String? {
@@ -200,8 +203,9 @@ enum MeetingTitlesFrontmatterWriter {
             if summaryLength != .short { appended.append(yamlLine(MeetingTitlesKeys.summaryLength, summaryLength.rawValue)) }
         }
         guard !appended.isEmpty else { return nil }
+        let resolvedModel = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
         appended += [
-            yamlLine(MeetingTitlesKeys.model, model),
+            yamlLine(MeetingTitlesKeys.model, resolvedModel.isEmpty ? model : resolvedModel),
             yamlLine(MeetingTitlesKeys.version, version),
             yamlLine(MeetingTitlesKeys.speakers, speakers),
             yamlLine(MeetingTitlesKeys.generatedAt, DateFormattingHelper.formatISO8601(generatedAt)),

@@ -72,7 +72,7 @@ struct MeetingSourceAppIcon: View {
                     .help(name)
             case .genericCall:
                 Image(systemName: "video")
-                    .font(DesignTokens.IconSize.micro.font(weight: .medium))
+                    .font(DesignTokens.IconSize.chevron.font(weight: .medium))
                     .foregroundStyle(LibraryTokens.ink3)
                     .frame(width: 13, height: 13)
                     .help("Call app")

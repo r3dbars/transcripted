@@ -7,6 +7,12 @@ import Security
 /// Receives local capture batches from the signed writing keyboard.
 final class GhostBrainServerHost: @unchecked Sendable {
     private static let lifecycleQueue = DispatchQueue(label: "com.justinbetker.draft.writing-ipc")
+    private static let authQueue = DispatchQueue(
+        label: "com.justinbetker.draft.writing-auth",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
+    private static let connectionSlots = DispatchSemaphore(value: 4)
     private static let retiringPorts = DispatchGroup()
 
     private let personalHistory: any PersonalHistoryIngesting
@@ -68,9 +74,20 @@ final class GhostBrainServerHost: @unchecked Sendable {
               let port = GhostBrainMachTransport.listen(service: service) else { return false }
         let session = Session(secret: secret, ingest: personalHistory, authorize: authorize)
         let source = DispatchSource.makeMachReceiveSource(port: port, queue: Self.lifecycleQueue)
+        let slots = Self.connectionSlots
         source.setEventHandler {
             guard let message = GhostBrainMachTransport.receiveRequest(on: port) else { return }
-            Task.detached(priority: .userInitiated) { await session.receive(message) }
+            guard slots.wait(timeout: .now()) == .success else { return }
+            Self.authQueue.async {
+                guard session.authorizeIfActive(message) else {
+                    slots.signal()
+                    return
+                }
+                Task.detached(priority: .userInitiated) {
+                    defer { slots.signal() }
+                    await session.handleAuthorized(message)
+                }
+            }
         }
         source.setCancelHandler {
             GhostBrainMachTransport.releaseReceive(port)
@@ -114,8 +131,12 @@ final class GhostBrainServerHost: @unchecked Sendable {
 
         var isActive: Bool { state.withLock { active } }
 
-        func receive(_ message: GhostBrainMachTransport.Message) async {
-            guard let reply = message.reply, authorize(message.sender), isActive else { return }
+        func authorizeIfActive(_ message: GhostBrainMachTransport.Message) -> Bool {
+            message.reply != nil && authorize(message.sender) && isActive
+        }
+
+        func handleAuthorized(_ message: GhostBrainMachTransport.Message) async {
+            guard let reply = message.reply, isActive else { return }
             switch message.id {
             case .open:
                 if message.body.isEmpty { reply.send(secret) }

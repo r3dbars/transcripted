@@ -335,11 +335,13 @@ extension TranscriptedSettingsView {
 
     func removeReclaimableModelCaches() {
         guard !modelCacheCleanupInProgress else { return }
-        let includeWhisper = !effectiveTranscriptionModel.isWhisper
+        let activeModels = [effectiveTranscriptionModel, sttRouter.selectedModel, sttRouter.selectedMeetingModel]
+        let includeWhisper = !activeModels.contains(where: \.isWhisper)
         let includeMeetingTitles = !MeetingTitlesController.shared.sharedModelIsInUse
         let includeAgentSearch = !AgentSearchModelController.shared.modelIsInUse
+        let activeCohere = Set(activeModels.compactMap(\.cohereVariant))
         let cohereVariants = modelCacheSnapshot?.reclaimableCohereVariants(
-            selected: effectiveTranscriptionModel.cohereVariant
+            selected: activeCohere
         ) ?? []
         let router = sttRouter
         let revision = modelCacheSnapshotOrder.beginRead()

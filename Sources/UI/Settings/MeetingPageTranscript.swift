@@ -186,7 +186,7 @@ struct MeetingPageTranscript<Header: View>: View {
             refreshPlayheadLine()
         }
         .onChange(of: timed.identity) { _, _ in refreshPlayheadLine() }
-        .onChange(of: preview?.content?.transcriptLines.count, initial: true) { _, _ in
+        .onChange(of: preview?.content.transcriptLines.count, initial: true) { _, _ in
             followGeometry.lineFrames = [:]
             speakerColumnWidth = HomeMeetingTranscriptLineRow.speakerColumnWidth(
                 for: content?.transcriptLines ?? [], maximum: 156
@@ -225,7 +225,7 @@ struct MeetingPageTranscript<Header: View>: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "arrow.down.to.line.compact")
-                            .font(DesignTokens.IconSize.micro.font(weight: .semibold))
+                            .font(DesignTokens.IconSize.chevron.font(weight: .semibold))
                         Text("Follow along")
                     }
                     .font(LibraryTokens.meta.weight(.medium))

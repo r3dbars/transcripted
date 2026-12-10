@@ -709,6 +709,7 @@ extension TranscriptedSettingsView {
             modelCacheCleanupStatus: modelCacheCleanupStatus,
             modelCacheCleanupStatusDetails: modelCacheCleanupStatusDetails,
             effectiveTranscriptionModel: effectiveTranscriptionModel,
+            separateDictationModel: sttRouter.selectedModel != sttRouter.selectedMeetingModel ? sttRouter.selectedModel : nil,
             meetingTitlesModelIsReclaimable: !MeetingTitlesController.shared.sharedModelIsInUse,
             agentSearchIsAvailable: AgentSearchModelController.shared.isFeatureAvailable,
             agentSearchModelIsReclaimable: !AgentSearchModelController.shared.modelIsInUse,

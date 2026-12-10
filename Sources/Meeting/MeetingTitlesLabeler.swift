@@ -7,6 +7,12 @@ protocol MeetingTitlesEngine: AnyObject, Sendable {
     func countTokens(_ text: String) async throws -> Int
     /// POSTs a `/v1/chat/completions` JSON body and returns the reply text.
     func chat(body: Data) async throws -> String
+    /// Model identifier for `ai_summary_model`, or nil to use the bundled default.
+    var answeredModelName: String? { get }
+}
+
+extension MeetingTitlesEngine {
+    var answeredModelName: String? { nil }
 }
 
 /// Starts the engine when there is work and stops it when there isn't.

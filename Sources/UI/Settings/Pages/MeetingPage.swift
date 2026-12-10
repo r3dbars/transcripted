@@ -112,6 +112,14 @@ struct MeetingPage: View {
                     .frame(maxWidth: 640, alignment: .leading)
                     .padding(.top, 18)
                     .accessibilityIdentifier("transcripted.home.meeting-page.summary")
+                if let credit = item.summaryModelCredit {
+                    Text(credit)
+                        .font(LibraryTokens.meta)
+                        .foregroundStyle(LibraryTokens.ink3)
+                        .padding(.top, 6)
+                        .help("Written on this Mac by the on-device model. The model name is saved in the meeting's Markdown as ai_summary_model.")
+                        .accessibilityIdentifier("transcripted.home.meeting.summary-model")
+                }
             }
             if hasIssues {
                 issueLine

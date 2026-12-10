@@ -69,8 +69,6 @@
     "Sources/UI/Overlay/NotchIslandView.swift": 7,
     "Sources/UI/Overlay/NotchIslandVoicePrintControls.swift": 6,
     "Sources/UI/Overlay/NotchIslandVoiceRowView+Layout.swift": 9,
-    "Sources/UI/Settings/AgentConnectionSettingsPage.swift": 2,
-    "Sources/UI/Settings/AgentWritingCaptureRow.swift": 1,
     "Sources/UI/Settings/DictationPlaybackBar.swift": 1,
     "Sources/UI/Settings/HomeMeetingSpeakerNamingViews.swift": 1,
     "Sources/UI/Settings/HomeMeetingVoicePrints.swift": 1,

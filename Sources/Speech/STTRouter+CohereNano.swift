@@ -116,13 +116,17 @@ extension STTRouter {
     @discardableResult
     func removeCohereDownload(for variant: CohereModelVariant) async throws -> Int64 {
         let model = variant.modelChoice
-        guard selectedModel != model, !warmupOwnership.hasForegroundUse(of: model) else {
+        guard selectedModel != model,
+              selectedMeetingModel != model,
+              !warmupOwnership.hasForegroundUse(of: model) else {
             throw CohereNanoEngine.Failure.inUse(variant)
         }
         defer { objectWillChange.send() }
         return try await cohereNano.removeDownload(variant: variant) { [weak self] in
             guard let self else { return false }
-            return self.selectedModel != model && !self.warmupOwnership.hasForegroundUse(of: model)
+            return self.selectedModel != model
+                && self.selectedMeetingModel != model
+                && !self.warmupOwnership.hasForegroundUse(of: model)
         }
     }
 

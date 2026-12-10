@@ -128,10 +128,9 @@ class STTRouter: ObservableObject {
         cohereNano.$modelDownloadState
             .sink { [weak self] state in
                 guard let self else { return }
-                let publishedModel = self.selectedModel.isCohere
-                    ? self.selectedModel
-                    : (self.selectedMeetingModel.isCohere ? self.selectedMeetingModel : nil)
-                let publishedState = publishedModel?.cohereVariant.map {
+                let owner = self.cohereNano.stateOwner
+                let publishedModel = owner?.modelChoice
+                let publishedState = owner.map {
                     self.cohereNano.modelDownloadState(for: $0, emittedState: state)
                 }
                 self.refreshModelDownloadState(publishedModel: publishedModel, publishedState: publishedState)

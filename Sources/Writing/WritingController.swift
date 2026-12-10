@@ -172,7 +172,7 @@ final class WritingController {
         // If `Transcripted Keyboard.app` is already installed from an older
         // build, update it to the silent pass-through keyboard even while
         // capture is off so an outdated keyboard stops trying the retired endpoint.
-        if !isRunning, Self.keyboardIsInstalled {
+        if !hasStarted, Self.keyboardIsInstalled {
             Task { @MainActor [weak self] in
                 guard let self, !Task.isCancelled, self.keyboardActionAdmission != nil else { return }
                 _ = await self.installKeyboardRecordingFirstInstall()
