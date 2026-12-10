@@ -14,6 +14,20 @@ struct FirstRunModelCardState: Equatable {
     let tone: Tone
 }
 
+/// The one button on the voice model card. Most states start or retry the
+/// selected model's load; a model this Mac can never run offers another one.
+enum VoiceModelStatusAction: Equatable {
+    case load(title: String)
+    case pickModel(TranscriptionModelChoice, title: String)
+
+    var title: String {
+        switch self {
+        case .load(let title), .pickModel(_, let title):
+            return title
+        }
+    }
+}
+
 /// What setup's last screen says about the voice model. The model downloads
 /// in the background at launch, so "You're set." used to show while the first
 /// dictation or meeting would still have to wait for it.
@@ -120,11 +134,72 @@ enum FirstRunExperience {
         return card.tone == .failed
     }
 
+    /// True when `model` is Cohere Transcribe 2B on a Mac under the memory
+    /// gate. The loader refuses it every time, so a retry can never work.
+    static func modelExceedsThisMacMemory(
+        _ model: TranscriptionModelChoice,
+        physicalMemoryBytes: UInt64
+    ) -> Bool {
+        guard let variant = model.cohereVariant else { return false }
+        return TranscriptionModelVisibilityPolicy.cohereLoadRefusal(
+            for: variant, physicalMemoryBytes: physicalMemoryBytes
+        ) != nil
+    }
+
+    static func modelStatusAction(
+        for modelState: ParakeetModelState,
+        model: TranscriptionModelChoice,
+        isLocallyInstalled: Bool,
+        physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
+    ) -> VoiceModelStatusAction? {
+        if modelExceedsThisMacMemory(model, physicalMemoryBytes: physicalMemoryBytes) {
+            // Nano covers the same 14 languages, so it's the closest pick.
+            return .pickModel(.cohereNano, title: "Use \(TranscriptionModelChoice.cohereNano.title)")
+        }
+        // Script-installed models can't be downloaded; the button only
+        // re-checks the install or retries the load.
+        if model.parakeetVariant?.isLocalInstallOnly == true {
+            switch modelState {
+            case .notLoaded, .failed:
+                guard isLocallyInstalled else { return .load(title: "Check again") }
+                if case .failed = modelState { return .load(title: "Try again") }
+                return .load(title: "Load now")
+            case .cached:
+                return .load(title: "Load now")
+            case .downloading, .loading, .ready:
+                return nil
+            }
+        }
+        switch modelState {
+        case .notLoaded:
+            return .load(title: "Download now")
+        case .cached:
+            return .load(title: "Load now")
+        case .failed:
+            return .load(title: "Retry download")
+        case .downloading, .loading, .ready:
+            return nil
+        }
+    }
+
     static func modelCard(
         for modelState: ParakeetModelState,
         model: TranscriptionModelChoice = .parakeetTDTv3,
-        isLocallyInstalled: Bool = true
+        isLocallyInstalled: Bool = true,
+        physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
     ) -> FirstRunModelCardState {
+        // A 2B pick synced or managed from a bigger Mac stays selected, but
+        // it can't load here in any state, so say why instead of "Retry".
+        if modelExceedsThisMacMemory(model, physicalMemoryBytes: physicalMemoryBytes) {
+            let minimum = TranscriptionModelVisibilityPolicy.cohereTranscribe2BMinimumMemoryGB
+            return FirstRunModelCardState(
+                title: "\(model.title) needs \(minimum) GB of memory",
+                detail: "This Mac has less than \(minimum) GB, so \(model.title) can't run here. \(TranscriptionModelChoice.cohereNano.title) handles the same languages, or pick \(TranscriptionModelChoice.parakeetTDTv3.title), the default, in Voice model.",
+                status: "Needs \(minimum) GB",
+                progress: nil,
+                tone: .failed
+            )
+        }
         // A script-installed model has nothing to download, so Retry download
         // and download sizes don't apply. Say whether the install is missing
         // or present but failed to load, since only one needs a reinstall.

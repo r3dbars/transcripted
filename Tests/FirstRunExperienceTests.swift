@@ -341,11 +341,91 @@ func testFirstRunExperience() {
 
         for model in [TranscriptionModelChoice.cohereNano, .cohereTranscribe2B] {
             let reason = "\(model.title) couldn't download. Check your connection and try again."
-            let failed = FirstRunExperience.modelCard(for: .failed(reason), model: model)
+            let failed = FirstRunExperience.modelCard(for: .failed(reason), model: model, physicalMemoryBytes: 16 << 30)
             assertEqual(failed.title, "Couldn't load \(model.title)")
             assertEqual(failed.detail, reason, "\(model.title) should surface its specific failure detail")
             assertEqual(failed.tone, .failed)
         }
+    }
+
+    runSuite("A Cohere Transcribe 2B pick on a Mac under 16 GB says it needs 16 GB and offers another model, never a retry") {
+        let eightGB: UInt64 = 8 << 30
+        let sixteenGB: UInt64 = 16 << 30
+        let refusal = TranscriptionModelVisibilityPolicy.cohereLoadRefusal(
+            for: .transcribe2B, physicalMemoryBytes: eightGB
+        ) ?? ""
+        assertFalse(refusal.isEmpty, "the load gate itself still refuses the 2B on 8 GB")
+
+        // A synced or managed 2B pick reaches an 8 GB Mac in any state: idle,
+        // refused by the loader, or with files copied over.
+        for state in [ParakeetModelState.notLoaded, .failed(refusal), .cached] {
+            let card = FirstRunExperience.modelCard(
+                for: state, model: .cohereTranscribe2B, physicalMemoryBytes: eightGB
+            )
+            assertEqual(card.status, "Needs 16 GB", "the card names the real blocker, not a retry")
+            assertTrue(card.title.contains("16 GB"), "the title says the 2B needs 16 GB of memory")
+            assertTrue(card.detail.contains(TranscriptionModelChoice.cohereNano.title), "the detail names Nano as the way out")
+            assertTrue(card.detail.contains(TranscriptionModelChoice.parakeetTDTv3.title), "the detail names the default model too")
+            assertFalse(card.detail.lowercased().contains("retry"), "nothing invites a retry that can't work")
+            assertEqual(card.tone, .failed, "it still needs the person, so Home and Settings surface it")
+            assertNil(card.progress)
+
+            let action = FirstRunExperience.modelStatusAction(
+                for: state, model: .cohereTranscribe2B, isLocallyInstalled: true, physicalMemoryBytes: eightGB
+            )
+            assertEqual(action, .pickModel(.cohereNano, title: "Use Cohere Nano"),
+                        "the button switches to Nano instead of retrying the 2B")
+        }
+
+        // At 16 GB the 2B is allowed, so a failed download is a real retry.
+        let failedDownload = ParakeetModelState.failed("Cohere Transcribe 2B couldn't download. Check your connection and try again.")
+        let bigCard = FirstRunExperience.modelCard(
+            for: failedDownload, model: .cohereTranscribe2B, physicalMemoryBytes: sixteenGB
+        )
+        assertEqual(bigCard.status, "Retry needed", "a 16 GB Mac keeps the normal failure card")
+        assertEqual(
+            FirstRunExperience.modelStatusAction(
+                for: failedDownload, model: .cohereTranscribe2B, isLocallyInstalled: true, physicalMemoryBytes: sixteenGB
+            ),
+            .load(title: "Retry download")
+        )
+        assertEqual(
+            FirstRunExperience.modelStatusAction(
+                for: .notLoaded, model: .cohereTranscribe2B, isLocallyInstalled: true, physicalMemoryBytes: sixteenGB
+            ),
+            .load(title: "Download now")
+        )
+
+        // The memory gate is the 2B's alone: Nano on 8 GB still retries.
+        assertEqual(
+            FirstRunExperience.modelStatusAction(
+                for: failedDownload, model: .cohereNano, isLocallyInstalled: true, physicalMemoryBytes: eightGB
+            ),
+            .load(title: "Retry download")
+        )
+        assertEqual(
+            FirstRunExperience.modelCard(for: .failed("x"), model: .cohereNano, physicalMemoryBytes: eightGB).status,
+            "Retry needed"
+        )
+    }
+
+    runSuite("The voice model button matches what the selected model can do") {
+        func title(_ state: ParakeetModelState, _ model: TranscriptionModelChoice = .parakeetTDTv3,
+                   installed: Bool = true) -> String? {
+            FirstRunExperience.modelStatusAction(
+                for: state, model: model, isLocallyInstalled: installed, physicalMemoryBytes: 16 << 30
+            )?.title
+        }
+        assertEqual(title(.notLoaded), "Download now")
+        assertEqual(title(.cached), "Load now")
+        assertEqual(title(.failed("boom")), "Retry download")
+        assertNil(title(.downloading(progress: 0.3)), "nothing to press while it downloads")
+        assertNil(title(.loading))
+        assertNil(title(.ready))
+        assertEqual(title(.notLoaded, .parakeetUltraExperimental, installed: false), "Check again",
+                    "a missing script install can only be checked again")
+        assertEqual(title(.failed("boom"), .parakeetUltraExperimental), "Try again")
+        assertEqual(title(.notLoaded, .parakeetUltraExperimental), "Load now")
     }
 
     runSuite("FirstRunExperience.onboardingDoneModelPresentation — Done only says You're set once the model is on this Mac") {

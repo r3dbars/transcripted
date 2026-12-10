@@ -53,40 +53,32 @@ extension TranscriptedSettingsView {
         return ModelCacheInventory.activeParakeetModelDirectory(variant: variant) != nil
     }
 
-    var modelDownloadActionTitle: String? {
-        // Script-installed models can't be downloaded; the button only re-checks
-        // the install or retries the load.
+    var modelStatusAction: VoiceModelStatusAction? {
         let model = sttRouter.selectedModel
-        if model.parakeetVariant?.isLocalInstallOnly == true {
-            switch sttRouter.modelDownloadState {
-            case .notLoaded, .failed:
-                guard isLocalModelInstalled(model) else { return "Check again" }
-                if case .failed = sttRouter.modelDownloadState { return "Try again" }
-                return "Load now"
-            case .cached:
-                return "Load now"
-            case .downloading, .loading, .ready:
-                return nil
-            }
-        }
-        switch sttRouter.modelDownloadState {
-        case .notLoaded:
-            return "Download now"
-        case .cached:
-            return "Load now"
-        case .failed:
-            return "Retry download"
-        case .downloading, .loading, .ready:
-            return nil
-        }
+        return FirstRunExperience.modelStatusAction(
+            for: sttRouter.modelDownloadState,
+            model: model,
+            isLocallyInstalled: isLocalModelInstalled(model)
+        )
+    }
+
+    var modelDownloadActionTitle: String? {
+        modelStatusAction?.title
     }
 
     func modelDownloadAction(page: TranscriptedSettingsPage) -> (() -> Void)? {
-        guard modelDownloadActionTitle != nil else { return nil }
-        return {
-            trackSettingsAction("download_model", page: page)
-            Task { @MainActor in
-                await sttRouter.initializeSelectedModelInBackground()
+        switch modelStatusAction {
+        case nil:
+            return nil
+        case .pickModel(let model, _):
+            // A model this Mac can't run: switching is the only fix.
+            return { updatePreferredTranscriptionModel(model, page: page) }
+        case .load:
+            return {
+                trackSettingsAction("download_model", page: page)
+                Task { @MainActor in
+                    await sttRouter.initializeSelectedModelInBackground()
+                }
             }
         }
     }
