@@ -48,36 +48,10 @@ extension SpeakerPeopleSettingsViewModel {
         meetingNamingByTranscriptPath[transcriptURL.standardizedFileURL.path]?.voicesToName ?? 0
     }
 
-    /// The Meetings page's "Who spoke?": put that meeting's card on top and
-    /// open the cards. Home's attention row (no meeting) opens the queue. A
-    /// meeting with nothing queued opens no queue: its transcript card shows
-    /// alone (`SpeakerPeopleQuietList.requestOpensQueue`).
+    /// The Meetings page's "Who spoke?": put that meeting's card on top.
     func focusMeeting(transcriptURL: URL?) {
         let key = transcriptURL.flatMap { meetingNamingByTranscriptPath[$0.standardizedFileURL.path]?.callKey }
         meetingReview.focus(key)
-        let opens = SpeakerPeopleQuietList.requestOpensQueue(
-            forMeeting: transcriptURL != nil,
-            meetingHasQueuedCard: key != nil,
-            meetingsWaiting: reviewStack.calls.count
-        )
-        reviewOpenRequested = opens
-        if !opens { reviewCards.close() }
-    }
-
-    /// Close above the open cards: a card just finished saves now (its
-    /// Undo goes with it), and the cards fold back to the needs-naming line.
-    func closeReviewCards() {
-        saveFinishedMeetingNow()
-        meetingSaveError = nil
-        reviewCards.close()
-    }
-
-    /// The page opening its "Who spoke?" cards for a request from Meetings or
-    /// Home. True once per request.
-    func takeReviewOpenRequest() -> Bool {
-        guard reviewOpenRequested else { return false }
-        reviewOpenRequested = false
-        return true
     }
 
     /// Saved people with a real name, so a merge can keep that name when the

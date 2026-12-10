@@ -61,11 +61,9 @@ struct SpeakerReviewStack {
 
     /// The Everyone list from `profiles` (already sorted and, when searching,
     /// already filtered). A search shows every match, including voices on
-    /// the open card, so any voice can always be found by search. With the
-    /// cards closed (`hidingOpenCard: false`) nothing is left out: the card
-    /// isn't drawn, so its voices would otherwise show nowhere.
-    func directory(_ profiles: [SpeakerProfile], isSearching: Bool, hidingOpenCard: Bool = true) -> [SpeakerProfile] {
-        guard !isSearching, hidingOpenCard else { return profiles }
+    /// the open card, so any voice can always be found by search.
+    func directory(_ profiles: [SpeakerProfile], isSearching: Bool) -> [SpeakerProfile] {
+        guard !isSearching else { return profiles }
         let onCards = topCardVoiceIDs.union(heldOutVoiceIDs)
         return profiles.filter { Self.isNamed($0) || !onCards.contains($0.id) }
     }

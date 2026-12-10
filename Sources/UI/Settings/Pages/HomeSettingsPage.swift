@@ -27,6 +27,9 @@ struct HomeSettingsPage: View {
     @State private var clock = MeetingsPageClock.current()
     /// While search has keyboard focus, Esc belongs to it, not the open card.
     @State private var isSearchFocused = false
+    /// The saved meeting the full page last drew, so a rename settling
+    /// doesn't flash back to the list (`MeetingPagePresentation.resolve`).
+    @State private var lastPagedMeeting: RecentMeetingItem?
 
     let attentionTitle: String?
     let meetingDaySections: [HomeDaySection<HomeMeetingListItem>]
@@ -95,19 +98,37 @@ struct HomeSettingsPage: View {
     let onDismissSetup: () -> Void
 
     var body: some View {
+        let pagedMeeting = pagedMeeting
         ScrollViewReader { proxy in
-            page
+            Group {
+                // A saved meeting opens as its own page in place of the list.
+                if let pagedMeeting {
+                    meetingPage(pagedMeeting)
+                } else {
+                    page
+                }
+            }
                 .onChange(of: homeExpandedMeetingID, initial: true) { oldID, openID in
                     // Sync fallback when the shell hasn't already updated
                     // `openState` synchronously; a rename keeps the same card
                     // (no reset, no scroll).
                     let didSync = openState.sync(openID: openID)
+                    if let returnRowID = MeetingPagePresentation.returnRowID(previousOpenID: oldID, newOpenID: openID) {
+                        scrollListBack(to: returnRowID, proxy: proxy)
+                    }
                     guard let openID else { return }
                     let isRename = oldID != nil && openState.renamedFromID == oldID
                     let isFreshOpen = didSync || (oldID != openID && !isRename)
                     if isFreshOpen {
-                        scrollOpenRowIntoView(openID, proxy: proxy)
+                        if case .meeting = MeetingPagePresentation.route(openID: openID) {
+                            scrollMeetingPageToTop(proxy: proxy)
+                        } else {
+                            scrollOpenRowIntoView(openID, proxy: proxy)
+                        }
                     }
+                }
+                .onChange(of: pagedMeeting, initial: true) { _, meeting in
+                    if let meeting { lastPagedMeeting = meeting }
                 }
         }
         .background {
@@ -436,6 +457,72 @@ struct HomeSettingsPage: View {
 }
 
 extension HomeSettingsPage {
+    fileprivate static let meetingPageTopID = "transcripted.home.meeting-page.top"
+
+    /// The saved meeting whose page Meetings shows, or nil for the list.
+    fileprivate var pagedMeeting: RecentMeetingItem? {
+        guard case .meeting(let openID) = MeetingPagePresentation.route(openID: homeExpandedMeetingID) else { return nil }
+        let listed: [RecentMeetingItem] = meetingDaySections.lazy.flatMap(\.items).compactMap { item in
+            guard case .saved(let meeting) = item, !captureUndo.isPending(meeting.id) else { return nil }
+            return meeting
+        }
+        return MeetingPagePresentation.resolve(
+            openID: openID,
+            renamedFromID: openState.renamedFromID,
+            listed: listed,
+            lastShown: lastPagedMeeting.flatMap { captureUndo.isPending($0.id) ? nil : $0 },
+            id: \.id
+        )
+    }
+
+    @ViewBuilder
+    fileprivate func meetingPage(_ meeting: RecentMeetingItem) -> some View {
+        MeetingPage(
+            item: meeting,
+            clock: clock,
+            preview: homeExpandedMeetingPreview?.id == homeExpandedMeetingID ? homeExpandedMeetingPreview : nil,
+            isCopied: homeCopiedRowID == meeting.id,
+            menuItems: meetingRowMenuItems(meeting),
+            showsMicBoostHint: RecentMeetingMicBoostHintPolicy.shouldOfferEnableAction(
+                audioHealth: meeting.audioHealth,
+                meetingDate: meeting.date,
+                voiceProcessingPreferenceEnabled: voiceProcessingEnabled,
+                hintsHiddenThrough: micBoostHintsHiddenThrough
+            ),
+            voicesToName: meetingVoicesToName(meeting),
+            knownPeople: knownPeople,
+            savedSpeakerIDs: savedSpeakerIDs,
+            knownPeopleByLowercasedName: knownPeopleByLowercasedName,
+            knownPeopleVersion: knownPeopleVersion,
+            onBack: { onCollapseMeetingExpansion(homeExpandedMeetingID, false) },
+            onEscape: { onCollapseMeetingExpansion(homeExpandedMeetingID, true) },
+            onCopy: { onCopyMeeting(meeting) },
+            onWhoSpoke: { onWhoSpoke(meeting) },
+            makeWhoSpokeSession: { onClose in makeWhoSpokeSession(meeting, onClose) },
+            onAssignSpeakers: { assignments, completion in
+                onAssignMeetingSpeakers(meeting, assignments, completion)
+            }
+        )
+        .id(Self.meetingPageTopID)
+    }
+
+    /// A meeting page starts at its top, wherever the list was scrolled.
+    fileprivate func scrollMeetingPageToTop(proxy: ScrollViewProxy) {
+        Task { @MainActor in
+            await Task.yield()
+            proxy.scrollTo(Self.meetingPageTopID, anchor: .top)
+        }
+    }
+
+    /// Back from a meeting page: the list comes back at that meeting's row.
+    fileprivate func scrollListBack(to openID: String, proxy: ScrollViewProxy) {
+        guard let rowID = listRowID(forOpenID: openID) else { return }
+        Task { @MainActor in
+            await Task.yield()
+            proxy.scrollTo(AnyHashable(rowID), anchor: .center)
+        }
+    }
+
     /// Once a row opens, scroll just enough to show the opened card (the
     /// mockup's `scrollIntoView` nearest), after the open animation.
     fileprivate func scrollOpenRowIntoView(_ openID: String, proxy: ScrollViewProxy) {

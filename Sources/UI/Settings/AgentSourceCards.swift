@@ -262,13 +262,15 @@ private struct SourceCard: View {
                 Spacer(minLength: 0)
 
                 if showsFilesAction {
-                    SettingsInlineActionButton(
-                        title: "Show files",
-                        symbolName: "folder",
-                        automationIdentifier: showFilesIdentifier,
-                        action: onShowFiles
-                    )
+                    Button(action: onShowFiles) {
+                        Label("Show files", systemImage: "folder")
+                            .labelStyle(.titleAndIcon)
+                    }
+                    .buttonStyle(.transcriptedQuiet)
+                    .controlSize(.small)
+                    .padding(.leading, -6)
                     .padding(.top, AgentsPageLayout.chipHorizontal)
+                    .accessibilityIdentifier(showFilesIdentifier)
                 }
             }
             .padding(AgentsPageLayout.cardPadding)

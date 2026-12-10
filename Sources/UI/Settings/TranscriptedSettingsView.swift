@@ -121,6 +121,7 @@ struct TranscriptedSettingsView: View {
     @State var homeOpenCardNeedsReread = false
     /// The open Meetings card's transcript reveal; Rename carries it over.
     @State var homeMeetingOpenState = MeetingsPageOpenState()
+    @State var meetingPageIsOpen = false
     @ObservedObject var captureUndo = CaptureUndoManager.shared
     @State var homeDeletionIDs: Set<String> = []  // meeting ids and dictation undo ids being deleted
     @State var homeMeetingSearchQuery = ""
@@ -185,11 +186,8 @@ struct TranscriptedSettingsView: View {
         // Ink, not the Mac's accent: switches, checkboxes, progress, focus.
         .transcriptedRootTint()
         .environment(recordingClock)
-        // One Home alert modifier, not two. Stacking multiple legacy `.alert(item:)`
-        // on the same view shadows all but the last — which silently killed the
-        // meeting-delete confirmation. `rootAlertBinding` routes
-        // the two independent states through a single presenter so the active
-        // one always shows; every existing call site stays unchanged.
+        // One Home alert modifier: stacking legacy `.alert(item:)` shadows
+        // earlier presenters, so `rootAlertBinding` routes both states.
         .alert(item: rootAlertBinding) { alert in
             switch alert {
             case .deleteConfirmation(let confirmation):

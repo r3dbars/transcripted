@@ -248,25 +248,31 @@ struct WritingCaptureEnabledRow: View {
                     .font(LibraryTokens.meta)
                     .foregroundStyle(LibraryTokens.attention)
                 Spacer(minLength: 6)
-                SettingsInlineActionButton(title: "Select") {
+                Button("Select") {
                     model.openKeyboardSettings()
                 }
+                .buttonStyle(.transcriptedSecondary)
+                .controlSize(.small)
             case .needsUserToAdd:
                 Text("Add Transcripted in Keyboard settings")
                     .font(LibraryTokens.meta)
                     .foregroundStyle(LibraryTokens.attention)
                 Spacer(minLength: 6)
-                SettingsInlineActionButton(title: "Open Keyboard settings") {
+                Button("Open Keyboard settings") {
                     model.openKeyboardSettings()
                 }
+                .buttonStyle(.transcriptedSecondary)
+                .controlSize(.small)
             case .needsRelogin:
                 Text("Log out & back in, then add Transcripted in Keyboard settings")
                     .font(LibraryTokens.meta)
                     .foregroundStyle(LibraryTokens.attention)
                 Spacer(minLength: 6)
-                SettingsInlineActionButton(title: "Open Keyboard settings") {
+                Button("Open Keyboard settings") {
                     model.openKeyboardSettings()
                 }
+                .buttonStyle(.transcriptedSecondary)
+                .controlSize(.small)
             }
         }
         .accessibilityIdentifier("transcripted.settings.agent.writing-capture.keyboard")

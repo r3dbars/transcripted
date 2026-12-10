@@ -395,7 +395,7 @@ struct HomeMeetingTranscriptReveal: View {
 
 // MARK: - Transcript line
 
-private struct HomeMeetingTranscriptLineRow: View, Equatable {
+struct HomeMeetingTranscriptLineRow: View, Equatable {
     let meetingID: String
     let transcriptURL: URL
     let line: HomeMeetingTranscriptLine
@@ -410,6 +410,7 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
     /// time), so hover and playback never shift a row's text.
     let timeColumnWidth: CGFloat?
     let isSavedPerson: Bool
+    var nameColumnWidth: CGFloat = HomeMeetingTranscriptLineRow.nameColumnWidth
     let knownPeople: [SpeakerNameChoice]
     let knownPeopleVersion: UInt64?
     let onPlayRequested: () -> Void
@@ -421,12 +422,27 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
     static let nameColumnWidth: CGFloat = 68
     static let glyphSlotSize: CGFloat = 9
 
+    /// The speaker column for a whole transcript: its widest display name
+    /// in the label's font, so no name is cut short below `maximum`.
+    static func speakerColumnWidth(for lines: [HomeMeetingTranscriptLine], maximum: CGFloat) -> CGFloat {
+        var seen = Set<String>()
+        var widest: CGFloat = 0
+        let font = TextRole.body.nsFont(weight: .semibold)
+        for line in lines where !line.speaker.isEmpty {
+            let name = line.identity.displayName
+            guard seen.insert(name).inserted else { continue }
+            widest = max(widest, (name as NSString).size(withAttributes: [.font: font]).width)
+        }
+        return CGFloat(MeetingPagePresentation.nameColumnWidth(widestName: Double(widest), maximum: Double(maximum)))
+    }
+
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         guard lhs.index == rhs.index
             && lhs.isActive == rhs.isActive
             && lhs.isPlaying == rhs.isPlaying
             && lhs.timeColumnWidth == rhs.timeColumnWidth
             && lhs.isSavedPerson == rhs.isSavedPerson
+            && lhs.nameColumnWidth == rhs.nameColumnWidth
             && lhs.startSeconds == rhs.startSeconds
             && lhs.meetingID == rhs.meetingID
             && lhs.transcriptURL == rhs.transcriptURL
@@ -475,7 +491,7 @@ private struct HomeMeetingTranscriptLineRow: View, Equatable {
                     identity: line.identity,
                     knownPeopleProvider: { knownPeople },
                     isSavedPerson: isSavedPerson,
-                    columnWidth: Self.nameColumnWidth,
+                    columnWidth: nameColumnWidth,
                     showsChevronAtRest: false,
                     onAssign: onAssign
                 )

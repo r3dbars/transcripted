@@ -161,7 +161,6 @@ extension TranscriptedSettingsView {
         case .updateAvailable, .downloading, .readyToInstall: return .update
         }
     }
-
     private func lingerFooterVersionCheck() {
         footerVersionCheck.linger(Task { @MainActor in
             try? await Task.sleep(for: .seconds(4))
@@ -169,8 +168,6 @@ extension TranscriptedSettingsView {
             footerVersionCheck.settle()
         })
     }
-
-    /// The version alone, or what the check the person started found.
     private func footerVersionLabel(phase: UpdateStatusWords.Phase, downloadsAutomatically: Bool) -> String {
         guard footerVersionCheck.isActive else { return appVersionText }
         let checkedUpToDate: Bool
@@ -202,6 +199,8 @@ extension TranscriptedSettingsView {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .scrollDisabled(meetingPageIsOpen)
+                .onPreferenceChange(MeetingPageIsOpenKey.self) { meetingPageIsOpen = $0 }
                 .onChange(of: speakerInboxScrollRequest) { _, _ in
                     speakerInboxScrollAwaitingQueue = speakerPeopleModel.reviewStack.calls.isEmpty
                     scrollToSpeakerInbox(using: proxy)
