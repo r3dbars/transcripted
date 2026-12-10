@@ -119,7 +119,6 @@ BUNDLED_LLAMA_SERVER="$APP_BUNDLE/Contents/Helpers/llama-server"
 # copy on purpose rather than unified.
 dependency_input_listing() {
     {
-        printf '%s\n' "Package.swift"
         printf '%s\n' "scripts/entrypoints/build-deps.sh"
         find "Sources/TranscriptedCore" -type f ! -name "CLAUDE.md" ! -name "AGENTS.md"
     } | while IFS= read -r path; do

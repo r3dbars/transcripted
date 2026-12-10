@@ -39,12 +39,9 @@ debug.log
 # IDE
 .vscode/
 
-# Claude Code: team files (.claude/commands, .claude/skills, .claude/settings.json,
-# agents, hooks) are tracked. Only personal/local state is ignored: local
-# settings overrides, agent worktrees, and per-machine session state (todos,
-# lock files, local agent memory). CLAUDE.local.md stays ignored so it never
-# gets committed, but don't create one: Claude Code then skips AGENTS.md
-# (check-known-traps.py fails on it).
+# Claude Code local state: settings overrides, agent worktrees, session state.
+# CLAUDE.local.md stays ignored so it never gets committed, but don't create
+# one: Claude Code then skips AGENTS.md.
 .claude/settings.local.json
 .claude/*.local.json
 .claude/worktrees/
@@ -117,11 +114,6 @@ Tools/TranscriptedCLI/*.txt
 # Eval harness datasets (AMI research-use license; do not commit)
 data/
 
-# Speaker lab: separate harness build used while experiments run (scripts/speaker_lab/run_set.sh HARNESS=)
-Tools/SpeakerEvalHarness/.build-lab/
-Tools/SpeakerEvalHarness/.build-lab2/
 Tools/SpeakerEvalHarness/.build-vp/
 Tools/SpeakerEvalHarness/.build-vp2/
 
-# Speaker lab run outputs (local paths, own-call timelines; do not commit)
-reports/speaker-lab/

@@ -7,12 +7,12 @@ AI `Co-authored-by` trailer. Agents kept adding the trailer anyway (their
 harness asks for one), so this checks it where the commit is made and again
 before a push.
 
-    python3 scripts/dev/check-commit-credit.py --message-file .git/COMMIT_EDITMSG
+    python3 .githooks/check-commit-credit.py --message-file .git/COMMIT_EDITMSG
         commit-msg hook: checks the message and the author git is about to use,
         but only when the committer is the owner's noreply identity.
-    python3 scripts/dev/check-commit-credit.py --range origin/main..HEAD
+    python3 .githooks/check-commit-credit.py --range origin/main..HEAD
         pre-push: every commit in the range committed as the owner.
-    python3 scripts/dev/check-commit-credit.py --self-test
+    python3 .githooks/check-commit-credit.py --self-test
 
 Commits by anyone else (outside contributors, GitHub's own merge commits) are
 left alone, and so are human co-authors. Python 3 stdlib only.

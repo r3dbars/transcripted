@@ -5,7 +5,7 @@
 # identical before this extraction — see the PR description for the diff
 # proof). Every one of those scripts needs to answer the same question
 # before doing expensive work: "is deps-libs/.build-deps-stamp still fresh
-# for the current Sources/TranscriptedCore + Package.swift + build-deps.sh
+# for the current Sources/TranscriptedCore + build-deps.sh
 # inputs?" A valid matching sha256 digest takes precedence over mtimes, so
 # touched-but-unchanged inputs remain fresh. Callers retain conservative
 # stale checks when the stamp is missing, invalid, or no longer matches.
@@ -38,7 +38,6 @@
 
 dependency_input_paths() {
     {
-        printf '%s\n' "Package.swift"
         printf '%s\n' "scripts/entrypoints/build-deps.sh"
         find "Sources/TranscriptedCore" -type f ! -name "CLAUDE.md" ! -name "AGENTS.md"
     # The digest includes path order; login shells may change the locale.

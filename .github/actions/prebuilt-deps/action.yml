@@ -1,0 +1,61 @@
+name: Prebuilt dependencies
+description: Restore deps-libs, deps-modules, deps-frameworks and deps-tools from the cache, or build them with build-deps.sh.
+runs:
+  using: composite
+  steps:
+    - name: Fingerprint Swift toolchain
+      id: toolchain
+      shell: bash
+      run: echo "fingerprint=$(swiftc --version | shasum -a 256 | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+
+    # Hosted runners share one cache entry per toolchain and deps inputs.
+    - name: Restore prebuilt dependencies (hosted)
+      id: hosted
+      if: runner.environment == 'github-hosted'
+      uses: actions/cache@v4
+      with:
+        path: |
+          deps-libs
+          deps-modules
+          deps-frameworks
+          deps-tools
+        key: deps-${{ runner.os }}-${{ runner.arch }}-swift-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('scripts/entrypoints/build-deps.sh', 'Sources/TranscriptedCore/**') }}
+        restore-keys: |
+          deps-${{ runner.os }}-${{ runner.arch }}-swift-${{ steps.toolchain.outputs.fingerprint }}-
+
+    # The owner's Mac (a fresh VM per job) restores hosted entries too, but only
+    # saves its own deps-mac- entries, and only from main.
+    - name: Restore prebuilt dependencies (owner's Mac)
+      id: mac
+      if: runner.environment == 'self-hosted'
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          deps-libs
+          deps-modules
+          deps-frameworks
+          deps-tools
+        key: deps-mac-${{ runner.os }}-${{ runner.arch }}-swift-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('scripts/entrypoints/build-deps.sh', 'Sources/TranscriptedCore/**') }}
+        restore-keys: |
+          deps-${{ runner.os }}-${{ runner.arch }}-swift-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('scripts/entrypoints/build-deps.sh', 'Sources/TranscriptedCore/**') }}
+          deps-mac-${{ runner.os }}-${{ runner.arch }}-swift-${{ steps.toolchain.outputs.fingerprint }}-
+
+    - name: Build dependencies
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ "${{ steps.hosted.outputs.cache-hit }}" = "true" ] || [ "${{ steps.mac.outputs.cache-hit }}" = "true" ]; then
+          touch deps-libs/.build-deps-stamp
+        fi
+        bash build-deps.sh
+
+    - name: Save prebuilt dependencies (owner's Mac, main only)
+      if: runner.environment == 'self-hosted' && github.event_name == 'push' && steps.mac.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: |
+          deps-libs
+          deps-modules
+          deps-frameworks
+          deps-tools
+        key: ${{ steps.mac.outputs.cache-primary-key }}

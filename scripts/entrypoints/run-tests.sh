@@ -27,21 +27,8 @@ CACHE_ROOT="$REPO_ROOT/.build/fast-tests-cache"
 CACHE_INPUT="$REPO_ROOT/$BUILD_DIR/.fast-tests-cache-input.$$"
 CACHE_OUTPUT_MAP=""
 TEST_OBJECT_DIR=""
-COVERAGE_DIR="$BUILD_DIR/coverage/fast-tests"
-COVERAGE_PROFDATA="$COVERAGE_DIR/coverage.profdata"
-COVERAGE_SUMMARY="$COVERAGE_DIR/summary.txt"
-COVERAGE_LCOV="$COVERAGE_DIR/report.lcov"
-COVERAGE_IGNORE_REGEX='(^|/)Tests/|(^|/)build/'
 
-coverage_requested=false
-coverage_env="${FAST_TEST_COVERAGE:-${TRANSCRIPTED_FAST_TEST_COVERAGE:-0}}"
-case "$coverage_env" in
-    1|true|TRUE|yes|YES)
-        coverage_requested=true
-        ;;
-esac
-
-USAGE="Usage: bash run-tests.sh [--coverage] [--filter <entryFn|File>] [--list]"
+USAGE="Usage: bash run-tests.sh [--filter <entryFn|File>] [--list]"
 
 filter_selector=""
 list_only=false
@@ -63,9 +50,6 @@ for arg in "$@"; do
         continue
     fi
     case "$arg" in
-        --coverage)
-            coverage_requested=true
-            ;;
         --filter|--only)
             expect_filter_value=true
             ;;
@@ -78,7 +62,6 @@ for arg in "$@"; do
         -h|--help)
             echo "$USAGE"
             echo ""
-            echo "Set FAST_TEST_COVERAGE=1 or pass --coverage to write LLVM coverage artifacts to $COVERAGE_DIR."
             echo "Pass --filter <selector> (or --only <selector>) to run a single suite by entry function or file name."
             echo "Pass --list to print the known fast-test entry functions and exit."
             echo "Set TRANSCRIPTED_FAST_TESTS_NO_CACHE=1 to disable the persistent app-source compile cache."
@@ -163,7 +146,7 @@ acquire_cache_lock() {
         # Stale-steal heuristic for crashed holders. There is no heartbeat, so
         # a legitimately-running holder longer than this window could have its
         # lock stolen — 60 minutes is far above any observed full run
-        # (~2 min) or cold coverage build, trading that residual risk against
+        # (~2 min) or cold build, trading that residual risk against
         # an unrecoverable deadlock after a crash.
         if [ -n "$(find "$lock_dir" -maxdepth 0 -mmin +60 2>/dev/null)" ]; then
             rm -rf "$lock_dir"
@@ -425,14 +408,8 @@ cat >> "$GENERATED_RUNNER" <<'EOF'
 EOF
 
 FAST_TEST_SOURCES=(
-    "Tests/UI/SpeakersScrollDiagnostics.swift"
-    "Tests/UI/CaptureListScrollDiagnostics.swift"
     "Tests/FastTestApplicationHost.swift"
     "Tests/TestHelpers.swift"
-    "Tests/MeetingSplitSessionFixture.swift"
-    "Tests/ImportedTranscriptionQueueJournalFixture.swift"
-    "Tests/MeetingTitlesTestSupport.swift"
-    "Tests/UI/CallAppHintHarnessIsolation.swift"
     "$GENERATED_RUNNER"
 )
 
@@ -625,8 +602,6 @@ APP_SOURCES=(
     "Sources/Meeting/MeetingMicOnlyNotice.swift"
     "Sources/Meeting/MeetingCaptureSupport.swift"
     "Sources/Meeting/MeetingStopSequence.swift"
-    "Sources/Meeting/MeetingSessionController+CallEnd.swift"
-    "Sources/Meeting/MeetingSessionController+MeetingSplit.swift"
     "Sources/Meeting/MeetingSplitOffer.swift"
     "Sources/Meeting/MeetingMicPCMRelay.swift"
     "Sources/Meeting/MeetingCaptureHealthTelemetry.swift"
@@ -1010,13 +985,6 @@ CACHE_SWIFTC_FLAGS=(
     -lsqlite3
 )
 
-if [ "$coverage_requested" = true ]; then
-    CACHE_SWIFTC_FLAGS+=(
-        -profile-generate
-        -profile-coverage-mapping
-    )
-fi
-
 write_output_file_map() {
     local output_map="$1"
     local app_object_dir="$2"
@@ -1105,12 +1073,6 @@ fi
 
 TEST_BINARY="$BUILD_DIR/tests"
 
-if [ "$coverage_requested" = true ]; then
-    mkdir -p "$COVERAGE_DIR"
-    rm -f "$COVERAGE_DIR"/*.profraw "$COVERAGE_PROFDATA" "$COVERAGE_SUMMARY" "$COVERAGE_LCOV"
-    TEST_BINARY="$COVERAGE_DIR/tests"
-fi
-
 echo "Compiling tests..."
 SWIFTC_ARGS=(
     swiftc
@@ -1137,10 +1099,6 @@ set +e
 compile_status=${PIPESTATUS[0]}
 set -e
 if [ "$compile_status" -ne 0 ]; then
-    echo ""
-    python3 "$REPO_ROOT/scripts/dev/explain-missing-sources.py" \
-        --log "$compile_log" \
-        --list "the APP_SOURCES list in scripts/entrypoints/run-tests.sh" || true
     echo ""
     echo "+------------------------------------------------------------------+"
     echo "| Fast-test compile failed.                                        |"
@@ -1177,50 +1135,9 @@ run_with_completion_guard() {
         -- "$RUN_BINARY"
 }
 
-if [ "$coverage_requested" = true ]; then
-    run_status=0
-    LLVM_PROFILE_FILE="$COVERAGE_DIR/default-%p.profraw" run_with_completion_guard || run_status=$?
-    if [ "$run_status" -ne 0 ]; then
-        print_failure_rerun_hint
-        exit "$run_status"
-    fi
-
-    profraw_files=("$COVERAGE_DIR"/*.profraw)
-    if [ ! -e "${profraw_files[0]}" ]; then
-        echo "No LLVM profile data was written under $COVERAGE_DIR"
-        exit 1
-    fi
-
-    llvm_profdata="${LLVM_PROFDATA:-}"
-    if [ -z "$llvm_profdata" ]; then
-        llvm_profdata="$(xcrun --find llvm-profdata)"
-    fi
-
-    llvm_cov="${LLVM_COV:-}"
-    if [ -z "$llvm_cov" ]; then
-        llvm_cov="$(xcrun --find llvm-cov)"
-    fi
-
-    echo ""
-    echo "Writing coverage artifacts..."
-    "$llvm_profdata" merge -sparse "${profraw_files[@]}" -o "$COVERAGE_PROFDATA"
-    "$llvm_cov" report "$RUN_BINARY" \
-        -instr-profile="$COVERAGE_PROFDATA" \
-        -ignore-filename-regex="$COVERAGE_IGNORE_REGEX" \
-        > "$COVERAGE_SUMMARY"
-    "$llvm_cov" export "$RUN_BINARY" \
-        -instr-profile="$COVERAGE_PROFDATA" \
-        -format=lcov \
-        -ignore-filename-regex="$COVERAGE_IGNORE_REGEX" \
-        > "$COVERAGE_LCOV"
-
-    echo "Coverage summary: $COVERAGE_SUMMARY"
-    echo "Coverage LCOV: $COVERAGE_LCOV"
-else
-    run_status=0
-    run_with_completion_guard || run_status=$?
-    if [ "$run_status" -ne 0 ]; then
-        print_failure_rerun_hint
-        exit "$run_status"
-    fi
+run_status=0
+run_with_completion_guard || run_status=$?
+if [ "$run_status" -ne 0 ]; then
+    print_failure_rerun_hint
+    exit "$run_status"
 fi
