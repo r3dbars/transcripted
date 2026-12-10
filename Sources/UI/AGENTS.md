@@ -1,51 +1,27 @@
-# Sources/UI
+# UI
 
-Every surface the person sees: the Notch island and dictation session, the menu bar popover, the main window (Meetings, Dictations, Writing, Speakers, Agent, Stats, Settings), onboarding, and the helpers they share. Four modules, one folder each; each has its own card with the file list, rules and tests.
+Everything the person sees: the Notch island and dictation session, the menu bar popover, the main window and Settings, onboarding, and the services those share.
 
-| Folder | Module | Card |
-|---|---|---|
-| `Overlay/` | `UIOverlay` | `Sources/UI/Overlay/AGENTS.md`: Notch island, dictation session, meeting and call-prompt controllers |
-| `MenuBar/` | `UIMenuBar` | `Sources/UI/MenuBar/AGENTS.md`: status item and popover |
-| `Settings/` | `UISettings` | `Sources/UI/Settings/AGENTS.md`: main window, Meetings, Dictations, Stats, speakers, onboarding, Agent page |
-| `Shared/` | `UIShared` | `Sources/UI/Shared/AGENTS.md`: scanners, rename/delete/undo, playback, design tokens |
+## Rules
 
-Read the card for the folder you're editing first. Dependency edges live in `.agents/modules.json`; `python3 scripts/dev/check-module-boundaries.py --explain <file>` names one file's module and what it may import. UIShared sits at the bottom and may not name UIOverlay, UIMenuBar, UISettings or AppState.
-
-## Rules for all of UI
-
-- **Controllers own state, views render it.** Controllers own Combine subscriptions and push explicit `update(...)` calls into AppKit views. Settings is the exception: its SwiftUI pages can hold local `@State` and `@ObservedObject` view models, but side effects still go through injected controllers, preference helpers or `TranscriptedSettingsActions`, so the window doesn't become another app coordinator.
-- **Policy before view.** Copy, timing and "should this show" decisions live in Foundation-pure `*Policy` / `*Presentation` files with direct tests. Put a UI tweak there, not in a controller or view.
-- **TCC prompts are user-initiated.** Background warmup never requests microphone, system-audio-recording or calendar access. Onboarding and Settings own those prompts so the dialog appears in context. Shared permission logic is `Sources/Support/TranscriptedPermissionAccess.swift`.
-- **Overlays stay out of screen capture and never steal focus.** Details in the Overlay card.
-- **Keep the product surface** (root `AGENTS.md`): meeting detection prompt, Speakers directory, per-app Auto Enter, model-cache cleanup, status-item click behavior, retained-audio playback.
-- **Saved meetings change one way.** Rename, delete, Undo and dictionary fixes go through `Shared/` and the transcript-update serializer (Shared card).
-- **Source pins and window coverage.** Run `python3 scripts/dev/check-source-pins.py --changed-only` before editing; its resolved targets are the current pin inventory. `scripts/dev/check-window-inventory.py` scans `Sources/` for windows against `.agents/window-inventory.json`. `Tests/OverlayScreenSharePrivacyTests.swift` builds real windows and checks their sharing behavior.
-- **Finding a label.** Settings copy is inline. Grep the exact quoted text instead of reading the big files.
-- **One look.** Colors, radii, text roles and the three button styles come from `Shared/DesignTokens.swift` and `Shared/DesignButtonStyles.swift`; read `docs/ui-tokens.md` before styling anything. Primary buttons are ink, green means live only, and window roots use `.transcriptedRootTint()`.
-
-## Cross-surface behavior
-
-- **Main window is content-first.** Sidebar order: Meetings, Dictations, Writing, Speakers, Agents, Stats (⌘1-⌘6); it opens on Meetings. File import is an action on Meetings (header, page drop, ⌘O); the retired `.files` page id redirects to Meetings. Under the six, a Settings row (it used to be an unlabeled gear), Feedback and the quiet version line; Meetings shows the live recording time (green) while a meeting records. The Settings row opens one combined scrolling settings page (no tab strip): four groups plus one Advanced disclosure. Meetings is the `.home` page case and Stats keeps the `.today` page case so automation ids and analytics `page_id` don't change. `HomeView` loads small paged slices, and `SettingsRecentCaptureRefreshPolicy` limits refreshes to the pages that need them.
-- **Speaker naming happens in the island.** After a meeting, the island's speaker review (`NotchIslandSpeakerReviewView`, Overlay) names or confirms voices; `Settings/SpeakerNamingSheet.swift` only presents it, and never on top of a recording meeting. The Speakers page (Settings) is where unnamed voices wait, asked again one meeting at a time with the same review drawn as a card. `TranscriptedSettingsView` owns the persisted local-mic diarization toggle.
-- **Agent connect is a Settings page.** Connecting comes first: one row per agent found on the Mac with one Connect button (connected agents stay listed with a check), all pointing the agent's MCP config at the same installed helper; a copy-prompt row covers agents we can't configure; the capture folders and Copy folder paths sit under Folders. Onboarding has no connect stage. Copy and paths: `Shared/AgentConnectionGuide.swift`.
-- **Dictation shortcut.** One key with a behavior (hold or tap, hold only, tap to toggle; `Sources/Support/HotkeyPreferences.swift`). Presentation code takes the take's `DictationShortcutMode` (push-to-talk vs a take kept listening hands-free) only to word notices.
-
-## Verify
-
-```bash
-bash build.sh --no-open
-bash run-tests.sh                                  # or --filter <name>
-bash scripts/ops/transcripted-qa-bench.sh --mode ui   # menu bar, Home, Settings, navigation; needs Accessibility
-```
-
-If `bash scripts/dev/concurrency-census.sh --check` flags new UI warnings, the usual fixes are a constant that becomes `nonisolated static let` (`Shared/CaptureUndo.swift`) and off-main work through a continuation over GCD (`Shared/RecentCaptureScanners.swift`). After clearing older warnings, `bash scripts/dev/concurrency-census.sh --shrink`.
-
-Manual checks by area (do the ones your change touches):
-
-- Dictation: starts, stops and pastes cleanly; the island's hover, messages and cap countdown still read right.
-- Meetings: the detected-meeting prompt appears only when it should and Record / Not now / Remind work; the overlay records cleanly; imported audio from the menu bar lands in Meetings.
-- Home: opens quickly and load-more works on a large library; retained audio plays (clicking a row's time plays from there; the unified transcript follows playback and pauses auto-follow when the reader scrolls); failed meetings offer play, reveal in Finder and retry from the preserved files.
-- Speakers: clips preview, duplicates surface, rename and merge work; the island review names voices, plays clips, and Later leaves the rest for Speakers, where the same "Who spoke?" card asks one meeting at a time (Done, Undo, Skip, and the Meetings row's "2 to name" jump).
-- Menu bar, Settings window, permissions onboarding and the first-run window open correctly; first-run CTA copy follows permission and model state.
-
-Direct tests live in `Tests/` named for the file they cover (`NotchIsland*Tests`, `Dictation*Tests`, `MenuBar*Tests`, `Home*Tests`, `Today*Tests`, `Speaker*Tests`); each card lists its own. `Tests/UIAutomationSurfaceContractTests.swift` pins the AX surface external automation relies on.
+- **Permission prompts are user-initiated.** Background warmup never asks for microphone, system-audio-recording or calendar access; onboarding and Settings own those prompts so the dialog shows up in context. Shared logic is `Sources/Support/TranscriptedPermissionAccess.swift`.
+- **No panel at launch.** Build the island panel on first show (`AppLaunchWindowPolicy.prewarmsIslandPanel` stays false), and keep other panels, like `DictionaryRequestPrompt`, off until after launch. An NSPanel at launch registers AppKit's Sidecar device cache, which then hangs the main thread on Sidecar XPC.
+- **Overlays stay out of screen capture.** The island panel sets `sharingType = .none`, or `.readOnly` only when the person turned on `NotchIslandPreferences.visibleInScreenSharing`. Other floating panels (dictionary request card, paste toast) are always excluded; they can show private words.
+- **Overlays never steal focus.** Panels are non-activating and nothing activates Transcripted. The island takes the keyboard only while someone types a name in "Who spoke?" (`acceptsKeyForTyping`), then hands it back to the app they were in.
+- **The menu bar popover doesn't activate the app.** Activating can yank a fullscreen app's Space. Its window gets `.fullScreenAuxiliary` or it never appears over another app's full screen; don't add `.canJoinAllSpaces`. Left and right click open the same popover.
+- **AirPods.** Nothing in UI builds an `AVAudioEngine` or touches `inputNode`. The start click waits for recording to start on a headset (`DictationStartCuePolicy`); read `Sources/Speech/AGENTS.md` before changing start timing.
+- **One path to change a saved meeting.** Deletes, renames, Undo, stars and dictionary fixes go through `HomeMeetingDeletion`, `HomeMeetingRename`, `CaptureUndo` and `DictionaryPastMeetingFix`, and file writes go through `MeetingTranscriptFileUpdateSerializer`, so a background rewrite can't resurrect or clobber a file. Anything that deletes checks the path is under the capture library first.
+- **Dictionary fixes to saved meetings** change only spoken transcript turns (never frontmatter, titles, timestamps, links, paths or code) and back up each original before writing.
+- **Act on the capture, not a stale path.** Own files resolve through `OwnFileResolver`; don't cache a scanned URL past a refresh, since files get recompressed and renamed in the background. Row actions like star carry the capture UUID so a stale path never touches a different capture.
+- **Quit finishes pending deletes.** A delete still in its Undo window is made permanent and its cleanup awaited before the app exits.
+- **Deleting a meeting keeps the person's voice clip** (that belongs to the profile), and is refused while that meeting is being retranscribed. Dictionary-fix Undo restores only files nobody changed since.
+- **Discarding a recording takes two clicks** on the island (`MeetingDiscardConfirmation`), with a 0.5 s arm delay so a double-click can't confirm it. No modal alert.
+- **Speaker review saves only what the person confirmed.** A name the call app showed is a hint; it never fills the box or saves by itself, and a suggested name never overwrites typed text. Return saves the keyboard-highlighted row (never the hovered one), else an exact match, else the typed name as a new person, never a longer saved name.
+- **The dictionary request card shows every word in full** before Add, so nothing gets saved that the person couldn't read.
+- **Settings stays cheap.** Anything new the shell reads from `meetingSession` in its body goes in `SettingsMeetingShellState.swift`, or the window won't redraw. A closed window does no I/O: gate work on `navigation.isWindowOpen` (`SettingsClosedWindowPolicy.swift`). Stats aggregation runs once per snapshot, off main, never in a view body.
+- **A closed Settings window drops its SwiftUI root** (`SettingsWindowContentHost`); left in place it re-rendered on every change and wake and hung the app. So `onAppear` and `.task` rerun on reopen: handlers that keep state return early while `navigation.isWindowOpen` is false, work a close must stop runs from the controller, not a view `onChange`, and a `.task(id:)` request token is taken once (`SettingsFocusRequestLatch`) or a reopen repeats it.
+- **Permission refresh is event-driven.** Never add a repeating ScreenCaptureKit probe.
+- **The agent activity log is local only and holds counts**, never search words or titles. Touch it only on `AgentActivityLogQueue`, never the main thread or a `Task.detached`: its lock can wait.
+- **No new analytics from Settings** beyond `settings_action_clicked` action ids, and Stats reads local files only. The "Fix spelling" flow never logs or reports the words and never touches the clipboard. A custom titles endpoint that isn't loopback is refused and never contacted (`MeetingTitlesLocalEndpoint`).
+- **One look.** Colors, radii, text roles and buttons come from `Shared/DesignTokens.swift` and `Shared/DesignButtonStyles.swift` (usage in `docs/ui-tokens.md`). Primary buttons are ink, green means live only, window roots use `.transcriptedRootTint()`, and colors stay dynamic for light and dark.
+- **`MenuBarAutomationID` raw values are an interface.** The `build.sh` launch smoke finds controls by them; change one only together with its lookup.
