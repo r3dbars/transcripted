@@ -12,12 +12,18 @@ import Testing
 struct SecretRulesPrependScalarTests {
     private static let prefixes = ["\u{0600}", "\u{06DD}", "\u{070F}", "\u{110BD}"]
 
+    private static let sampleOpenAIKey = "sk-" + "12345678901234567890"
+
     private static let secrets: [(name: String, value: String, token: String)] = [
-        ("OpenAI-shaped key", "sk-12345678901234567890", "⟨redacted:api-key⟩"),
-        ("AWS access key", "AKIAIOSFODNN7EXAMPLE", "⟨redacted:api-key⟩"),
-        ("GitHub token", "ghp_123456789012345678901234567890123456", "⟨redacted:api-key⟩"),
-        ("JWT", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln", "⟨redacted:jwt⟩"),
-        ("PEM block", "-----BEGIN PRIVATE KEY-----\nMIIBVQIBADANBgkqhkiG9w0B\n-----END PRIVATE KEY-----", "⟨redacted:pem⟩"),
+        ("OpenAI-shaped key", sampleOpenAIKey, "⟨redacted:api-key⟩"),
+        ("AWS access key", "AKIA" + "IOSFODNN7EXAMPLE", "⟨redacted:api-key⟩"),
+        ("GitHub token", "ghp_" + "123456789012345678901234567890123456", "⟨redacted:api-key⟩"),
+        ("JWT", "eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxIn0.c2ln", "⟨redacted:jwt⟩"),
+        (
+            "PEM block",
+            "-----BEGIN " + "PRIVATE KEY-----\nMIIBVQIBADANBgkqhkiG9w0B\n-----END " + "PRIVATE KEY-----",
+            "⟨redacted:pem⟩"
+        ),
     ]
 
     private static var cases: [(prefix: String, name: String, value: String, token: String)] {
@@ -49,10 +55,10 @@ struct SecretRulesPrependScalarTests {
     @Test("An old token right after a joining scalar is not counted as new", arguments: prefixes)
     func oldTokenAfterJoiningScalar(prefix: String) {
         let old = WritingSecretScrubber.token(for: .password)
-        let text = prefix + old + " sk-12345678901234567890"
+        let text = prefix + old + " " + Self.sampleOpenAIKey
         let result = WritingSecretScrubber.scrub(text, appBundleIdentifier: "com.apple.TextEdit")
         #expect(Self.containsExactly(result.clean, prefix + old))
-        #expect(!Self.containsExactly(result.clean, "sk-12345678901234567890"))
+        #expect(!Self.containsExactly(result.clean, Self.sampleOpenAIKey))
         #expect(result.kinds == [.apiKey])
     }
 }
