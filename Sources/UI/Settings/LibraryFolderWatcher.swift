@@ -63,14 +63,32 @@ enum LibraryFolderWatcher {
 
         private func rearm() {
             guard !stopped else { return }
-            cancelSources()
-            var watched = Set<String>()
-            for folder in folders {
-                let target = nearestExistingAncestor(of: folder)
-                // Two folders can resolve to the same ancestor; one fd is enough.
-                guard watched.insert(target.path).inserted, let source = makeSource(for: target) else { continue }
-                sources.append(source)
+            // A folder can appear or vanish between choosing what to watch and
+            // opening it. An event from before the descriptor exists is never
+            // delivered, so check again once the sources are open and redo the
+            // pick if the answer moved. Without this the watch could end up on
+            // nothing at all (the folder vanished before `open`) or stay on an
+            // ancestor after the folder came back.
+            for _ in 0..<8 {
+                cancelSources()
+                let targets = pickTargets()
+                for target in targets {
+                    if let source = makeSource(for: target) { sources.append(source) }
+                }
+                if pickTargets() == targets, sources.count == targets.count { return }
             }
+            // Still churning after several tries: look again after a settle.
+            noteEvent()
+        }
+
+        private func pickTargets() -> [String] {
+            var watched: [String] = []
+            for folder in folders {
+                let path = nearestExistingAncestor(of: folder).path
+                // Two folders can resolve to the same ancestor; one fd is enough.
+                if !watched.contains(path) { watched.append(path) }
+            }
+            return watched
         }
 
         /// The folder itself when it exists, else the closest parent that does,
@@ -84,8 +102,8 @@ enum LibraryFolderWatcher {
             return url
         }
 
-        private func makeSource(for url: URL) -> DispatchSourceFileSystemObject? {
-            let fd = open(url.path, O_EVTONLY | O_CLOEXEC)
+        private func makeSource(for path: String) -> DispatchSourceFileSystemObject? {
+            let fd = open(path, O_EVTONLY | O_CLOEXEC)
             guard fd >= 0 else { return nil }
             let source = DispatchSource.makeFileSystemObjectSource(
                 fileDescriptor: fd,
