@@ -229,8 +229,8 @@ enum MeetingTitlesFrontmatterWriter {
 
     /// One line of plain text a strict YAML reader accepts inside double
     /// quotes: line breaks (including U+0085, U+2028, U+2029) become spaces,
-    /// and every other control character and byte-order mark is dropped.
-    /// Quotes, backslashes and tabs are escaped by `quotedYAMLScalar`.
+    /// and the byte-order mark and anything else outside YAML's printable set
+    /// (control characters, U+FFFE, U+FFFF) are dropped. Quotes, backslashes and tabs are escaped by `quotedYAMLScalar`.
     static func yamlSafe(_ value: String) -> String {
         TranscriptFrontmatter.yamlPrintable(value)
             .replacingOccurrences(of: "\r", with: " ")

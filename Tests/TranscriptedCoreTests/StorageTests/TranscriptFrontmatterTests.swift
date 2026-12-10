@@ -199,6 +199,67 @@ final class TranscriptFrontmatterTests: XCTestCase {
         XCTAssertEqual(TranscriptFrontmatter.values(in: markdown)?["title"], "Q4planning review sync notes")
     }
 
+    func testSavedTitleDropsNoncharactersOutsideYAMLPrintableSet() throws {
+        // U+FFFE and U+FFFF sit outside YAML 1.2 `c-printable`; one of them
+        // anywhere in the frontmatter makes a strict reader reject the file.
+        // Swift string literals reject noncharacter escapes, so build them.
+        let fffe = Self.text(0xFFFE), ffff = Self.text(0xFFFF)
+        let title = "Plan\(fffe)ning\(ffff) \(ffff)\(fffe)sync\(fffe)\u{0B}\(ffff)call"
+        let markdown = TranscriptSaver.formatTranscriptMarkdown(
+            result: TranscriptionResult(
+                micUtterances: [],
+                systemUtterances: [],
+                duration: 2,
+                processingTime: 0.5
+            ),
+            transcriptId: UUID(uuidString: "00000000-0000-0000-0000-000000000702")!,
+            date: Date(timeIntervalSince1970: 0),
+            meetingTitle: title
+        )
+
+        let frontmatter = try XCTUnwrap(Self.frontmatterBlock(of: markdown))
+        XCTAssertEqual(frontmatter.unicodeScalars.filter { !Self.isYAMLPrintable($0) }.map(\.value), [])
+        XCTAssertEqual(TranscriptFrontmatter.values(in: markdown)?["title"], "Planning synccall")
+    }
+
+    func testQuotedScalarStaysInsideYAMLPrintableSet() {
+        let edges: [UInt32] = [
+            0x00, 0x08, 0x0B, 0x1F, 0x7F, 0x80, 0x85, 0x9F,
+            0xA0, 0xD7FF, 0xE000, 0xFDD0, 0xFEFF, 0xFFFD,
+            0xFFFE, 0xFFFF, 0x10000, 0x1FFFE, 0x10FFFF,
+        ]
+        for value in edges {
+            let quoted = TranscriptFrontmatter.quotedYAMLScalar("a\(Self.text(value))b")
+            XCTAssertTrue(
+                quoted.unicodeScalars.allSatisfy(Self.isYAMLPrintable),
+                "U+\(String(value, radix: 16, uppercase: true)) leaked into \(quoted.debugDescription)"
+            )
+        }
+        // The other noncharacters YAML allows, and printable text outside the BMP, stay.
+        let kept = "a\(Self.text(0xFDD0))\(Self.text(0x1FFFE))\(Self.text(0xFFFD))b"
+        XCTAssertEqual(TranscriptFrontmatter.yamlPrintable(kept), kept)
+    }
+
+    /// YAML 1.2 `c-printable`, written out from the spec.
+    private static func isYAMLPrintable(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x09, 0x0A, 0x0D, 0x20...0x7E, 0x85, 0xA0...0xD7FF, 0xE000...0xFFFD, 0x10000...0x10FFFF:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func text(_ value: UInt32) -> String {
+        String(Character(Unicode.Scalar(value)!))
+    }
+
+    private static func frontmatterBlock(of markdown: String) -> String? {
+        let lines = markdown.components(separatedBy: "\n")
+        guard lines.first == "---", let close = lines.dropFirst().firstIndex(of: "---") else { return nil }
+        return lines[1..<close].joined(separator: "\n")
+    }
+
     func testQuotedScalarKeepsEscapedLineBreaksAndTabs() {
         XCTAssertEqual(TranscriptFrontmatter.quotedYAMLScalar("a\nb\tc\rd"), #""a\nb\tc\rd""#)
     }

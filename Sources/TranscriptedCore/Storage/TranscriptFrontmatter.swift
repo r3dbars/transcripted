@@ -253,22 +253,20 @@ public enum TranscriptFrontmatter {
 
     /// Text a strict YAML reader accepts inside double quotes once
     /// `escapeYAML` has escaped it: U+0085, U+2028 and U+2029 (line breaks to
-    /// YAML) become spaces, and every other control character and byte-order
-    /// mark is dropped. `\n`, `\r` and `\t` stay for `escapeYAML` to escape.
+    /// YAML) become spaces, the byte-order mark is dropped, and so is every
+    /// other character outside YAML 1.2's printable set (control characters,
+    /// U+FFFE, U+FFFF). `\n`, `\r` and `\t` stay for `escapeYAML` to escape.
     public static func yamlPrintable(_ value: String) -> String {
         guard value.unicodeScalars.contains(where: needsYAMLPrintableFilter) else { return value }
         var scalars = String.UnicodeScalarView()
         for scalar in value.unicodeScalars {
             switch scalar.value {
-            case 0x0A, 0x0D, 0x09:
-                scalars.append(scalar)
             case 0x85, 0x2028, 0x2029:
                 scalars.append(" ")
             case 0xFEFF:
                 continue
             default:
-                if scalar.properties.generalCategory == .control { continue }
-                scalars.append(scalar)
+                if isYAMLPrintable(scalar) { scalars.append(scalar) }
             }
         }
         return String(scalars)
@@ -276,9 +274,18 @@ public enum TranscriptFrontmatter {
 
     private static func needsYAMLPrintableFilter(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {
-        case 0x0A, 0x0D, 0x09: return false
         case 0x85, 0x2028, 0x2029, 0xFEFF: return true
-        default: return scalar.properties.generalCategory == .control
+        default: return !isYAMLPrintable(scalar)
+        }
+    }
+
+    /// YAML 1.2 `c-printable`. Surrogates can't occur in a Swift scalar.
+    private static func isYAMLPrintable(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x09, 0x0A, 0x0D, 0x20...0x7E, 0x85, 0xA0...0xD7FF, 0xE000...0xFFFD, 0x10000...0x10FFFF:
+            return true
+        default:
+            return false
         }
     }
 
