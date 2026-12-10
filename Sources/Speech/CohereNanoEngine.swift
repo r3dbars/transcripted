@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Synchronization
 #if canImport(TranscriptedCore)
 import TranscriptedCore
 #endif
@@ -96,7 +97,7 @@ actor CohereNanoEngine {
     /// Bumped off the actor, synchronously, whenever a variant is picked,
     /// claimed or asked to load. A removal checked on the main actor and then
     /// queued behind other work here only deletes if none of that happened.
-    private nonisolated let useEpochs = CohereUseEpochs()
+    private nonisolated let useEpochs = Mutex<[CohereModelVariant: UInt64]>([:])
 
     init() {
         let root = FileManager.default.transcriptedAppSupportRootURL
@@ -129,11 +130,11 @@ actor CohereNanoEngine {
 
     /// Marks `variant` wanted, before any hop onto the actor.
     nonisolated func noteUse(of variant: CohereModelVariant) {
-        useEpochs.noteUse(of: variant)
+        useEpochs.withLock { $0[variant, default: 0] &+= 1 }
     }
 
     nonisolated func useEpoch(of variant: CohereModelVariant) -> UInt64 {
-        useEpochs.epoch(of: variant)
+        useEpochs.withLock { $0[variant, default: 0] }
     }
 
     /// Loads the verified model, downloading it first when it's missing or
@@ -183,7 +184,7 @@ actor CohereNanoEngine {
     @discardableResult
     func removeDownload(variant: CohereModelVariant, expectedUseEpoch: UInt64? = nil) throws -> Int64 {
         guard preparesInFlight[variant, default: 0] == 0 else { throw Failure.installInProgress(variant) }
-        if let expectedUseEpoch, !useEpochs.isUnchanged(variant, since: expectedUseEpoch) {
+        if let expectedUseEpoch, useEpoch(of: variant) != expectedUseEpoch {
             throw Failure.inUse(variant)
         }
         try checkManagedFolder(for: variant)

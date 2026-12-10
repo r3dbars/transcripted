@@ -7,14 +7,13 @@ Owns app-wide helpers that belong to no single screen or pipeline: preferences, 
 - **`NSRunningApplication.bundleIdentifier` can block** on a synchronous LaunchServices call; it froze the app 5+ s. Read running apps through `RunningApplicationsReader` (a serial background queue).
 - **`SMAppService` calls never run on main.** `LaunchAtLoginController` runs them on its status queue; a slow `status` reply froze launch.
 - **After sleep, `WakeRecoveryCoordinator` never reuses a failed hotkey recovery**, so the next wake tries again; otherwise both hotkeys stay dead. Speech, Writing and the overlay keep their own wake handling; don't duplicate it here.
-- `AppLaunchWindowPolicy` turns `NSWindow.allowsAutomaticWindowTabbing` off before any window exists, so AppKit never registers its Sidecar device cache (a crash). Keep that ordering.
+- `TranscriptedApp`'s init turns `NSWindow.allowsAutomaticWindowTabbing` off before any window exists, so AppKit never registers its Sidecar device cache (a crash). Keep that ordering.
 
-## Synced copies
+## Shared files
 
-These must stay byte-identical; edit every copy together. They're real files, not symlinks, because a `core.symlinks=false` checkout breaks links.
-
-- `CaptureLibraryPathSafety.swift` in `Sources/Support/`, `Sources/TranscriptedCore/Services/` and `Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/`. It is the one save-path safety rule (system folders rejected).
-- `CustomDictionaryFormat.swift`, `CustomDictionaryTransaction.swift` and `CustomDictionaryRequests.swift` here and in `Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/`. The app writes the dictionary only through `CustomDictionaryPreferences.commit`, and `CustomDictionaryCapacity.fit` keeps a save inside the limits without dropping a saved rule.
+- The app compiles five files straight from `Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/` (`scripts/entrypoints/lib/swiftc-app-args.sh`): `CaptureLibraryPathSafety`, `CustomDictionaryFormat`, `CustomDictionaryTransaction`, `CustomDictionaryRequests` and `AgentActivityLog`. One copy serves the app, the MCP helper and the CLI.
+- `CaptureLibraryPathSafety.swift` also exists in `Sources/TranscriptedCore/Services/` (Core is its own module). Keep the two byte-identical; it is the one save-path safety rule (system folders rejected).
+- The app writes the dictionary only through `CustomDictionaryPreferences.commit`, and `CustomDictionaryCapacity.fit` keeps a save inside the limits without dropping a saved rule.
 - The agent search model pin and its four paths (`AgentSearchPaths`) must match `Tools/TranscriptedMCP/Sources/TranscriptedMCP/EmbeddingConfiguration.swift`.
 
 ## Preferences

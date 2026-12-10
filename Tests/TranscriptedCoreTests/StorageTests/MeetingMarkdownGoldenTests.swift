@@ -1,7 +1,7 @@
 import XCTest
 @testable import TranscriptedCore
 
-/// Output tests (Tests/README.md, "Test rules"): render a few canned meetings
+/// Output tests: render a few canned meetings
 /// through the real formatter and compare the whole Markdown file to an
 /// approved copy in Tests/Fixtures/golden-meetings/. The saved Markdown is the
 /// product that people, the MCP server and the CLI read, so any change to it

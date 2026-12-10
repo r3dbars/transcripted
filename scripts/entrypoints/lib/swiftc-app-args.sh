@@ -134,6 +134,13 @@ build_app_swiftc_args() {
         -not -path 'Sources/TranscriptedKeyboard/*' \
         -print0 | sort -z)
 
+    # These CaptureKit files are shared with the MCP helper and the CLI; the
+    # app compiles the same files into its own module.
+    local shared
+    for shared in CaptureLibraryPathSafety CustomDictionaryFormat CustomDictionaryRequests CustomDictionaryTransaction AgentActivityLog; do
+        APP_SOURCE_FILES+=("Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/$shared.swift")
+    done
+
     if [ "${#APP_SOURCE_FILES[@]}" -eq 0 ]; then
         echo "[swiftc-app-args] ERROR: no app sources found under Sources/" >&2
         return 1

@@ -56,7 +56,6 @@ SWIFT_SOURCES=(
     "Tools/TranscriptedMCP/Sources/TranscriptedMCP/MCPSearchSourcesConfig.swift"
     "Tools/TranscriptedMCP/Sources/TranscriptedMCP/Models.swift"
     "Tools/TranscriptedMCP/Sources/TranscriptedMCP/NameVariants.swift"
-    "Tools/TranscriptedMCP/Sources/TranscriptedMCP/PathSecurity.swift"
     "Tools/TranscriptedMCP/Sources/TranscriptedMCP/TranscriptLoader.swift"
     "Tools/TranscriptedMCP/Sources/TranscriptedMCP/EmbeddingAPI.swift"
     "Tools/TranscriptedMCP/Sources/TranscriptedMCP/MeaningVectors.swift"

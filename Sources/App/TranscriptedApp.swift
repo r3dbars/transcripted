@@ -390,7 +390,7 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
         }
         // Ad-hoc call detection: never prompt while we already hold the mic
         // (meeting recording or dictation), and feed mic-activity into the
-        // same prompt pipeline. See docs/auto-call-detection-spec.md.
+        // same prompt pipeline.
         meetingPromptDetector.isOwnCaptureActive = { [weak self] in
             guard let self else { return false }
             return self.appState.meetingSession.isCaptureSessionActive

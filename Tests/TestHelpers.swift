@@ -107,7 +107,7 @@ func assertNotNil<T>(_ value: T?, _ message: String = "", file: String = #file, 
     }
 }
 
-/// Suites benched in Tests/quarantine.txt, one per line as
+/// Suites benched in an optional Tests/quarantine.txt, one per line as
 /// `YYYY-MM-DD | <runSuite name> | <why, and who fixes it>`. A benched suite is
 /// skipped and reported instead of turning unrelated PRs red while it gets
 /// fixed.

@@ -448,6 +448,7 @@ enum PhysicalDictationTriggerPreferences {
         case kVK_RightControl: return "Right ⌃"
         case kVK_Function: return "Fn"
         case kVK_CapsLock: return "Caps Lock"
+        case kVK_ANSI_KeypadEnter: return "Keypad Enter"
         case kVK_ANSI_Keypad0: return "Keypad 0"
         case kVK_ANSI_Keypad1: return "Keypad 1"
         case kVK_ANSI_Keypad2: return "Keypad 2"

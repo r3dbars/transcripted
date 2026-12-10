@@ -5,10 +5,9 @@ import TranscriptedCore
 #endif
 
 /// Writes the on-device title, line and summary into a saved meeting's
-/// frontmatter (`ai_*` keys; see docs/capture-format.md). Same safety as
-/// `MeetingQuickSummaryWriter`: one read-modify-write under the transcript
-/// serializer, an atomic rewrite, idempotent. The file is never renamed, and
-/// `title:` is never changed. The body gets two readable mirrors of the keys:
+/// frontmatter (`ai_*` keys; see docs/capture-format.md). One
+/// read-modify-write under the transcript serializer, an atomic rewrite,
+/// idempotent. The file is never renamed, and `title:` is never changed. The body gets two readable mirrors of the keys:
 /// a `## Summary` section before the transcript, and the `# ` heading follows
 /// `ai_title` while it stands in for `title:`.
 enum MeetingTitlesFrontmatterWriter {

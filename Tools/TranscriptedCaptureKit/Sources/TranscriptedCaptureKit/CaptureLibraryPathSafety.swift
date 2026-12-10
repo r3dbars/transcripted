@@ -1,5 +1,6 @@
-// Byte-identical copy in Sources/Support, Sources/TranscriptedCore/Services and
-// TranscriptedCaptureKit (separate build units, pure Foundation). Edit all three together.
+// Byte-identical in Sources/TranscriptedCore/Services and TranscriptedCaptureKit
+// (Core is its own module; the app, MCP helper and CLI compile the CaptureKit
+// file). Pure Foundation. Edit both together.
 
 import Foundation
 

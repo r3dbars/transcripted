@@ -5,9 +5,7 @@ import Testing
 /// The labelled corpus in `Tests/Fixtures/writing-secret-corpus.json` is the
 /// scrubber's measured bar: every secret not marked `knownMiss` is gone, and
 /// every ordinary text not marked `knownFalsePositive` comes back byte for
-/// byte. `scripts/dev/measure-writing-scrubber.sh` reports the same corpus
-/// with the known misses and false positives counted, plus a sweep over the
-/// repo's own docs, code, scripts and commit messages.
+/// byte.
 @Suite("Writing secret scrubber corpus")
 struct WritingSecretCorpusTests {
     struct Corpus: Decodable {

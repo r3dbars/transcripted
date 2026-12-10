@@ -40,4 +40,5 @@ The meeting transcription library: capture (mic + system audio), the pipeline an
 ## Privacy and format
 
 - Diagnostics, telemetry and tap failures carry codes, buckets and counts only: never device names, UIDs, transcript text, titles, paths or audio.
+- The `speaker_match_outcomes` table holds no names, embeddings, transcript text or audio references, and speaker-merge diagnostics log only metrics, never identities or names.
 - `Tools/TranscriptedCaptureKit` parses the same Markdown without linking Core. If `TranscriptFormatter` or `TranscriptFrontmatter` changes the written format, update the kit's parser in the same change. Keep frontmatter keys flat; the shared parser skips indented lines.

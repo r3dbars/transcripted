@@ -7,8 +7,8 @@
 //
 // Payload: enums, booleans and coarse buckets only. Never names, window
 // titles, meeting codes, bundle IDs or raw counts. Key names avoid the
-// sanitizer's dropped fragments ("name", "title", "speaker", "error", ...);
-// `check-telemetry-keys.py` proves it. Respects the analytics toggle through
+// sanitizer's dropped fragments ("name", "title", "speaker", "error", ...).
+// Respects the analytics toggle through
 // `AnalyticsReporter.track`, like every other event.
 
 import Foundation

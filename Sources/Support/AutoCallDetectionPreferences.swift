@@ -3,8 +3,7 @@
 //
 // When enabled, MicActivityMonitor watches which process holds the microphone
 // input and the meeting-prompt detector offers to record when a call starts —
-// including a spontaneous Google Meet with no calendar invite. See
-// docs/auto-call-detection-spec.md.
+// including a spontaneous Google Meet with no calendar invite.
 //
 // Default ON (product decision 2026-06-14). Everything
 // stays on-device — we read which app holds the mic (metadata), never audio —

@@ -11,8 +11,7 @@ import Foundation
 extension PinnedModelAsset {
     /// EmbeddingGemma 2, Q8_0 (Apache-2.0, not gated). The helper checks the
     /// same size and sha256 before it starts the model; its copy is
-    /// `EmbeddingModelPin.embeddingGemma2`, and
-    /// `scripts/dev/check-synced-copies.py` fails when the two drift.
+    /// `EmbeddingModelPin.embeddingGemma2`; keep the two in step.
     static let agentSearch = PinnedModelAsset(
         identifier: "embeddinggemma-2-q8_0",
         repository: "ggml-org/embeddinggemma-2-GGUF",
@@ -26,8 +25,7 @@ extension PinnedModelAsset {
 /// Agent search's files under one support root (the real Application
 /// Support folder in use, a temp folder in tests). The MCP helper reads the
 /// same paths (`EmbeddingLayout` in `Tools/TranscriptedMCP`), so they change
-/// in lockstep with it; `scripts/dev/check-synced-copies.py` compares these
-/// four literals with the helper's.
+/// in lockstep with it: these four literals must match the helper's.
 struct AgentSearchPaths: Equatable, Sendable {
     /// Relative to the support root.
     static let modelsFolderPath = "models/agent-search"

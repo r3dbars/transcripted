@@ -6,7 +6,7 @@ enum ParakeetModelVariant: String, CaseIterable, Sendable {
     /// Moondream's Parakeet Ultra: a retrained parakeet-tdt-0.6b-v3 with the
     /// same architecture and tokenizer, so FluidAudio loads it as v3. There is
     /// no hosted Core ML build, so it is never downloaded or bundled; it only
-    /// exists once scripts/models/parakeet-ultra has converted and installed it.
+    /// exists once an install script has converted and installed it.
     case ultra
 
     /// Marker the Ultra install script writes last. It sits inside the folder

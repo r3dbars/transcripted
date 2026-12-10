@@ -1,22 +1,15 @@
 // CustomDictionaryFormat.swift
 //
-// SYNCED COPY — this exact file exists byte-identically in two places:
-//
-//   - Sources/Support/CustomDictionaryFormat.swift (the app target)
-//   - Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/CustomDictionaryFormat.swift
-//     (TranscriptedCaptureKit, behind the MCP helper's add_dictionary_words
-//     and the CLI's add-dictionary-words)
+// Shared source: the app build compiles this same file into its own module
+// (scripts/entrypoints/lib/swiftc-app-args.sh), and the MCP helper and the
+// CLI get it through TranscriptedCaptureKit. There is one copy.
 //
 // The custom dictionary is one preference string: a line per rule, either a
 // plain term ("PostHog") or "heard -> fix" ("post hog -> PostHog"). The app
 // reads it on every dictation and meeting transcript; the app's Settings, its
 // approval prompt and the CLI write it. All of them must parse, match, check
-// and merge it the same way, so the rules live here. The two build units
-// can't share a module, so this is a duplicated file, like
-// CaptureLibraryPathSafety.swift.
-//
-// EDIT BOTH FILES TOGETHER. `scripts/dev/check-synced-copies.py` fails if
-// they differ by a byte. Pure Foundation, no other imports.
+// and merge it the same way, so the rules live here. Pure Foundation, no
+// other imports.
 
 import Foundation
 

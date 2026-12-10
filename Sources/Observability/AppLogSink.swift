@@ -2,8 +2,8 @@
 // Shared logging service — tracks every user action with timestamps.
 // Writes debug.log in the app-owned logs folder.
 //
-// See docs/observability.md for how this fits alongside TranscriptedCore's
-// AppLogger, FileLogger, EventReporter, and ReliabilityPacketRecorder.
+// It sits alongside TranscriptedCore's AppLogger, FileLogger, EventReporter,
+// and ReliabilityPacketRecorder.
 
 import Foundation
 #if canImport(TranscriptedCore)

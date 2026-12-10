@@ -82,7 +82,7 @@ enum CaptureFileSuggestions {
             return pointer("a writing day file", tool: "read_writing", prefix: "Writing_")
         }
         if kind != .meeting, !meetingDirs.isEmpty,
-           case .valid(let url) = PathSecurity.resolveReadableFile(named: name, appendingExtension: "md", in: meetingDirs),
+           case .valid(let url) = CapturePathSecurity.resolveReadableFile(named: name, appendingExtension: "md", in: meetingDirs),
            CaptureMarkdown.captureKind(of: url) == .meeting {
             return "\"\(name)\" is a meeting, not a \(kind.noun.lowercased()) day. Read it with read_meeting {\"filename\":\"\(name)\"}."
         }
@@ -166,7 +166,7 @@ enum CaptureFileSuggestions {
 
     /// The meeting title from the file's first 16 KB (the frontmatter).
     private static func meetingTitle(stem: String, in directories: [URL]) -> String? {
-        guard case .valid(let url) = PathSecurity.resolveReadableFile(named: stem, appendingExtension: "md", in: directories),
+        guard case .valid(let url) = CapturePathSecurity.resolveReadableFile(named: stem, appendingExtension: "md", in: directories),
               let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         guard let data = try? handle.read(upToCount: 16_384) else { return nil }

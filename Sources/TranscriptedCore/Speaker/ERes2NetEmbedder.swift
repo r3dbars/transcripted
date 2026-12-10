@@ -21,7 +21,7 @@ public final class ERes2NetEmbedder: SpeakerSegmentEmbedder, @unchecked Sendable
     public let identifier = "eres2net"
     public let thresholds = SpeakerEmbeddingThresholds.eRes2Net
 
-    // Matches the CoreML model's RangeDim bounds (scripts/convert_eres2net_fused.py).
+    // Matches the CoreML model's RangeDim bounds.
     static let minSamples = 8000        // 0.5 s — model lower bound
     static let maxSamples = 480_000     // 30 s  — model upper bound
 

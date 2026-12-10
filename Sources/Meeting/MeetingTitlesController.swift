@@ -22,7 +22,7 @@ final class MeetingTitlesController: ObservableObject {
         /// A download nobody asked for is holding off.
         case waiting(MeetingTitlesDownloadWait)
         case ready
-        case failed(MeetingTitlesModelFailure)
+        case failed(PinnedModelFailure)
     }
 
     /// Where a save came from, as the meeting session knows it at the save.
@@ -61,7 +61,7 @@ final class MeetingTitlesController: ObservableObject {
     /// Runs before removing the shared Gemma model files from disk.
     var beforeModelRemoval: (@Sendable () async -> Void)?
 
-    let store: MeetingTitlesModelStore
+    let store: PinnedModelStore
     private(set) var queue: MeetingTitlesQueue!
     private let host: any MeetingTitlesEngineHost
     private let defaults: UserDefaults
@@ -139,7 +139,7 @@ final class MeetingTitlesController: ObservableObject {
     private var recentlyWrittenStamps: [String: (stamp: WrittenFileStamp, recordedAt: Date)] = [:]
 
     static let shared: MeetingTitlesController = {
-        let store = MeetingTitlesModelStore.sharedMeetingTitles
+        let store = PinnedModelStore.sharedMeetingTitles
         let server = MeetingTitlesLlamaServer(configuration: .bundled, openModel: { try store.openVerifiedModel() })
         // The person's own local endpoint when set (off by default), else this helper.
         let host = MeetingTitlesEndpointRoutingHost(bundled: server)
@@ -166,7 +166,7 @@ final class MeetingTitlesController: ObservableObject {
     }()
 
     init(
-        store: MeetingTitlesModelStore,
+        store: PinnedModelStore,
         host: any MeetingTitlesEngineHost,
         defaults: UserDefaults,
         meetingsDirectory: @escaping @Sendable () -> URL?,
@@ -588,7 +588,7 @@ final class MeetingTitlesController: ObservableObject {
                     return .ready
                 } catch is PinnedModelWaitingForNetwork {
                     return .waiting(.costlyNetwork)
-                } catch let failure as MeetingTitlesModelFailure {
+                } catch let failure as PinnedModelFailure {
                     if !askedFor, failure == .offline { return .waiting(.offline) }
                     if !askedFor, failure == .insufficientDiskSpace { return .waiting(.diskSpace) }
                     return .failed(failure)

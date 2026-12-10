@@ -40,6 +40,8 @@ if [ "$tier" = all ] || [ "$tier" = packages ]; then
     step "Core and Writing package tests" "swift test"
     step "MCP package tests" "swift test --package-path Tools/TranscriptedMCP"
     step "CaptureKit package tests" "swift test --package-path Tools/TranscriptedCaptureKit"
+    # The release verify job runs this package; build it here so a break shows up before a release.
+    step "QA package build" "swift build --package-path Tools/TranscriptedQA"
     step "Import smoke" "bash scripts/entrypoints/run-integration-smoke.sh"
 fi
 if [ "$tier" = all ] || [ "$tier" = app ]; then

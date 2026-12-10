@@ -8,7 +8,7 @@
 # the saved meeting's frontmatter, its utterance, and that the retained audio
 # is byte-identical to the imported source.
 #
-# Kept separate from run-tests.sh: this pays the full Core + FluidAudio link cost.
+# Kept separate from scripts/entrypoints/run-tests.sh: this pays the full Core + FluidAudio link cost.
 
 set -euo pipefail
 

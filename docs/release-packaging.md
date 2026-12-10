@@ -175,10 +175,10 @@ If you deliberately want a thin local test artifact, make every opt-out explicit
 REQUIRE_BUNDLED_PARAKEET_MODELS=0 BUNDLE_PARAKEET_MODELS=0 REQUIRE_BUNDLED_DIARIZER_MODELS=0 BUNDLE_DIARIZER_MODELS=0 REQUIRE_BUNDLED_VOICEPRINT_MODEL=0 BUNDLE_VOICEPRINT_MODEL=0 bash build-beta.sh --user-name <user-name>
 ```
 
-For a thin packaging smoke that also skips notarization, keep every opt-out visible:
+For a thin packaging smoke, keep every opt-out visible:
 
 ```bash
-SKIP_NOTARIZATION=1 REQUIRE_BUNDLED_PARAKEET_MODELS=0 BUNDLE_PARAKEET_MODELS=0 REQUIRE_BUNDLED_DIARIZER_MODELS=0 BUNDLE_DIARIZER_MODELS=0 REQUIRE_BUNDLED_VOICEPRINT_MODEL=0 BUNDLE_VOICEPRINT_MODEL=0 bash build-beta.sh --user-name <user-name>
+REQUIRE_BUNDLED_PARAKEET_MODELS=0 BUNDLE_PARAKEET_MODELS=0 REQUIRE_BUNDLED_DIARIZER_MODELS=0 BUNDLE_DIARIZER_MODELS=0 REQUIRE_BUNDLED_VOICEPRINT_MODEL=0 BUNDLE_VOICEPRINT_MODEL=0 bash build-beta.sh --user-name <user-name>
 ```
 
 After `build-beta.sh` succeeds, run the packaged app smoke described below
@@ -229,7 +229,7 @@ jobs so the code that compiles never holds a secret:
 for signing and the DMG, so a local build and a shipped one are signed by the
 same functions. The build and verify jobs carry no secrets or environment, and the signing
 job never runs a build script. The owner's Mac has no notarytool profile, so a
-local `build-beta.sh` only makes un-notarized test DMGs (`SKIP_NOTARIZATION=1`).
+local `build-beta.sh` only makes un-notarized test DMGs; it never notarizes.
 
 1. Branch off `origin/main` and run
    `python3 scripts/release/bump-release-version.py --version <version>`. The
@@ -260,14 +260,6 @@ local `build-beta.sh` only makes un-notarized test DMGs (`SKIP_NOTARIZATION=1`).
    commands. Deploys are manual, so the site keeps the old version until
    someone runs them.
 
-A local signed and notarized build, for a machine that does have a notarytool
-profile:
-
-```bash
-bash build-deps.sh --force
-NOTARY_PROFILE=<profile-name> bash build-beta.sh --user-name <user-name>
-```
-
 Before you publish a user-facing release note, sanity-check the release state:
 
 - compare `Info.plist` `CFBundleShortVersionString` against the latest GitHub release tag
@@ -293,10 +285,6 @@ also requires and uploads `build/Transcripted.app.dSYM` by default:
 SENTRY_REQUIRE_DEBUG_FILES=1 bash scripts/release/register-sentry-release.sh <version>
 ```
 
-Prefer this post-publish registration path. `build-beta.sh` also supports
-`REGISTER_SENTRY_RELEASE=1`, but use that only when the tag, app binary, dSYM,
-and release artifact are already final and match the GitHub release you intend
-to ship.
 
 The script creates/finalizes `transcripted@<version>` for the `r3dbars/apple-macos`
 Sentry project, associates commits when Sentry can resolve the repo, and uploads
@@ -340,16 +328,12 @@ expect the normal macOS first-open confirmation for an app downloaded from the
 Internet. The healthy path is the standard one-click confirmation dialog, not a
 Gatekeeper rejection or “developer cannot be verified” block.
 
-For a dry run that still validates the signed app and DMG assembly:
+For a dry run that still validates the signed app and DMG assembly (local
+builds are never notarized):
 
 ```bash
-SKIP_NOTARIZATION=1 bash build-beta.sh --user-name <user-name>
+bash build-beta.sh --user-name <user-name>
 ```
-
-For an unattended local smoke without Finder automation, add
-`TRANSCRIPTED_HEADLESS_PACKAGE_SMOKE=1`. This requires `SKIP_NOTARIZATION=1`,
-uses the same signed app payload, and produces a plain disk image. It does not
-verify the polished install-window layout or count as a shipping artifact.
 
 After the dry-run package exists, run the packaged app smoke before any upload,
 appcast, cask, or Sentry release work:

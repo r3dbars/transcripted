@@ -38,7 +38,7 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
     @Published private(set) var hasLoadedProfiles = false
     /// Bumped to ask the "Search speakers" field to take focus (⌘F).
     @Published private(set) var searchFocusRequestToken = 0
-    private var searchFocusLatch = SettingsFocusRequestLatch()
+    private var takenSearchFocusToken = 0
     /// Voice groups the user dismissed with "Skip". Session-only (not
     /// persisted): there is no existing skip/dismiss field on the transcript
     /// frontmatter or `SpeakerProfile` this could route through, so a skipped
@@ -285,7 +285,9 @@ final class SpeakerPeopleSettingsViewModel: ObservableObject {
     /// True once per ⌘F: the search field's `.task(id:)` also runs when the
     /// page or the closed window shows again, and that's no new request.
     func takeSearchFocusRequest() -> Bool {
-        searchFocusLatch.take(searchFocusRequestToken)
+        guard searchFocusRequestToken > takenSearchFocusToken else { return false }
+        takenSearchFocusToken = searchFocusRequestToken
+        return true
     }
 
     func setShown(_ shown: Bool) {

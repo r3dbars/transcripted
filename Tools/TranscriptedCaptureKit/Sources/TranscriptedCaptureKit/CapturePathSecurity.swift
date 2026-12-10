@@ -10,8 +10,7 @@ public enum CapturePathResolutionStatus: Equatable {
 
 /// Guards direct file reads against path traversal, symlink escapes, and
 /// out-of-root paths. Shared by `TranscriptedCLI` and `TranscriptedMCP` so the
-/// security-critical validation lives in exactly one place (MCP exposes it
-/// as `PathSecurity`).
+/// security-critical validation lives in exactly one place.
 public enum CapturePathSecurity {
     /// Resolve `requestedName` inside `baseDirectory`, optionally appending a
     /// file extension when the name does not already carry it. Rejects any

@@ -36,12 +36,9 @@ final class WhisperEngine: ObservableObject {
         for model: TranscriptionModelChoice,
         publishedState: ParakeetModelState? = nil
     ) -> ParakeetModelState {
-        WhisperModelStatePolicy.state(
-            for: model,
-            owner: modelDownloadStateOwner,
-            storedState: modelDownloadState,
-            emittedState: publishedState
-        )
+        // A shared Whisper engine's publication belongs to one concrete model.
+        guard model.isWhisper, model == modelDownloadStateOwner else { return .notLoaded }
+        return publishedState ?? modelDownloadState
     }
 
     private func publishModelDownloadState(

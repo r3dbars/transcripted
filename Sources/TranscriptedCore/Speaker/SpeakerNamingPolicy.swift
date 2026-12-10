@@ -36,8 +36,7 @@ public enum SpeakerNamingPolicy {
     /// Lower bars for calendar naming: used only when a voice's best match is a
     /// person on this meeting's calendar invite. The invite shrinks the lineup from
     /// everyone you've ever named to a handful of people, so a confident match is
-    /// safe much earlier. Tuned in the YODAS3 speaker lab (Tools/SpeakerEvalHarness/
-    /// YODAS_LAB_RESULTS.md): about half the naming work and silent naming from a
+    /// safe much earlier. Tuned in the YODAS3 speaker lab: about half the naming work and silent naming from a
     /// person's second meeting, with no wrong names across ~200 silent namings.
     public struct InviteeBars: Sendable, Equatable {
         public var requiredConfirmedMeetings: Int

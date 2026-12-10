@@ -3,7 +3,7 @@ import Foundation
 
 /// One downloadable model pinned to an immutable huggingface.co revision, an
 /// exact size and a sha256; the bytes are the trust boundary. Meeting titles
-/// (`Sources/Meeting/MeetingTitlesModelStore.swift`) and agent search
+/// (`Sources/Support/GemmaInstructModelAsset.swift`) and agent search
 /// (`AgentSearchModel.swift`) each pin one.
 struct PinnedModelAsset: Equatable, Sendable {
     let identifier: String

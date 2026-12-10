@@ -47,7 +47,7 @@ The keyboard input method, the Autoupdate/Installer helpers (they only install a
 
 - The app is not sandboxed and has library validation off, because the ML stack ships dylibs with mixed signing. User-level malware that writes into the app bundle inherits its permissions. Don't widen this.
 - The MCP server has no caller authentication. It reads captures and writes nothing the user hasn't approved in the app: `add_dictionary_words` only stages a request, and the app's own prompt is the authentication. Any other MCP write needs the same kind of in-app approval. A same-user process could write a request file itself, or the dictionary preference directly; that is the same trust as the CLI and `defaults write`, not a new hole. Its replies (`already_present`, `conflict`) do tell an agent whether words it names are in the dictionary, and a guess at a saved fix comes back `already_present` when right; the saved fix itself is never returned. That is accepted: the dictionary's effect already shows in every transcript the agent can read.
-- Speech and diarization model downloads aren't hash-pinned. Trust rests on TLS to huggingface.co. Meeting Titles (on by default on Macs with 16 GB of memory or more) verifies downloaded weights against its pinned SHA-256 digest (`MeetingTitlesModelStore.swift`).
+- Speech and diarization model downloads aren't hash-pinned. Trust rests on TLS to huggingface.co. Meeting Titles (on by default on Macs with 16 GB of memory or more) verifies downloaded weights against its pinned SHA-256 digest (`GemmaInstructModelAsset.swift`, verified by `PinnedModelStore.swift`).
 
 ## What a reviewer should flag as high severity
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs Swift CI's `checks`, `spm-tests` and `app-build` jobs on the owner's Mac, each in a
-# fresh throwaway macOS VM. See docs/self-hosted-mac-runner.md.
+# fresh throwaway macOS VM.
 #
 # Usage (as the owner, never with sudo): bash scripts/ci/mac-runner.sh <command>
 #   install           install Tart, build the CI VM image, start the service
@@ -28,6 +28,9 @@ LABEL="transcripted-mac"
 # HOME is unset inside the job-started hook (it runs under env -i).
 STATE="${MAC_RUNNER_HOME:-${HOME:-/var/empty}/.transcripted-ci}"
 STATE_NAME=".transcripted-ci"
+# The Tart release install puts in $STATE/tart.app (checksum checked).
+TART_PIN_VERSION="2.37.0"
+TART_PIN_SHA256="d531752c4dad5d4214ac7ff540cefc2647df1fca2338d413d3c01754f54b356b"
 STATE_MARKER=".transcripted-ci-home"
 # Cirrus Labs macOS 26 with Xcode 26.5 (tag 26.5 on 2026-09-24), pinned by
 # digest. To move to a newer image, change this and run install again.
@@ -194,17 +197,6 @@ next_backoff() {
   [ "$next" -ge 60 ] || next=60
   [ "$next" -le "$BACKOFF_MAX" ] || next="$BACKOFF_MAX"
   echo "$next"
-}
-
-# tart_pin <transcripted-vm.sh>: prints "<version> <sha256>" of the Tart
-# release that script pins, so both tools install the same checked binary.
-# shellcheck disable=SC2016 # \$ is a literal $ in these sed patterns
-tart_pin() {
-  local version sha
-  version="$(sed -n 's/^TVM_TART_VERSION="\${TVM_TART_VERSION:-\([0-9][0-9.]*\)}"$/\1/p' "$1" | head -n 1)"
-  sha="$(sed -n 's/^TVM_TART_SHA256="\${TVM_TART_SHA256:-\([0-9a-f]\{64\}\)}"$/\1/p' "$1" | head -n 1)"
-  [ -n "$version" ] && [ -n "$sha" ] || return 1
-  echo "$version $sha"
 }
 
 # state_dir_ok <path>: the only folder uninstall deletes must be unmistakably
@@ -384,16 +376,6 @@ self_test() {
   state_dir_ok "relative/.transcripted-ci" && expect good bad "relative state dir"
   state_dir_ok "/Users/x/../.transcripted-ci" && expect good bad "state dir with .."
 
-  # install reads the Tart pin from #1790's script; prove that still parses.
-  local vm_script
-  vm_script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../vm/transcripted-vm.sh"
-  if [ -f "$vm_script" ]; then
-    got="$(tart_pin "$vm_script" || echo unparsed)"
-    case "$got" in
-      [0-9]*" "????????????????????????????????????????????????????????????????) ;;
-      *) expect "$got" "<version> <sha256>" "Tart pin in transcripted-vm.sh" ;;
-    esac
-  fi
   if [ "$failures" -ne 0 ]; then
     echo "mac-runner self-test: $failures failure(s)" >&2
     exit 1
@@ -466,7 +448,7 @@ delete_vm() {
 }
 
 # Virtualization.framework runs each VM in its own XPC process, whichever app
-# started it (this service, scripts/vm/transcripted-vm.sh, UTM, ...).
+# started it (this service, UTM, ...).
 vm_processes() {
   pgrep -u "$(id -u)" -f 'com.apple.Virtualization.VirtualMachine' 2>/dev/null || true
 }
@@ -631,14 +613,10 @@ download_runner() {
   log "runner $version downloaded and verified"
 }
 
-# Installs the Tart release pinned in scripts/vm/transcripted-vm.sh into
-# $STATE/tart.app (checksum and code signature checked). It never touches
-# that script's own ~/.transcripted-vm folder.
+# Installs the pinned Tart release into $STATE/tart.app (checksum and code
+# signature checked).
 install_tart() {
-  local vm_script="$1" pin version sha tmp got
-  pin="$(tart_pin "$vm_script")" || die "could not read the pinned Tart version from $vm_script"
-  version="${pin%% *}"
-  sha="${pin#* }"
+  local version="$TART_PIN_VERSION" sha="$TART_PIN_SHA256" tmp got
   if [ -x "$TART" ] && [ "$("$TART" --version 2>/dev/null)" = "$version" ]; then
     log "Tart $version already installed"
     return 0
@@ -1612,10 +1590,8 @@ start_service() {
 install() {
   require_host
   require_gh_admin
-  local here vm_script
+  local here
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  vm_script="$here/../vm/transcripted-vm.sh"
-  [ -f "$vm_script" ] || die "run install from a repo checkout (it reads the pinned Tart from scripts/vm/transcripted-vm.sh)"
   if [ -e "$STATE" ] && [ ! -f "$STATE/$STATE_MARKER" ]; then
     { [ -d "$STATE" ] && [ -z "$(ls -A "$STATE")" ]; } || die "$STATE exists but was not made by this script; move it away first"
   fi
@@ -1656,7 +1632,7 @@ install() {
     cp "$here/mac-runner.sh" "$STATE/mac-runner.sh.new"
     mv "$STATE/mac-runner.sh.new" "$STATE/mac-runner.sh"
   fi
-  install_tart "$vm_script"
+  install_tart
   if ! build_mic_helper "$STATE/mic-in-use"; then
     log "WARNING: could not build the microphone check; the Mac will take jobs during calls"
   fi

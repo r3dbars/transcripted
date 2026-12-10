@@ -1,6 +1,5 @@
 // CameraActivityMonitor.swift
-// Ad-hoc call detection — camera signal (docs/auto-call-detection-spec.md,
-// camera phase). The complementary sensor to MicActivityMonitor: when a camera
+// Ad-hoc call detection — camera signal. The complementary sensor to MicActivityMonitor: when a camera
 // turns on and Transcripted is not already recording, that is strong evidence a
 // meeting just started (a video call you joined camera-first, possibly muted).
 //

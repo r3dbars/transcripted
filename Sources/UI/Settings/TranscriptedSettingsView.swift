@@ -588,7 +588,7 @@ struct TranscriptedSettingsView: View {
     }
 
     func meetingRowMenuItems(for item: RecentMeetingItem) -> [HomeRowMenuItem] {
-        let audioRevealURLs = HomeMeetingRowActionTargets.audioRevealURLs(for: item)
+        let audioRevealURLs = Array((item.audio?.urls ?? []).prefix(1))
         // The opened card always lists Who spoke? (greyed until it has a
         // card to open); closed rows keep it for voices still to name.
         let whoSpoke = homeWhoSpokeAvailability(for: item)
@@ -627,7 +627,7 @@ struct TranscriptedSettingsView: View {
                 return HomeRowMenuItem(title: title, symbolName: symbolName) {
                     trackSettingsAction("reveal_meeting_in_finder", page: .home)
                     let didReveal = revealOwnFile(
-                        candidateURLs: HomeMeetingRowActionTargets.transcriptRevealURLs(for: item),
+                        candidateURLs: [item.transcriptURL],
                         failureTitle: "Couldn't show transcript",
                         failureMessage: SettingsArtifactMessage.meetingTranscriptNotFound
                     )

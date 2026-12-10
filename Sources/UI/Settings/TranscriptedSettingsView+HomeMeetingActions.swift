@@ -290,7 +290,7 @@ extension TranscriptedSettingsView {
 
     func revealFailedMeetingAudio(_ item: FailedMeetingItem) {
         revealOwnFile(
-            candidateURLs: HomeMeetingRowActionTargets.audioRevealURLs(audioURLs: item.audioURLs),
+            candidateURLs: Array(item.audioURLs.prefix(1)),
             failureTitle: "Couldn't show audio",
             failureMessage: "Transcripted couldn't find this meeting's audio on disk. It may have been moved or already deleted."
         )

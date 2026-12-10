@@ -1,5 +1,5 @@
 // MicActivityMonitor.swift
-// Ad-hoc call detection (docs/auto-call-detection-spec.md, Phase 1).
+// Ad-hoc call detection.
 //
 // Watches which processes are *currently holding the mic input* using the modern
 // Core Audio process-object API (macOS 14.2+) and emits the set of non-self

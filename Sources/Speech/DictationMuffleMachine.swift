@@ -2,7 +2,7 @@
 // The dictation muffle's timeline as a pure state machine: inputs in,
 // effects out, time passed in. No Core Audio, no logging, no clock, so every
 // ordering promise that decides whether the start sounds seamless is
-// fast-testable with a virtual clock (Tests/DictationMuffleMachineTests.swift).
+// fast-testable with a virtual clock.
 //
 // The take, start to finish:
 //   1. The mic opens: open the route. The copy runs silent and dry; the

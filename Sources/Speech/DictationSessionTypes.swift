@@ -4,11 +4,10 @@
 // StartPathDecision policy.
 //
 // Split out of DictationSession.swift so the fast test runner
-// (run-tests.sh) can compile and exercise these directly without pulling in
+// (scripts/entrypoints/run-tests.sh) can compile and exercise these directly without pulling in
 // TranscriptedAppState's whole-app dependency graph — the same constraint
 // that keeps DictationSessionController itself out of the fast-test
-// APP_SOURCES list (see the comment at the top of
-// Tests/DictationSessionCapTests.swift). Everything that actually touches
+// APP_SOURCES list. Everything that actually touches
 // DictationSessionHost/STTRouter lives in Sources/Speech/DictationSession.swift
 // as an extension on the class declared here.
 

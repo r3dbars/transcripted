@@ -471,7 +471,7 @@ Each phase lands as its own PR (or a small stack) with `bash check.sh` passing.
   - Signing in `build.sh` and `build-beta.sh`; smoke and packaging checks; licenses.
   - No UI, and nothing runs.
 - Exit:
-  - `bash build.sh --no-open` and `SKIP_NOTARIZATION=1 bash build-beta.sh '' <user>` produce an app with a signed keyboard and helper.
+  - `bash build.sh --no-open` and `bash build-beta.sh '' <user>` produce an app with a signed keyboard and helper.
   - `codesign --verify --deep --strict` passes.
   - `swift test --filter '^TranscriptedWritingTests\.'` passes.
 

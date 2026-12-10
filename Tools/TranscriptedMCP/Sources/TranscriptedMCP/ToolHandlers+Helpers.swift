@@ -138,12 +138,12 @@ func uniquePaths(_ directories: [URL]) -> [String] {
 }
 
 /// First directory that has the file; `.invalid` stops the search.
-extension PathSecurity {
+extension CapturePathSecurity {
     static func resolveReadableFile(
         named requestedName: String,
         appendingExtension pathExtension: String? = nil,
         in baseDirectories: [URL]
-    ) -> PathResolutionStatus {
+    ) -> CapturePathResolutionStatus {
         for directory in baseDirectories {
             switch resolveReadableFile(named: requestedName, appendingExtension: pathExtension, in: directory) {
             case .valid(let url):

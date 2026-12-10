@@ -4,7 +4,7 @@ The app side of meetings: live capture through Core, call detection and prompts,
 
 ## State and ownership
 
-- `MeetingSessionController` state has single writers: `transition(to:reason:)` and `updateDisplayStatus` in `MeetingSessionController+State.swift`, with legal moves in `MeetingSessionStateMachine`. Don't write state anywhere else.
+- `MeetingSessionController` state has single writers: `transition(to:reason:)` and `updateDisplayStatus` in `MeetingSessionController+State.swift`. Don't write state anywhere else.
 - `TranscriptionTaskManager` stays single-flight. App-level queueing goes in `TranscriptionQueueCoordinator`, not ad hoc background tasks.
 - `FailedMeetingStore` owns failed-meeting persistence and retry. It must not regain a back-reference to the controller.
 - `MeetingCaptureBridge` gets mic PCM through Core's one bounded serial handoff, never on the capture callback. `MeetingMicPCMRelay` is only a handler switch; no second queue.

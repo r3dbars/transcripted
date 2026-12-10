@@ -2,7 +2,7 @@
 // "Split generously, then merge smartly" for the call (system audio) channel.
 //
 // The shipped diarizer settings were tuned on 16 two-person calls. In the YODAS3
-// speaker lab (Tools/SpeakerEvalHarness/YODAS_LAB_RESULTS.md) they merge people on
+// speaker lab they merge people on
 // bigger calls: a 7-person call comes back as ~4 voices and about half the words
 // land under the wrong person. A merged voice can never get one right name.
 //

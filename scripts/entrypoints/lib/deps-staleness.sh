@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # Shared dependency-staleness-check functions for the deps build pipeline.
-# Sourced by build-deps.sh, build.sh, and run-integration-smoke.sh, which had
+# Sourced by build-deps.sh, build.sh, and scripts/entrypoints/run-integration-smoke.sh, which had
 # each carried a byte-for-byte copy of these six functions (verified
 # identical before this extraction — see the PR description for the diff
 # proof). Every one of those scripts needs to answer the same question

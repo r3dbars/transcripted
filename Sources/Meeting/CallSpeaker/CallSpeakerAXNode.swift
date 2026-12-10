@@ -1,8 +1,8 @@
 // CallSpeakerAXNode.swift
 // A plain copy of one Accessibility element and its children, read from a
 // call app's meeting window by `CallSpeakerAXTreeReader` and parsed by
-// `CallSpeakerTileParser`. Foundation only, so parsers and their JSON
-// fixtures (Tests/Fixtures/CallSpeaker/) never need a live app.
+// `CallSpeakerTileParser`. Foundation only, so parsers never need a live
+// app.
 //
 // Privacy: labels and values hold participant names. A tree lives in memory
 // for one poll and is dropped; never log, store or send it.

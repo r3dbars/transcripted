@@ -208,7 +208,7 @@ enum PhysicalShortcutModifierMismatchPolicy {
 
 /// Press / auto-repeat / release for a matched keyDown shortcut. The
 /// CGEventTap callback is not compiled into fast tests
-/// (`run-tests.sh` APP_SOURCES lists this file and the matcher, not
+/// (`scripts/entrypoints/run-tests.sh` APP_SOURCES lists this file and the matcher, not
 /// `PhysicalShortcutDetector`), so this is the seam for an F8 hold.
 enum PhysicalShortcutKeySequencePolicy {
     struct State: Equatable {

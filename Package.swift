@@ -137,7 +137,7 @@ let package = Package(
             ]
         ),
         // Tilde's TildeCoreTests (Core/) and TildeAppTests (Runtime/), ported
-        // per docs/writing-port-ledger.md. Swift Testing (`import Testing`),
+        // over. Swift Testing (`import Testing`),
         // not XCTest; dependency-free like its targets, so no deps flags.
         .testTarget(
             name: "TranscriptedWritingTests",

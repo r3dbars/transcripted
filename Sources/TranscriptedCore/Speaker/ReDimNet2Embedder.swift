@@ -1,8 +1,8 @@
 // ReDimNet2Embedder.swift
 // The default voiceprint: ReDimNet2 b4 by Palabra.ai (MIT; builds on ID R&D's ReDimNet),
-// weights trained on VoxCeleb2 (CC BY 4.0; credits in THIRD_PARTY_LICENSES.md),
-// converted to a fused Core ML model (raw 16 kHz audio -> 192-dim vector) by
-// scripts/voiceprint/convert/redimnet_slim.py.
+// weights trained on VoxCeleb2 (CC BY 4.0; credits in
+// Resources/THIRD_PARTY_LICENSES.md), converted to a fused Core ML model
+// (raw 16 kHz audio -> 192-dim vector).
 //
 // The model is a multifunction package, one fixed-length function per input length
 // (1, 2, 4 and 8 s, fp16): a single flexible-length graph re-plans on every length

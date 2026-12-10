@@ -45,7 +45,7 @@ enum MeetingTitlesSettingsCopy {
         }
     }
 
-    static func message(for failure: MeetingTitlesModelFailure) -> String {
+    static func message(for failure: PinnedModelFailure) -> String {
         switch failure {
         case .offline: return "Download stopped"
         case .insufficientDiskSpace: return "Not enough disk space"

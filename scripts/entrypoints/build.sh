@@ -445,7 +445,7 @@ bash scripts/models/cohere-nano/bundle.sh "$APP_BUNDLE" "$BUILD_DIR/cohere-nano"
 # Bundle the ReDimNet2 b4 voiceprint model, the default speaker voiceprint.
 # Best effort here: without it the app falls back to its previous voiceprint
 # model. build-beta.sh requires it. MIT weights trained on VoxCeleb2; the
-# notice ships in THIRD_PARTY_LICENSES.md.
+# notice ships in Resources/THIRD_PARTY_LICENSES.md.
 source "$ENTRYPOINT_DIR/lib/voiceprint-model.sh"
 VOICEPRINT_MODEL_DEST="$APP_BUNDLE/Contents/Resources/$VOICEPRINT_MODEL_BUNDLE_DIR"
 if [ "$BUNDLE_VOICEPRINT_MODEL" = "0" ]; then
@@ -470,7 +470,7 @@ BUILD_REVISION="$(git rev-parse --short=12 HEAD 2>/dev/null || printf 'unknown')
     || /usr/libexec/PlistBuddy -c "Add :TranscriptedBuildRevision string $BUILD_REVISION" "$APP_BUNDLE/Contents/Info.plist"
 
 # Copy bundled app resources: sounds, skills, analytics tables, and
-# THIRD_PARTY_LICENSES.md (the notices the bundled components require)
+# Resources/THIRD_PARTY_LICENSES.md (the notices the bundled components require)
 if [ -d "Resources" ]; then
     cp -R Resources/. "$APP_BUNDLE/Contents/Resources/"
 fi

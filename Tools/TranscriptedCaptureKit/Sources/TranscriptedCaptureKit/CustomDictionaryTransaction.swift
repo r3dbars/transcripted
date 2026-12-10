@@ -1,8 +1,8 @@
 // CustomDictionaryTransaction.swift
 //
-// SYNCED COPY — byte-identical in Sources/Support/ (the app) and
-// Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/ (the CLI's
-// add-dictionary-words). `scripts/dev/check-synced-copies.py` enforces it.
+// Shared source: the app build compiles this same file into its own module
+// (scripts/entrypoints/lib/swiftc-app-args.sh), and the MCP helper and the
+// CLI get it through TranscriptedCaptureKit. There is one copy.
 //
 // Every write to the dictionary preference, from any process, is one
 // transaction: take the lock file, make this process re-read the domain from

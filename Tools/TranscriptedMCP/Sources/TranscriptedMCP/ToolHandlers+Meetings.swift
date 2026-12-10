@@ -69,7 +69,7 @@ func handleReadMeeting(params: CallTool.Parameters, meetingDirs: [URL], time: MC
     }
 
     let mdURL: URL
-    switch PathSecurity.resolveReadableFile(named: filename, appendingExtension: "md", in: meetingDirs) {
+    switch CapturePathSecurity.resolveReadableFile(named: filename, appendingExtension: "md", in: meetingDirs) {
     case .valid(let url):
         mdURL = url
     case .missing:
@@ -269,7 +269,7 @@ private func resolvedMeetingRoots(_ meetingDirs: [URL]) -> [String] {
 
 /// Fast single-`lstat` lookup of `<filename>.md` inside pre-resolved meeting
 /// roots: rejects traversal, non-regular files, and symlinks identically to
-/// `PathSecurity.resolveReadableFile`, without repeating `realpath` per file.
+/// `CapturePathSecurity.resolveReadableFile`, without repeating `realpath` per file.
 private func resolveRegularMeetingFile(named filename: String, inResolvedRoots roots: [String]) -> URL? {
     let candidateName = filename.hasSuffix(".md") ? filename : filename + ".md"
     guard !candidateName.isEmpty,
@@ -284,7 +284,7 @@ private func resolveRegularMeetingFile(named filename: String, inResolvedRoots r
         var info = stat()
         if lstat(path, &info) == 0 {
             // Fail closed on symlinks or non-regular entries in an earlier root,
-            // matching PathSecurity.resolveReadableFile.
+            // matching CapturePathSecurity.resolveReadableFile.
             return (info.st_mode & S_IFMT) == S_IFREG
                 ? URL(fileURLWithPath: path, isDirectory: false)
                 : nil
@@ -296,7 +296,7 @@ private func resolveRegularMeetingFile(named filename: String, inResolvedRoots r
 /// Frontmatter title for a meeting markdown file, or nil when the file is
 /// unreadable or its frontmatter has no title.
 func frontmatterMeetingTitle(for filename: String, meetingDirs: [URL]) -> String? {
-    guard case .valid(let mdURL) = PathSecurity.resolveReadableFile(
+    guard case .valid(let mdURL) = CapturePathSecurity.resolveReadableFile(
         named: filename,
         appendingExtension: "md",
         in: meetingDirs

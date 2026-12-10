@@ -53,13 +53,13 @@ final class CohereNanoModel: ObservableObject {
         for variant: CohereModelVariant,
         emittedState: ParakeetModelState? = nil
     ) -> ParakeetModelState {
-        CohereModelStatePolicy.state(
-            for: variant,
-            owner: stateOwner,
-            storedState: modelDownloadState,
-            emittedState: emittedState,
-            isDownloaded: engine.isDownloaded(variant)
-        )
+        // A shared Cohere engine's publication belongs to one concrete variant.
+        // Non-owner variants report `.cached` or `.notLoaded` from disk so
+        // switching between Cohere Nano and Cohere Transcribe 2B never flashes
+        // the other's `.ready` or `.downloading` state.
+        let isDownloaded = engine.isDownloaded(variant)
+        guard variant == stateOwner else { return isDownloaded ? .cached : .notLoaded }
+        return emittedState ?? modelDownloadState
     }
 
     /// Marks `variant` wanted the moment it's picked or claimed, before any

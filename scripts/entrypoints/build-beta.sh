@@ -73,7 +73,6 @@ DMG_VOLUME_NAME="Transcripted"
 source "$ENTRYPOINT_DIR/lib/release-package.sh"
 SIGNING_IDENTITY="${SIGNING_IDENTITY:-${SIGN_IDENTITY:-}}"
 SIGNING_DISPLAY_NAME=""
-NOTARY_PROFILE="${NOTARY_PROFILE:-}"
 DEPS_BUILD_STAMP="deps-libs/.build-deps-stamp"
 DEPS_FRAMEWORK_ROOT="deps-frameworks"
 ESPEAK_FRAMEWORK="$DEPS_FRAMEWORK_ROOT/ESpeakNG.framework"
@@ -89,7 +88,7 @@ BUNDLED_MCP_BINARY="$APP_BUNDLE/Contents/Helpers/transcripted-mcp"
 LLAMA_SERVER_BINARY="deps-tools/llama-server"
 BUNDLED_LLAMA_SERVER="$APP_BUNDLE/Contents/Helpers/llama-server"
 
-# NOTE: build.sh, build-deps.sh, and run-integration-smoke.sh share their
+# NOTE: build.sh, build-deps.sh, and scripts/entrypoints/run-integration-smoke.sh share their
 # dependency-staleness-check functions via scripts/entrypoints/lib/deps-staleness.sh.
 # This script intentionally does NOT source that file — its copy below is a real
 # behavior divergence (mtime-only staleness check, no dependency_input_paths /
@@ -301,7 +300,7 @@ fi
 # Bundle the ReDimNet2 b4 voiceprint model, the default speaker voiceprint.
 # Without it the app falls back to its previous voiceprint model, which names
 # people worse, so distribution builds require it. MIT weights (Palabra.ai)
-# trained on VoxCeleb2 (CC BY 4.0); the notice ships in THIRD_PARTY_LICENSES.md.
+# trained on VoxCeleb2 (CC BY 4.0); the notice ships in Resources/THIRD_PARTY_LICENSES.md.
 # The .mlmodelc is plain resource data: the final app signature seals it with
 # the other bundled models.
 source "$ENTRYPOINT_DIR/lib/voiceprint-model.sh"
@@ -333,7 +332,7 @@ else
 fi
 
 # Record what was bundled: per-file SHA-256 plus whatever upstream revision the
-# cache kept (THIRD_PARTY_LICENSES.md notes the copy step records none itself).
+# cache kept (Resources/THIRD_PARTY_LICENSES.md notes the copy step records none itself).
 # Written next to the app, not inside it, so the signed bundle is unchanged.
 MODEL_MANIFEST="$BUILD_DIR/$APP_NAME-model-manifest.json"
 rm -f "$MODEL_MANIFEST"
@@ -353,7 +352,7 @@ BUILD_REVISION="$(git rev-parse --short=12 HEAD 2>/dev/null || printf 'unknown')
     || /usr/libexec/PlistBuddy -c "Add :TranscriptedBuildRevision string $BUILD_REVISION" "$APP_BUNDLE/Contents/Info.plist"
 
 # Copy bundled app resources: sounds, skills, analytics tables, and
-# THIRD_PARTY_LICENSES.md (the notices the bundled components require)
+# Resources/THIRD_PARTY_LICENSES.md (the notices the bundled components require)
 if [ -d "Resources" ]; then
     cp -R Resources/. "$APP_BUNDLE/Contents/Resources/"
 fi

@@ -417,7 +417,7 @@ final class MeetingSessionController: ObservableObject {
         let embedderChoice = SpeakerEmbedderChoiceResolution.effectiveChoice()
         let segmentEmbedder = SpeakerEmbedderFactory.makeEmbedder(for: embedderChoice)
         // Nemotron by default, with a hidden switch back to pyannote
-        // (DiarizationBackendPreferences). Read once here, so a change takes
+        // (Core's `DiarizationBackend` preference). Read once here, so a change takes
         // effect on the next launch.
         let diarizationBackend = SpeakerEmbedderFactory.activeDiarizationBackend()
 

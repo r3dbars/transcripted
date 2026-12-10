@@ -280,6 +280,7 @@ enum HotkeyPreferences {
         case kVK_ANSI_Period:       return "."
         case kVK_ANSI_Slash:        return "/"
         case kVK_ANSI_Grave:        return "`"
+        case kVK_ANSI_KeypadEnter:  return "Keypad Enter"
         // ISO and JIS keyboards
         case kVK_ISO_Section:       return "§"
         case kVK_JIS_Yen:           return "¥"
