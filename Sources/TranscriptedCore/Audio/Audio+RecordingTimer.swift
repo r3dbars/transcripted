@@ -43,24 +43,41 @@ extension Audio {
 
     /// The volume stat can block on a slow, external or network library, so
     /// it runs on a utility queue; the result comes back to main and only
-    /// acts on the recording that asked. Only one check runs at a time: a
-    /// stat stuck on a hung volume skips later checks instead of piling up
-    /// blocked utility threads.
-    private func checkFreeDiskSpaceOffMain() {
-        guard !diskSpaceCheckInFlight else { return }
-        diskSpaceCheckInFlight = true
-        let path = paths.audioCaptures.path
+    /// acts on the recording that asked. Each recording runs one check at a
+    /// time: a stat stuck on a hung volume skips that recording's later
+    /// checks instead of piling up blocked utility threads, but the next
+    /// recording starts with its own slot, and the stuck stat finishing late
+    /// never frees a newer recording's slot.
+    ///
+    /// Returns whether a stat was started. `readFreeSpace` is a test seam
+    /// (a fake volume that hangs or reports a number); the app uses the
+    /// default.
+    @discardableResult
+    func checkFreeDiskSpaceOffMain(
+        readFreeSpace: @escaping @Sendable (String) -> Int64? = { Audio.freeDiskSpace(atPath: $0) }
+    ) -> Bool {
         let generation = recordingSessionGeneration
+        guard diskSpaceCheckInFlightGeneration != generation else { return false }
+        diskSpaceCheckInFlightGeneration = generation
+        let path = paths.audioCaptures.path
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let attrs = try? FileManager.default.attributesOfFileSystem(forPath: path)
-            let freeSpace = attrs?[FileAttributeKey.systemFreeSize] as? Int64
+            let freeSpace = readFreeSpace(path)
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.diskSpaceCheckInFlight = false
+                if self.diskSpaceCheckInFlightGeneration == generation {
+                    self.diskSpaceCheckInFlightGeneration = nil
+                }
                 guard let freeSpace, self.recordingSessionGeneration == generation, self.isRecording else { return }
                 self.reactToFreeDiskSpace(freeSpace)
             }
         }
+        return true
+    }
+
+    /// Free bytes on the volume holding `path`, or nil if the stat fails.
+    static func freeDiskSpace(atPath path: String) -> Int64? {
+        let attrs = try? FileManager.default.attributesOfFileSystem(forPath: path)
+        return attrs?[FileAttributeKey.systemFreeSize] as? Int64
     }
 
     /// What the ~30 s disk check does with the free bytes it read on the
