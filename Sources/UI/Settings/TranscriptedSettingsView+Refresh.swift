@@ -55,10 +55,18 @@ extension TranscriptedSettingsView {
 
     var modelStatusAction: VoiceModelStatusAction? {
         let model = sttRouter.selectedModel
+        let state = sttRouter.modelDownloadState
+        // Only an idle or failed script-installed model needs the install
+        // check; skip the disk walk in every other state.
+        let needsInstallCheck: Bool
+        switch state {
+        case .notLoaded, .failed: needsInstallCheck = true
+        case .downloading, .cached, .loading, .ready: needsInstallCheck = false
+        }
         return FirstRunExperience.modelStatusAction(
-            for: sttRouter.modelDownloadState,
+            for: state,
             model: model,
-            isLocallyInstalled: isLocalModelInstalled(model)
+            isLocallyInstalled: needsInstallCheck ? isLocalModelInstalled(model) : true
         )
     }
 

@@ -333,7 +333,8 @@ func testFirstRunExperience() {
     runSuite("FirstRunExperience.modelCard — Cohere Nano and Cohere Transcribe 2B show their sizes and failure details") {
         let twoBDownloading = FirstRunExperience.modelCard(
             for: .downloading(progress: 0.5),
-            model: .cohereTranscribe2B
+            model: .cohereTranscribe2B,
+            physicalMemoryBytes: 16 << 30
         )
         assertEqual(twoBDownloading.title, "Downloading Cohere Transcribe 2B")
         assertTrue(twoBDownloading.detail.contains("~2.4 GB"), "Cohere 2B card should show ~2.4 GB download size")

@@ -400,10 +400,14 @@ enum SearchIndexInspector {
                 indexState = "pending"
             }
 
+            // Counts trust the row only under the indexer's own change test
+            // (TranscriptIndex re-reads past 1 ms), so an entry appended within
+            // a second of indexing is still counted.
+            let countFresh = dbEntry.map { abs($0.modified - modDate) <= 0.001 } ?? false
             let entryCount = currentEntryCount(
                 url: safeURL,
                 kind: artifactKind,
-                freshEntry: lexicalFresh ? dbEntry : nil
+                freshEntry: countFresh ? dbEntry : nil
             )
             let display = displayTitleAndDetail(
                 stem: stem,

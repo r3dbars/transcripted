@@ -248,6 +248,32 @@ final class SearchSourcesAndInspectTests: XCTestCase {
         XCTAssertEqual(writing.entryCount, 2, "an unindexed writing day still reports its entries")
     }
 
+    /// An entry appended within a second of indexing changes the file the
+    /// way the indexer sees it (past 1 ms), so the count is the file's own.
+    func testInspectorCountsAnEntryAppendedWithinASecondOfIndexing() throws {
+        let dictationURL = dictationsDir.appendingPathComponent("Dictations_2026-04-07.md")
+        let oneEntry = [("dictation-20260407-091500-000", "2026-04-07T09:15:00-0500", "Morning note",
+                         "Ship the follow-up note to product today", "Slack", "copied")]
+        try makeDictationDayJSON(entries: oneEntry).write(to: dictationURL, atomically: true, encoding: .utf8)
+        let indexedAt = try XCTUnwrap(
+            FileManager.default.attributesOfItem(atPath: dictationURL.path)[.modificationDate] as? Date
+        )
+        let directories = TranscriptedDataDirectories(
+            meetingDirs: [meetingsDir], dictationDirs: [dictationsDir], writingDirs: [writingDir], indexDir: indexDir
+        )
+        let index = try TranscriptIndex(indexDir: indexDir)
+        try index.reconcile(meetingDirs: [meetingsDir], dictationDirs: [dictationsDir], writingDirs: [writingDir])
+
+        try makeDictationDayJSON().write(to: dictationURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.modificationDate: indexedAt.addingTimeInterval(0.5)], ofItemAtPath: dictationURL.path
+        )
+
+        let snapshot = SearchIndexInspector.inspect(directories: directories, supportRoot: supportRoot)
+        let dictation = try XCTUnwrap(snapshot.searchableFiles.first { $0.kind == "dictation" })
+        XCTAssertEqual(dictation.entryCount, 2, "a sub-second append is counted, not the index's old row")
+    }
+
     func testDisabledMeetingsDoNotLeakInReadDictationWhoIsOrEmptyMixedResults() throws {
         try writeSampleLibrary()
 
