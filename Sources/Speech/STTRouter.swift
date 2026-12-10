@@ -8,24 +8,19 @@ import TranscriptedCore
 
 @MainActor
 class STTRouter: ObservableObject {
-    /// The dictation waveform's live meter reading. Kept off this router's
-    /// objectWillChange: it ticks ~25-30 times a second while recording, and
-    /// the Settings window observes the whole router (see
-    /// DictationAudioLevels). The engine that records publishes into it.
+    /// Dictation waveform live meter (kept off `objectWillChange`; see `DictationAudioLevels`).
     let audioLevels: DictationAudioLevels
     let parakeetEngine: ParakeetEngine
     private let whisperEngine = WhisperEngine()
     let cohereNano = CohereNanoModel()
 
-    /// The dictation selection. Only a migrated Nano opt-in can differ
-    /// from the Voice model used for meetings and imports.
+    /// Dictation selection (only migrated Nano opt-ins differ from `selectedMeetingModel`).
     @Published private(set) var selectedModel: TranscriptionModelChoice
     @Published private(set) var selectedMeetingModel: TranscriptionModelChoice
     @Published private(set) var modelDownloadState: ParakeetModelState = .notLoaded
     @Published private(set) var separateMeetingModelState: ParakeetModelState?
     @Published var isRecording = false
-    /// True while the engine finishes a take or while Transcribe again runs
-    /// over a saved dictation file, so a new dictation queues behind either.
+    /// True while a take finishes or Transcribe again runs over a saved dictation.
     @Published var isTranscribing = false
     /// Transcribe again is running (`transcribeSavedDictation`).
     @Published private(set) var isTranscribingSavedDictation = false
@@ -33,8 +28,7 @@ class STTRouter: ObservableObject {
     @Published var isRecovering = false
     @Published var inputFormatReady = true
     private(set) var lastEmptyTranscriptionReason: DictationEmptyTranscriptionReason?
-    /// Text from the latest dictation that was held back as `.otherLanguage`,
-    /// for the Paste Anyway button. Memory only; never logged or sent.
+    /// Held-back `.otherLanguage` dictation text for Paste Anyway (memory only).
     private(set) var heldBackDictationText: String?
 
     private var cancellables: Set<AnyCancellable> = []
@@ -343,8 +337,7 @@ class STTRouter: ObservableObject {
         refreshModelDownloadState()
     }
 
-    /// Starts the shared, deduplicated load without tying a UI waiter's deadline
-    /// or cancellation to the model's lifetime.
+    /// Starts the shared load without tying a UI waiter's deadline to its lifetime.
     func requestRecordingModelInitialization() {
         let model = recordingModel
         Task { @MainActor [weak self] in
@@ -352,8 +345,7 @@ class STTRouter: ObservableObject {
         }
     }
 
-    /// Wait for a state transition, caller cancellation, or the caller's deadline.
-    /// Ready models return immediately; a stalled native load cannot strand the UI.
+    /// Wait for a state transition, cancellation, or deadline.
     func waitForRecordingModelLoadProgress(until deadline: TimeInterval) async {
         guard !isRecordingModelLoaded, !Task.isCancelled,
               ProcessInfo.processInfo.systemUptime < deadline else { return }
@@ -513,9 +505,7 @@ class STTRouter: ObservableObject {
         }
     }
 
-    /// Shared drain/transcribe/report flow for non-Parakeet dictation
-    /// engines (Whisper, Cohere Nano), which transcribe already-recorded
-    /// Parakeet samples rather than owning the audio graph themselves.
+    /// Shared drain/transcribe/report flow for non-Parakeet dictation engines.
     private func transcribeUsingExternalEngine(
         model: TranscriptionModelChoice,
         preparedRecording: RecordedSpeechSamples?,
@@ -595,13 +585,7 @@ class STTRouter: ObservableObject {
         )
     }
 
-    /// Transcribe again: 16 kHz mono samples decoded from a saved dictation
-    /// file. Uses the dictation model and the live take's language context
-    /// (none: dictation follows the model's own detection, like
-    /// `transcribe(preparedRecording:)`). Never opens an input device. While
-    /// it runs `isTranscribing` is true, so a new dictation press queues
-    /// behind it the way it queues behind a finishing take, and saved-audio
-    /// re-transcription stays unavailable. One at a time.
+    /// Transcribe again: 16 kHz mono samples from a saved dictation (no input device).
     func transcribeSavedDictation(samples: [Float]) async throws -> String {
         guard !isTranscribingSavedDictation, !isRecording, !isTranscribing else {
             throw NSError(domain: "STTRouter", code: 2, userInfo: [
@@ -665,11 +649,7 @@ class STTRouter: ObservableObject {
         }
     }
 
-    /// Batch limit for meeting segments, or nil when `model` transcribes them
-    /// one call each. Parakeet packs a batch into its fixed 15 s window; one
-    /// encoder frame (80 ms) of headroom keeps a pack inside it. Whisper
-    /// gets a batch of separate segments instead, up to
-    /// `WhisperMeetingBatchPolicy.windowsPerBatch` 30 s windows.
+    /// Batch limit for meeting segments (Parakeet 15 s pack; Whisper 30 s windows; nil otherwise).
     func packedSegmentWindowSamples(for model: TranscriptionModelChoice) -> Int? {
         switch model {
         case .parakeetTDTv3:
@@ -684,8 +664,7 @@ class STTRouter: ObservableObject {
     /// Whisper's fixed input window: 30 s at 16 kHz.
     private static let whisperWindowSamples = 480_000
 
-    /// Transcribes a batch of meeting segments with Whisper, one at a time, one
-    /// text per segment; nil when `model` isn't Whisper (the caller falls back).
+    /// Transcribes a batch of meeting segments with Whisper (nil for other models).
     func transcribeWhisperMeetingSegments(
         _ segments: [[Float]],
         source: AudioSource,
@@ -703,8 +682,7 @@ class STTRouter: ObservableObject {
         )
     }
 
-    /// One call over packed meeting segments, returning timed tokens; nil
-    /// when this model or language can't pack (the caller falls back).
+    /// Packed meeting-segment transcription returning timed tokens (nil when unsupported).
     func transcribePackedTokens(
         samples: [Float],
         model: TranscriptionModelChoice,

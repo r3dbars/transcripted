@@ -51,9 +51,7 @@ final class TranscriptionQueueCoordinator {
         let promptTelemetryProperties: [String: String]?
         let promptRecordingStartedAt: Date?
         var importedRecoverySession: ImportedTranscriptionQueueJournalSession?
-        /// Wall-clock length of the live session, from Record to Stop. Core
-        /// uses it so short files from a long meeting whose capture broke are
-        /// never mistaken for an accidental start. Nil for imports.
+        /// Wall-clock session length from Record to Stop; nil for imports.
         var sessionLength: TimeInterval?
         /// "Skip meetings with no real talk" as it stood at Stop; nil = keep.
         var minimumSpeechSeconds: TimeInterval?
@@ -79,10 +77,7 @@ final class TranscriptionQueueCoordinator {
             }
         }
 
-        /// Audio this job will open when it starts. Core's orphaned-recording
-        /// recovery has no other way to see a job that is queued but not yet
-        /// running, and would otherwise archive and unlink this audio out from
-        /// under it.
+        /// Audio reserved by this queued job so orphan recovery leaves it alone.
         var reservedAudioURLs: [URL] {
             switch kind {
             case .recorded(let micURL, let systemURL, _, _, _, _, _):
@@ -773,9 +768,7 @@ final class TranscriptionQueueCoordinator {
         return preservedCount
     }
 
-    /// The failed-queue row a job falls back to when it can't run. Recorded
-    /// jobs keep their enqueue snapshot of People-in-the-room; imports never
-    /// split the mic.
+    /// Fallback failed-queue row when a job can't run (imports never split mic).
     func failedQueueRow(for job: QueuedTranscriptionJob, errorMessage: String) -> FailedMeetingRetryRow {
         switch job.kind {
         case .recorded(let micURL, let systemURL, let healthInfo, _, let meetingTitle, let recordingDate, let splitLocalSpeakers):

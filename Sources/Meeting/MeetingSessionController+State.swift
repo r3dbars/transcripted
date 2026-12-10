@@ -34,11 +34,7 @@ final class MeetingSessionController: ObservableObject {
 
     // MARK: - Published state (for meeting UI bindings)
 
-    /// High-level session state for the meeting UI. The real declaration is
-    /// `MeetingSessionState` (MeetingSessionState.swift) — pulled out to its
-    /// own Foundation-only file so it and `MeetingSessionStateMachine` get
-    /// direct fast-test coverage. This typealias keeps every existing
-    /// `MeetingSessionController.State` reference resolving unchanged.
+    /// High-level session state (`MeetingSessionState.swift`).
     typealias State = MeetingSessionState
 
     /// Ownership follows meeting actions, not incidental model-warmup state.
@@ -62,17 +58,12 @@ final class MeetingSessionController: ObservableObject {
         }
     }
 
-    /// True only during steady-state recording (excludes the
-    /// starting/stopping windows) — computed from `state` so it can never
-    /// desync from the session state machine. See
-    /// `MeetingSessionStateMachine.isSteadyStateRecording`.
+    /// True only during steady-state recording (`MeetingSessionStateMachine`).
     var isRecording: Bool {
         MeetingSessionStateMachine.isSteadyStateRecording(state)
     }
 
-    /// A `startRecording()` call is currently engaging capture. Used only as
-    /// the internal reentrancy guard at the top of `startRecording()` — see
-    /// that function for why the whole call isn't guarded by `state` alone.
+    /// Reentrancy guard at the top of `startRecording()`.
     var isStartingRecording: Bool {
         if case .startingRecording = state { return true }
         return false
@@ -97,20 +88,13 @@ final class MeetingSessionController: ObservableObject {
     @Published var meetingSplitOffer: MeetingSplitOffer?
     @Published var audioRouteWarning: CaptureRouteStabilizationOutcome?
     @Published var systemAudioDegradationWarning: MeetingSystemAudioDegradationWarning?
-    /// The start failed because macOS denied System Audio Recording (a typed
-    /// missing grant or an observed capture denial, never a silent or
-    /// timed-out probe). The overlays offer Grant System Audio Access for it.
-    /// Set with the `.error` it belongs to; message matching is not proof.
+    /// Typed or observed System Audio Recording denial (never a silent probe).
     private(set) var systemAudioPermissionRecoveryNeeded = false
-    /// The start failed because macOS denied Microphone access. Distinct from
-    /// a Bluetooth device that is not ready. The overlays offer Open Settings.
+    /// Microphone permission denial (distinct from a Bluetooth device not ready).
     private(set) var microphonePermissionRecoveryNeeded = false
-    /// The quiet "Mic only" note on the recording pill, set for a recording
-    /// that never built the system-audio tap. See `MeetingMicOnlyNotice`.
+    /// Quiet "Mic only" note when no system-audio tap was built.
     @Published var micOnlyNotice: MeetingMicOnlyNotice?
-    /// The Notch island asks about call audio during this meeting: the start
-    /// recorded the mic only and asks while it records. Raised from the
-    /// start's outcome and tied to that start (`MeetingCallAudioAsk`).
+    /// Notch island call-audio ask tied to the active start (`MeetingCallAudioAsk`).
     @Published private(set) var asksAboutCallAudioWhileRecording = false
     var callAudioAsk = MeetingCallAudioAsk() {
         didSet {
@@ -140,9 +124,7 @@ final class MeetingSessionController: ObservableObject {
     let diarization: DiarizationService
     let sttAdapter: MeetingSTTAdapter
     let speakerDatabase: SpeakerDatabase
-    /// Closed while saved people move into a new voiceprint model's database
-    /// (MeetingVoiceprintMigrationLaunch). Transcription and speaker edits
-    /// wait on it, so none of them write that database mid-move.
+    /// Closed while saved people move into a new voiceprint DB.
     let voiceprintMigrationGate = SpeakerVoiceprintMigrationGate()
     private let statsDatabase: StatsDatabase
     let downloader: MeetingModelDownloader

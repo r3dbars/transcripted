@@ -25,15 +25,12 @@ struct TranscriptedSettingsView: View {
     @State var dictationKeyBehavior = HotkeyPreferences.dictationKeyBehavior()
     @StateObject var shortcutRecorder = ShortcutRecorderModel()
     @State var showTranscriptedInDock = DockVisibilityPreferences.isVisible()
-    /// Seeded from the saved choice; `refreshState()` reads the real status
-    /// off main. `SMAppService.status` is a blocking XPC call, and this
-    /// initializer runs on main every time the view is rebuilt.
+    /// Seeded from prefs; `refreshState()` reads blocking `SMAppService.status` off main.
     @State var launchAtLogin = LaunchAtLoginController.savedChoiceState
     @State var launchAtLoginReadGeneration = 0
     @State var launchAtLoginFailureMessage: String?
     @State var showCorrectionsSheet = false
-    /// Section id the combined settings page should scroll to on next render
-    /// (set by Home attention deep-links); cleared after the scroll fires.
+    /// Section id the combined settings page should scroll to on next render.
     @State var settingsScrollTargetID: String?
     @State var customDictionaryText = CustomDictionaryPreferences.rawText()
     @State var customDictionaryRows = CorrectionDraftRow.rows(from: CustomDictionaryPreferences.rawText())
@@ -113,8 +110,7 @@ struct TranscriptedSettingsView: View {
     @State var footerVersionCheck = SettingsFooterVersionCheck()
     @State var homeFindConsumedFocusToken = 0
     @State var homeRevealConsumedToken = 0
-    /// A meeting the pill's Open asked Home to expand, waiting for it to
-    /// appear in the loaded list.
+    /// A pending pill Open waiting for its meeting to load.
     @State var homePendingRevealMeetingKey: String?
     @State var homeFindFieldFocusToken = 0
     @State var homeExpandedMeetingID: String?
@@ -427,8 +423,7 @@ struct TranscriptedSettingsView: View {
         }
     }
 
-    /// Expand a capture in place (quiet-library interaction). Clicking the
-    /// same row again, pressing Esc, or expanding another row collapses it.
+    /// Expand/collapse a capture in place (click again, Esc, or another row collapses).
     func toggleHomeMeetingExpansion(_ item: RecentMeetingItem) {
         // The row still listed under its old path while a rename settles is
         // the open one.
@@ -475,8 +470,7 @@ struct TranscriptedSettingsView: View {
         }
     }
 
-    /// A reopen on another page than the window closed on: run the leaving
-    /// work the closed page's `onDisappear` kept back for a same-page reopen.
+    /// Reopen on another page: run the leaving work skipped on same-page reopen.
     func finishPagesLeftWhileClosed() {
         for page in navigation.takePagesLeftWhileClosed() {
             switch page {
@@ -491,9 +485,7 @@ struct TranscriptedSettingsView: View {
         }
     }
 
-    /// An island Open still waiting for its meeting to load. It's for this
-    /// visit only: kept past a close, it would pop the meeting open and clear
-    /// the search on a reopen hours later.
+    /// Island Open waiting for its meeting to load; cleared on window close.
     func endPendingHomeMeetingReveal() {
         homeViewModel.finishMeetingReveal(token: homeRevealConsumedToken)
         homePendingRevealMeetingKey = nil

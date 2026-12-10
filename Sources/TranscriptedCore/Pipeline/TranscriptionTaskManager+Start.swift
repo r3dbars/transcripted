@@ -314,21 +314,10 @@ extension TranscriptionTaskManager {
 
     // MARK: - Accidental starts
 
-    /// Longest live recording that is dropped quietly when it turns out to hold
-    /// no speech. A tap on the hotkey or overlay that is stopped a few seconds
-    /// later is almost never a meeting, and reporting it as "No speech found"
-    /// (with a failed row to clean up) counted every mis-tap as a failure.
+    /// Longest live recording dropped quietly when it holds no speech.
     nonisolated public static let accidentalStartMaximumLength: TimeInterval = 10
 
-    /// Whether a live recording that failed with `error` may be an accidental
-    /// start. All of these must hold:
-    /// - the error is "no speech" (a short recording that failed for any other
-    ///   reason, a broken track or a model error, keeps its audio for retry);
-    /// - both the saved files and the host's own session clock are short, so
-    ///   a long meeting whose capture died early is never mistaken for a tap;
-    /// - the recording reported no gaps, device switches, missing or unusable
-    ///   tracks, or degraded capture.
-    /// `tracksHaveSpeechLikeSignal` is the last check, done by the caller.
+    /// True when a short, healthy live recording ended in `noSpeechDetected`.
     nonisolated static func isAccidentalStart(
         error: Error,
         recordingLength: TimeInterval?,

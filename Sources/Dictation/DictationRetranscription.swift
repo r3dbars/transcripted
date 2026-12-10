@@ -186,10 +186,9 @@ enum DictationRetranscription {
                 try autoreleasepool {
                     try file.read(into: buffer, frameCount: wanted)
                 }
-            } catch let error as NSError
-                where error.domain == NSOSStatusErrorDomain && error.code == Self.endOfFileStatus {
+            } catch let error as NSError where Self.isEndOfFileError(error) {
                 remainingFrames = 0
-                return nil
+                return buffer.frameLength > 0 ? buffer : nil
             }
             guard buffer.frameLength > 0 else {
                 remainingFrames = 0
@@ -197,6 +196,13 @@ enum DictationRetranscription {
             }
             remainingFrames -= AVAudioFramePosition(buffer.frameLength)
             return buffer
+        }
+
+        /// `eofErr` (-39), or ObjC's nil-error bridge that older macOS
+        /// `AVAudioFile.read` builds raise at a truncated CAF's EOF.
+        private static func isEndOfFileError(_ error: NSError) -> Bool {
+            (error.domain == NSOSStatusErrorDomain && error.code == endOfFileStatus)
+                || (error.domain == "Foundation._GenericObjCError" && error.code == 0)
         }
 
         /// The converter's input block. A read error ends the stream and is

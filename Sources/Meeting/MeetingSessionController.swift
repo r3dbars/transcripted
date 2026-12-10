@@ -37,9 +37,8 @@ extension MeetingSessionController {
         }
     }
 
-    /// Begin a new meeting recording. Safe to call from UI buttons. If a prior
-    /// meeting is still transcribing, the new capture starts immediately and
-    /// the older transcript continues in the background.
+    /// Begin a new meeting recording. Safe to call from UI buttons; any prior
+    /// transcription continues in the background.
     @discardableResult
     func startRecording(
         trigger: StartTrigger = .unknown,
