@@ -87,18 +87,44 @@ enum DictationRetranscription {
     /// decoded, the converted copy and the returned array at once.
     static let loadChunkFrameCount: AVAudioFrameCount = 65_536
 
-    /// 16 kHz mono Float32 samples from an audio file (M4A or WAV).
-    ///
-    /// Reads the file in chunks and appends straight into the returned array,
-    /// so the peak is about one copy of the 16 kHz result instead of three
-    /// whole-file buffers. A file already in 16 kHz mono Float32 skips the
-    /// converter (it would only copy). The samples are the same, bit for bit,
-    /// as decoding the whole file in one read and one conversion.
+    /// What `loadSamples16k` reads frames from. `AVAudioFile` in the app; a
+    /// test can stand in a reader that fails the way a given macOS does.
+    protocol FrameReader: AnyObject {
+        var processingFormat: AVAudioFormat { get }
+        /// Frames the header promises. A cut-off file holds fewer.
+        var length: AVAudioFramePosition { get }
+        var framePosition: AVAudioFramePosition { get set }
+        func read(into buffer: AVAudioPCMBuffer, frameCount frames: AVAudioFrameCount) throws
+    }
+
+    /// 16 kHz mono Float32 samples from an audio file (M4A, WAV or CAF).
     @Sendable
     static func loadSamples16k(from url: URL) throws -> [Float] {
         let file = try AVAudioFile(forReading: url)
-        let inputFormat = file.processingFormat
-        let totalFrames = AVAudioFramePosition(AVAudioFrameCount(clamping: file.length))
+        return try loadSamples16k(reading: file, framesOnDisk: pcmFramesOnDisk(file))
+    }
+
+    /// 16 kHz mono Float32 samples from `reader`.
+    ///
+    /// Reads in chunks and appends straight into the returned array, so the
+    /// peak is about one copy of the 16 kHz result instead of three
+    /// whole-file buffers. Input already in 16 kHz mono Float32 skips the
+    /// converter (it would only copy). The samples are the same, bit for bit,
+    /// as decoding the whole file in one read and one conversion.
+    ///
+    /// `framesOnDisk` is how many frames the file really holds when that's
+    /// known (uncompressed audio). A cut-off recording, such as a recovery
+    /// WAV from a crash, promises more in its header than it holds; reading
+    /// stops at the frames that are there instead of running into the cut,
+    /// which macOS 26 fails as a read error rather than a short read. Any
+    /// read that fails before that point still throws.
+    static func loadSamples16k(
+        reading reader: some FrameReader,
+        framesOnDisk: AVAudioFramePosition?
+    ) throws -> [Float] {
+        let inputFormat = reader.processingFormat
+        let promisedFrames = AVAudioFramePosition(AVAudioFrameCount(clamping: reader.length))
+        let totalFrames = max(0, min(promisedFrames, framesOnDisk ?? promisedFrames))
         guard totalFrames > 0,
               let input = AVAudioPCMBuffer(
                   pcmFormat: inputFormat,
@@ -113,7 +139,12 @@ enum DictationRetranscription {
         ) else {
             throw Failure.unreadableAudio
         }
-        let source = ChunkedFileInput(file: file, buffer: input, remainingFrames: totalFrames)
+        let source = ChunkedFileInput(
+            reader: reader,
+            buffer: input,
+            remainingFrames: totalFrames,
+            endIsOnDisk: framesOnDisk.map { $0 < promisedFrames } ?? false
+        )
 
         if inputFormat == outputFormat {
             var samples: [Float] = []
@@ -154,29 +185,60 @@ enum DictationRetranscription {
         return samples
     }
 
+    /// Frames an uncompressed file really holds: the bytes after its audio
+    /// data offset, divided by the frame size, and never more than its header
+    /// promises. Nil for compressed audio (M4A), where bytes don't map to
+    /// frames, or when the file can't be measured; the header's count is
+    /// used then.
+    static func pcmFramesOnDisk(_ file: AVAudioFile) -> AVAudioFramePosition? {
+        let description = file.fileFormat.streamDescription.pointee
+        guard description.mFormatID == kAudioFormatLinearPCM, description.mBytesPerFrame > 0,
+              let fileBytes = (try? file.url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else {
+            return nil
+        }
+        var audioFile: AudioFileID?
+        guard AudioFileOpenURL(file.url as CFURL, .readPermission, 0, &audioFile) == noErr,
+              let audioFile else {
+            return nil
+        }
+        defer { AudioFileClose(audioFile) }
+        var dataOffset: Int64 = 0
+        var size = UInt32(MemoryLayout<Int64>.size)
+        guard AudioFileGetProperty(audioFile, kAudioFilePropertyDataOffset, &size, &dataOffset) == noErr,
+              dataOffset >= 0, Int64(fileBytes) >= dataOffset else {
+            return nil
+        }
+        let frames = (Int64(fileBytes) - dataOffset) / Int64(description.mBytesPerFrame)
+        return min(frames, file.length)
+    }
+
     /// Feeds the file to `convert(to:)` one chunk at a time, reusing one
     /// buffer. The SDK marks the input block `@Sendable`, but the converter
     /// calls it synchronously on this thread, so the buffer and counters never
     /// cross threads. The converter asks for the next chunk only after it has
     /// used the last one, so reusing the buffer is safe.
-    private final class ChunkedFileInput: @unchecked Sendable {
+    private final class ChunkedFileInput<Reader: FrameReader>: @unchecked Sendable {
         /// `eofErr`: what `AVAudioFile.read` throws when no frames are left.
-        static let endOfFileStatus = -39
+        static var endOfFileStatus: Int { -39 }
 
-        let file: AVAudioFile
+        let reader: Reader
         let buffer: AVAudioPCMBuffer
         var remainingFrames: AVAudioFramePosition
         var readError: Error?
+        /// The last frame to read is the counted end of the data on disk (a
+        /// cut-off uncompressed file), not the header's.
+        let endIsOnDisk: Bool
 
-        init(file: AVAudioFile, buffer: AVAudioPCMBuffer, remainingFrames: AVAudioFramePosition) {
-            self.file = file
+        init(reader: Reader, buffer: AVAudioPCMBuffer, remainingFrames: AVAudioFramePosition, endIsOnDisk: Bool) {
+            self.reader = reader
             self.buffer = buffer
             self.remainingFrames = remainingFrames
+            self.endIsOnDisk = endIsOnDisk
         }
 
-        /// The next chunk, or nil at the end of the file. A file whose header
-        /// claims more frames than it holds (a cut-off recording) ends where
-        /// its audio ends: `read` throws end-of-file there instead of
+        /// The next chunk, or nil at the end of the file. A compressed file
+        /// whose header claims more frames than it holds ends where its audio
+        /// ends: on macOS 27 `read` throws end-of-file there instead of
         /// returning zero frames, and that's a normal end, not a bad file.
         func nextChunk() throws -> AVAudioPCMBuffer? {
             guard remainingFrames > 0 else { return nil }
@@ -184,11 +246,20 @@ enum DictationRetranscription {
             buffer.frameLength = 0
             do {
                 try autoreleasepool {
-                    try file.read(into: buffer, frameCount: wanted)
+                    try reader.read(into: buffer, frameCount: wanted)
                 }
             } catch let error as NSError where Self.isEndOfFileError(error) {
                 remainingFrames = 0
                 return buffer.frameLength > 0 ? buffer : nil
+            } catch let error as NSError
+                where endIsOnDisk && wanted == remainingFrames && buffer.frameLength == wanted
+                && Self.isNoDetailError(error) {
+                // The last read of a cut-off file came back whole, ending
+                // exactly at the counted end of its data, and macOS 26 still
+                // reported the missing tail as a failure. Every frame asked
+                // for is here, so this is the end, not a broken file.
+                remainingFrames = 0
+                return buffer
             }
             guard buffer.frameLength > 0 else {
                 remainingFrames = 0
@@ -198,11 +269,19 @@ enum DictationRetranscription {
             return buffer
         }
 
-        /// `eofErr` (-39), or ObjC's nil-error bridge that older macOS
-        /// `AVAudioFile.read` builds raise at a truncated CAF's EOF.
+        /// `eofErr` (-39). macOS 26 fails a read that runs into a cut-off
+        /// file's missing data with no error detail, but the same no-detail
+        /// failure can come from a file that breaks partway, and treating it
+        /// as the end would save a take as just its opening words. So it ends
+        /// the audio only at the counted end of an uncompressed file's data.
         private static func isEndOfFileError(_ error: NSError) -> Bool {
-            (error.domain == NSOSStatusErrorDomain && error.code == endOfFileStatus)
-                || (error.domain == "Foundation._GenericObjCError" && error.code == 0)
+            error.domain == NSOSStatusErrorDomain && error.code == endOfFileStatus
+        }
+
+        /// What Swift throws when an Objective-C call returns NO without an
+        /// error ("nilError").
+        private static func isNoDetailError(_ error: NSError) -> Bool {
+            error.domain == "Foundation._GenericObjCError" && error.code == 0
         }
 
         /// The converter's input block. A read error ends the stream and is
@@ -221,3 +300,5 @@ enum DictationRetranscription {
         }
     }
 }
+
+extension AVAudioFile: DictationRetranscription.FrameReader {}

@@ -294,6 +294,143 @@ func testDictationEntryTextRewrite() async {
             }
         }
     }
+
+    runSuite("Transcribe again reads a cut-off recording even when every read past its audio fails") {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("retranscribe-cutoff-strict-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        // macOS 26 doesn't give a short read at the cut: a read that runs
+        // past the audio fails with no error detail. The reader below does
+        // that, so the promise is checked on every macOS.
+        let written = 200_000
+        let kept = 130_000
+        for sampleRate in [16_000.0, 48_000.0] {
+            let whole = folder.appendingPathComponent("whole-\(Int(sampleRate)).caf")
+            let cut = folder.appendingPathComponent("cut-\(Int(sampleRate)).caf")
+            guard writeRetranscriptionTestTone(to: whole, sampleRate: sampleRate, frames: written),
+                  let bytes = try? Data(contentsOf: whole),
+                  let full = try? DictationRetranscription.loadSamples16k(from: whole) else {
+                return assertTrue(false, "test tone written and read at \(sampleRate) Hz")
+            }
+            try? bytes.prefix(bytes.count - (written - kept) * 2).write(to: cut)
+
+            // The frames really on disk are counted from the data, not the header.
+            let wholeFile = try? AVAudioFile(forReading: whole)
+            let cutFile = try? AVAudioFile(forReading: cut)
+            assertEqual(wholeFile.flatMap(DictationRetranscription.pcmFramesOnDisk), AVAudioFramePosition(written),
+                        "a whole \(Int(sampleRate)) Hz file holds every frame its header promises")
+            assertEqual(cutFile?.length, AVAudioFramePosition(written), "the cut file's header still promises every frame")
+            assertEqual(cutFile.flatMap(DictationRetranscription.pcmFramesOnDisk), AVAudioFramePosition(kept),
+                        "a cut \(Int(sampleRate)) Hz file holds only the frames before the cut")
+
+            // Some reads fail at the cut even after delivering every frame up to it.
+            for failsAtCut in [false, true] {
+                guard let reader = try? CutOffStrictFrameReader(
+                    url: whole, availableFrames: AVAudioFramePosition(kept), failsAtCut: failsAtCut) else {
+                    return assertTrue(false, "strict reader opens at \(sampleRate) Hz")
+                }
+                do {
+                    let samples = try DictationRetranscription.loadSamples16k(
+                        reading: reader, framesOnDisk: AVAudioFramePosition(kept))
+                    if sampleRate == 16_000 {
+                        assertEqual(samples.count, kept, "a strict 16 kHz cut-off file yields every frame it still holds")
+                        assertEqual(samples, Array(full.prefix(kept)), "and the same samples as the whole file")
+                    } else {
+                        let expected = Int(Double(kept) * 16_000 / sampleRate)
+                        assertTrue(abs(samples.count - expected) <= 2_048,
+                                   "a strict resampled cut-off file yields about its remaining length (\(samples.count) vs \(expected))")
+                        let compared = min(samples.count, expected) - 2_048
+                        assertTrue(compared > 0 && samples.prefix(compared).elementsEqual(full.prefix(compared)) { abs($0 - $1) < 1e-4 },
+                                   "and matches the whole file up to the cut")
+                    }
+                } catch {
+                    assertTrue(false, "a strict cut-off \(Int(sampleRate)) Hz file still decodes (fails at cut: \(failsAtCut)): \(error)")
+                }
+            }
+        }
+    }
+
+    runSuite("Transcribe again fails a take that breaks partway instead of saving its opening words") {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("retranscribe-broken-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        for sampleRate in [16_000.0, 48_000.0] {
+            let whole = folder.appendingPathComponent("whole-\(Int(sampleRate)).caf")
+            guard writeRetranscriptionTestTone(to: whole, sampleRate: sampleRate, frames: 200_000) else {
+                return assertTrue(false, "test tone written at \(sampleRate) Hz")
+            }
+            // Where the frames on disk can't be counted (compressed audio), a
+            // read that fails partway, with or without error detail, isn't
+            // proof of a cut. Nothing may come back to replace the saved text.
+            let failures: [(String, Error)] = [
+                ("no detail", CutOffStrictFrameReader.noDetailFailure),
+                ("an I/O error", NSError(domain: NSPOSIXErrorDomain, code: Int(EIO))),
+            ]
+            for (label, failure) in failures {
+                guard let broken = try? CutOffStrictFrameReader(url: whole, availableFrames: 130_000, failure: failure) else {
+                    return assertTrue(false, "broken reader opens at \(Int(sampleRate)) Hz")
+                }
+                let partial = try? DictationRetranscription.loadSamples16k(reading: broken, framesOnDisk: nil)
+                assertTrue(partial == nil,
+                           "a \(Int(sampleRate)) Hz read failing partway with \(label) throws (got \(partial?.count ?? 0) samples)")
+            }
+
+            guard let empty = try? CutOffStrictFrameReader(url: whole, availableFrames: 0) else {
+                return assertTrue(false, "empty reader opens at \(Int(sampleRate)) Hz")
+            }
+            let unreadable = (try? DictationRetranscription.loadSamples16k(reading: empty, framesOnDisk: nil)) == nil
+            assertTrue(unreadable, "a file whose first frame can't be read throws at \(Int(sampleRate)) Hz")
+        }
+    }
+}
+
+/// Reads a real file but fails any read that runs past `availableFrames`
+/// (with no error detail unless told otherwise) and leaves the read position
+/// moved, the way a cut-off file behaves on macOS 26.
+private final class CutOffStrictFrameReader: DictationRetranscription.FrameReader {
+    /// What Swift throws when an Objective-C call returns NO without an
+    /// error (it prints as "nilError"), as a read past the cut does on macOS 26.
+    static let noDetailFailure = NSError(domain: "Foundation._GenericObjCError", code: 0)
+
+    private let file: AVAudioFile
+    private let availableFrames: AVAudioFramePosition
+    private let failure: Error
+    /// Also fail the read that ends exactly at the cut, after filling it.
+    private let failsAtCut: Bool
+
+    init(
+        url: URL,
+        availableFrames: AVAudioFramePosition,
+        failure: Error = CutOffStrictFrameReader.noDetailFailure,
+        failsAtCut: Bool = false
+    ) throws {
+        file = try AVAudioFile(forReading: url)
+        self.availableFrames = availableFrames
+        self.failure = failure
+        self.failsAtCut = failsAtCut
+    }
+
+    var processingFormat: AVAudioFormat { file.processingFormat }
+    var length: AVAudioFramePosition { file.length }
+    var framePosition: AVAudioFramePosition {
+        get { file.framePosition }
+        set { file.framePosition = newValue }
+    }
+
+    func read(into buffer: AVAudioPCMBuffer, frameCount frames: AVAudioFrameCount) throws {
+        let start = file.framePosition
+        guard start + AVAudioFramePosition(frames) <= availableFrames else {
+            file.framePosition = min(start + AVAudioFramePosition(frames), file.length)
+            buffer.frameLength = 0
+            throw failure
+        }
+        try file.read(into: buffer, frameCount: frames)
+        if failsAtCut && start + AVAudioFramePosition(frames) == availableFrames { throw failure }
+    }
 }
 
 /// Writes a 16-bit mono sine tone as CAF, the PCM data running to the end of
