@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/app-icon-options/website/icon-dark.png">
-    <img src="docs/assets/app-icon-options/website/icon-light.png" width="112" height="112" alt="Transcripted app icon">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/icon-dark.png">
+    <img src="docs/images/icon-light.png" width="112" height="112" alt="Transcripted app icon">
   </picture>
 </p>
 
@@ -36,7 +36,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/launch/transcripted-meetings.png" width="820" alt="Transcripted Meetings view showing an expanded meeting card with on-device summary, color-coded speakers, and local transcript">
+  <img src="docs/images/meetings.png" width="820" alt="Transcripted Meetings view showing an expanded meeting card with on-device summary, color-coded speakers, and local transcript">
 </p>
 
 ## What it does
@@ -53,8 +53,8 @@
 Everything runs locally on your Mac. The default speech and speaker models ship inside the app, so transcription works completely offline.
 
 <p align="center">
-  <img src="docs/screenshots/launch/transcripted-dictations.png" width="49%" alt="Transcripted Dictations history showing recent pasted takes by app">
-  <img src="docs/screenshots/launch/transcripted-stats.png" width="49%" alt="Transcripted local Stats view showing meeting and dictation activity stored on your Mac">
+  <img src="docs/images/dictations.png" width="49%" alt="Transcripted Dictations history showing recent pasted takes by app">
+  <img src="docs/images/stats.png" width="49%" alt="Transcripted local Stats view showing meeting and dictation activity stored on your Mac">
 </p>
 
 ## Your notes are plain files
@@ -113,7 +113,7 @@ Open **Agent** in the sidebar and click **Connect** next to **Claude Desktop**, 
 If you also want your AI to search what you type across apps, you can opt into **Capture my writing** on the **Agent** page (off by default; password managers and secure fields are skipped, and secrets are scrubbed before saving). Setup details: [docs/agent-connect.md](docs/agent-connect.md).
 
 <p align="center">
-  <img src="docs/screenshots/launch/transcripted-agent.png" width="800" alt="Transcripted Agent page with one-click Connect buttons for Claude Desktop, Claude Code, Codex, and Cursor">
+  <img src="docs/images/agent.png" width="800" alt="Transcripted Agent page with one-click Connect buttons for Claude Desktop, Claude Code, Codex, and Cursor">
 </p>
 
 ## Install
@@ -203,13 +203,13 @@ bash build.sh --no-open
 bash run-tests.sh
 ```
 
-- Contributors: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Contributors: [CONTRIBUTING.md](.github/CONTRIBUTING.md)
 - Questions & ideas: [GitHub Discussions](https://github.com/r3dbars/transcripted/discussions)
 - Coding agents: [AGENTS.md](AGENTS.md)
-- Security reports: [SECURITY.md](SECURITY.md)
+- Security reports: [SECURITY.md](.github/SECURITY.md)
 
 If Transcripted is useful to you, giving the repo a star helps other Mac users find it.
 
 ## License
 
-MIT. See [LICENSE](LICENSE). Bundled third-party components are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+MIT. See [LICENSE](LICENSE). Bundled third-party components are listed in [THIRD_PARTY_LICENSES.md](Resources/THIRD_PARTY_LICENSES.md).

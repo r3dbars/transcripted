@@ -1,5 +1,5 @@
 #!/bin/bash
-# Compile AppIcon/Transcripted.icon (Icon Composer) into the bundle's Assets.car.
+# Compile config/Transcripted.icon (Icon Composer) into the bundle's Assets.car.
 #
 # macOS 26 reads CFBundleIconName from Assets.car and picks the light, dark,
 # clear, or tinted rendition itself. Without it, macOS derives a dark icon from
@@ -11,7 +11,7 @@
 
 compile_app_icon() {
     local app_bundle="$1"
-    local icon_source="AppIcon/Transcripted.icon"
+    local icon_source="config/Transcripted.icon"
     if [ ! -d "$icon_source" ]; then
         echo "Error: missing $icon_source" >&2
         return 1

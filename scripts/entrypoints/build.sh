@@ -556,7 +556,8 @@ BUILD_REVISION="$(git rev-parse --short=12 HEAD 2>/dev/null || printf 'unknown')
 /usr/libexec/PlistBuddy -c "Set :TranscriptedBuildRevision $BUILD_REVISION" "$APP_BUNDLE/Contents/Info.plist" 2>/dev/null \
     || /usr/libexec/PlistBuddy -c "Add :TranscriptedBuildRevision string $BUILD_REVISION" "$APP_BUNDLE/Contents/Info.plist"
 
-# Copy bundled app resources (custom sounds, etc.) when present
+# Copy bundled app resources: sounds, skills, analytics tables, and
+# THIRD_PARTY_LICENSES.md (the notices the bundled components require)
 if [ -d "Resources" ]; then
     cp -R Resources/. "$APP_BUNDLE/Contents/Resources/"
 fi
@@ -589,10 +590,6 @@ fi
 [ -d "$ESPEAK_FRAMEWORK" ] && cp -R "$ESPEAK_FRAMEWORK" "$APP_BUNDLE/Contents/Frameworks/"
 cp -R "$SENTRY_FRAMEWORK" "$APP_BUNDLE/Contents/Frameworks/"
 cp -R "$SPARKLE_FRAMEWORK" "$APP_BUNDLE/Contents/Frameworks/"
-
-# Third-party license texts ship with the app: eSpeak NG is GPL-3.0 and the
-# rest (MIT/Apache) require notice preservation in distributed binaries.
-cp THIRD_PARTY_LICENSES.md "$APP_BUNDLE/Contents/Resources/"
 
 source "$ENTRYPOINT_DIR/lib/bundle-cli.sh"
 bundle_transcripted_cli "$REPO_ROOT" "$APP_BUNDLE"
