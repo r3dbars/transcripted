@@ -101,6 +101,7 @@ extension TranscriptIndex {
         var paused = false
         var vectorRun: (snapshot: MeaningSnapshot, vector: [Float], coverage: [UInt16])?
         var embeddingFailed = false
+        var meaningBusy = false
         if mode != .lexical {
             if noteBackgroundActivity {
                 meaning?.noteActivity()
@@ -115,10 +116,13 @@ extension TranscriptIndex {
                     meaning.embedder.noteModelWanted()
                 }
                 if !parsed.isEmpty, plan.state.allowsMeaning, let snapshot = plan.snapshot {
-                    if let vector = meaning.queryVector(query) {
+                    switch meaning.query(query) {
+                    case .vector(let vector):
                         vectorRun = (snapshot, vector, meaning.coverage(for: parsed, snapshot: snapshot))
-                    } else {
+                    case .failed:
                         embeddingFailed = true
+                    case .busy:
+                        meaningBusy = true
                     }
                 }
             } else {
@@ -158,7 +162,7 @@ extension TranscriptIndex {
         var reply = SemanticSearchFusion.reply(
             SemanticSearchFusion.Request(
                 query: parsed, requestedMode: mode, meaningState: state, kind: kind, speaker: speaker,
-                maxItems: maxItems, queryEmbeddingFailed: embeddingFailed, meaningPaused: paused,
+                maxItems: maxItems, queryEmbeddingFailed: embeddingFailed, meaningPaused: paused, meaningBusy: meaningBusy,
                 meetingsEnabled: enabledKinds.contains(.meeting)
             ),
             words: words,
@@ -189,10 +193,13 @@ extension TranscriptIndex {
             state = plan.state
             paused = plan.paused
             if !parsed.isEmpty, plan.state.allowsMeaning, let snapshot = plan.snapshot {
-                if let vector = meaning.queryVector(query) {
+                switch meaning.query(query) {
+                case .vector(let vector):
                     vectorRun = (snapshot, vector, meaning.coverage(for: parsed, snapshot: snapshot))
-                } else {
+                case .failed:
                     embeddingFailed = true
+                case .busy:
+                    break  // other searches filled the queue: words only, nothing failed
                 }
             }
         } else {

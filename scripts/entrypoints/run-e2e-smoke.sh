@@ -64,6 +64,7 @@ SWIFT_SOURCES=(
     "Tools/TranscriptedMCP/Sources/TranscriptedMCP/MeaningPassages.swift"
     "Tools/TranscriptedMCP/Sources/TranscriptedMCP/MeaningStore.swift"
     "Tools/TranscriptedMCP/Sources/TranscriptedMCP/MeaningSearch.swift"
+    "Tools/TranscriptedMCP/Sources/TranscriptedMCP/MeaningQueryGate.swift"
     "Tools/TranscriptedMCP/Sources/TranscriptedMCP/MeaningSearch+DeletedCaptures.swift"
     "Tools/TranscriptedMCP/Sources/TranscriptedMCP/MeaningRanking.swift"
     "Tools/TranscriptedMCP/Sources/TranscriptedMCP/SQLiteHelpers.swift"

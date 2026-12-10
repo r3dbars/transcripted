@@ -108,6 +108,9 @@ final class MeaningSearch: @unchecked Sendable {
         /// Drop the in-memory vector matrix after this long without a semantic
         /// search; the next search reloads it from SQLite.
         var idleEvictSeconds: TimeInterval = 300
+        /// Searches that may wait while another query is with the embedder.
+        /// Each blocks a thread, so keep it small; more are word searches.
+        var maxWaitingQueries = 4
     }
 
     enum PassResult: Equatable {
@@ -161,7 +164,7 @@ final class MeaningSearch: @unchecked Sendable {
     private var queryCooldownUntil: Date?
     /// The current cool-down began because the process was still starting.
     private var queryCooldownIsStart = false
-    private var queryInFlight = false
+    let queryGate: MeaningQueryGate
     /// Enabled sources observed during the last pass, so live config changes
     /// mark the index dirty and kick off embedding for newly re-enabled kinds.
     private var lastSyncedEnabledKinds: Set<ContextKind>?
@@ -181,6 +184,7 @@ final class MeaningSearch: @unchecked Sendable {
         self.now = now
         self.settings = settings
         self.enabledKinds = enabledKinds
+        self.queryGate = MeaningQueryGate(maxWaiting: settings.maxWaitingQueries, longestTurn: settings.queryTimeout)
         let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global(qos: .utility))
         pressure.setEventHandler { [weak self] in self?.evictCachedSnapshot() }
         pressure.resume()
@@ -443,32 +447,27 @@ final class MeaningSearch: @unchecked Sendable {
     /// Whether this helper has read the meaning tables into memory.
     var hasLoadedSnapshot: Bool { lock.withLock { cached != nil } }
 
-    /// The query's vector, or nil when the embedder fails, answers with a bad
-    /// vector, or takes longer than `queryTimeout`. Each of those pauses
-    /// meaning search for `queryCooldown`. At most one query runs at a time:
-    /// while one that was given up on is still running, no other starts.
-    func queryVector(_ text: String) -> [Float]? {
-        enum Start { case go, cooling, busy }
-        let start: Start = lock.withLock {
-            if let until = queryCooldownUntil, now() < until { return .cooling }
-            guard !queryInFlight else { return .busy }
-            queryInFlight = true
-            return .go
-        }
-        switch start {
+    /// The query's vector. A failure, bad vector or a wait over `queryTimeout`
+    /// pauses meaning search for `queryCooldown`. One query runs at a time; the
+    /// others wait their turn (`MeaningQueryGate`), which never pauses it.
+    func query(_ text: String) -> QueryOutcome {
+        if isCooling() { return .failed }
+        switch queryGate.enter() {
         case .go: break
-        case .cooling: return nil
-        case .busy:
-            // The query given up on is still running past the embedder's own
+        case .busy: return .busy
+        case .abandoned:
+            // A query given up on is still running past the embedder's own
             // limit: keep pausing rather than stack another behind it.
-            startCooldown()
-            return nil
+            if !isCooling() { startCooldown() }
+            return .failed
         }
+        // The query this one waited behind failed: do not ask again.
+        if isCooling() { queryGate.release(); return .failed }
         let box = VectorBox()
         let done = DispatchSemaphore(value: 0)
         let embedder = self.embedder
         let query = String(text.prefix(SearchQuery.maxQueryCharacters))
-        let task = Task.detached(priority: .userInitiated) { [weak self] in
+        let task = Task.detached(priority: .userInitiated) { [queryGate] in
             do {
                 box.set(try await embedder.embedQuery(query))
             } catch {
@@ -476,26 +475,27 @@ final class MeaningSearch: @unchecked Sendable {
                     box.markStillStarting()
                 }
             }
-            // Clear the in-flight mark before waking the caller: otherwise its next query can
-            // start first, find this one still "running" and pause meaning search for nothing.
-            self?.queryFinished()
+            queryGate.embedderReturned()
             done.signal()
         }
         guard done.wait(timeout: .now() + max(0, settings.queryTimeout)) == .success else {
             task.cancel()
+            // Pause first, so the searches woken by `abandon` see it.
             startCooldown()
-            return nil
+            queryGate.abandon()
+            return .failed
         }
+        defer { queryGate.release() }
         guard let vector = box.value, let checked = VectorMath.checked(vector, dimensions: identity.dimensions) else {
             startCooldown(stillStarting: box.stillStarting)
-            return nil
+            return .failed
         }
         lock.withLock { queryCooldownUntil = nil }
-        return checked
+        return .vector(checked)
     }
 
-    private func queryFinished() {
-        lock.withLock { queryInFlight = false }
+    private func isCooling() -> Bool {
+        lock.withLock { queryCooldownUntil.map { now() < $0 } ?? false }
     }
 
     private func startCooldown(stillStarting: Bool = false) {

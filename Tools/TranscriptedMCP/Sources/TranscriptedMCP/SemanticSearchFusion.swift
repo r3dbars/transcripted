@@ -16,7 +16,8 @@ enum SearchMode: String, Codable, Sendable {
 /// ran, meaning-ranked items (docs/proposals/hybrid-search-ranking-decision.md).
 ///
 /// - No meaning run (lexical mode, no model, nothing usable in scope, a
-///   pause after an unanswered query, or the query could not be embedded):
+///   pause after an unanswered query, the query could not be embedded, or
+///   too many searches were already waiting for the embedder):
 ///   word matches only, judged by the word rule, exactly as word search alone.
 /// - Meaning run: `MeaningRanking` already holds word-only items next to
 ///   meaning-ranked ones; `match_quality` is strong when the word rule holds
@@ -40,6 +41,9 @@ enum SemanticSearchFusion {
         var queryEmbeddingFailed = false
         /// Meaning was skipped because a recent query went unanswered.
         var meaningPaused = false
+        /// Meaning was skipped because other searches were already waiting
+        /// for the embedder. Nothing failed.
+        var meaningBusy = false
         /// Meetings are a search source (Transcripted › Agent), so the note
         /// may point a speaker-filtered search at them.
         var meetingsEnabled = true
@@ -174,6 +178,9 @@ enum SemanticSearchFusion {
         }
         if request.meaningPaused {
             return "Meaning search is paused for a moment because the embedding process did not answer, so this was a word search."
+        }
+        if request.meaningBusy {
+            return "Meaning search was busy with other searches sent at the same time, so this was a word search."
         }
         guard request.requestedMode == .semantic else { return nil }
         switch request.meaningState {

@@ -45,8 +45,10 @@ final class ConceptEmbedder: PassageEmbedding, @unchecked Sendable {
     private var _onDocumentCall: ((Int) -> Void)?
 
     /// How a query hangs: until cancelled, or until `releaseHang()` even if
-    /// cancelled (a process that ignores the caller).
-    enum Hang { case untilCancelled, ignoringCancel }
+    /// cancelled (a process that ignores the caller); either way it then
+    /// fails. `thenAnswer` waits for `releaseHang()` and then answers as usual
+    /// (a slow process that is working).
+    enum Hang { case untilCancelled, ignoringCancel, thenAnswer }
     private var hangWaiters: [CheckedContinuation<Void, Never>] = []
 
     init(
@@ -121,7 +123,7 @@ final class ConceptEmbedder: PassageEmbedding, @unchecked Sendable {
                 guard hang == .untilCancelled else { return }
                 self.releaseHang()
             }
-            throw Failure()
+            if hang != .thenAnswer { throw Failure() }
         }
         if lock.withLock({ _startingQueries }) { throw EmbeddingClientError.stillStarting }
         if fail { throw Failure() }
