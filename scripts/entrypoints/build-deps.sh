@@ -30,7 +30,7 @@ cleanup_scratch() {
 trap cleanup_scratch EXIT
 # Dual-archive naming contract (do NOT rename without updating every site):
 #   libDraftDeps.a    — APP-path archive (TranscriptedCore objects + external deps).
-#                       build.sh / build-beta.sh / run-integration-smoke.sh link it via
+#                       build.sh / build-beta.sh / scripts/entrypoints/run-integration-smoke.sh link it via
 #                       `-lDraftDeps`, and exclude Sources/TranscriptedCore from their own
 #                       swiftc compile so Core enters the app only through this archive.
 #   libExternalDeps.a — SPM-path archive (external deps only, TranscriptedCore EXCLUDED).
@@ -38,7 +38,7 @@ trap cleanup_scratch EXIT
 #                       source; including Core here would cause duplicate-symbol errors.
 # The `libDraftDeps` filename and the `-lDraftDeps` linker flag are historical (Draft-era)
 # names kept intentionally for compatibility — they are load-bearing in linker flags across
-# build.sh, build-beta.sh, run-integration-smoke.sh, scripts/entrypoints/lib/swiftc-app-args.sh,
+# build.sh, build-beta.sh, scripts/entrypoints/run-integration-smoke.sh, scripts/entrypoints/lib/swiftc-app-args.sh,
 # and the two SPM manifests (Package.swift, Tools/TranscriptedCLI/Package.swift). If you ever
 # rename them, grep -rn 'lDraftDeps' and grep -rn 'libDraftDeps' and update ALL sites.
 DEPS_LIBS="$DRAFT_DIR/deps-libs"

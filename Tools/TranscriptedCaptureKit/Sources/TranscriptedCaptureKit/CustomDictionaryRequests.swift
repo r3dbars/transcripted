@@ -1,8 +1,8 @@
 // CustomDictionaryRequests.swift
 //
-// SYNCED COPY — byte-identical in Sources/Support/ (the app) and
-// Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/ (the MCP
-// helper). `scripts/dev/check-synced-copies.py` enforces it.
+// Shared source: the app build compiles this same file into its own module
+// (scripts/entrypoints/lib/swiftc-app-args.sh), and the MCP helper and the
+// CLI get it through TranscriptedCaptureKit. There is one copy.
 //
 // Words an AI assistant asks to add through the MCP helper are never written
 // straight to the dictionary: text in a transcript could have steered the

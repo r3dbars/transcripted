@@ -50,7 +50,7 @@ struct DictionaryRequestPromptContent: Equatable {
 enum DictionaryRequestPromptPolicy {
     /// Wait this long after launch before the first look, so no panel is made
     /// while the app is still starting (an NSPanel at launch can hang on the
-    /// Sidecar device cache; see AppLaunchWindowPolicy).
+    /// Sidecar device cache; see TranscriptedApp.init).
     static let firstScanDelaySeconds: TimeInterval = 8
     /// Safety net if a folder event is missed.
     static let rescanIntervalSeconds: TimeInterval = 300

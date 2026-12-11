@@ -9,10 +9,6 @@ extension TranscriptedSettingsView {
         sparkleUpdater.updateNeedsUserAction
     }
 
-    var settingsFooterUpdateIsDownloaded: Bool {
-        sparkleUpdater.updateStatus.readyToInstallVersion != nil
-    }
-
     var settingsFooterActionEnabled: Bool {
         updateActionEnabled(for: sparkleUpdater.updateStatus)
     }
@@ -22,13 +18,9 @@ extension TranscriptedSettingsView {
     /// still goes through, so the shared click path can park it.
     var settingsFooterVersionCheckBlockedHelp: String? {
         UpdateActionSafetyPolicy.captureSafetyHelp(
-            state: updateActionSafetyState(for: sparkleUpdater.updateStatus.state),
+            state: sparkleUpdater.updateStatus.actionSafetyState,
             isCaptureActive: updateBlockedReason != nil
         )
-    }
-
-    var appStateFolder: URL {
-        FileManager.default.transcriptedStateDir
     }
 
     var effectiveTranscriptionModel: TranscriptionModelChoice {
@@ -97,10 +89,6 @@ extension TranscriptedSettingsView {
             model: status.model,
             isLocallyInstalled: needsInstallCheck ? isLocalModelInstalled(status.model) : true
         )
-    }
-
-    func modelDownloadActionTitle(for status: VoiceModelStatus) -> String? {
-        modelStatusAction(for: status)?.title
     }
 
     func modelDownloadAction(for status: VoiceModelStatus, page: TranscriptedSettingsPage = .general) -> (() -> Void)? {
@@ -302,10 +290,12 @@ extension TranscriptedSettingsView {
     }
 
     private func revalidateSystemAudioPermissionForStatusSurfaces() {
-        SystemAudioPermissionRevalidator.revalidateForStatusSurfaces(
-            task: $permissionRevalidationTask
-        ) {
+        guard permissionRevalidationTask == nil else { return }
+        guard TranscriptedPermissionAccess.systemAudioRecordingStatus() != .unknown else { return }
+        permissionRevalidationTask = Task { @MainActor in
+            _ = await TranscriptedPermissionAccess.revalidateSystemAudioRecordingStatus()
             permissionStates = PermissionSnapshot.current()
+            permissionRevalidationTask = nil
         }
     }
 
@@ -451,15 +441,13 @@ extension TranscriptedSettingsView {
             presentedAt: navigation.lastPresentedAt,
             now: Date()
         ) else { return }
-        let work = SettingsClosedWindowRefreshPolicy.appActivationWork(isWindowOpen: navigation.isWindowOpen)
-        if work.permissions { refreshPermissions() }
-        if work.recentCaptures {
-            refreshRecentCaptures(reloadDashboard: work.dashboard, preservingVisibleState: true)
-        }
-        if work.shortcuts { refreshShortcutState() }
+        guard navigation.isWindowOpen else { return }
+        refreshPermissions()
+        refreshRecentCaptures(reloadDashboard: true, preservingVisibleState: true)
+        refreshShortcutState()
         // Coming back from Login Items should clear a stale approval or
         // failure line.
-        if work.launchAtLogin { refreshLaunchAtLoginState() }
+        refreshLaunchAtLoginState()
     }
 
     /// Files that arrive from outside the app (an archive extracted into the
@@ -488,7 +476,7 @@ extension TranscriptedSettingsView {
 
     func updateLibraryVisibility() {
         let shown = navigation.isWindowOpen
-            && SettingsRecentCaptureRefreshPolicy.mode(for: navigation.selectedPage) == .homeDashboard
+            && SettingsRecentCaptureRefreshPolicy.loadsHomeDashboard(navigation.selectedPage)
         homeViewModel.setShown(shown)
         // Meetings' and Dictations' header counts read only on a library
         // change, never on a page switch, an activation or a Writing save.
@@ -525,16 +513,13 @@ extension TranscriptedSettingsView {
             todayViewModel.refresh(force: force)
         }
         guard reloadDashboard else { return }
-        switch SettingsRecentCaptureRefreshPolicy.mode(for: navigation.selectedPage) {
-        case .homeDashboard:
+        if SettingsRecentCaptureRefreshPolicy.loadsHomeDashboard(navigation.selectedPage) {
             // Saves cannot be dropped by the activation throttle. The model
             // coalesces them and retains one trailing read of the latest files.
             refreshHomeDashboard(
                 force: force || isLibraryChange,
                 preservingVisibleState: preservingVisibleState || isLibraryChange
             )
-        case .none:
-            break
         }
     }
 

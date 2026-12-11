@@ -238,22 +238,6 @@ enum NotchIslandMotion {
             let omega = 2 * CGFloat.pi / response
             return Spring(stiffness: omega * omega, damping: 2 * dampingRatio * omega)
         }
-
-        var dampingRatio: CGFloat { damping / (2 * stiffness.squareRoot()) }
-
-        /// Progress from 0 to 1 (past 1 while it overshoots) after `time`
-        /// seconds, starting at rest. Mirrors CASpringAnimation with mass 1.
-        func progress(at time: CGFloat) -> CGFloat {
-            guard time > 0 else { return 0 }
-            let omega = stiffness.squareRoot()
-            let zeta = dampingRatio
-            if zeta < 1 {
-                let omegaD = omega * (1 - zeta * zeta).squareRoot()
-                let decay = exp(-zeta * omega * time)
-                return 1 - decay * (cos(omegaD * time) + zeta * omega / omegaD * sin(omegaD * time))
-            }
-            return 1 - exp(-omega * time) * (1 + omega * time)
-        }
     }
 
     /// Growing out of the notch when the island first appears: quick, with a

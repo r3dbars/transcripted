@@ -5,7 +5,7 @@ import CoreAudio
 import Combine
 import Synchronization
 
-// Per-recording amplitude diagnostics (issue #500) and recording-start
+// Per-recording amplitude diagnostics and recording-start
 // route volume diagnostics. Amplitude only; never text or raw audio.
 extension Audio {
     public var systemAudioFinalizationFailed: Bool {
@@ -110,14 +110,8 @@ extension Audio {
         }
     }
 
-    var recordingStartCapturedInputDeviceID: AudioDeviceID? {
-        routeVolumeDiagnosticsLock.lock()
-        defer { routeVolumeDiagnosticsLock.unlock() }
-        return _recordingStartCapturedInputDeviceID
-    }
-
     func recordRecordingStartCapturedInput(deviceID: AudioDeviceID?) {
-        let volume = AudioRouteVolumeSnapshot.inputVolumeString(for: deviceID)
+        let volume = AudioRouteVolumeSnapshot.volumeString(for: deviceID, scope: kAudioDevicePropertyScopeInput)
         let validDeviceID = deviceID?.isValid == true ? deviceID : nil
 
         routeVolumeDiagnosticsLock.lock()

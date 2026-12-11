@@ -19,7 +19,6 @@ struct LiveMeetingCaptionLog: Equatable, Sendable {
     /// Bumped when lines are dropped from the front, so a view knows its
     /// append-only copy is stale and redraws once.
     private(set) var trimGeneration = 0
-    let maximumCharacters: Int
     private var committedCharacters = 0
 
     /// A long monologue continues on a new line (same speaker) past this, so
@@ -27,9 +26,7 @@ struct LiveMeetingCaptionLog: Equatable, Sendable {
     static let longestLineBytes = 1_200
 
     /// About eight hours of two-sided talk. Past that the oldest lines go.
-    init(maximumCharacters: Int = 1_000_000) {
-        self.maximumCharacters = max(1, maximumCharacters)
-    }
+    static let maximumCharacters = 1_000_000
 
     var isEmpty: Bool { lines.isEmpty && tentative.values.allSatisfy(\.isEmpty) }
 
@@ -57,10 +54,10 @@ struct LiveMeetingCaptionLog: Equatable, Sendable {
             lines.append(LiveMeetingCaptionLine(track: track, text: trimmed))
             committedCharacters += trimmed.count
         }
-        guard committedCharacters > maximumCharacters else { return }
+        guard committedCharacters > Self.maximumCharacters else { return }
         // Drop a quarter at once: every trim makes the island redraw the
         // whole transcript, so it should happen rarely, not on every commit.
-        let target = maximumCharacters - maximumCharacters / 4
+        let target = Self.maximumCharacters - Self.maximumCharacters / 4
         var removed = 0
         while committedCharacters > target, lines.count > 1 {
             committedCharacters -= lines.removeFirst().text.count

@@ -1,15 +1,7 @@
 import Foundation
 
-/// Where the main Transcripted window should open.
-///
-/// The window is built at contentRect origin (0, 0) and `center()` used to
-/// run only in the controller's `init`, before the window is on a screen.
-/// `present()` then just ordered it front. On recent macOS that pre-show
-/// `center()` is ignored, and the first `orderFront` of a window with no
-/// restored frame gets the system default — the bottom-trailing corner.
-/// This type is the placement decision, with no AppKit, so tests can feed
-/// it screens. The controller applies it at present-time, and again after
-/// `orderFront` if AppKit moved the window.
+/// Where the main Transcripted window opens. Applied at present time and again after
+/// `orderFront`, because AppKit may move a first-shown window to the corner.
 enum MainWindowFramePolicy {
     static let defaultSize = CGSize(width: 980, height: 760)
     /// AppKit titlebar strip used to decide whether the user can still drag

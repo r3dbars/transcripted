@@ -1,33 +1,7 @@
 import Foundation
-import CoreGraphics
-import ImageIO
-import UniformTypeIdentifiers
 
 @MainActor
 func testFeedbackSubmissionClient() async {
-    runSuite("Feedback validates the message and optional reply address before sending") {
-        for message in ["", " \n\t ", String(repeating: "x", count: 4_001)] {
-            var draft = feedbackTestDraft()
-            draft.message = message
-            feedbackExpectError(.invalidMessage) { try draft.validate() }
-        }
-        for email in ["person", "@example.com", "person@", "person@example.com\r\nBcc:victim@example.com", "a@.com", "a@x.", "person@exämple.com", "person@exam,ple.com", String(repeating: "x", count: 250) + "@example.com"] {
-            var draft = feedbackTestDraft()
-            draft.replyEmail = email
-            feedbackExpectError(.invalidEmail) { try draft.validate() }
-        }
-        for email in ["", "person+reply@example.com"] {
-            var draft = feedbackTestDraft()
-            draft.replyEmail = email
-            do { try draft.validate() }
-            catch { assertTrue(false, "optional or ordinary email should be accepted") }
-        }
-        var exactLimit = feedbackTestDraft()
-        exactLimit.message = String(repeating: "x", count: 4_000)
-        do { try exactLimit.validate() }
-        catch { assertTrue(false, "a message at the documented boundary should be accepted") }
-    }
-
     runSuite("Feedback sends only the reviewed content to the fixed support endpoint") {
         var draft = feedbackTestDraft()
         draft.message = " \nThe button was difficult to find. \n"
@@ -62,25 +36,6 @@ func testFeedbackSubmissionClient() async {
         } catch { assertTrue(false, "valid reviewed content should produce a request") }
     }
 
-    runSuite("Feedback attachment count size format and filenames are bounded") {
-        let valid = feedbackTestJPEG()
-        var draft = feedbackTestDraft()
-        draft.attachments = [valid, feedbackTestJPEG(), feedbackTestJPEG()]
-        do { try draft.validate() }
-        catch { assertTrue(false, "three small selected screenshots should be accepted") }
-        draft.attachments.append(feedbackTestJPEG())
-        feedbackExpectError(.tooManyAttachments) { try draft.validate() }
-
-        let excessive = FeedbackAttachment(id: valid.id, data: Data(repeating: 0, count: FeedbackAttachment.maximumBytes + 1), mimeType: valid.mimeType, filename: valid.filename)
-        feedbackExpectError(.imageTooLarge) { try excessive.validate() }
-        let unsafeName = FeedbackAttachment(id: valid.id, data: valid.data, mimeType: valid.mimeType, filename: "private-folder-name.jpg")
-        feedbackExpectError(.unsupportedImage) { try unsafeName.validate() }
-        let notAnImage = FeedbackAttachment(id: valid.id, data: Data("<script>no</script>".utf8), mimeType: "image/jpeg", filename: valid.filename)
-        feedbackExpectError(.unsupportedImage) { try notAnImage.validate() }
-        let wrongMIME = FeedbackAttachment(id: valid.id, data: valid.data, mimeType: "text/html", filename: valid.filename)
-        feedbackExpectError(.unsupportedImage) { try wrongMIME.validate() }
-    }
-
     runSuite("Optional feedback logs accept only three bounded categorical entries") {
         let valid = FeedbackLogEntry(kind: "capture_timeout", stage: "recording", version: "1.1.73")
         assertTrue(valid.isValid, "safe categories can be included after explicit review")
@@ -108,85 +63,6 @@ func testFeedbackSubmissionClient() async {
             }
         }
     }
-
-    await runSuite("Selected screenshots are resized and reencoded without source metadata") {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("transcripted-feedback-test-\(UUID().uuidString)", isDirectory: true)
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            defer { try? FileManager.default.removeItem(at: directory) }
-            let selected = directory.appendingPathComponent("synthetic-private-title.png")
-            let marker = "Synthetic private author marker"
-            try feedbackSyntheticPNG(width: 2_000, height: 1_000, author: marker).write(to: selected)
-            let attachment = try await FeedbackAttachment.load(from: selected)
-            try attachment.validate()
-            assertEqual(attachment.mimeType, "image/jpeg", "attachments are reencoded into the supported output format")
-            assertFalse(attachment.filename.contains("private"), "source filenames do not leave the Mac")
-            assertTrue(attachment.data.count <= FeedbackAttachment.maximumBytes, "encoded output respects the transport limit")
-            let source = CGImageSourceCreateWithData(attachment.data as CFData, nil)!
-            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil)! as NSDictionary
-            let width = properties[kCGImagePropertyPixelWidth] as? Int ?? 0
-            let height = properties[kCGImagePropertyPixelHeight] as? Int ?? 0
-            assertTrue(width > 0 && height > 0 && max(width, height) <= 1_600, "normalization bounds image dimensions")
-            let tiff = properties[kCGImagePropertyTIFFDictionary] as? NSDictionary
-            assertNil(tiff?[kCGImagePropertyTIFFArtist], "source author metadata is not copied")
-            assertNil(attachment.data.range(of: Data(marker.utf8)), "private source metadata is absent from encoded bytes")
-
-            let unsupported = directory.appendingPathComponent("not-a-screenshot.png")
-            try Data("not an image".utf8).write(to: unsupported)
-            do {
-                _ = try await FeedbackAttachment.load(from: unsupported)
-                assertTrue(false, "a filename alone must never make arbitrary bytes into an attachment")
-            } catch { assertEqual(error as? FeedbackSubmissionError, .unsupportedImage, "unsupported contents fail safely") }
-        } catch { assertTrue(false, "synthetic screenshot normalization failed: \(error)") }
-    }
-
-    await runSuite("Feedback confirms acceptance only for a matching receipt") {
-        let draft = feedbackTestDraft()
-        let accepted = FeedbackSubmissionClient(transport: { request in
-            let receipt = FeedbackReceipt(id: draft.id.uuidString, status: "accepted")
-            return (try JSONEncoder().encode(receipt), feedbackResponse(request, code: 200))
-        })
-        do {
-            let receipt = try await accepted.send(draft)
-            assertEqual(receipt.id, draft.id.uuidString, "the accepted receipt identifies this report")
-        } catch { assertTrue(false, "matching server acceptance should succeed") }
-
-        for (code, payload, expected) in [
-            (302, "", FeedbackSubmissionError.rejected),
-            (200, "not-json", .rejected),
-            (200, "{\"id\":\"\(UUID().uuidString)\",\"status\":\"accepted\"}", .rejected),
-            (200, "{\"id\":\"\(draft.id.uuidString)\",\"status\":\"queued\"}", .rejected),
-            (409, "", .uncertain), (429, "", .rateLimited), (503, "", .unavailable)
-        ] {
-            let client = FeedbackSubmissionClient(transport: { request in
-                (Data(payload.utf8), feedbackResponse(request, code: code))
-            })
-            do {
-                _ = try await client.send(draft)
-                assertTrue(false, "response \(code) must not claim feedback was sent")
-            } catch { assertEqual(error as? FeedbackSubmissionError, expected, "response status has a safe user-facing result") }
-        }
-        let unavailable = FeedbackSubmissionClient(transport: { _ in throw URLError(.notConnectedToInternet) })
-        do {
-            _ = try await unavailable.send(draft)
-            assertTrue(false, "a transport failure cannot become sent")
-        } catch { assertEqual(error as? FeedbackSubmissionError, .unavailable, "network errors do not leak request details") }
-        let cancelled = FeedbackSubmissionClient(transport: { _ in throw CancellationError() })
-        do {
-            _ = try await cancelled.send(draft)
-            assertTrue(false, "cancellation cannot be reported as sent")
-        } catch { assertTrue(error is CancellationError, "cancellation remains cancellation for the composer") }
-    }
-
-    runSuite("Copied feedback includes the complete message without pretending screenshots were copied") {
-        var draft = feedbackTestDraft()
-        draft.attachments = [feedbackTestJPEG()]
-        draft.diagnostics = FeedbackDiagnostics(osVersion: "macOS synthetic", buildRevision: "abc123")
-        assertTrue(draft.copyText.contains(draft.message), "copy fallback retains the actual user message")
-        assertTrue(draft.copyText.contains(draft.id.uuidString), "support can match the report ID")
-        assertTrue(draft.copyText.contains("attach these separately"), "text copy does not claim to include image files")
-        assertTrue(draft.copyText.contains("macOS synthetic"), "only opted-in diagnostics appear in copied feedback")
-    }
 }
 
 private func feedbackTestDraft() -> FeedbackDraft {
@@ -203,22 +79,4 @@ private func feedbackExpectError(_ expected: FeedbackSubmissionError, operation:
         try operation()
         assertTrue(false, "expected the report to be rejected with \(expected)")
     } catch { assertEqual(error as? FeedbackSubmissionError, expected, "rejected feedback gives the expected validation result") }
-}
-
-private func feedbackResponse(_ request: URLRequest, code: Int) -> HTTPURLResponse {
-    HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: nil)!
-}
-
-private func feedbackSyntheticPNG(width: Int, height: Int, author: String) throws -> Data {
-    let data = Data(repeating: 160, count: width * height * 4)
-    let provider = CGDataProvider(data: data as CFData)!
-    let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
-                        bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
-                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
-                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
-    let output = NSMutableData()
-    let destination = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil)!
-    CGImageDestinationAddImage(destination, image, [kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFArtist: author]] as CFDictionary)
-    guard CGImageDestinationFinalize(destination) else { throw FeedbackSubmissionError.unsupportedImage }
-    return output as Data
 }

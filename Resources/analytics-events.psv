@@ -3,13 +3,11 @@
 # Format: one event per line, "event_name|prop_a,prop_b,...". Properties are a
 # comma-separated, sorted set; an empty allowlist is written "event_name|".
 #
-# AnalyticsEventPolicy compiles this file at runtime; the privacy taxonomy doc
-# and ops scripts mirror it. It is marked `merge=union` in .gitattributes so two
-# telemetry PRs that each add a new event append independent lines and avoid
-# colliding on a shared Swift dictionary anchor. After a union merge, run
-#   python3 scripts/ops/normalize-analytics-taxonomy.py
-# to re-sort/dedupe. Lines beginning with # are ignored.
-# See docs/analytics-taxonomy-merge.md.
+# AnalyticsEventPolicy compiles this file at runtime. It is marked
+# `merge=union` in .gitattributes so two telemetry PRs that each add a new event
+# append independent lines and avoid colliding on a shared Swift dictionary
+# anchor. After a union merge, re-sort and dedupe the lines by hand.
+# Lines beginning with # are ignored.
 activation_agent_prompt_action_clicked|action_kind,agent_target,artifact_kind,prompt_kind,result,surface
 activation_agent_setup_cta_clicked|agent_target,prior_status,result,setup_kind,surface
 activation_artifact_action_clicked|action_kind,artifact_age_bucket,artifact_kind,duration_bucket,result,surface,trigger,word_count_bucket

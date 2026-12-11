@@ -25,11 +25,9 @@ struct MeetingPage: View {
     let menuItems: [HomeRowMenuItem]
     var showsMicBoostHint = false
     var voicesToName = 0
-    /// False while another field has keyboard focus, so Esc stays with it.
-    var escapeGoesBack = true
     let knownPeople: [SpeakerNameChoice]
     let savedSpeakerIDs: Set<UUID>
-    var knownPeopleByLowercasedName: [String: SpeakerNameChoice]? = nil
+    let knownPeopleByLowercasedName: [String: SpeakerNameChoice]
     var knownPeopleVersion: UInt64? = nil
     /// Back to the list; audio keeps playing, like folding a card.
     let onBack: () -> Void
@@ -53,10 +51,7 @@ struct MeetingPage: View {
 
     private var people: [HomeMeetingPerson] {
         let names = P.people(speakerNames: item.speakerNames, micVoices: item.micVoices, isImported: item.importedAt != nil)
-        if let lookup = knownPeopleByLowercasedName {
-            return HomeMeetingPerson.resolve(names, savedByLowercasedName: lookup)
-        }
-        return HomeMeetingPerson.resolve(names, knownPeople: knownPeople)
+        return HomeMeetingPerson.resolve(names, savedByLowercasedName: knownPeopleByLowercasedName)
     }
 
     var body: some View {
@@ -86,7 +81,7 @@ struct MeetingPage: View {
             Button(action: onEscape) { EmptyView() }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
-                .disabled(!escapeGoesBack || whoSpokeSession != nil)
+                .disabled(whoSpokeSession != nil)
                 .opacity(0)
                 .accessibilityHidden(true)
         }

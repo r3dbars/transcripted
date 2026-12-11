@@ -123,7 +123,7 @@ final class MeetingTitlesLocalEndpointClient: MeetingTitlesEngine, @unchecked Se
         configuration.connectionProxyDictionary = [:]
         configuration.timeoutIntervalForRequest = requestTimeout
         configuration.timeoutIntervalForResource = requestTimeout
-        session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+        session = URLSession(configuration: configuration, delegate: MeetingTitlesLlamaServer.NoRedirects(), delegateQueue: nil)
     }
 
     deinit { session.invalidateAndCancel() }
@@ -148,19 +148,6 @@ final class MeetingTitlesLocalEndpointClient: MeetingTitlesEngine, @unchecked Se
             throw MeetingTitlesEngineError.requestFailed
         }
         return message["content"] as? String ?? ""
-    }
-
-    /// A redirect could point off the Mac; none is followed.
-    private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-        func urlSession(
-            _ session: URLSession,
-            task: URLSessionTask,
-            willPerformHTTPRedirection response: HTTPURLResponse,
-            newRequest request: URLRequest,
-            completionHandler: @escaping @Sendable (URLRequest?) -> Void
-        ) {
-            completionHandler(nil)
-        }
     }
 }
 

@@ -69,8 +69,12 @@ enum MeetingDontKeepAudioPolicy {
     /// a waiting row has no readable id (the decision then stays `.unknown`).
     static func waitingVoiceIDs(in markdown: String) -> Set<UUID>? {
         guard let document = TranscriptFrontmatter.document(in: markdown) else { return nil }
+        return waitingIDs(in: document.lines)
+    }
+
+    private static func waitingIDs(in lines: [String]) -> Set<UUID>? {
         var ids = Set<UUID>()
-        for row in speakerRows(in: document.lines) where row.source == "db_pending" {
+        for row in speakerRows(in: lines) where row.source == "db_pending" {
             guard let id = row.dbID else { return nil }
             ids.insert(id)
         }
@@ -98,11 +102,7 @@ enum MeetingDontKeepAudioPolicy {
         let callKey = SpeakerReviewSkippedCalls.key(transcriptId: expectedCaptureID, transcriptURL: transcriptURL)
         if skippedCallKeys.contains(callKey) { return .ready }
 
-        var waiting = Set<UUID>()
-        for row in speakerRows(in: document.lines) where row.source == "db_pending" {
-            guard let id = row.dbID else { return .unknown }
-            waiting.insert(id)
-        }
+        guard let waiting = waitingIDs(in: document.lines) else { return .unknown }
         guard waiting.isSubset(of: answers.checked) else { return .unknown }
         return waiting.isDisjoint(with: answers.waiting) ? .ready : .speakersToName
     }

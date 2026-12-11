@@ -229,8 +229,6 @@ extension Audio {
 
         AppLogger.audio.info("Starting audio capture")
 
-        onRecordingStart?()
-
         Task {
             do {
                 try await startAudioCapture(sessionGeneration: startGeneration)
@@ -290,9 +288,7 @@ extension Audio {
         // `engine.start()` while still producing zero frames. The watchdog's
         // bounded, generation-guarded recovery then gets one chance before the
         // outer meeting-start deadline fails closed.
-        if MicWatchdogArmingPolicy.shouldArmAfterSuccessfulStart(
-            watchdogIsArmed: watchdogTimer != nil
-        ) {
+        if watchdogTimer == nil {
             startWatchdog()
         }
         restoreSystemAudioHealthyStatusAfterSuccessfulStart()
@@ -433,8 +429,7 @@ extension Audio {
         // Update UI state immediately so the meeting widget unfreezes
         // before any of the slow CoreAudio teardown begins. Without this
         // dispatch, the user-visible "still spinning" state could last
-        // hundreds of ms while AVAudioEngine drains in-flight callbacks
-        // — the freeze a user reported on the meeting widget.
+        // hundreds of ms while AVAudioEngine drains in-flight callbacks.
         DispatchQueue.main.async {
             guard self.recordingSessionGeneration == stopGeneration else {
                 AppLogger.audio.info("Skipping stale stop UI reset because a newer session exists", [

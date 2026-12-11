@@ -7,7 +7,6 @@ import FluidAudio
 
 extension Transcription {
 
-
     /// Result of running diarization + classification on the mic channel.
     struct MicChannelResult {
         let utterances: [TranscriptionUtterance]
@@ -89,7 +88,7 @@ extension Transcription {
     ) -> GhostSpeakerMergeCandidate? {
         var bestCandidate: GhostSpeakerMergeCandidate?
         for (otherId, otherMean) in nonGhostMeans {
-            let similarity = cosineSimilarityStatic(meanEmbedding, otherMean)
+            let similarity = SpeakerVectorMath.cosineSimilarity(meanEmbedding, otherMean)
             guard bestCandidate == nil || similarity > bestCandidate!.similarity else { continue }
             bestCandidate = GhostSpeakerMergeCandidate(speakerId: otherId, similarity: similarity)
         }
@@ -120,7 +119,6 @@ extension Transcription {
         let speakerSegments = EmbeddingClusterer.postProcess(
             segments: rawSegments,
             existingProfiles: existingProfiles,
-            pairwiseMergeThreshold: nil,
             consolidationThreshold: speakerThresholds.consolidation,
             thresholds: speakerThresholds
         )
@@ -217,8 +215,7 @@ extension Transcription {
         }
 
         // Aggregate embeddings per diarizer speaker ID. Same quality gates as the system
-        // path (>=0.3 quality, >=1.0s duration). No cross-channel contamination gate —
-        // codex review flagged symmetric weighting as a recall killer for normal cross-talk.
+        // path (>=0.3 quality, >=1.0s duration). No cross-channel contamination gate.
         var embeddingsPerSpeaker: [Int: [[Float]]] = [:]
         var filteredSegmentCount = 0
         for segment in speakerSegments {
@@ -285,10 +282,7 @@ extension Transcription {
 
             let adaptiveThreshold = speakerThresholds.adaptiveMatch(forSegmentCount: embeddings.count)
 
-            // Write-back is DEFERRED until `commitMicChannelPlan` (#6/#8 — same
-            // rationale as the system path: matching reads only the existingProfiles snapshot, so
-            // deferring the blend changes no match decision, and a spun-off distinct voice never
-            // contaminates the shared profile).
+            // Write-back is deferred until commitMicChannelPlan; matching reads only existingProfiles.
             if let matchResult = Self.matchAgainstProfiles(meanEmbedding, profiles: existingProfiles, threshold: adaptiveThreshold, negativeExemplarsByProfile: negativeExemplarsByProfile, thresholds: speakerThresholds) {
                 speakerMatchResults[speakerId] = (matchResult.profileId, matchResult.similarity, matchResult.secondBestSimilarity, matchResult.averageSimilarity, matchResult.secondBestAverageSimilarity)
             } else {
@@ -299,7 +293,7 @@ extension Transcription {
             }
         }
 
-        // Cross-cluster link/merge (#8): only fuse same-profile clusters that are directly similar
+        // Cross-cluster link/merge: only fuse same-profile clusters that are directly similar
         // to each other; spin distinct voices off to their own profile (see system path for the
         // full rationale). `nonGhostMeans` holds the matched mean per non-ghost speaker.
         let micLinkPlan = Self.planCrossClusterLinks(
@@ -359,7 +353,7 @@ extension Transcription {
             newlyCreatedProfileIds.insert(newProfile.id)
         }
 
-        // Deferred write-back (#6): blend each surviving matched cluster under the contamination
+        // Deferred write-back: blend each surviving matched cluster under the contamination
         // gate. Spun-off clusters were removed during planning and never write into the shared profile.
         for speakerId in plan.matchResults.keys.sorted() {
             guard let match = plan.matchResults[speakerId],
@@ -447,7 +441,6 @@ extension Transcription {
     }
 
     /// Convenience wrapper that plans and commits mic-channel diarization in one call.
-    /// Mirrors `resolveSystemSpeakerIdentities`.
     nonisolated static func processMicChannelWithDiarization(
         samples: [Float],
         diarization: any DiarizationEngine,

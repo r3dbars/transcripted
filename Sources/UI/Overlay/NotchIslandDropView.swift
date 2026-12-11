@@ -1,7 +1,6 @@
 // NotchIslandDropView.swift
 // The island's drop-down below the wings: titles, lanes and buttons for
-// whatever NotchIslandPresentation put in the drop. Split out of
-// NotchIslandView.swift.
+// whatever NotchIslandPresentation put in the drop.
 
 import AppKit
 

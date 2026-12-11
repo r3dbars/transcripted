@@ -7,10 +7,6 @@
 // startRecording asks the pinned-microphone path first
 // (startPinnedDictationRecordingIfEnabled) before any engine attempt, so a
 // Bluetooth default input is not bound when the pinned path records.
-//
-// These are internal collaborator methods on ParakeetEngine. ParakeetEngine
-// (ParakeetEngine.swift) stays the public-API owner and @MainActor home for
-// the state; this file only groups one slice of its implementation.
 
 @preconcurrency import AVFoundation
 import Foundation

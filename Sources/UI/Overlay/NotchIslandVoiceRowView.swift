@@ -13,7 +13,6 @@
 import AppKit
 import TranscriptedCore
 
-@available(macOS 14.0, *)
 @MainActor
 final class NotchIslandVoiceRowView: NSView, NSTextFieldDelegate {
     typealias Policy = NotchIslandSpeakerReviewPolicy

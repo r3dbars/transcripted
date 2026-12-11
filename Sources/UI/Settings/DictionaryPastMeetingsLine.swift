@@ -211,9 +211,6 @@ final class DictionaryPastMeetingsModel: ObservableObject {
         textCache.clear()
     }
 
-    /// Bytes of meeting text the count cache holds (for tests).
-    var cachedTextBytes: Int { textCache.heldBytes }
-
     /// Rows changed. Recounts after `delay`; a newer call cancels an older one.
     func update(rows: [DictionaryPastMeetingsRow], delay: Duration = .milliseconds(600)) {
         let rowsChanged = rows != self.rows

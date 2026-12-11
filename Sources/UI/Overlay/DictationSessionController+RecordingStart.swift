@@ -51,17 +51,8 @@ extension DictationSessionController {
         }
     }
 
-    // dictationStartUnavailableReason, canUseActiveMeetingMicForDictation, and
-    // startDictationAudioRecording moved to Sources/Speech/DictationSession.swift
-    // — they are pure STTRouter/meeting-mic decisions with no overlay
-    // involvement. Kept as thin forwarding wrappers here so every existing
-    // call site in this file keeps working unchanged.
     func dictationStartUnavailableReason(appState: TranscriptedAppState) -> String? {
         dictationSession.dictationStartUnavailableReason(appState: appState)
-    }
-
-    private func canUseActiveMeetingMicForDictation(appState: TranscriptedAppState) -> Bool {
-        dictationSession.canUseActiveMeetingMicForDictation(appState: appState)
     }
 
     private func startDictationAudioRecording(
@@ -83,7 +74,7 @@ extension DictationSessionController {
     /// For `recoverBackgroundHotkeyStart` in DictationSessionPipeline.swift.
     var activeMeetingMicCheck: (() -> Bool)? {
         guard let appState else { return nil }
-        return { self.canUseActiveMeetingMicForDictation(appState: appState) }
+        return { appState.canShareMeetingMicWithDictation }
     }
 
     /// Actually start dictation recording — called directly from startDictation
@@ -93,7 +84,7 @@ extension DictationSessionController {
 
         guard let appState = appState else { return }
 
-        let canUseMeetingMic = canUseActiveMeetingMicForDictation(appState: appState)
+        let canUseMeetingMic = appState.canShareMeetingMicWithDictation
         switch dictationSession.recordingStartPlan(appState: appState, canUseMeetingMic: canUseMeetingMic) {
         case .skipLoadingAndStartRecording:
             // Fast path — engine is ready right now. The actual CoreAudio start
@@ -200,13 +191,6 @@ extension DictationSessionController {
         }
     }
 
-    // The recovery wait-loop state machine (deadline, readiness-refresh
-    // bookkeeping, the merged start-attempt path) now lives in
-    // DictationSession.waitForEngineAndStart. This wrapper keeps the
-    // permission gate (a permission concern, not an STTRouter one) and turns
-    // wait-status snapshots and the final outcome into overlay presentation,
-    // sound, and session-timeout installation — the presentational half that
-    // stays here.
     private func waitForEngineAndStart(sourceApp: NSRunningApplication?) async {
         guard let appState = appState, let overlayController = overlayController else { return }
         guard isDictating else { return }
@@ -251,26 +235,17 @@ extension DictationSessionController {
                 )
             },
             onRecordingStarted: { [weak self] in
-                // Fires the instant a start attempt succeeds, BEFORE
-                // DictationSession's own stage-record/log calls — matches
-                // both original inline branches, which flipped the overlay
-                // to .listening first and only logged afterward.
+                // Runs before DictationSession's own stage-record/log calls.
                 guard let self else { return }
                 self.overlayController?.state = .listening
             }
         )
 
-        // DictationSession already re-checks isDictating/Task.isCancelled at
-        // every point the original inline loop did before it hands back an
-        // outcome, so `.aborted` is the only outcome for those cases.
         switch outcome {
         case .aborted:
             return
 
         case .started:
-            // overlayController.state already ran via
-            // onRecordingStarted above, before DictationSession's telemetry.
-            // Drops the finished start handle like the fast path does.
             finishRecordingStart(appState: appState)
 
         case .timedOut(let info):
@@ -340,7 +315,7 @@ extension DictationSessionController {
         trackDictationStartFailed(dictationStartFailureKind(for: status))
         appState.runtimeDiagnostics.clearSession(kind: "dictation", outcome: "start_failed")
         overlayController.showError(
-            microphoneUnavailableMessage(for: status, openedSettings: false),
+            microphoneUnavailableMessage(for: status),
             actionTitle: shouldOfferRecoveryAction ? TranscriptedPermissionKind.microphoneActionTitle(for: status) : nil,
             // Allow and Open microphone settings hand off to a macOS prompt
             // or System Settings; Review (authorized) retries the take.
@@ -361,12 +336,7 @@ extension DictationSessionController {
                         }
                         self.retryDictation(sourceApp: sourceApp)
                     }
-                case .denied, .restricted:
-                    overlayController.dismissError()
-                    TranscriptedPermissionAccess.openSettings(for: .microphone)
-                case .authorized:
-                    self.retryDictation(sourceApp: sourceApp)
-                @unknown default:
+                default:
                     overlayController.dismissError()
                     TranscriptedPermissionAccess.openSettings(for: .microphone)
                 }
@@ -375,11 +345,6 @@ extension DictationSessionController {
         isDictating = false
     }
 
-    // The model-warmup wait loop (deadline, download-state polling, join vs.
-    // kick decisions) now lives in DictationSession.waitForModelAndStart —
-    // it is an STTRouter control-flow decision like the recovery wait loop.
-    // This wrapper keeps the loading-overlay presentation and the
-    // retry/error UI, which the outcome cases below trigger.
     private func startDictationAfterWarmup(sourceApp: NSRunningApplication?) {
         guard let appState = appState, let overlayController = overlayController else { return }
 
@@ -433,11 +398,7 @@ extension DictationSessionController {
                     }
                 )
             case .aborted:
-                // Matches the original loop's early-return guard: the task
-                // was cancelled or the session already ended elsewhere
-                // (which already owns clearing `startupTask`), so this must
-                // not touch it — a superseding startDictation call may have
-                // already installed a new one.
+                // Must not touch `startupTask`: a newer start may own it.
                 break
             }
         }
@@ -449,29 +410,18 @@ extension DictationSessionController {
         phase: DictationWarmupPresentationPolicy.Phase = .beforeRecording
     ) {
         guard let appState = appState else { return }
-        let presentation = loadingPresentation(
-            for: modelState ?? appState.sttRouter.recordingModelDownloadState,
+        let copy = DictationWarmupPresentationPolicy.copy(
+            modelState: modelState ?? appState.sttRouter.recordingModelDownloadState,
             phase: phase
         )
         overlayController?.showLoadingState(
             near: sourceApp,
-            presentation: presentation
-        )
-    }
-
-    private func loadingPresentation(
-        for modelState: ParakeetModelState,
-        phase: DictationWarmupPresentationPolicy.Phase = .beforeRecording
-    ) -> FloatingOverlayController.LoadingPresentation {
-        let copy = DictationWarmupPresentationPolicy.copy(
-            modelState: modelState,
-            phase: phase
-        )
-        return .init(
-            title: copy.title,
-            detail: copy.detail,
-            progress: copy.progress,
-            status: copy.status
+            presentation: .init(
+                title: copy.title,
+                detail: copy.detail,
+                progress: copy.progress,
+                status: copy.status
+            )
         )
     }
 
@@ -508,20 +458,6 @@ extension DictationSessionController {
         )
     }
 
-    func microphoneTimeoutMessage(
-        deviceName: String,
-        startAttempts: Int,
-        inputFormatReady: Bool,
-        routeContext: [String: String]
-    ) -> String {
-        DictationMicrophoneTimeoutPresentationPolicy.message(
-            deviceName: deviceName,
-            startAttempts: startAttempts,
-            inputFormatReady: inputFormatReady,
-            routeContext: routeContext
-        )
-    }
-
     private func shouldOfferMicrophoneRecoveryAction(for status: AVAuthorizationStatus) -> Bool {
         switch status {
         case .notDetermined, .denied, .restricted:
@@ -533,25 +469,14 @@ extension DictationSessionController {
         }
     }
 
-    private func microphoneUnavailableMessage(
-        for status: AVAuthorizationStatus,
-        openedSettings: Bool = false
-    ) -> String {
+    private func microphoneUnavailableMessage(for status: AVAuthorizationStatus) -> String {
         switch status {
         case .notDetermined:
             return "Transcripted needs microphone access before dictation can listen."
         case .denied, .restricted:
-            if openedSettings {
-                return "Microphone access is off. Transcripted opened the Microphone pane in System Settings."
-            }
             return "Microphone access is off. Turn it on in System Settings."
-        case .authorized:
-            return "Microphone unavailable. Check your audio input and try again."
-        @unknown default:
+        default:
             return "Microphone unavailable. Check your audio input and try again."
         }
     }
-
-// AVAuthorizationStatus.diagnosticName is defined once in
-// Sources/Support/TranscriptedPermissionAccess.swift and reused here.
 }

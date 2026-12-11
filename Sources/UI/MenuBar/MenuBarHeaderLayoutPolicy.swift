@@ -19,8 +19,6 @@ enum MenuBarHeaderLayoutPolicy {
     static let detailTop: CGFloat = 33
     /// The warmup detail's two lines.
     static let detailHeight: CGFloat = 28
-    static let nonReadyIntrinsicHeight: CGFloat = detailTop + detailHeight
-    static let recordingIntrinsicHeight: CGFloat = statusRowHeight
 
     /// Where the warmup progress bar starts: under the status line, or at the
     /// top when a steady recording or a save hides that line, so the bar
@@ -72,7 +70,7 @@ enum MenuBarHeaderLayoutPolicy {
             return top + warningTextHeight + 2
         }
         if isReady {
-            return isRecording ? recordingIntrinsicHeight : 0
+            return isRecording ? statusRowHeight : 0
         }
         return warmupDetailTop(showsProgress: showsProgress, showsWarmupStatus: showsWarmupStatus) + detailHeight
     }

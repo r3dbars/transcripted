@@ -1,15 +1,14 @@
 #!/bin/bash
-# run-integration-smoke.sh — App/Core smoke verification
+# run-integration-smoke.sh — imported-audio integration smoke
 #
-# Compiles and runs Tests/Integration/AppCoreIntegrationSmoke.swift against deps-libs/
-# libDraftDeps.a to confirm TranscriptedCore is bundled and the Core types
-# Meeting code depends on (CoreStoragePaths, Audio, DiarizationService,
-# SpeakerDatabase, FailedTranscriptionManager, TranscriptionTaskManager)
-# can be constructed from a fresh Swift binary.
+# Compiles Tests/Integration/ImportedAudioArtifactSmoke.swift against the
+# prebuilt TranscriptedCore (deps-libs/libDraftDeps.a) and runs the real
+# import -> transcribe -> save -> retain-audio pipeline with synthetic speech
+# and diarization engines. The smoke owns a fresh root under build/ and checks
+# the saved meeting's frontmatter, its utterance, and that the retained audio
+# is byte-identical to the imported source.
 #
-# Intentionally kept separate from run-tests.sh: the pure-function test suite
-# compiles only Foundation/AppKit sources in ~2s and must stay that fast for
-# the tight edit loop. This script pays the full Core + FluidAudio link cost.
+# Kept separate from scripts/entrypoints/run-tests.sh: this pays the full Core + FluidAudio link cost.
 
 set -euo pipefail
 
@@ -62,69 +61,39 @@ if ! dependency_inputs_match_stamp; then
     exit 1
 fi
 
-mkdir -p "$REPO_ROOT/build"
+OUT_DIR="$REPO_ROOT/build/imported-audio-integration"
+SMOKE_BIN="$OUT_DIR/imported-audio-smoke"
+for directory in "$REPO_ROOT/build" "$OUT_DIR"; do
+    if [ -L "$directory" ] || { [ -e "$directory" ] && [ ! -d "$directory" ]; }; then
+        echo "BLOCKED: smoke output must be real directories under this checkout." >&2
+        exit 3
+    fi
+done
+mkdir -p "$OUT_DIR"
+# Unlink a previous build artifact before the compiler opens the destination.
+rm -f "$SMOKE_BIN"
 
 # Build the -I flags for every module directory in deps-modules.
-DEPS_MODULE_FLAGS="-Ideps-modules"
-for dir in "$REPO_ROOT"/deps-modules/*/; do
+module_flags=(-I "$DEPS_MODULE_ROOT")
+for dir in "$DEPS_MODULE_ROOT"/*/; do
     [ -d "$dir" ] || continue
     case "$(basename "$dir")" in
         *.swiftmodule) continue ;;
     esac
-    DEPS_MODULE_FLAGS="$DEPS_MODULE_FLAGS -I$dir"
+    module_flags+=(-I "$dir")
 done
-DEPS_FRAMEWORK_FLAGS="-Fdeps-frameworks"
 
-echo "Compiling core integration smoke…"
-swiftc \
-    -O \
-    -o "$SMOKE_BIN" \
-    -framework AppKit \
-    -framework AVFoundation \
-    -framework Combine \
-    -framework CoreML \
-    -framework CoreAudio \
-    -framework Metal \
-    -framework MetalKit \
-    -framework Accelerate \
-    -framework Network \
-    -framework UserNotifications \
-    -lc++ \
-    $DEPS_MODULE_FLAGS \
-    $DEPS_FRAMEWORK_FLAGS \
-    -Ldeps-libs -lDraftDeps \
-    -Xlinker -rpath -Xlinker "$REPO_ROOT/deps-frameworks" \
-    "$REPO_ROOT/Tests/Integration/AppCoreIntegrationSmoke.swift" \
-    -parse-as-library \
-    -target arm64-apple-macos26.0 \
+echo "Compiling imported-audio integration smoke…"
+swiftc -parse-as-library -target arm64-apple-macos26.0 -O \
+    "${module_flags[@]}" -F "$DEPS_FRAMEWORK_ROOT" \
+    -L "$REPO_ROOT/deps-libs" -lDraftDeps -lsqlite3 -lc++ \
     -Xlinker -rpath -Xlinker "$DEPS_FRAMEWORK_ROOT" \
-    2>&1
-
-echo "Compiling wake recovery smoke…"
-swiftc \
-    -O \
-    -o "$WAKE_SMOKE_BIN" \
-    "$REPO_ROOT/Sources/Reliability/WakeRecoveryCoordinator.swift" \
-    "$REPO_ROOT/Tests/Integration/WakeRecoveryIntegrationSmoke.swift" \
-    -parse-as-library \
-    -target arm64-apple-macos26.0 \
-    2>&1
+    -framework AppKit -framework AVFoundation -framework Combine \
+    -framework CoreML -framework CoreAudio -framework Metal -framework MetalKit \
+    -framework Accelerate -framework Network -framework UserNotifications \
+    "$REPO_ROOT/Tests/Integration/ImportedAudioArtifactSmoke.swift" -o "$SMOKE_BIN"
 
 echo ""
-echo "Running core smoke…"
-TRANSCRIPTED_DISABLE_FILE_LOGGER=1 "$SMOKE_BIN"
-
-echo ""
-echo "Running wake smoke…"
-TRANSCRIPTED_DISABLE_FILE_LOGGER=1 "$WAKE_SMOKE_BIN"
-
-echo ""
-echo "Running Parakeet lifecycle executor smoke…"
-bash "$REPO_ROOT/scripts/dev/test-parakeet-lifecycle.sh"
-
-echo ""
-echo "Running recovery merge package tests…"
-TRANSCRIPTED_DISABLE_FILE_LOGGER=1 swift test --filter MicRecordingFileMergerTests
-
-# Real imported-transcription/save/retention with synthetic engines and owned paths.
-bash "$REPO_ROOT/scripts/dev/run-imported-audio-smoke.sh" --output "$REPO_ROOT/build/imported-audio-integration"
+echo "Running imported-audio integration smoke…"
+TRANSCRIPTED_DISABLE_FILE_LOGGER=1 TRANSCRIPTED_DISABLE_RUNTIME_DIAGNOSTICS=1 \
+    "$SMOKE_BIN" --parent "$OUT_DIR"

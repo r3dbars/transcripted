@@ -20,10 +20,8 @@ final class MeetingSourceAppIconCache: @unchecked Sendable {
     // makes a burst of rows for the same app share a single lookup.
     private let queue = DispatchQueue(label: "Transcripted.MeetingSourceAppIcon", qos: .utility)
     private let entries = NSCache<NSString, Entry>()
-    private let installedIcon: @Sendable (String) -> Icon?
 
-    init(installedIcon: @escaping @Sendable (String) -> Icon? = { lookupInstalledIcon(bundleID: $0) }) {
-        self.installedIcon = installedIcon
+    private init() {
         entries.countLimit = 64
     }
 
@@ -37,7 +35,7 @@ final class MeetingSourceAppIconCache: @unchecked Sendable {
                     continuation.resume(returning: entry.icon)
                     return
                 }
-                let icon = self.installedIcon(sourceApp) ?? .genericCall
+                let icon = Self.lookupInstalledIcon(bundleID: sourceApp) ?? .genericCall
                 self.entries.setObject(Entry(icon: icon), forKey: key)
                 continuation.resume(returning: icon)
             }

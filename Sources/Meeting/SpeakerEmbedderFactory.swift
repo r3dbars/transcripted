@@ -41,7 +41,6 @@ enum SpeakerEmbedderFactory {
     /// voiceprints and makes the next launch return nil
     /// (`SpeakerEmbedderLoadFailureMemory`).
     static func makeEmbedder(for choice: SpeakerEmbedderChoice) -> (any SpeakerSegmentEmbedder)? {
-        guard #available(macOS 14.0, *) else { return nil }
         resolutionLock.lock()
         defer { resolutionLock.unlock() }
         if let resolved = resolvedEmbedders[choice] { return resolved }
@@ -70,7 +69,6 @@ enum SpeakerEmbedderFactory {
 
     /// A background-loading embedder for the model at `modelURL`, or nil (WeSpeaker)
     /// when the file is missing or the model failed to load on this build.
-    @available(macOS 14.0, *)
     private static func backgroundEmbedder(
         name: String,
         modelURL: URL?,
@@ -79,12 +77,12 @@ enum SpeakerEmbedderFactory {
         load: @escaping @Sendable (URL) -> (any SpeakerSegmentEmbedder)?
     ) -> (any SpeakerSegmentEmbedder)? {
         guard let modelURL else {
-            AppLog.speakerEmbedder("\(name) model not found in bundle or cache; using WeSpeaker")
+            NSLog("[SpeakerEmbedder] %@", "\(name) model not found in bundle or cache; using WeSpeaker")
             return nil
         }
         let declared = configuration(modelURL)
-        guard failureMemory.launchModelIdentifier(chosen: declared.identifier, modelFileIsPresent: true) != nil else {
-            AppLog.speakerEmbedder("\(name) model failed to load on this build; using WeSpeaker")
+        guard !failureMemory.failedOnThisBuild(declared.identifier) else {
+            NSLog("[SpeakerEmbedder] %@", "\(name) model failed to load on this build; using WeSpeaker")
             return nil
         }
         let identifier = declared.identifier
@@ -95,7 +93,7 @@ enum SpeakerEmbedderFactory {
             thresholds: declared.thresholds,
             onLoadEnded: { loaded in
                 failureMemory.recordLoadEnded(identifier, loaded: loaded)
-                AppLog.speakerEmbedder(loaded
+                NSLog("[SpeakerEmbedder] %@", loaded
                     ? "\(name) speaker embedder loaded (dim \(dimension))"
                     : "\(name) model failed to load; no voiceprints this launch, WeSpeaker from the next")
             },
@@ -117,31 +115,11 @@ enum SpeakerEmbedderFactory {
     /// WeSpeaker model (`FluidOfflineWeSpeakerSegmentEmbedder`), the model every person
     /// in `speakers.sqlite` was learned from, so Nemotron shares that database. The
     /// YODAS3 speaker lab measured speaker-level cosine 0.986-0.995 against the
-    /// pyannote vectors on the same audio. Only the lab-only
-    /// `TRANSCRIPTED_NEMOTRON_EMBEDDER=online` override (FluidAudio's online WeSpeaker
-    /// conversion, a nearby but different space) gets its own database.
-    static func speakerDBURL(
-        for embedder: (any SpeakerSegmentEmbedder)?,
-        diarizationBackend: DiarizationBackend = .pyannote,
-        environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> URL {
+    /// pyannote vectors on the same audio.
+    static func speakerDBURL(for embedder: (any SpeakerSegmentEmbedder)?) -> URL {
         let state = FileManager.default.transcriptedStateDir
-        let onlineNemotronVoiceprints = diarizationBackend == .nemotron
-            && environment["TRANSCRIPTED_NEMOTRON_EMBEDDER"] == "online"
-        let identifier = embedder?.identifier
-            ?? (onlineNemotronVoiceprints ? FluidWeSpeakerSegmentEmbedder.embedderIdentifier : nil)
-        let name = SpeakerVoiceprintSelection.databaseFileName(forEmbedderIdentifier: identifier)
+        let name = SpeakerVoiceprintSelection.databaseFileName(forEmbedderIdentifier: embedder?.identifier)
         return state.appendingPathComponent(name, isDirectory: false)
-    }
-
-    /// DB path for the active selection where the embedder isn't already in hand
-    /// (e.g. the Settings → People fallback). Shares `makeEmbedder`'s resolution, so
-    /// the path agrees with what the meeting pipeline uses, without loading a model.
-    static func activeSpeakerDBURL() -> URL {
-        speakerDBURL(
-            for: makeEmbedder(for: SpeakerEmbedderChoiceResolution.effectiveChoice()),
-            diarizationBackend: activeDiarizationBackend()
-        )
     }
 
     /// Core's backend for the hidden diarization switch. Same rule `import-audio`
@@ -182,12 +160,5 @@ enum SpeakerEmbedderFactory {
                 .appendingPathComponent(modelFileName))
         }
         return candidates.first { FileManager.default.fileExists(atPath: $0.path) }
-    }
-}
-
-/// Tiny logging shim so this file does not depend on a specific AppLogger surface.
-private enum AppLog {
-    static func speakerEmbedder(_ message: String) {
-        NSLog("[SpeakerEmbedder] %@", message)
     }
 }

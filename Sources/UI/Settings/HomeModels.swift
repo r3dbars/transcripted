@@ -3,7 +3,7 @@ import TranscriptedCore
 
 enum HomeMeetingListItem: Identifiable {
     case saved(RecentMeetingItem)
-    case failed(MeetingSessionController.FailedMeetingItem)
+    case failed(FailedMeetingItem)
 
     var id: String {
         switch self {
@@ -31,18 +31,6 @@ struct HomeDeleteConfirmation: Identifiable {
     let message: String
     let confirmTitle: String
     let perform: () -> Void
-
-    init(
-        title: String,
-        message: String,
-        confirmTitle: String = "Delete",
-        perform: @escaping () -> Void
-    ) {
-        self.title = title
-        self.message = message
-        self.confirmTitle = confirmTitle
-        self.perform = perform
-    }
 }
 
 struct HomeDeleteFailure: Identifiable {
@@ -53,20 +41,6 @@ struct HomeDeleteFailure: Identifiable {
     let details: String?
     /// nil when retrying can't help; the alert then closes with one OK.
     let retry: (() -> Void)?
-
-    init(
-        title: String,
-        message: String,
-        retryTitle: String = HomeActionFailureCopy.retryTitle,
-        details: String? = nil,
-        retry: (() -> Void)? = nil
-    ) {
-        self.title = title
-        self.message = message
-        self.retryTitle = retryTitle
-        self.details = details
-        self.retry = retry
-    }
 }
 
 extension HomeDeleteFailure {

@@ -30,13 +30,7 @@ final class MenuBarContentView: NSView {
         }
     }
 
-    weak var appState: TranscriptedAppState? {
-        didSet {
-            utilityActionsView.isDictationModelLoaded = { [weak appState] in
-                appState?.sttRouter.isModelLoaded == true
-            }
-        }
-    }
+    weak var appState: TranscriptedAppState?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -140,15 +134,13 @@ final class MenuBarContentView: NSView {
     /// when present, then the action rows. AppKit's inferred loop is
     /// unreliable for these manually laid-out flipped rows, so we set it.
     private func configureKeyViewLoop() {
-        var chain: [NSView] = MenuBarKeyViewLoop.orderedRows(
-            updateCallout: updateCalloutRow,
-            primary: primaryActionsView.keyboardFocusableRows,
-            utility: utilityActionsView.keyboardFocusableRows
-        )
-        if let warning = headerView.keyboardFocusableWarning {
-            chain.insert(warning, at: 0)
+        let warning: [NSView] = headerView.keyboardFocusableWarning.map { [$0] } ?? []
+        let callout: [NSView] = updateCalloutRow.isHidden ? [] : [updateCalloutRow]
+        let chain: [NSView] = warning + callout
+            + primaryActionsView.keyboardFocusableRows + utilityActionsView.keyboardFocusableRows
+        for (index, row) in chain.enumerated() {
+            row.nextKeyView = index + 1 < chain.count ? chain[index + 1] : chain.first
         }
-        MenuBarKeyViewLoop.link(chain)
         window?.initialFirstResponder = chain.first(where: \.acceptsFirstResponder)
     }
 

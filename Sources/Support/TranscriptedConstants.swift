@@ -10,9 +10,8 @@ enum TranscriptedConstants {
 
     /// Max duration for a dictation listening session before the auto-save cap
     /// fires. Shared by the session timeout and audio buffer sizing so the two
-    /// cannot drift apart. Was 5 minutes until people cut off mid-thought
-    /// asked for room to talk longer (2026-10-05); the cap is only a backstop
-    /// for a take left running, and it still saves the text when it fires.
+    /// cannot drift apart. The cap is only a backstop for a take left
+    /// running, and it still saves the text when it fires.
     static let dictationSessionMaxDuration: TimeInterval = 15 * 60
 
     /// Audio buffer capacity in seconds — the dictation session cap plus
@@ -108,7 +107,7 @@ enum TranscriptedConstants {
 
     /// Bounds the ScreenCaptureKit probe used to verify System Audio Recording
     /// access before meeting capture. Must outlast the first-run macOS
-    /// permission prompt (`SCKAudioCapture`'s 120s shareable-content wait).
+    /// permission prompt.
     /// A shorter budget killed the probe while the dialog was still up.
     static let systemAudioPermissionRequestTimeout: UInt64 = 120_000_000_000  // 120 seconds
 
@@ -256,8 +255,8 @@ enum TranscriptedConstants {
     static let clipboardPasteConfirmationWait: TimeInterval = 0.35
 
     /// How soon after Cmd+V a read of the borrowed clipboard still counts as
-    /// the target's own paste handler. Field data (#1703) put those reads at
-    /// 5-49ms; a clipboard manager polling every 0.5-1s usually lands later.
+    /// the target's own paste handler. A clipboard manager polling every
+    /// 0.5-1s usually lands later.
     /// Only used when no Accessibility signal confirmed the paste, and only
     /// while the target stayed frontmost.
     static let clipboardLikelyPasteReadWindow: TimeInterval = 0.25
@@ -270,8 +269,7 @@ enum TranscriptedConstants {
     /// user's clipboard before paste-back. Larger representations are
     /// skipped (the item is still restored from its remaining types) so
     /// stop-to-paste stays responsive. 32 MiB keeps an ordinary Retina
-    /// screenshot's PNG and TIFF inside the snapshot; the old 2 MiB cap made
-    /// any screenshot on the clipboard abort paste-back entirely.
+    /// screenshot's PNG and TIFF inside the snapshot.
     static let clipboardSnapshotMaxTypeBytes: Int = 32 * 1024 * 1024
 
     /// Ceiling on the whole snapshot. The snapshot is taken synchronously on
@@ -290,8 +288,7 @@ enum TranscriptedConstants {
 
     /// Pause after a proven paste before pressing Enter. Auto Enter only runs
     /// once Accessibility has seen the text land in the field, so this is a
-    /// short settle for the app, not a guess at when the paste arrives. It
-    /// was 150 ms; release-to-Enter was ~390 ms at p50 on an M5 Max.
+    /// short settle for the app, not a guess at when the paste arrives.
     static let dictationAutoEnterDelay: UInt64 = 40_000_000  // 40ms
 
     /// Ignore extremely short sessions so quick accidental taps do not submit.
@@ -334,8 +331,7 @@ enum TranscriptedConstants {
 
     /// Output volume for short overlay confirmation cues
     static let overlayCueVolume: Float = 0.7
-    /// Start and stop clicks play at about 49% output (0.7 x 0.7). The short
-    /// Hairline ticks were too quiet at the 35% the older clicks were tuned at.
+    /// Start and stop clicks play at about 49% output (0.7 x 0.7).
     static let dictationClickCueVolumeMultiplier: Float = 0.7
     /// Keeps the no-speech cue softer than the start and stop clicks.
     static let noSpeechCueVolumeMultiplier: Float = 0.3

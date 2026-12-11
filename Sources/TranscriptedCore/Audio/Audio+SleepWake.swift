@@ -39,10 +39,8 @@ extension Audio {
         return true
     }
 
-    func isSystemSleepPending(
-        for sessionGeneration: UInt64,
-        now: CFTimeInterval = CACurrentMediaTime()
-    ) -> Bool {
+    func isSystemSleepPending(for sessionGeneration: UInt64) -> Bool {
+        let now = CACurrentMediaTime()
         systemSleepPendingLock.lock()
         defer { systemSleepPendingLock.unlock() }
         guard let mark = _systemSleepMark, mark.sessionGeneration == sessionGeneration else {
@@ -58,7 +56,6 @@ extension Audio {
     }
 
     func installWorkspaceSleepWakeObservers() {
-        // MARK: - Sleep/Wake Observers (Phase 1: Invisible Reliability)
         // Handle macOS sleep/wake to prevent AVAudioEngine crashes and log gaps
 
         sleepObserver = sleepWakeNotifications.center.addObserver(

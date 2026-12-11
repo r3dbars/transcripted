@@ -55,17 +55,6 @@ enum MeetingMicOnlyNoticePolicy {
         return .callAudioOff
     }
 
-    /// The detected-call prompt only promises "only your side" when Record
-    /// really will start mic only without asking: macOS said no and the
-    /// user already picked Record Just My Mic. A denial without that choice
-    /// still gets the question, which explains itself.
-    static func detectedCallPromptSaysMicOnly(
-        status: SystemAudioCaptureTCCStatus,
-        micOnlyRemembered: Bool
-    ) -> Bool {
-        status == .denied && micOnlyRemembered
-    }
-
     static func tapAction(for status: SystemAudioCaptureTCCStatus) -> TapAction {
         switch status {
         case .authorized: return .alreadyOn

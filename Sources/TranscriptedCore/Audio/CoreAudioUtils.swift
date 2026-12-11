@@ -21,38 +21,17 @@ extension AudioObjectID {
 extension AudioObjectID {
     /// Reads the value for `kAudioHardwarePropertyDefaultSystemOutputDevice`.
     public static func readDefaultSystemOutputDevice() throws -> AudioDeviceID {
-        try AudioDeviceID.system.readDefaultSystemOutputDevice()
+        try AudioObjectID.system.read(kAudioHardwarePropertyDefaultSystemOutputDevice, defaultValue: AudioDeviceID.unknown)
     }
 
     /// Reads the value for `kAudioHardwarePropertyDefaultOutputDevice`.
     public static func readDefaultOutputDevice() throws -> AudioDeviceID {
-        try AudioDeviceID.system.readDefaultOutputDevice()
+        try AudioObjectID.system.read(kAudioHardwarePropertyDefaultOutputDevice, defaultValue: AudioDeviceID.unknown)
     }
 
     /// Reads the value for `kAudioHardwarePropertyDefaultInputDevice`.
     public static func readDefaultInputDevice() throws -> AudioDeviceID {
-        try AudioObjectID.system.readDefaultInputDevice()
-    }
-
-    /// Reads the value for `kAudioHardwarePropertyDefaultSystemOutputDevice`, should only be called on the system object.
-    func readDefaultSystemOutputDevice() throws -> AudioDeviceID {
-        try requireSystemObject()
-
-        return try read(kAudioHardwarePropertyDefaultSystemOutputDevice, defaultValue: AudioDeviceID.unknown)
-    }
-
-    /// Reads the value for `kAudioHardwarePropertyDefaultOutputDevice`, should only be called on the system object.
-    func readDefaultOutputDevice() throws -> AudioDeviceID {
-        try requireSystemObject()
-
-        return try read(kAudioHardwarePropertyDefaultOutputDevice, defaultValue: AudioDeviceID.unknown)
-    }
-
-    /// Reads the value for `kAudioHardwarePropertyDefaultInputDevice`, should only be called on the system object.
-    func readDefaultInputDevice() throws -> AudioDeviceID {
-        try requireSystemObject()
-
-        return try read(kAudioHardwarePropertyDefaultInputDevice, defaultValue: AudioDeviceID.unknown)
+        try AudioObjectID.system.read(kAudioHardwarePropertyDefaultInputDevice, defaultValue: AudioDeviceID.unknown)
     }
 
     /// Reads the nominal sample rate of an audio device via `kAudioDevicePropertyNominalSampleRate`.
@@ -84,10 +63,6 @@ extension AudioObjectID {
             throw "Volume scalar unavailable for \(address)"
         }
         return try read(address, defaultValue: Float32.nan)
-    }
-
-    private func requireSystemObject() throws {
-        if self != .system { throw "Only supported for the system object." }
     }
 }
 

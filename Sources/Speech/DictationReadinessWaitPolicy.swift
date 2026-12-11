@@ -17,6 +17,8 @@ struct DictationReadinessWaitPolicy {
     private static let refreshesBeforeRecoveryStart = 4
     private static let startFailuresBeforeForcedRecovery = 2
     private static let maxRecoveryStartAttempts = 2
+    private static let forcedRecoveryRefreshThreshold = TranscriptedConstants.dictationReadinessForcedRecoveryRefreshes
+    private static let maxForcedRecoveryAttempts = TranscriptedConstants.dictationReadinessForcedRecoveryAttempts
 
     static func readyInputChanges(
         isRecovering: AnyPublisher<Bool, Never>,
@@ -35,8 +37,6 @@ struct DictationReadinessWaitPolicy {
         readyStartFailures: Int = 0,
         readinessRefreshes: Int = 0,
         forcedRecoveryAttempts: Int = 0,
-        forcedRecoveryRefreshThreshold: Int = TranscriptedConstants.dictationReadinessForcedRecoveryRefreshes,
-        maxForcedRecoveryAttempts: Int = TranscriptedConstants.dictationReadinessForcedRecoveryAttempts,
         recoveryStartAttempts: Int = 0,
         readinessRefreshTimedOut: Bool = false
     ) -> DictationReadinessWaitAction {
@@ -80,9 +80,9 @@ struct DictationReadinessWaitPolicy {
 struct DictationReadinessRefreshTimeoutPolicy {
     static func timedOut(
         startedAt: TimeInterval?,
-        now: TimeInterval,
-        timeout: TimeInterval = TranscriptedConstants.dictationReadinessRefreshTimeout
+        now: TimeInterval
     ) -> Bool {
+        let timeout = TranscriptedConstants.dictationReadinessRefreshTimeout
         guard timeout > 0, let startedAt else { return false }
         return now - startedAt >= timeout
     }

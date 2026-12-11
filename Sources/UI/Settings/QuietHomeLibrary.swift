@@ -65,7 +65,6 @@ struct QuietHomeHeaderActions: View {
 struct QuietHeaderIconButton: View {
     let systemName: String
     let help: String
-    var isOn: Bool? = nil
     let automationIdentifier: String
     let action: () -> Void
 
@@ -75,7 +74,7 @@ struct QuietHeaderIconButton: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(isOn == true || isHovering ? LibraryTokens.ink : LibraryTokens.ink3)
+                .foregroundStyle(isHovering ? LibraryTokens.ink : LibraryTokens.ink3)
                 .frame(width: HomeHitTarget.compactVisibleSize, height: HomeHitTarget.compactVisibleSize)
                 .background {
                     RoundedRectangle(cornerRadius: LibraryTokens.radiusControl, style: .continuous)
@@ -89,20 +88,7 @@ struct QuietHeaderIconButton: View {
         .onHover { isHovering = $0 }
         .help(help)
         .accessibilityLabel(Text(help))
-        .modifier(OptionalToggleValue(isOn: isOn))
         .accessibilityIdentifier(automationIdentifier)
-    }
-}
-
-private struct OptionalToggleValue: ViewModifier {
-    let isOn: Bool?
-
-    func body(content: Content) -> some View {
-        if let isOn {
-            content.accessibilityValue(isOn ? "On" : "Off")
-        } else {
-            content
-        }
     }
 }
 
@@ -182,10 +168,10 @@ struct QuietWorkingRow: View {
     private var leadingMark: some View {
         if recordingElapsed != nil {
             EmptyView()
-        } else if case .statusIcon(let isSuccess) = HomeActivityIndicator.make(isWorking: tone == .working, isSuccess: tone == .success) {
+        } else if tone != .working {
             Image(systemName: symbolName)
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(isSuccess ? LibraryTokens.ink2 : LibraryTokens.attention)
+                .foregroundStyle(tone == .success ? LibraryTokens.ink2 : LibraryTokens.attention)
         } else {
             ProgressView()
                 .controlSize(.small)
@@ -202,9 +188,5 @@ struct QuietWorkingRow: View {
             ),
             showsSpinner: false
         )
-    }
-
-    static func formatElapsed(_ seconds: TimeInterval) -> String {
-        HomeRecordingElapsed.text(seconds)
     }
 }

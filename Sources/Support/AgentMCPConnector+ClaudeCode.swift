@@ -36,12 +36,11 @@ extension AgentMCPConnectorPaths {
         return directories
     }
 
-    /// Directories from the current process `PATH` (when `searchEnvironmentPATH` is on).
+    /// Directories from the current process `PATH`.
     func environmentPATHDirectories(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> [URL] {
-        guard searchEnvironmentPATH,
-              let pathValue = environment["PATH"],
+        guard let pathValue = environment["PATH"],
               !pathValue.isEmpty else {
             return []
         }
@@ -109,24 +108,12 @@ extension AgentMCPConnector {
 
     static let loginShellPATHLookupTimeout: TimeInterval = 2.0
 
-    private struct ClaudeCodeBinaryResolution {
+    struct ClaudeCodeBinaryResolution {
         let executable: URL
         let loginShellPATHDirectories: [URL]
     }
 
-    static func claudeCodeBinary(
-        paths: AgentMCPConnectorPaths = AgentMCPConnectorPaths(),
-        fileManager: FileManager = .default,
-        allowLoginShellLookup: Bool = false
-    ) -> URL? {
-        resolveClaudeCodeBinary(
-            paths: paths,
-            fileManager: fileManager,
-            allowLoginShellLookup: allowLoginShellLookup
-        )?.executable
-    }
-
-    private static func resolveClaudeCodeBinary(
+    static func resolveClaudeCodeBinary(
         paths: AgentMCPConnectorPaths,
         fileManager: FileManager,
         allowLoginShellLookup: Bool
@@ -134,11 +121,9 @@ extension AgentMCPConnector {
         var candidates = paths.claudeCodeBinaryCandidates
         candidates.append(contentsOf: paths.nodeManagerBinaryDirectories(fileManager: fileManager)
             .map { $0.appendingPathComponent("claude", isDirectory: false) })
-        if paths.searchEnvironmentPATH {
-            candidates.append(URL(fileURLWithPath: "/opt/local/bin/claude", isDirectory: false))
-            candidates.append(contentsOf: paths.environmentPATHDirectories()
-                .map { $0.appendingPathComponent("claude", isDirectory: false) })
-        }
+        candidates.append(URL(fileURLWithPath: "/opt/local/bin/claude", isDirectory: false))
+        candidates.append(contentsOf: paths.environmentPATHDirectories()
+            .map { $0.appendingPathComponent("claude", isDirectory: false) })
 
         var seen: Set<String> = []
         for candidate in candidates {
@@ -149,11 +134,10 @@ extension AgentMCPConnector {
             }
         }
 
-        guard allowLoginShellLookup,
-              paths.searchEnvironmentPATH || paths.loginShellPATHLookup != nil else {
+        guard allowLoginShellLookup else {
             return nil
         }
-        let rawShellDirectories = paths.loginShellPATHLookup?() ?? resolveLoginShellPATHDirectories()
+        let rawShellDirectories = resolveLoginShellPATHDirectories()
         var seenShellDirs: Set<String> = []
         let validatedShellDirectories: [URL] = rawShellDirectories.compactMap { directory in
             let path = directory.standardizedFileURL.path
@@ -240,8 +224,7 @@ extension AgentMCPConnector {
     static func connectClaudeCode(
         helperCommandPath: String,
         paths: AgentMCPConnectorPaths,
-        fileManager: FileManager,
-        cliTimeout: TimeInterval
+        fileManager: FileManager
     ) throws {
         guard let resolution = resolveClaudeCodeBinary(
             paths: paths,
@@ -275,16 +258,14 @@ extension AgentMCPConnector {
             binary,
             arguments: ["mcp", "remove", "--scope", "user", serverName],
             environment: environment,
-            currentDirectoryURL: workingDirectory,
-            timeout: cliTimeout
+            currentDirectoryURL: workingDirectory
         )
 
         var result = try runCLI(
             binary,
             arguments: ["mcp", "add", "--scope", "user", serverName, helperCommandPath],
             environment: environment,
-            currentDirectoryURL: workingDirectory,
-            timeout: cliTimeout
+            currentDirectoryURL: workingDirectory
         )
 
         if result.status != 0, outputIndicatesAlreadyExists(result.output) {
@@ -294,15 +275,13 @@ extension AgentMCPConnector {
                 binary,
                 arguments: ["mcp", "remove", serverName],
                 environment: environment,
-                currentDirectoryURL: workingDirectory,
-                timeout: cliTimeout
+                currentDirectoryURL: workingDirectory
             )
             result = try runCLI(
                 binary,
                 arguments: ["mcp", "add", "--scope", "user", serverName, helperCommandPath],
                 environment: environment,
-                currentDirectoryURL: workingDirectory,
-                timeout: cliTimeout
+                currentDirectoryURL: workingDirectory
             )
         }
 
@@ -362,8 +341,7 @@ extension AgentMCPConnector {
     static func mergeClaudeCodeUserConfigIfSafelyWritable(
         helperCommandPath: String,
         paths: AgentMCPConnectorPaths,
-        fileManager: FileManager = .default,
-        beforeCommit: (() -> Void)? = nil
+        fileManager: FileManager = .default
     ) -> Bool {
         let configURL = paths.claudeCodeUserConfigURL.resolvingSymlinksInPath()
         guard fileManager.fileExists(atPath: configURL.path),
@@ -412,8 +390,6 @@ extension AgentMCPConnector {
                 prefix: configURL.lastPathComponent
             )
             stagedTempURL = tempURL
-
-            beforeCommit?()
 
             // Re-verify size, mtime, and bytes immediately before rename so a
             // concurrent update from a running Claude Code is never lost.

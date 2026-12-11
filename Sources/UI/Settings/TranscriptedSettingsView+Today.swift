@@ -122,25 +122,4 @@ extension TranscriptedSettingsView {
             AgentMCPAgent.allCases.contains { AgentMCPConnector.isConnected($0) }
         }.value
     }
-
-    /// Scrolls to the dictation a Today click asked for once it's loaded,
-    /// loading older pages as needed (up to `maximumExtraPages`).
-    func revealPendingDictation(in sections: [HomeDaySection<SavedDictationEntry>]) {
-        guard var pending = dictationPendingReveal,
-              navigation.selectedPage == .dictations else { return }
-        if sections.contains(where: { $0.items.contains { $0.id == pending.entryID } }) {
-            dictationPendingReveal = nil
-            settingsScrollTargetID = pending.entryID
-            return
-        }
-        guard !homeViewModel.isLoading, !homeViewModel.isLoadingMore else { return }
-        guard homeViewModel.canLoadMoreDictations,
-              pending.extraPagesLoaded < TodayDictationRevealPolicy.maximumExtraPages else {
-            dictationPendingReveal = nil
-            return
-        }
-        pending.extraPagesLoaded += 1
-        dictationPendingReveal = pending
-        homeViewModel.loadMoreDictations()
-    }
 }

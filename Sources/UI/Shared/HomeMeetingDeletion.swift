@@ -314,7 +314,7 @@ enum HomeMeetingDeletion {
         appOwnedMeetingTranscriptValues(url) != nil
     }
 
-    private static func appOwnedMeetingTranscriptValues(_ url: URL) -> [String: String]? {
+    static func appOwnedMeetingTranscriptValues(_ url: URL) -> [String: String]? {
         guard let values = try? TranscriptFrontmatter.readValues(from: url),
               values["capture_type"]?.lowercased() == "meeting" else {
             return nil

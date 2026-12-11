@@ -32,7 +32,6 @@ protocol DictationSmartCleanupEngine: Sendable {
 final class DictationSmartCleanupLlamaServer: DictationSmartCleanupEngine, @unchecked Sendable {
     /// Separate localhost port range from Meeting Titles (17893...17899).
     static let defaultPorts = 17_900...17_906
-    static var defaultPort: Int { defaultPorts.lowerBound }
     static let apiKeyEnvironmentVariable = "LLAMA_API_KEY"
     /// Upper bound for `--cache-ram`. Every request shares one fixed system and
     /// few-shot prefix (about 750 tokens, tens of MiB of KV state) and each
@@ -41,31 +40,13 @@ final class DictationSmartCleanupLlamaServer: DictationSmartCleanupEngine, @unch
     /// states, so the prefix keeps hitting.
     static let promptCacheRAMCapMiB = 256
 
-    struct Configuration: Sendable {
-        var helperURL: URL
-        var ports: ClosedRange<Int> = DictationSmartCleanupLlamaServer.defaultPorts
-        var requiresBundleSeal = true
-        var healthTimeout: Duration = .seconds(45)
-        var prewarmTimeout: TimeInterval = 15
-        var cacheRAMMiB: Int
-
-        static var bundled: Configuration {
-            Configuration(helperURL: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/llama-server", isDirectory: false))
-        }
-
-        init(
-            helperURL: URL,
-            ports: ClosedRange<Int> = DictationSmartCleanupLlamaServer.defaultPorts,
-            requiresBundleSeal: Bool = true,
-            cacheRAMMiB: Int = min(
-                DictationSmartCleanupAdmission.cacheRAMMiB(physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory),
-                DictationSmartCleanupLlamaServer.promptCacheRAMCapMiB
-            )
-        ) {
-            self.helperURL = helperURL; self.ports = ports
-            self.requiresBundleSeal = requiresBundleSeal; self.cacheRAMMiB = cacheRAMMiB
-        }
-    }
+    private static let helperURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/llama-server", isDirectory: false)
+    private static let healthTimeout: Duration = .seconds(45)
+    private static let prewarmTimeout: TimeInterval = 15
+    private static let cacheRAMMiB = min(
+        DictationSmartCleanupAdmission.cacheRAMMiB(physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory),
+        promptCacheRAMCapMiB
+    )
 
     static func launchArguments(port: Int, cacheRAMMiB: Int) -> [String] {
         [
@@ -130,16 +111,14 @@ final class DictationSmartCleanupLlamaServer: DictationSmartCleanupEngine, @unch
         }
     }
 
-    private let configuration: Configuration
     private let openModel: @Sendable () throws -> FileHandle
     private let lock = NSLock()
     private var slot = ProcessSlotState()
     private var startupTask: (id: UInt64, task: Task<Void, Error>)?
     private let session: URLSession
 
-    init(configuration: Configuration, openModel: @escaping @Sendable () throws -> FileHandle) {
-        precondition((1...65_535).contains(configuration.ports.lowerBound) && (1...65_535).contains(configuration.ports.upperBound))
-        self.configuration = configuration; self.openModel = openModel
+    init(openModel: @escaping @Sendable () throws -> FileHandle) {
+        self.openModel = openModel
         let cfg = URLSessionConfiguration.ephemeral
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData; cfg.urlCache = nil
         cfg.httpCookieStorage = nil; cfg.httpShouldSetCookies = false
@@ -152,7 +131,6 @@ final class DictationSmartCleanupLlamaServer: DictationSmartCleanupEngine, @unch
     }
 
     var isWarm: Bool { lock.withLock { slot.isHealthy && slot.process?.isRunning == true } }
-    var currentPort: Int? { lock.withLock { slot.isHealthy && slot.process?.isRunning == true ? slot.port : nil } }
 
     // MARK: - Lifecycle
 
@@ -180,10 +158,10 @@ final class DictationSmartCleanupLlamaServer: DictationSmartCleanupEngine, @unch
         if hasHealthyListener() { return }
         await stopProcessOnly(expectedGeneration: expectedGeneration)
         try checkGeneration(expectedGeneration)
-        let helperPath = configuration.helperURL.standardizedFileURL.path
+        let helperPath = Self.helperURL.standardizedFileURL.path
         guard FileManager.default.isExecutableFile(atPath: helperPath) else { throw DictationSmartCleanupServerError.helperMissing }
-        if configuration.requiresBundleSeal, !Self.bundleSealIsValid() { throw DictationSmartCleanupServerError.bundleSealInvalid }
-        let ports = configuration.ports
+        if !Self.bundleSealIsValid() { throw DictationSmartCleanupServerError.bundleSealInvalid }
+        let ports = Self.defaultPorts
         await Task.detached(priority: .utility) { Self.reapOrphanedHelpers(helperPath: helperPath, ports: ports) }.value
         try checkGeneration(expectedGeneration)
         for port in ports where Self.portIsFree(port) {
@@ -202,7 +180,7 @@ final class DictationSmartCleanupLlamaServer: DictationSmartCleanupEngine, @unch
 
         let child = Process()
         child.executableURL = URL(fileURLWithPath: helperPath)
-        child.arguments = Self.launchArguments(port: port, cacheRAMMiB: configuration.cacheRAMMiB)
+        child.arguments = Self.launchArguments(port: port, cacheRAMMiB: Self.cacheRAMMiB)
         var environment = ProcessInfo.processInfo.environment
         environment[Self.apiKeyEnvironmentVariable] = key
         child.environment = environment
@@ -242,9 +220,9 @@ final class DictationSmartCleanupLlamaServer: DictationSmartCleanupEngine, @unch
     }
 
     func reapOrphaned() async {
-        let helperPath = configuration.helperURL.standardizedFileURL.path
+        let helperPath = Self.helperURL.standardizedFileURL.path
         guard FileManager.default.isExecutableFile(atPath: helperPath), !isWarm else { return }
-        let ports = configuration.ports
+        let ports = Self.defaultPorts
         await Task.detached(priority: .utility) { Self.reapOrphanedHelpers(helperPath: helperPath, ports: ports) }.value
     }
 
@@ -252,7 +230,7 @@ final class DictationSmartCleanupLlamaServer: DictationSmartCleanupEngine, @unch
 
     func prewarm(body: Data) async {
         guard isWarm else { return }
-        _ = try? await post("v1/chat/completions", body: body, timeout: configuration.prewarmTimeout)
+        _ = try? await post("v1/chat/completions", body: body, timeout: Self.prewarmTimeout)
     }
 
     func complete(body: Data, timeout: TimeInterval) async throws -> DictationSmartCleanupCompletion {
@@ -334,7 +312,7 @@ final class DictationSmartCleanupLlamaServer: DictationSmartCleanupEngine, @unch
 
     private func waitUntilHealthy(_ child: Process, port: Int, expectedGeneration: UInt64) async throws {
         let clock = ContinuousClock()
-        let deadline = clock.now + configuration.healthTimeout
+        let deadline = clock.now + Self.healthTimeout
         var delay = Duration.milliseconds(100)
         while clock.now < deadline {
             try checkGeneration(expectedGeneration)
@@ -443,10 +421,6 @@ final class DictationSmartCleanupLlamaServer: DictationSmartCleanupEngine, @unch
     private static func waitForExit(_ child: Process, timeout: TimeInterval) {
         let deadline = Date().addingTimeInterval(timeout)
         while child.isRunning, Date() < deadline { usleep(20_000) }
-    }
-
-    static func reapOrphanedHelper(helperPath: String, port: Int) {
-        reapOrphanedHelpers(helperPath: helperPath, ports: port...port)
     }
 
     private static func reapOrphanedHelpers(helperPath: String, ports: ClosedRange<Int>) {

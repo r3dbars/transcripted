@@ -144,7 +144,8 @@ extension TranscriptionTaskManager {
         guard didPersist else { return false }
 
         MeetingRecordingJournalStore.removeJournal(
-            forMicAudioURL: promotedMicAudioURL,
+            micAudioURL: promotedMicAudioURL,
+            systemAudioURL: nil,
             allowedRoots: cleanupDirectories
         )
 

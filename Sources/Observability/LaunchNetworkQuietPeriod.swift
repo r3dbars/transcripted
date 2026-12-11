@@ -13,13 +13,16 @@ enum LaunchNetworkQuietPeriod {
 
     /// When this process started, from the kernel, so it doesn't depend on
     /// which object asks first.
-    static let processStartDate: Date = {
+    static let processStartDate: Date = kernelProcessStartDate ?? Date()
+
+    /// The kernel's record of this process's start; nil if it can't be read.
+    static let kernelProcessStartDate: Date? = {
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.stride
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
-        guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0, size > 0 else { return Date() }
+        guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0, size > 0 else { return nil }
         let start = info.kp_proc.p_un.__p_starttime
-        return startDate(seconds: Int(start.tv_sec), microseconds: Int(start.tv_usec)) ?? Date()
+        return startDate(seconds: Int(start.tv_sec), microseconds: Int(start.tv_usec))
     }()
 
     /// The kernel's start time as a date; nil for an unset (zero) or bad value.

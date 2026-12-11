@@ -288,16 +288,6 @@ enum HotkeyPreferences {
         case kVK_JIS_KeypadComma:   return "Keypad ,"
         case kVK_JIS_Eisu:          return "英数"
         case kVK_JIS_Kana:          return "かな"
-        case kVK_Command:           return "Left ⌘"
-        case kVK_RightCommand:      return "Right ⌘"
-        case kVK_Shift:             return "Left ⇧"
-        case kVK_RightShift:        return "Right ⇧"
-        case kVK_Option:            return "Left ⌥"
-        case kVK_RightOption:       return "Right ⌥"
-        case kVK_Control:           return "Left ⌃"
-        case kVK_RightControl:      return "Right ⌃"
-        case kVK_Function:          return "Fn"
-        case kVK_CapsLock:          return "Caps Lock"
         default: return "Key\(keyCode)"
         }
     }

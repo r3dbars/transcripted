@@ -1,12 +1,7 @@
 import Foundation
 
-/// Saved-person ids that open speaker reviews still point at.
-///
-/// Every finished transcription runs duplicate cleanup and weak-profile pruning
-/// over the whole people database. Those used to protect only the finishing
-/// meeting's own review rows, so a review left open (or queued behind another)
-/// could have its people merged away or deleted before the user pressed Save,
-/// and the save then failed. The pipeline runner reads this off the main actor,
+/// Saved-person ids that open speaker reviews still point at, so cleanup and
+/// pruning leave them alone. The pipeline runner reads this off the main actor,
 /// so it is lock-protected rather than main-actor state.
 final class SpeakerReviewProfileProtection: @unchecked Sendable {
     private struct Entry {

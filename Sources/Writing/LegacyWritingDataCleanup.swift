@@ -50,21 +50,12 @@ enum LegacyWritingDataCleanup {
     @discardableResult
     static func runLaunchCleanupIfNeeded(
         appSupportRoot: URL,
-        userDefaults: UserDefaults = .standard,
-        relativePaths: [String] = legacyRelativePaths,
-        fileManager: FileManager = .default,
-        deleteKeychainItem: ([CFString: Any]) -> OSStatus = { SecItemDelete($0 as CFDictionary) }
+        userDefaults: UserDefaults = .standard
     ) -> Result? {
         if userDefaults.bool(forKey: launchCleanupCompletedDefaultsKey) {
             return nil
         }
-        let result = cleanUp(
-            appSupportRoot: appSupportRoot,
-            relativePaths: relativePaths,
-            userDefaults: userDefaults,
-            fileManager: fileManager,
-            deleteKeychainItem: deleteKeychainItem
-        )
+        let result = cleanUp(appSupportRoot: appSupportRoot, userDefaults: userDefaults)
         if result.succeeded {
             userDefaults.set(true, forKey: launchCleanupCompletedDefaultsKey)
         }
@@ -74,11 +65,10 @@ enum LegacyWritingDataCleanup {
     @discardableResult
     static func cleanUp(
         appSupportRoot: URL,
-        relativePaths: [String] = legacyRelativePaths,
-        userDefaults: UserDefaults = .standard,
-        fileManager: FileManager = .default,
-        deleteKeychainItem: ([CFString: Any]) -> OSStatus = { SecItemDelete($0 as CFDictionary) }
+        userDefaults: UserDefaults = .standard
     ) -> Result {
+        let relativePaths = legacyRelativePaths
+        let fileManager = FileManager.default
         var removedRelativePaths: [String] = []
         var refusedUnsafePaths: [String] = []
         var failedRelativePaths: [String] = []
@@ -183,7 +173,7 @@ enum LegacyWritingDataCleanup {
         var keychainItemsDeleted = 0
         var keychainDeleteFailed = false
         for service in legacyKeychainServices {
-            let status = deleteKeychainItem(keychainQuery(service: service))
+            let status = SecItemDelete(keychainQuery(service: service) as CFDictionary)
             if status == errSecSuccess {
                 keychainItemsDeleted += 1
             } else if status != errSecItemNotFound {

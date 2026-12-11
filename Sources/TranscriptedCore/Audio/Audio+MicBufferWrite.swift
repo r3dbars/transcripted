@@ -72,9 +72,7 @@ extension Audio {
         guard buffer.frameLength > 0 else { return }
 
         micBufferCount += 1
-        if MicWatchdogArmingPolicy.shouldArm(
-            afterNonemptyBufferCount: micBufferCount
-        ) {
+        if micBufferCount == 1 {
             markMicAudioStreamingIfCurrent(sessionGeneration: sessionGeneration)
             DispatchQueue.main.async { [weak self] in
                 guard let self,
@@ -87,8 +85,8 @@ extension Audio {
         let rawPeak: Float
         switch timing {
         case .native:
-            rawPeak = linearPeak(buffer: buffer)
-            calculateLevel(buffer: buffer)
+            rawPeak = Self.linearPeak(buffer: buffer)
+            publishMicLevel(Self.normalizedRMSLevel(buffer: buffer))
         case let .redactedBeforeConversion(peak):
             rawPeak = peak
         }
@@ -116,7 +114,7 @@ extension Audio {
         agc?.process(buffer: bufferForAsyncUse)
         recordMicSignalPeaks(
             raw: rawPeak,
-            processed: linearPeak(buffer: bufferForAsyncUse),
+            processed: Self.linearPeak(buffer: bufferForAsyncUse),
             appliedGain: agc?.appliedGain,
             agcMaxGain: agc?.maxGain
         )

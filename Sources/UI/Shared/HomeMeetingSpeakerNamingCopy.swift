@@ -8,16 +8,15 @@ enum HomeMeetingSpeakerNamingCopy {
     static let transcriptOnlyNoVoiceprint = "Named in this transcript only, no voiceprint saved"
     /// The quick fix's line under "Who's this?". Before saving, whether a
     /// voice print lands depends on kept audio, which it can't know yet.
-    static let learnsVoiceIfAudioKept = "This meeting. Learns the voice if its audio was kept."
-    static let renamesSavedPerson = "Renames this person in all their meetings."
-    static let usesSavedPerson = "Uses this person in all their meetings."
-    static let linksToSavedPerson = "Links this voice to that person."
-
     static func pickerScope(isSavedPerson: Bool, selectedProfileID: UUID?) -> String {
         if isSavedPerson {
-            return selectedProfileID == nil ? renamesSavedPerson : usesSavedPerson
+            return selectedProfileID == nil
+                ? "Renames this person in all their meetings."
+                : "Uses this person in all their meetings."
         }
-        return selectedProfileID == nil ? learnsVoiceIfAudioKept : linksToSavedPerson
+        return selectedProfileID == nil
+            ? "This meeting. Learns the voice if its audio was kept."
+            : "Links this voice to that person."
     }
 }
 

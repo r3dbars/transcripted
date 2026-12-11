@@ -1,14 +1,8 @@
 // DictationAudioLevels.swift
 // The live dictation meter reading for the Notch island's waveform.
 //
-// It ticks ~25-30 times a second while recording. It lives on its own small
-// owner, held by STTRouter as a `let` (and handed to ParakeetEngine, which
-// produces the readings), so a tick never fires STTRouter's
-// `objectWillChange`. The Settings shell and onboarding observe the whole
-// router; when the level was a @Published property on it, every tick
-// re-rendered the window behind the dictation, Today page included. The
-// overlay subscribes to `readings` directly. Same shape as the meeting's
-// MeetingAudioLevels.
+// Held by STTRouter as a `let` so ~30 ticks a second never fire the router's
+// `objectWillChange`; the overlay subscribes to `readings` directly.
 
 import Combine
 import Foundation

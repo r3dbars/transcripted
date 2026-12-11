@@ -2,13 +2,7 @@ import Foundation
 import AVFoundation
 
 // MARK: - Transcription Task Queue & Orchestration
-// Extensions in: SpeakerNamingCoordinator.swift, TranscriptionPipelineRunner.swift,
-// TranscriptionTaskManager+Start.swift, +FailureClassification.swift,
-// +FailedAudioRetention.swift, +OrphanedRecordingRecovery.swift, +Retry.swift,
-// +CleanupPaths.swift
-// Types in: DisplayStatus.swift (DisplayStatus enum, TranscriptionTask struct)
 
-@available(macOS 14.0, *)
 @MainActor
 public class TranscriptionTaskManager: ObservableObject {
     struct ActiveTaskAudio {
@@ -23,23 +17,8 @@ public class TranscriptionTaskManager: ObservableObject {
         let micOnlyByChoice: Bool
     }
 
-    /// Every task tracked by this manager is in exactly one of these states by
-    /// construction. This replaced four collections that used to be updated in
-    /// lockstep, keyed by the same `UUID`, with fragile ordering requirements
-    /// (`activeTaskAudio`, `preservedTaskIdsForShutdown`,
-    /// `intentionallyCancelledTaskIds`, `committedTranscriptTaskIds`). See the
-    /// combination-analysis in the PR description for how each case was derived
-    /// from the reachable combinations of those four collections.
-    ///
-    /// `activeTasks: [UUID: Task<Void, Never>]` (the actual concurrency handle)
-    /// stays a separate stored property rather than folding into this enum: it
-    /// is directly poked by several test files (`manager.activeTasks[id] =
-    /// sentinel`, `.removeValue(forKey:)`) as an occupancy-guard test seam, so
-    /// collapsing it here would mean rewriting those direct pokes for no
-    /// behavior change. `TaskLifecycleState` is looked up by the same `UUID`
-    /// used as an `activeTasks` key; every key that appears in `activeTasks`
-    /// should have a corresponding entry here, but the reverse is not always
-    /// true (see `.preservedForShutdown`).
+    /// Every task is in exactly one of these states, keyed by the same `UUID` as
+    /// `activeTasks`; every `activeTasks` key has an entry here, not always the reverse.
     private enum TaskLifecycleState {
         /// Running normally: not yet committed, cancelled, or preserved.
         /// `audio` is `nil` for saved-audio-retranscription and failed-row
@@ -77,18 +56,8 @@ public class TranscriptionTaskManager: ObservableObject {
         /// the time this case exists, `activeTasks` no longer has an entry for
         /// this id.
         ///
-        /// `wasCommitted` carries forward whatever `isCommitted` was true at the
-        /// moment of preservation. This is required, not decorative: on the old
-        /// five-collection code, `committedTranscriptTaskIds` and
-        /// `preservedTaskIdsForShutdown` were independent `Set`s, so a task that
-        /// committed *before* shutdown kept its committed membership even after
-        /// `cancelAll()` later wiped `preservedTaskIdsForShutdown` with its own
-        /// unconditional `.removeAll()` — `finishCancelledTaskIfNeeded` would
-        /// still see `committedTranscriptTaskIds.contains(taskId) == true` and
-        /// give the committed outcome precedence over the task's own
-        /// `CancellationError`. Collapsing to a payload-less `.preservedForShutdown`
-        /// would silently lose that precedence the moment `cancelAll()` clears the
-        /// marker. See `cancelAll()`'s handling of this case.
+        /// `wasCommitted` keeps a pre-shutdown commit so `cancelAll()` clearing the
+        /// marker can't let a later `CancellationError` override a committed outcome.
         case preservedForShutdown(wasCommitted: Bool)
 
         /// "Skip meetings with no real talk" decided to drop this meeting and
@@ -145,7 +114,6 @@ public class TranscriptionTaskManager: ObservableObject {
     }
 
     @Published public var activeCount: Int = 0
-    @Published public var justCompleted: Bool = false
     @Published public var displayStatus: DisplayStatus = .idle
     @Published public var backgroundTaskCount: Int = 0
     @Published public var speakerNamingRequest: SpeakerNamingRequest? = nil
@@ -173,10 +141,7 @@ public class TranscriptionTaskManager: ObservableObject {
     /// The minimum, in whole seconds, that the last `.skippedLowSpeech`
     /// meeting fell under: the value Core used, not the setting's current one.
     public internal(set) var lastLowSpeechSkipMinimumSeconds: Int?
-    /// Single source of truth for everything the old `activeTaskAudio` /
-    /// `preservedTaskIdsForShutdown` / `intentionallyCancelledTaskIds` /
-    /// `committedTranscriptTaskIds` collections tracked. See
-    /// `TaskLifecycleState` for the combination analysis.
+    /// Single source of truth for each task's lifecycle state.
     private var tasks: [UUID: TaskLifecycleState] = [:]
     var pendingSpeakerNamingRequests: [SpeakerNamingRequest] = []
     var deferredSpeakerNamingRequests: [UUID: SpeakerNamingRequest] = [:]
@@ -205,11 +170,6 @@ public class TranscriptionTaskManager: ObservableObject {
     /// recovery would otherwise archive and unlink audio a queued job is about
     /// to open. Set by the app layer; nil in Core-only contexts and tests.
     public var reservedAudioURLsProvider: (() -> [URL])?
-    /// Speaker-lab hook: receives each live meeting's Phase 1 result (exact
-    /// utterance times, channels, diarizer and saved-speaker IDs) before speaker
-    /// classification, so `Tools/SpeakerEvalHarness` can score naming rows
-    /// against a simulated answer key. The app never sets it.
-    public var pipelineResultObserver: (@Sendable (TranscriptionResult) -> Void)?
     /// Per-meeting speaker separation for the call channel (SpeakerSeparation.swift).
     /// The app sets this to turn on "split generously, then merge smartly" and to pass
     /// a speaker cap from the calendar invite. Called once per transcription run with
@@ -233,12 +193,6 @@ public class TranscriptionTaskManager: ObservableObject {
     /// once per live meeting with its recording date; imported files never call
     /// it. Nil (the default) keeps today's behavior.
     public var callSpeakerActivityProvider: (@Sendable (_ recordingDate: Date?) async -> CallSpeakerActivity?)?
-    /// True when the speaker review lists voices that were named on their own
-    /// (the Notch island's "who was on the call"). Only then does the pipeline
-    /// cut a clip for each recognized voice and queue a review for a meeting
-    /// where everyone was recognized. Nil or false (the review window, Core-only
-    /// contexts, tests) finishes such a meeting at once, as before.
-    public var reviewListsRecognizedVoicesProvider: (@MainActor () -> Bool)?
 
     /// Scratch-directory mic placeholders minted for system-only failures,
     /// keyed by task. When the archive pass later mints a second placeholder
@@ -309,7 +263,7 @@ public class TranscriptionTaskManager: ObservableObject {
         self.transcriptFormatOptionsProvider = transcriptFormatOptionsProvider
         self.transcriptOutputFolderProvider = transcriptOutputFolderProvider
         self.cleanupDirectories = (cleanupDirectories ?? [speakerClipsDirectory])
-            .map(Self.canonicalDirectoryURL)
+            .map(Self.canonicalURL)
         self.transcription = Transcription(
             speechToText: speechToText,
             diarization: diarization,
@@ -416,14 +370,6 @@ public class TranscriptionTaskManager: ObservableObject {
         backgroundTaskCount = max(0, backgroundTaskCount - 1)
 
         AppLogger.pipeline.info("Task cleaned up", ["taskId": "\(taskId)", "remaining": "\(activeCount)", "backgroundTasks": "\(backgroundTaskCount)"])
-
-        if activeCount == 0 {
-            justCompleted = true
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(1.5))
-                self?.justCompleted = false
-            }
-        }
     }
 
     func canCommitTaskSideEffects(taskId: UUID) -> Bool {
@@ -609,14 +555,8 @@ public class TranscriptionTaskManager: ObservableObject {
         // Audio ownership is cleared above because cancellation discarded it or a retry row owns it;
         // finishCancelledTaskIfNeeded removes each task from the occupancy map on exit.
         //
-        // Also drop any detached `.preservedForShutdown` markers left over from a previous
-        // preserveActiveTranscriptionsForShutdown() call whose task still hasn't returned —
-        // mirrors the old unconditional `preservedTaskIdsForShutdown.removeAll()`. But the old
-        // code's `committedTranscriptTaskIds` was a *separate* Set that this blanket clear never
-        // touched, so a task that had already committed before it was preserved must keep that
-        // fact alive here too (downgrading to plain `.committed`) instead of disappearing —
-        // otherwise a later `CancellationError` from its still-running body would incorrectly
-        // suppress an outcome that already committed for real. See `.preservedForShutdown`'s doc.
+        // Also drop leftover `.preservedForShutdown` markers, but a task that committed
+        // before it was preserved stays `.committed` so its outcome isn't suppressed.
         let preservedShutdownMarkers = tasks.compactMap { taskId, state -> (UUID, Bool)? in
             guard case .preservedForShutdown(let wasCommitted) = state else { return nil }
             return (taskId, wasCommitted)
@@ -653,14 +593,8 @@ public class TranscriptionTaskManager: ObservableObject {
         }
 
         activeTasks.removeAll()
-        // Only the audio-bearing entries get a `.preservedForShutdown` marker (matching
-        // the old code, which only ever inserted `activeTaskAudio` keys into
-        // `preservedTaskIdsForShutdown`). Audio-less retranscription/retry entries are left
-        // untouched here — their task bodies will notice `task.cancel()` above via
-        // `error is CancellationError` in `finishCancelledTaskIfNeeded` once they return,
-        // exactly as before. Capture whether each task had already committed *before*
-        // overwriting its state — the old code's `committedTranscriptTaskIds` was a separate
-        // Set that this transition never touched, so that fact must ride along explicitly now.
+        // Only audio-bearing entries get a `.preservedForShutdown` marker; audio-less
+        // ones end via `CancellationError`. Capture `wasCommitted` before overwriting.
         for taskId in activeAudio.keys {
             let wasCommitted = tasks[taskId]?.isCommitted ?? false
             tasks[taskId] = .preservedForShutdown(wasCommitted: wasCommitted)
@@ -698,11 +632,11 @@ public class TranscriptionTaskManager: ObservableObject {
         let previousTaskId = lastSavedTranscriptTaskId
         let previousURL = lastSavedTranscriptURL
         let previousTranscriptId = lastSavedTranscriptId
-        let canonicalURL = Self.canonicalSavedTranscriptURL(url)
+        let canonicalURL = url.standardizedFileURL
 
         lastSavedTranscriptTaskId = taskId
             ?? savedTranscriptTaskIdsByURL[canonicalURL]
-            ?? (previousURL.map(Self.canonicalSavedTranscriptURL) == canonicalURL ? previousTaskId : nil)
+            ?? (previousURL?.standardizedFileURL == canonicalURL ? previousTaskId : nil)
         lastSavedTranscriptURL = url
         lastSavedTranscriptId = nil
         let name = url.deletingPathExtension().lastPathComponent
@@ -735,10 +669,6 @@ public class TranscriptionTaskManager: ObservableObject {
         lastSavedDuration = values["duration"]
         lastSavedSpeakerCount = (Int(values["mic_speakers"] ?? "") ?? 0)
             + (Int(values["system_speakers"] ?? "") ?? 0)
-    }
-
-    private static func canonicalSavedTranscriptURL(_ url: URL) -> URL {
-        url.standardizedFileURL
     }
 
     private func rememberSavedTranscriptOwner(taskId: UUID?, url: URL, transcriptId: UUID?) {

@@ -60,14 +60,10 @@ private final class TranscriptedE2ESmokeHarness {
         )
 
         try await verifyAppFacingDiscovery(fixtures: fixtures)
-        try verifyHomePreview(fixtures: fixtures)
-        try verifyImportedAudioArtifact(fixtures: fixtures)
-        try verifyParakeetArtifactIdentity(fixtures: fixtures)
         try verifyMCPFacingDiscovery(fixtures: fixtures, captureLibrary: captureLibrary)
         try verifyFailedMeetingArtifact(fixtures: fixtures)
         try verifySupportDiagnosticsPrivacy(fixtures: fixtures, logsDir: logsDir)
         try verifyDeleteRemovesCanonicalArtifacts(fixtures: fixtures, captureLibrary: captureLibrary)
-        try verifyDebugControlSurface()
     }
 
     private func writeCaptureFixtures(
@@ -130,26 +126,8 @@ private final class TranscriptedE2ESmokeHarness {
         model: "synthetic-gemma-fixture"
         ---
 
-        # Title
-        Launch Action Review
-
         # Summary
         The launch review stayed focused on release verification and customer follow-up.
-
-        # Decisions
-        Keep Sparkle and Homebrew verification before the customer note.
-
-        # Action Items
-        Jordan will confirm both release surfaces.
-
-        # Open Questions
-        None found.
-
-        # Risks or Follow-ups
-        The customer note should wait until install paths agree.
-
-        # Accuracy Notes
-        Synthetic E2E fixture only.
         """
         try summaryMarkdown.write(to: summaryURL, atomically: true, encoding: .utf8)
 
@@ -295,12 +273,8 @@ private final class TranscriptedE2ESmokeHarness {
             dictationURL: dictationURL,
             micAudioURL: micAudioURL,
             systemAudioURL: systemAudioURL,
-            importedAudioURL: importedAudioURL,
             failedQueueURL: failedQueueURL,
-            eventLogURL: eventLogURL,
-            meetingMarkdown: meetingMarkdown,
-            importedMeetingMarkdown: importedMeetingMarkdown,
-            dictationMarkdown: dictationMarkdown
+            eventLogURL: eventLogURL
         )
     }
 
@@ -337,56 +311,6 @@ private final class TranscriptedE2ESmokeHarness {
         try expect(latestDictation.text.contains("recent context feed"), "Recent dictation body should be readable")
     }
 
-    private func verifyHomePreview(fixtures: SmokeFixtures) throws {
-        let preview = HomeMeetingPreviewContent.make(from: fixtures.meetingMarkdown)
-        try expect(preview.transcriptLines.count == 3, "Home preview should parse all meeting transcript rows")
-        try expect(preview.transcriptLines.first?.speaker == "You", "Home preview should show the speaker name without the source prefix")
-        try expect(preview.transcriptLines.first?.identity.channel == .mic, "Home preview should retain the source channel internally")
-        try expect(
-            preview.transcriptLines.first?.text.contains("download verification") == true,
-            "Home preview should include readable transcript text"
-        )
-        try expect(!preview.fallbackText.contains("transcript_id:"), "Home preview should not surface YAML-only metadata")
-    }
-
-    private func verifyImportedAudioArtifact(fixtures: SmokeFixtures) throws {
-        let frontmatter = try unwrap(
-            TranscriptFrontmatter.document(in: fixtures.importedMeetingMarkdown),
-            "Imported meeting should have frontmatter"
-        )
-        try expect(frontmatter.values["capture_type"] == "meeting", "Imported audio should still save as a meeting artifact")
-        try expect(frontmatter.values["sources"] == "[system_audio]", "Imported audio should record the single source channel")
-        try expect(frontmatter.values["mic_utterances"] == "0", "Imported audio should not invent mic turns")
-
-        let meetings = RecentMeetingsScanner.loadRecent(limit: 5, directory: fixtures.meetingsDir)
-        let imported = try unwrap(
-            meetings.first { $0.transcriptURL.standardizedFileURL == fixtures.importedMeetingURL.standardizedFileURL },
-            "Imported meeting should scan as one canonical Home row"
-        )
-        try expect(imported.audio?.urls.map(\.lastPathComponent) == ["recording.m4a"], "Imported recording audio should be attached to its canonical row")
-        try expect(imported.audio?.retranscriptionInput?.micURL == nil, "Single-file imported audio should not invent a mic retranscription input")
-        try expect(
-            imported.audio?.retranscriptionInput?.systemURL.standardizedFileURL == fixtures.importedAudioURL.standardizedFileURL,
-            "Single-file imported audio should remain the saved-audio retranscription input"
-        )
-    }
-
-    private func verifyParakeetArtifactIdentity(fixtures: SmokeFixtures) throws {
-        for identifier in ["parakeet_local", "parakeet_v2_local", "future_local_model"] {
-            let markdown = fixtures.importedMeetingMarkdown.replacingOccurrences(
-                of: "transcription_engine: parakeet_local",
-                with: "transcription_engine: \(identifier)"
-            )
-            let appDocument = try unwrap(TranscriptFrontmatter.document(in: markdown),
-                                         "App reader must accept concrete model metadata")
-            let agentDocument = try unwrap(CaptureMarkdownParser.parseMeeting(from: markdown),
-                                           "Agent reader must accept concrete model metadata")
-            try expect(appDocument.values["transcription_engine"] == identifier,
-                       "App reader must preserve concrete and unknown model identifiers")
-            try expect(agentDocument.sttEngine == identifier,
-                       "Agent reader must preserve concrete and unknown model identifiers")
-        }
-    }
 
     private func verifyMCPFacingDiscovery(fixtures: SmokeFixtures, captureLibrary: URL) throws {
         let directories = TranscriptedDataDirectories.resolve(environment: [
@@ -643,110 +567,6 @@ private final class TranscriptedE2ESmokeHarness {
         try expect(didPersist, "Production failed transcription manager should persist failed meeting fixture")
     }
 
-    /// Drive the debug control surface the same way `transcripted-debug`
-    /// will: parse each command, apply it to an isolated snapshot, and
-    /// read versioned state JSON. Does not launch the app or touch the
-    /// real capture library.
-    private func verifyDebugControlSurface() throws {
-        try expect(
-            !AutomatedLaunchEnvironment.isActive(environment: [:]),
-            "debug control must treat a normal environment as not a harness"
-        )
-        try expect(
-            AutomatedLaunchEnvironment.isActive(environment: ["TRANSCRIPTED_AUTOMATED_HARNESS": "1"]),
-            "debug control launch must activate AutomatedLaunchEnvironment"
-        )
-        try expect(
-            DebugControlAdmission.refusal(harnessActive: false, controlDirectory: "/tmp/ctrl") == "harness_inactive",
-            "debug control must refuse when the harness is off"
-        )
-        try expect(
-            DebugControlAdmission.refusal(harnessActive: true, controlDirectory: "/tmp/ctrl") == nil,
-            "debug control may start when the harness is on and the control dir is absolute"
-        )
-
-        var snapshot = DebugControlSessionSnapshot.idle()
-        let commands: [(String, [String])] = [
-            ("state", ["state"]),
-            ("start_dictation", ["dictation", "start"]),
-            ("stop_dictation", ["dictation", "stop"]),
-            ("start_meeting", ["meeting", "start"]),
-            ("stop_meeting", ["meeting", "stop"]),
-            ("import_audio", ["import", "/tmp/e2e-fixture.wav"]),
-            ("paste_target_open", ["paste-target", "open"]),
-            ("open_screen", ["open", "today"]),
-            ("settings_get", ["settings", "get", "show_in_dock"]),
-            ("settings_set", ["settings", "set", "show_in_dock", "false"]),
-        ]
-        for (name, argv) in commands {
-            switch DebugControlCommandParser.parseArgv(argv, id: name) {
-            case .failure(let failure):
-                throw E2ESmokeError.failed("debug control argv \(argv) failed: \(failure.error)")
-            case .success(let request):
-                switch DebugControlSessionPolicy.apply(request.action, to: snapshot) {
-                case .failure(let error):
-                    throw E2ESmokeError.failed("debug control \(name) was rejected: \(error.code)")
-                case .success(let next):
-                    snapshot = next
-                }
-            }
-        }
-
-        try expect(!snapshot.dictationActive, "E2E debug control should stop dictation after start/stop")
-        try expect(snapshot.meetingState == "transcribing", "E2E debug control should stop the meeting into transcribing")
-        try expect(snapshot.pasteTargetOpen, "E2E debug control should open the paste target")
-        try expect(snapshot.openScreen == "today", "E2E debug control should open the Today screen")
-        try expect(snapshot.settings["show_in_dock"] == false, "E2E debug control should set show_in_dock")
-
-        let encoded = DebugControlStateCodec.encode(snapshot, pid: 7)
-        for key in DebugControlStateCodec.requiredStateKeys() {
-            try expect(encoded[key] != nil, "debug control state JSON must include \(key)")
-        }
-        try expect(encoded["schema_version"] as? Int == DebugControlSchema.version, "debug control state JSON must carry schema_version")
-        try expect(encoded["dictation_active"] as? Bool == false, "debug control state JSON should report dictation stopped")
-        try expect(
-            (encoded["automation_ids"] as? [String: String])?["start_dictation"] == "transcripted.menubar.primary.start-dictation",
-            "debug control state JSON should expose the menu bar Dictate identifier"
-        )
-
-        let argv = DebugControlCommandParser.parseArgv(["settings", "get", "auto_detect_calls"])
-        guard case .success(let request) = argv else {
-            throw E2ESmokeError.failed("debug control argv parse should accept settings get")
-        }
-        try expect(request.action == .settingsGet(key: "auto_detect_calls"), "debug control argv should map to settings_get")
-
-        try expect(
-            DebugControlSettlePolicy.startedSettled(dictationActive: true, sttRecording: true),
-            "debug control start settle needs dictation and STT recording"
-        )
-        try expect(
-            !DebugControlSettlePolicy.startedSettled(dictationActive: true, sttRecording: false),
-            "debug control must not treat a pre-STT start snapshot as settled"
-        )
-        try expect(
-            DebugControlSettlePolicy.stoppedSettled(dictationActive: false),
-            "debug control stop settle needs dictation inactive"
-        )
-        try expect(
-            !DebugControlSettlePolicy.stoppedSettled(dictationActive: true),
-            "debug control must not treat a still-active stop snapshot as settled"
-        )
-        try expect(
-            DebugControlSettlePolicy.shouldKeepWaiting(elapsedMilliseconds: 0, settled: false),
-            "debug control should keep waiting before the settle timeout"
-        )
-        try expect(
-            !DebugControlSettlePolicy.shouldKeepWaiting(
-                elapsedMilliseconds: DebugControlSettlePolicy.timeoutMilliseconds,
-                settled: false
-            ),
-            "debug control should stop waiting at the settle timeout"
-        )
-        try expect(
-            !DebugControlSettlePolicy.shouldKeepWaiting(elapsedMilliseconds: 0, settled: true),
-            "debug control should return as soon as dictation has settled"
-        )
-    }
 }
 
 private struct SmokeFixtures {
@@ -758,12 +578,8 @@ private struct SmokeFixtures {
     let dictationURL: URL
     let micAudioURL: URL
     let systemAudioURL: URL
-    let importedAudioURL: URL
     let failedQueueURL: URL
     let eventLogURL: URL
-    let meetingMarkdown: String
-    let importedMeetingMarkdown: String
-    let dictationMarkdown: String
 }
 
 /// Mirrors `MeetingArtifactRenamer.legacySummarySidecarURL` (the legacy

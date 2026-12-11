@@ -13,16 +13,15 @@ enum TranscriptedSupportActions {
         guard !isPreparingFeedback else { return }
         isPreparingFeedback = true
         defer { isPreparingFeedback = false }
-        SupportEmailDispatcher.open(await feedbackEmailURL(appState: appState))
+        SupportEmailDispatcher.open(FeedbackIssueBuilder.emailURL(
+            diagnostics: SupportDiagnosticsBundle.text(snapshot: await diagnosticsSnapshot(appState: appState)),
+            diagnosticReportID: lastDiagnosticReport?.idForEmail(at: Date())
+        ))
     }
 
     /// The last diagnostic event sent this session. Email Support includes
     /// its ID for `SupportDiagnosticReport.emailWindow`.
     private static var lastDiagnosticReport: SupportDiagnosticReport?
-
-    static var lastDiagnosticReportID: String? {
-        lastDiagnosticReport?.idForEmail(at: Date())
-    }
 
     static func sendDiagnosticEvent(appState: TranscriptedAppState) async -> SupportDiagnosticReport? {
         let snapshot = await diagnosticsSnapshot(appState: appState)
@@ -35,17 +34,6 @@ enum TranscriptedSupportActions {
         return report
     }
 
-    static func feedbackEmailURL(appState: TranscriptedAppState) async -> URL? {
-        FeedbackIssueBuilder.emailURL(
-            diagnostics: await diagnosticsText(appState: appState),
-            diagnosticReportID: lastDiagnosticReportID
-        )
-    }
-
-    static func diagnosticsText(appState: TranscriptedAppState) async -> String {
-        SupportDiagnosticsBundle.text(snapshot: await diagnosticsSnapshot(appState: appState))
-    }
-
     private static func diagnosticsSnapshot(appState: TranscriptedAppState) async -> SupportDiagnosticsSnapshot {
         // The model-cache walk and bounded reliability-log tail touch disk
         // (the cache holds many CoreML files), so they run
@@ -56,31 +44,6 @@ enum TranscriptedSupportActions {
                 reliabilityPacketCount: ReliabilityPacketRecorder.recentPacketSummaries().count
             )
         }.value
-
-        let meetingState: String
-        let meetingRecording: Bool
-        let meetingDurationBucket: String
-        let meetingDisplayStatus: String
-        let speakerReviewPending: Bool
-        let queuedMeetingCount: Int
-        let meetingShortcut: String
-        if #available(macOS 14.0, *) {
-            meetingState = appState.meetingSession.state.diagnosticName
-            meetingRecording = appState.meetingSession.isRecording
-            meetingDurationBucket = AnalyticsReporter.durationBucket(seconds: appState.meetingSession.recordingDuration)
-            meetingDisplayStatus = appState.meetingSession.displayStatus.diagnosticName
-            speakerReviewPending = appState.meetingSession.isSpeakerReviewPending
-            queuedMeetingCount = appState.meetingSession.queuedTranscriptionCount
-            meetingShortcut = appState.contextCapture.meetingShortcutDisplay
-        } else {
-            meetingState = "unavailable"
-            meetingRecording = false
-            meetingDurationBucket = "lt_10s"
-            meetingDisplayStatus = "unavailable"
-            speakerReviewPending = false
-            queuedMeetingCount = 0
-            meetingShortcut = "unavailable"
-        }
 
         return SupportDiagnosticsSnapshot(
             appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown",
@@ -97,13 +60,13 @@ enum TranscriptedSupportActions {
             audioRoute: appState.sttRouter.dictationAudioRouteAnalyticsContext,
             runtime: appState.runtimeDiagnostics.currentAnalyticsContext(),
             storage: diskFields.storage,
-            meetingState: meetingState,
-            meetingRecording: meetingRecording,
-            meetingDurationBucket: meetingDurationBucket,
-            meetingDisplayStatus: meetingDisplayStatus,
-            speakerReviewPending: speakerReviewPending,
-            queuedMeetingCount: queuedMeetingCount,
-            meetingShortcut: meetingShortcut,
+            meetingState: appState.meetingSession.state.diagnosticName,
+            meetingRecording: appState.meetingSession.isRecording,
+            meetingDurationBucket: AnalyticsReporter.durationBucket(seconds: appState.meetingSession.recordingDuration),
+            meetingDisplayStatus: appState.meetingSession.displayStatus.diagnosticName,
+            speakerReviewPending: appState.meetingSession.isSpeakerReviewPending,
+            queuedMeetingCount: appState.meetingSession.queuedTranscriptionCount,
+            meetingShortcut: appState.contextCapture.meetingShortcutDisplay,
             reliabilityPacketCount: diskFields.reliabilityPacketCount,
             installUUID: InstallIdentity.id(),
             buildRevision: AnalyticsRuntimeConfiguration.buildRevision(),

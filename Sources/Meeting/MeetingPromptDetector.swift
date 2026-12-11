@@ -129,9 +129,6 @@ final class MeetingPromptDetector {
     var callShortcutProvider: (String) async -> MeetingPromptProvider? = { bundleID in
         await BrowserWindowTitleReader.callShortcutProvider(forBundleID: bundleID)
     }
-    /// How long an unrecognized browser has to hold the mic before it prompts.
-    /// Tests shrink these.
-    var browserEvidenceTiming: BrowserCallEvidence.Timing = .standard
     /// How long proven auto-start evidence must last. Tests set this to 0.
     var autoRecordEvidenceHoldDuration: TimeInterval = MeetingAutoRecordPolicy.evidenceHoldDuration
     /// Tests inject a fixed answer so UserDefaults on the machine running
@@ -143,9 +140,6 @@ final class MeetingPromptDetector {
         AutoRecordDetectedCallsPreferences.isAppSelected($0.rawValue)
     }
 
-    // State below that isn't `private` is only internal because the
-    // MeetingPromptDetector+*.swift extensions use it. Treat it as private
-    // to the type.
     // Reads the last known calendar access; never calls EventKit, so main-actor
     // paths (dismiss, the title closure, evaluate) can use it. EventKit's
     // authorization check is synchronous XPC and hung the app when it ran here
@@ -266,9 +260,7 @@ final class MeetingPromptDetector {
     // A call's quiet was cut when it ended; its app's "is open" reminder
     // keeps the uncut window (`keepOpenAppReminderQuiet`).
     var openAppReminderQuiet: [MeetingPromptProvider: (until: Date, reason: String)] = [:]
-    // One suppression event per candidate + reason per window. It was 90s,
-    // which re-sent the same "still snoozed" event every poll for the whole
-    // call and made suppressions most of the prompt event volume.
+    // One suppression event per candidate + reason per window.
     private let suppressionTelemetryCooldown: TimeInterval = 15 * 60
     // Every state change that can *newly* justify a prompt already re-evaluates
     // immediately via an observer: workspace app activate/launch, EKEventStoreChanged,
@@ -279,8 +271,7 @@ final class MeetingPromptDetector {
     // instant except time passing. The poll exists solely to catch those, so it's
     // demoted to a slow safety net rather than removed: the widest of those windows
     // (calendarReminderPostStartGrace, 5 min) comfortably absorbs a 120s cadence
-    // without missing a prompt window, at the cost of the poll-caught transitions
-    // landing up to ~100s later than the old 20s cadence. The 15 s tolerance
+    // without missing a prompt window. The 15 s tolerance
     // lets macOS batch this wake with others; it stays far inside that window.
     // The suspending clock keeps the old Task.sleep(nanoseconds:) behavior of
     // not counting time the Mac spent asleep.
@@ -396,14 +387,6 @@ final class MeetingPromptDetector {
         }
     }
 
-    /// Re-run prompt evaluation after a gate that was blocking prompts
-    /// clears (own-capture ending). Workspace / sensor observers already
-    /// re-evaluate on their own edges; this covers the case where a call
-    /// started during dictation and would otherwise wait for the poll.
-    func requestEvaluation() {
-        scheduleEvaluation()
-    }
-
     /// Returns once every evaluation already started (and any title read or
     /// evaluation those start in turn) has finished. Timed re-checks that are
     /// still sleeping don't count.
@@ -461,12 +444,6 @@ final class MeetingPromptDetector {
         ))
         browserFirstTitleReadPending = false
         candidates.append(contentsOf: micInputCandidates(now: now, frontmostBundleID: frontmostBundleID))
-        // A browser's first title read is still running: it decides whether
-        // that browser is the call, so present nothing until it lands (it
-        // re-runs this). Otherwise a calendar or runtime prompt could win
-        // this pass over the call that is actually happening.
-
-
         let sortedCandidates = candidates.sorted(by: sortCandidates)
         let declinedProviders = detectedCallSession?.autoStartDeclinedProviders ?? []
         let visibleCandidates = declinedProviders.isEmpty
@@ -482,6 +459,10 @@ final class MeetingPromptDetector {
             // Deliver even an empty refresh so ended or removed events clear.
             if onSplitRequest(eligible) { return }
         }
+        // A browser's first title read is still running: it decides whether
+        // that browser is the call, so present nothing until it lands (it
+        // re-runs this). Otherwise a calendar or runtime prompt could win
+        // this pass over the call that is actually happening.
         if browserFirstTitleReadPending { return }
         if visibleCandidates.isEmpty, let blocked = sortedCandidates.first,
            declinedProviders.contains(blocked.candidate.provider) {

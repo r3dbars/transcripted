@@ -8,7 +8,6 @@ import Combine
 import Foundation
 import TranscriptedCore
 
-@available(macOS 14.0, *)
 @MainActor
 extension MeetingSessionController {
     // MARK: - Outcome reporting (for TranscriptionQueueCoordinator)
@@ -70,10 +69,7 @@ extension MeetingSessionController {
             if let stoppedAudioRecovery = activeStoppedAudioRecovery {
                 activeStoppedAudioRecovery = nil
                 Task.detached(priority: .utility) {
-                    MeetingStoppedAudioCheckpointPolicy.finish(
-                        stoppedAudioRecovery,
-                        after: .transcriptSaved
-                    )
+                    DictationStoppedAudioRecoveryStore.cleanup(stoppedAudioRecovery, transcriptPersisted: true)
                 }
             }
             if let completedJobID {
@@ -313,16 +309,13 @@ extension MeetingSessionController {
         case .transcribing(let progress):
             // Compare raw pipeline progress on both sides; `previousStatus.progress`
             // is the UI-mapped value and would log on nearly every tick.
-            let previousTranscribingProgress: Double?
+            let isNewQuarter: Bool
             if case .transcribing(let previousProgress) = previousStatus {
-                previousTranscribingProgress = previousProgress
+                isNewQuarter = Int(previousProgress * 4) != Int(progress * 4)
             } else {
-                previousTranscribingProgress = nil
+                isNewQuarter = true
             }
-            if MeetingPipelinePhaseCadence.shouldRecord(
-                previousTranscribingProgress: previousTranscribingProgress,
-                progress: progress
-            ) {
+            if isNewQuarter {
                 DiagnosticsTrail.record(
                     engine: "meeting",
                     event: "meeting_pipeline_phase",
@@ -355,62 +348,15 @@ extension MeetingSessionController {
     /// still counts it, as `accidental_start`, so the product numbers keep
     /// seeing how often it happens without calling it a failure.
     private func handleAccidentalStartDiscarded() {
-        lastTerminalTranscriptionOutcome = .discarded
-        if let completedJobID = activeQueuedTranscriptionJobID {
-            _ = stoppedAudioRecoveryRetryRegistry.remove(for: completedJobID)
-        }
-        activeQueuedTranscriptionJobID = nil
-        // Only live recordings are discarded, and those never carry a stopped
-        // dictation checkpoint; leave any file alone rather than delete it.
-        activeStoppedAudioRecovery = nil
-        let transcriptionTrigger = activeTranscriptionTrigger
-        let failureKind = Self.accidentalStartFailureKind
-        let telemetryContext = TelemetryContext.enrich(
-            event: "meeting_transcript_skipped",
-            properties: (activeTranscriptionCaptureDiagnostics ?? [:]).merging(
-                [
-                    "failure_stage": "transcription",
-                    "failure_kind": failureKind,
-                    "queue_depth_bucket": AnalyticsReporter.queueDepthBucket(transcriptionQueue.queuedTranscriptionJobs.count),
-                    "trigger": transcriptionTrigger.rawValue,
-                ],
-                uniquingKeysWith: { _, new in new }
-            )
-        )
-        DiagnosticsTrail.record(
-            engine: "meeting",
-            event: "meeting_transcript_skipped",
+        handleDiscardedJob(
+            failureKind: Self.accidentalStartFailureKind,
             message: "Meeting recording discarded as an accidental start",
-            context: baseDiagnosticsContext(
-                extra: [
-                    "failure_kind": failureKind,
-                    "queue_depth": "\(transcriptionQueue.queuedTranscriptionJobs.count)",
-                    "trigger": transcriptionTrigger.rawValue
-                ]
-            )
+            modelState: { self.frictionModelState },
+            // An earlier queued meeting can be discarded while a new one is
+            // recording; a "cancelled" sound then would sound like the live one.
+            playsCancelSound: true,
+            lowSpeechSkipSeconds: nil
         )
-        AnalyticsReporter.track("meeting_transcript_skipped", properties: telemetryContext)
-        trackDetectedPromptOutcome(
-            .transcriptSkipped,
-            elapsedSeconds: detectedPromptRecordingElapsedSeconds(),
-            promptProperties: activeDetectedPromptTranscriptionTelemetryProperties
-        )
-        clearDetectedPromptTelemetry()
-        ProductFrictionTelemetry.track(
-            surface: .meeting,
-            stage: "meeting_transcription",
-            result: .cancelled,
-            failureKind: failureKind,
-            modelState: frictionModelState
-        )
-        // An earlier queued meeting can be discarded while a new one is
-        // recording; a "cancelled" sound then would sound like the live one.
-        if !isCaptureSessionActive {
-            AppSoundPlayer.shared.play(.dictationCancelled)
-        }
-        activeTranscriptionCaptureDiagnostics = nil
-        Self.runtimeDiagnosticsRecorder?.clearSession(kind: "meeting", outcome: failureKind)
-        transcriptionQueue.handleBackgroundTranscriptionWorkChanged()
     }
 
     /// Core dropped a live meeting that held less speech than the person's
@@ -419,19 +365,38 @@ extension MeetingSessionController {
     /// no error. The island gets a calm notice instead. Telemetry carries only
     /// the `failure_kind` category `skipped_low_speech`, nothing about the content.
     private func handleLowSpeechSkipped() {
+        handleDiscardedJob(
+            failureKind: Self.lowSpeechSkippedFailureKind,
+            message: "Meeting skipped for having less speech than the chosen minimum",
+            modelState: { self.state.diagnosticName },
+            playsCancelSound: false,
+            // The minimum Core enforced (snapshotted at Stop), not today's setting.
+            lowSpeechSkipSeconds: {
+                self.taskManager.lastLowSpeechSkipMinimumSeconds
+                    ?? MeetingLowSpeechPreferences.minimumSeconds()
+            }
+        )
+    }
+
+    private func handleDiscardedJob(
+        failureKind: String,
+        message: String,
+        modelState: () -> String,
+        playsCancelSound: Bool,
+        lowSpeechSkipSeconds: (() -> Int)?
+    ) {
         lastTerminalTranscriptionOutcome = .discarded
-        // The minimum Core enforced (snapshotted at Stop), not today's setting.
-        lastLowSpeechSkipSeconds = taskManager.lastLowSpeechSkipMinimumSeconds
-            ?? MeetingLowSpeechPreferences.minimumSeconds()
+        if let lowSpeechSkipSeconds {
+            lastLowSpeechSkipSeconds = lowSpeechSkipSeconds()
+        }
         if let completedJobID = activeQueuedTranscriptionJobID {
             _ = stoppedAudioRecoveryRetryRegistry.remove(for: completedJobID)
         }
         activeQueuedTranscriptionJobID = nil
-        // Only live recordings are skipped, and those never carry a stopped
-        // dictation checkpoint; leave any file alone rather than delete it.
+        // Only live recordings are discarded or skipped, and those never carry
+        // a stopped dictation checkpoint; leave any file alone rather than delete it.
         activeStoppedAudioRecovery = nil
         let transcriptionTrigger = activeTranscriptionTrigger
-        let failureKind = Self.lowSpeechSkippedFailureKind
         let telemetryContext = TelemetryContext.enrich(
             event: "meeting_transcript_skipped",
             properties: (activeTranscriptionCaptureDiagnostics ?? [:]).merging(
@@ -447,7 +412,7 @@ extension MeetingSessionController {
         DiagnosticsTrail.record(
             engine: "meeting",
             event: "meeting_transcript_skipped",
-            message: "Meeting skipped for having less speech than the chosen minimum",
+            message: message,
             context: baseDiagnosticsContext(
                 extra: [
                     "failure_kind": failureKind,
@@ -468,8 +433,11 @@ extension MeetingSessionController {
             stage: "meeting_transcription",
             result: .cancelled,
             failureKind: failureKind,
-            modelState: state.diagnosticName
+            modelState: modelState()
         )
+        if playsCancelSound, !isCaptureSessionActive {
+            AppSoundPlayer.shared.play(.dictationCancelled)
+        }
         activeTranscriptionCaptureDiagnostics = nil
         Self.runtimeDiagnosticsRecorder?.clearSession(kind: "meeting", outcome: failureKind)
         transcriptionQueue.handleBackgroundTranscriptionWorkChanged()

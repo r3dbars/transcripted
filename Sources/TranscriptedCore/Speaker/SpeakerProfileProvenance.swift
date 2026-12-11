@@ -1,10 +1,7 @@
 // SpeakerProfileProvenance.swift
 // Provenance + reversible-merge safety net for the speaker database.
 //
-// A wrong speaker merge used to be permanently lossy: mergeProfilesImpl L2-blends
-// the source embedding into the target and DELETEs the source row, so the original
-// embeddings were unrecoverable and there was no record of which clips built a
-// profile or what a merge fused.
+// Merges blend embeddings and delete the source row, so this keeps what an un-merge needs.
 //
 // This file adds two audit tables and the un-merge / reassignment paths on top of
 // them, entirely on the concrete `SpeakerDatabase` so the `SpeakerStore` protocol
@@ -601,20 +598,18 @@ extension SpeakerDatabase {
     // MARK: - Small SQLite helpers
 
     private struct MergeEventRow {
-        let id: UUID
         let rowid: Int64
         let targetId: UUID
         let sourceId: UUID
         let sourceSnapshot: String
         let targetSnapshot: String
         let movedProvenanceIds: [UUID]
-        let mergedAt: String
         let undoneAt: String?
     }
 
     private func loadMergeEventImpl(id: UUID) -> MergeEventRow? {
         let sql = """
-        SELECT rowid, target_id, source_id, source_snapshot, target_snapshot, moved_provenance_ids, merged_at, undone_at
+        SELECT rowid, target_id, source_id, source_snapshot, target_snapshot, moved_provenance_ids, undone_at
         FROM speaker_merge_events WHERE id = ?;
         """
         var statement: OpaquePointer?
@@ -628,16 +623,15 @@ extension SpeakerDatabase {
                 let sourceSnapshot = sqlite3_column_text(statement, 3).map(String.init(cString:)) ?? ""
                 let targetSnapshot = sqlite3_column_text(statement, 4).map(String.init(cString:)) ?? ""
                 let movedJSON = sqlite3_column_text(statement, 5).map(String.init(cString:)) ?? "[]"
-                let mergedAt = sqlite3_column_text(statement, 6).map(String.init(cString:)) ?? ""
-                let undoneAt = sqlite3_column_text(statement, 7).map(String.init(cString:))
+                let undoneAt = sqlite3_column_text(statement, 6).map(String.init(cString:))
                 let movedIds = (movedJSON.data(using: .utf8)
                     .flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? [])
                     .compactMap { UUID(uuidString: $0) }
                 if let targetId, let sourceId {
                     row = MergeEventRow(
-                        id: id, rowid: rowid, targetId: targetId, sourceId: sourceId,
+                        rowid: rowid, targetId: targetId, sourceId: sourceId,
                         sourceSnapshot: sourceSnapshot, targetSnapshot: targetSnapshot,
-                        movedProvenanceIds: movedIds, mergedAt: mergedAt, undoneAt: undoneAt
+                        movedProvenanceIds: movedIds, undoneAt: undoneAt
                     )
                 }
             }

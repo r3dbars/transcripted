@@ -26,13 +26,12 @@ extension Notification.Name {
 /// the lightweight keyboard sends typed text over, the secret-scrubbed
 /// Markdown day-file writer (`captures/writing/`), and the keyboard installer.
 ///
-/// Off by default. Starts only when the user opts into "Save my writing" (or
-/// sets the dev-only `WritingDebugEnabled` default). Never downloads models,
+/// Off by default. Starts only when the user opts into "Save my writing".
+/// Never downloads models,
 /// never runs `llama-server`, and never requests Screen Recording permission.
 @MainActor
 final class WritingController {
     nonisolated static let appSuiteName = "com.justinbetker.draft.writing"
-    nonisolated static let debugEnabledKey = "WritingDebugEnabled"
     nonisolated static let keyboardFirstSetupKey = "KeyboardEnabledAndSelectedOnce"
     private nonisolated static let automaticTerminationReason = "Transcripted Writing capture serves the keyboard"
 
@@ -64,17 +63,11 @@ final class WritingController {
     }
 
     nonisolated static func settings() -> TildeSettings {
-        TildeSettings(
-            keyboard: cachedDefaults.keyboard,
-            app: cachedDefaults.app
-        )
+        TildeSettings(keyboard: cachedDefaults.keyboard)
     }
 
     nonisolated static func preferences() -> WritingPreferences {
-        WritingPreferences(
-            keyboard: cachedDefaults.keyboard,
-            app: cachedDefaults.app
-        )
+        WritingPreferences(keyboard: cachedDefaults.keyboard)
     }
 
     // MARK: - State
@@ -111,9 +104,6 @@ final class WritingController {
     let writingPendingDirectory: @Sendable () -> URL
     let appSupportRoot: @Sendable () -> URL
     let keyboardInstaller = GhostKeyboardInstallerHost()
-    var inputSources: SystemWritingInputSources {
-        SystemWritingInputSources(installer: keyboardInstaller)
-    }
 
     private var dayFiles: WritingDayFileWriter?
     private var ghostBrainServerHost: GhostBrainServerHost?
@@ -182,10 +172,7 @@ final class WritingController {
 
     func applyRunState() {
         guard activationAllowed, !isTerminated else { return }
-        let shouldRun = WritingActivation.shouldRun(
-            saveMyWriting: Self.settings().personalHistoryEnabled,
-            debugEnabled: UserDefaults.standard.bool(forKey: Self.debugEnabledKey)
-        )
+        let shouldRun = Self.settings().personalHistoryEnabled
         if !shouldRun {
             if hasStarted {
                 log("WRITING | capture off; stopping")
@@ -262,10 +249,6 @@ final class WritingController {
         isTerminated = true
         guard hasStarted else { return }
         tearDown()
-    }
-
-    func handleSystemWake() {
-        // Capture-only runtime holds no external helper process to probe on wake.
     }
 
     func finishWritingForTermination() async -> Bool {
@@ -401,15 +384,6 @@ final class WritingController {
         return allDeleted
     }
 
-    func storageUsage() async -> WritingStorageUsage {
-        let directory = writingDirectory
-        return await Task.detached(priority: .utility) {
-            WritingStorageUsage(
-                savedWritingBytes: WritingStorageUsage.dayFileBytes(in: directory())
-            )
-        }.value
-    }
-
     // MARK: - Keyboard setup
 
     func keyboardState(
@@ -420,7 +394,7 @@ final class WritingController {
         let current: @MainActor () -> Bool = { [weak self] in
             !Task.isCancelled && self?.keyboardActionAdmission == admission && isCurrent()
         }
-        let provider = await inputSources.prepareTrustedProvider(isCurrent: current)
+        let provider = await keyboardInstaller.prepareInputSource(isCurrent: current)
         guard current() else { return nil }
         let installed = Self.keyboardIsInstalled
         let firstInstalled = keyboardFirstInstalledThisLoginSession
@@ -527,7 +501,7 @@ final class WritingController {
 
     private func enableAndSelectKeyboard(isCurrent: @escaping @MainActor () -> Bool) async -> Bool? {
         guard !Task.isCancelled, isCurrent() else { return nil }
-        let provider = await inputSources.prepareTrustedProvider(isCurrent: isCurrent)
+        let provider = await keyboardInstaller.prepareInputSource(isCurrent: isCurrent)
         guard !Task.isCancelled, isCurrent() else { return nil }
         let enable = provider.map { WritingKeyboardInputSource.enable(using: $0) } ?? .notRegistered
         guard !Task.isCancelled, isCurrent() else { return nil }

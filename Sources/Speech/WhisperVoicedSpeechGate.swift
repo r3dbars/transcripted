@@ -58,7 +58,7 @@ enum WhisperVoicedSpeechGate {
     /// Whether `samples` (16 kHz mono) hold a voice. Stops reading at the
     /// first run long enough to say yes.
     static func hasVoicedSpeech(_ samples: [Float]) -> Bool {
-        longestVoicedRun(samples, stopAt: minimumVoicedRun) >= minimumVoicedRun
+        hasVoicedSpeech(samples[...])
     }
 
     /// A decoder window can borrow its input without copying the entire window.
@@ -75,10 +75,6 @@ enum WhisperVoicedSpeechGate {
 
     /// Longest run of consecutive voiced frames with a steady pitch, counting
     /// no further than `stopAt`.
-    static func longestVoicedRun(_ samples: [Float], stopAt: Int = .max) -> Int {
-        longestVoicedRun(samples[...], stopAt: stopAt)
-    }
-
     private static func longestVoicedRun(_ samples: ArraySlice<Float>, stopAt: Int) -> Int {
         guard samples.count >= frameSamples + maximumLag + 1, stopAt > 0 else { return 0 }
 

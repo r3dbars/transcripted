@@ -1,19 +1,7 @@
 // RecentMeetingMetadataCache.swift
-// A small SQLite-backed index for the Home capture list.
-//
-// The Home list used to re-read and re-parse every meeting transcript (full
-// Markdown read + frontmatter parse + speaker-label regex) on
-// every refresh, which does not scale to a large library. This cache stores the
-// already-derived row metadata keyed by transcript path and validated by the
-// transcript modification time and size. On a warm refresh the
-// scanner reads the row straight from SQLite (a few cheap `stat`s, no file
-// content reads); on a miss or when the on-disk file changed it falls back to the
-// normal parse and repopulates the row.
-//
-// The cache stores only the content-derived fields. Retained-audio attachments
-// are still resolved live by `MeetingAudioArchiveResolver` on every refresh —
-// that is a cheap directory probe, and it already has its own invalidation path
-// (`HomeCaptureRefreshObserver`) for background WAV→M4A recompression and renames.
+// SQLite index of derived Home row metadata, keyed by transcript path and
+// validated by modification time and size, so a warm refresh skips re-parsing.
+// Retained audio is still resolved live on every refresh.
 
 import Foundation
 import SQLite3
@@ -155,28 +143,20 @@ final class RecentMeetingMetadataCache: @unchecked Sendable {
     private var lastPruneAt: Date?
     private let decoder = JSONDecoder()
 
-    /// - Parameter databaseURL: pass `nil` for a private in-memory cache (tests).
-    init(databaseURL: URL?) {
-        if let databaseURL {
-            try? FileManager.default.createDirectory(
-                at: databaseURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            // Owner-only: this is a derived cache of meeting metadata, keep it off
-            // broader default permissions on multi-user systems.
-            guard sqlite3_open(databaseURL.path, &db) == SQLITE_OK else {
-                db = nil
-                return
-            }
-            sqlite3_busy_timeout(db, 5_000)
-            sqlite3_exec(db, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;", nil, nil, nil)
-            FileManager.default.restrictSQLiteArtifactsToOwnerOnly(at: databaseURL)
-        } else {
-            guard sqlite3_open(":memory:", &db) == SQLITE_OK else {
-                db = nil
-                return
-            }
+    init(databaseURL: URL) {
+        try? FileManager.default.createDirectory(
+            at: databaseURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        // Owner-only: this is a derived cache of meeting metadata, keep it off
+        // broader default permissions on multi-user systems.
+        guard sqlite3_open(databaseURL.path, &db) == SQLITE_OK else {
+            db = nil
+            return
         }
+        sqlite3_busy_timeout(db, 5_000)
+        sqlite3_exec(db, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;", nil, nil, nil)
+        FileManager.default.restrictSQLiteArtifactsToOwnerOnly(at: databaseURL)
         createTable()
     }
 
@@ -400,23 +380,15 @@ final class RecentMeetingMetadataCache: @unchecked Sendable {
         store([(path, stamp, metadata)])
     }
 
-    /// Drop cached rows whose transcript file no longer exists on disk, and report
-    /// how many were removed. Stale rows accumulate whenever a meeting is deleted
-    /// or moved (and, historically, when tests wrote fixture rows into the shared
-    /// cache). A missing file is already a lookup miss, so these rows are harmless
-    /// for correctness, but left unbounded they bloat the table — and if the whole
-    /// cached set points at now-gone paths the Home view can strand at "No meetings
-    /// yet". Pruning makes the cache self-healing.
-    ///
-    /// Kept cheap: one table scan to read the paths, a `stat` per row done outside
-    /// the SQL step loop, then the missing rows deleted in a single transaction.
-    /// Call it from the background refresh path only — never the main thread.
+    /// Drop cached rows whose transcript file is gone (deleted or moved) so the
+    /// table stays bounded, and return how many were removed. Background
+    /// refresh path only, never the main thread.
     @discardableResult
-    func pruneMissingPaths(
-        fileManager: FileManager = .default,
-        inDirectory directory: URL? = nil,
-        existingPaths: Set<String>? = nil
+    private func pruneMissingPaths(
+        inDirectory directory: URL?,
+        existingPaths: Set<String>?
     ) -> Int {
+        let fileManager = FileManager.default
         // The stats run outside the lock so a search or Today build that
         // needs the cache isn't held up for one `stat` per cached row.
         let paths = cachedPaths()
@@ -498,11 +470,10 @@ final class RecentMeetingMetadataCache: @unchecked Sendable {
     /// every Home refresh to keep the derived index tidy.
     @discardableResult
     func pruneMissingPathsIfNeeded(
-        now: Date = Date(),
-        fileManager: FileManager = .default,
         inDirectory directory: URL? = nil,
         existingPaths: @autoclosure () -> Set<String>? = nil
     ) -> Int {
+        let now = Date()
         lock.lock()
         if let lastPruneAt,
            now >= lastPruneAt,
@@ -514,7 +485,6 @@ final class RecentMeetingMetadataCache: @unchecked Sendable {
         lock.unlock()
 
         let removed = pruneMissingPaths(
-            fileManager: fileManager,
             inDirectory: directory,
             existingPaths: existingPaths()
         )

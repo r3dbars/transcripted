@@ -1,10 +1,4 @@
 // ParakeetModelLifecycle.swift
-// Model load/download/warmup/teardown paths for ParakeetEngine, split out of
-// ParakeetEngine.swift (codebase audit 2026-07-08 wave 2, spec W2-C).
-//
-// These are internal collaborator methods on ParakeetEngine — ParakeetEngine
-// remains the public-API owner and MainActor home for this state; this file
-// just groups the model-lifecycle slice of its implementation.
 
 @preconcurrency import AVFoundation
 @preconcurrency import CoreML
@@ -38,21 +32,6 @@ extension ParakeetEngine {
     /// Slow downloads remain valid while bytes are moving. A silent task
     /// fails into the existing Retry download path instead of waiting forever.
     private static let modelDownloadNoProgressTimeout: TimeInterval = 300
-    /// Local benchmark override. Production keeps FluidAudio's power-efficient
-    /// default unless the benchmark script explicitly selects another path.
-    private static var benchmarkEncoderComputeUnits: MLComputeUnits? {
-        switch ProcessInfo.processInfo.environment[
-            "TRANSCRIPTED_PARAKEET_ENCODER_COMPUTE_UNITS"
-        ] {
-        case "cpu_and_gpu":
-            return .cpuAndGPU
-        case "all":
-            return .all
-        default:
-            return nil
-        }
-    }
-
     private func startModelDownloadTask() -> Task<URL, Error> {
         let variant = modelVariant
         let progressTracker = ParakeetModelDownloadProgressTracker()
@@ -268,7 +247,6 @@ extension ParakeetEngine {
         // layout so an incomplete bundle can't trigger a download into the signed bundle.
         let bundledModelPath = bundledParakeetModelPath(variant: token.variant)
         let bundledModelPresent = bundledModelPath != nil
-        let encoderComputeUnits = Self.benchmarkEncoderComputeUnits
 
         do {
             let models: AsrModels
@@ -281,8 +259,7 @@ extension ParakeetEngine {
                 AppLogger.transcription.info("PARAKEET | loading from bundle: \(bundlePath.path)")
                 models = try await AsrModels.load(
                     from: bundlePath,
-                    version: token.variant.fluidAudioVersion,
-                    encoderComputeUnits: encoderComputeUnits
+                    version: token.variant.fluidAudioVersion
                 )
                 guard isCurrent(token) else { return }
                 loadSourceName = loadSource.rawValue
@@ -341,15 +318,11 @@ extension ParakeetEngine {
                 if token.variant.isLocalInstallOnly {
                     // FluidAudio's loader would delete a local install that
                     // fails to load and download stock v3 in its place.
-                    models = try await ParakeetLocalModelLoader.load(
-                        from: downloadedPath,
-                        encoderComputeUnits: encoderComputeUnits
-                    )
+                    models = try await ParakeetLocalModelLoader.load(from: downloadedPath)
                 } else {
                     models = try await AsrModels.load(
                         from: downloadedPath,
-                        version: token.variant.fluidAudioVersion,
-                        encoderComputeUnits: encoderComputeUnits
+                        version: token.variant.fluidAudioVersion
                     )
                 }
                 guard isCurrent(token) else { return }

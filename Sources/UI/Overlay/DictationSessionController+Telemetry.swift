@@ -107,42 +107,29 @@ extension DictationSessionController {
     }
 
     func trackDictationDeliveryFriction(
-        pasteOutcome: DictationPasteOutcome,
+        pasteOutcome: TextPasteOutcome,
         saveSucceeded: Bool,
         elapsedSeconds: Double
     ) {
-        if pasteOutcome.delivery == .failed {
+        func friction(_ stage: String, _ result: ProductFrictionTelemetry.Result, _ failureKind: String) {
             ProductFrictionTelemetry.track(
                 surface: .dictation,
-                stage: "pasteback",
-                result: .failed,
-                failureKind: pasteOutcome.failureReason?.rawValue ?? "pasteback_failed",
-                elapsedBucket: AnalyticsReporter.durationBucket(seconds: elapsedSeconds),
-                routeShape: dictationAnalyticsProperties()["route_shape"],
-                modelState: ProductFrictionTelemetry.modelState(isReady: appState?.sttRouter.isModelLoaded)
-            )
-        } else if let copyReason = pasteOutcome.copyReason {
-            ProductFrictionTelemetry.track(
-                surface: .dictation,
-                stage: "pasteback",
-                result: .fallback,
-                failureKind: "pasteback_\(copyReason.diagnosticName)",
+                stage: stage,
+                result: result,
+                failureKind: failureKind,
                 elapsedBucket: AnalyticsReporter.durationBucket(seconds: elapsedSeconds),
                 routeShape: dictationAnalyticsProperties()["route_shape"],
                 modelState: ProductFrictionTelemetry.modelState(isReady: appState?.sttRouter.isModelLoaded)
             )
         }
+        if pasteOutcome.delivery == .failed {
+            friction("pasteback", .failed, pasteOutcome.failureReason?.rawValue ?? "pasteback_failed")
+        } else if let copyReason = pasteOutcome.copyReason {
+            friction("pasteback", .fallback, "pasteback_\(copyReason.diagnosticName)")
+        }
 
         guard !saveSucceeded else { return }
-        ProductFrictionTelemetry.track(
-            surface: .dictation,
-            stage: "artifact_save",
-            result: .failed,
-            failureKind: "dictation_save_failed",
-            elapsedBucket: AnalyticsReporter.durationBucket(seconds: elapsedSeconds),
-            routeShape: dictationAnalyticsProperties()["route_shape"],
-            modelState: ProductFrictionTelemetry.modelState(isReady: appState?.sttRouter.isModelLoaded)
-        )
+        friction("artifact_save", .failed, "dictation_save_failed")
     }
 
     func recordDictationStopLatency(
@@ -151,7 +138,7 @@ extension DictationSessionController {
         sessionID: UUID,
         stopTrigger: DictationTrigger,
         startTrigger: DictationTrigger,
-        pasteOutcome: DictationPasteOutcome,
+        pasteOutcome: TextPasteOutcome,
         autoSendOutcome: DictationAutoSendOutcome,
         wordCount: Int,
         charCount: Int,

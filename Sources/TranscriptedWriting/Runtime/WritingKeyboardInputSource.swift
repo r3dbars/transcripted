@@ -5,23 +5,6 @@ import Carbon
 import Darwin
 import Foundation
 
-/// The Text Input Sources calls behind the Writing keyboard step. The app
-/// uses a freshly prepared provider; tests pass a fake, so no test ever
-/// enables, selects or reads the real Input Sources.
-protocol WritingInputSourceProviding {
-    /// The keyboard's registered source, enabled or not: whether it's
-    /// enabled, or `nil` when no registered source has its identifier.
-    func registeredSourceIsEnabled() -> Bool?
-    /// `TISEnableInputSource` on that source.
-    func enableRegisteredSource() -> OSStatus
-    /// The trusted source (signed by this app's team, registered) as Input
-    /// Sources lists it right now.
-    func trustedSourceStatus() -> GhostKeyboardInstallerHost.TildeInputSourceStatus
-    /// `TISSelectInputSource` on the trusted, enabled source. `true` when
-    /// the call went through.
-    func selectTrustedSource() -> Bool
-}
-
 /// Turns the keyboard on in Input Sources where macOS allows it, and reads
 /// where it stands. Tilde's installer registers and selects the keyboard but
 /// never enables it, so Tilde users added it by hand in System Settings
@@ -55,7 +38,7 @@ enum WritingKeyboardInputSource {
         var isEnabled: Bool { self == .enabled || self == .alreadyEnabled }
     }
 
-    static func enable(using provider: WritingInputSourceProviding) -> EnableResult {
+    static func enable(using provider: PreparedWritingInputSources) -> EnableResult {
         guard let isEnabled = provider.registeredSourceIsEnabled() else { return .notRegistered }
         if isEnabled { return .alreadyEnabled }
         let status = provider.enableRegisteredSource()
@@ -66,7 +49,7 @@ enum WritingKeyboardInputSource {
 
     /// Where the keyboard stands now, from the trusted source only.
     static func state(
-        using provider: WritingInputSourceProviding,
+        using provider: PreparedWritingInputSources,
         firstInstalledThisLoginSession: Bool
     ) -> WritingKeyboardSetupState {
         let status = provider.trustedSourceStatus()
@@ -89,7 +72,7 @@ enum WritingKeyboardInputSource {
     /// and reads again. Never enables: macOS 26 ignores that, and the user
     /// adds the keyboard themselves.
     static func refresh(
-        using provider: WritingInputSourceProviding,
+        using provider: PreparedWritingInputSources,
         previous: WritingKeyboardSetupState?,
         firstInstalledThisLoginSession: Bool,
         selectedOnce: Bool
@@ -110,22 +93,9 @@ enum WritingKeyboardInputSource {
     }
 }
 
-/// Prepares trust off-main before returning a main-actor native provider.
-/// There is no synchronous system conformance that can signature-check on main.
-struct SystemWritingInputSources {
-    let installer: GhostKeyboardInstallerHost
-
-    @MainActor
-    func prepareTrustedProvider(
-        isCurrent: @escaping @MainActor () -> Bool
-    ) async -> PreparedWritingInputSources? {
-        await installer.prepareInputSource(isCurrent: isCurrent)
-    }
-}
-
-/// The synchronous policy API stays usable with pure fakes. Its real provider
-/// enforces the main actor and carries only this invocation's validated source.
-struct PreparedWritingInputSources: WritingInputSourceProviding {
+/// The Text Input Sources calls behind the Writing keyboard step. It enforces
+/// the main actor and carries only this invocation's validated source.
+struct PreparedWritingInputSources {
     private let registered: @MainActor () -> Bool?
     private let enable: @MainActor () -> OSStatus
     private let status: @MainActor () -> GhostKeyboardInstallerHost.TildeInputSourceStatus
@@ -144,11 +114,18 @@ struct PreparedWritingInputSources: WritingInputSourceProviding {
         self.select = select
     }
 
+    /// The keyboard's registered source, enabled or not: whether it's
+    /// enabled, or `nil` when no registered source has its identifier.
     func registeredSourceIsEnabled() -> Bool? { MainActor.assumeIsolated { registered() } }
+    /// `TISEnableInputSource` on that source.
     func enableRegisteredSource() -> OSStatus { MainActor.assumeIsolated { enable() } }
+    /// The trusted source (signed by this app's team, registered) as Input
+    /// Sources lists it right now.
     func trustedSourceStatus() -> GhostKeyboardInstallerHost.TildeInputSourceStatus {
         MainActor.assumeIsolated { status() }
     }
+    /// `TISSelectInputSource` on the trusted, enabled source. `true` when
+    /// the call went through.
     func selectTrustedSource() -> Bool { MainActor.assumeIsolated { select() } }
 }
 

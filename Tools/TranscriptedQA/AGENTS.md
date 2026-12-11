@@ -4,7 +4,7 @@
 
 ## Where things live
 
-All code is under `Sources/TranscriptedQA/`; tests under `Tests/TranscriptedQATests/`.
+All code is under `Sources/TranscriptedQA/`.
 
 - `TranscriptedQA.swift` - `@main`, `PathOptions`, `QADataDirectories.resolve`, and the subcommand list.
 - `Commands/` - one file per subcommand, plus smoke helpers: `AXInspector.swift` (Accessibility tree + launched-app handle), `PackagedAppSmokeRunner.swift` (the packaged-app checks), `FirstRunReliability{Launch,Report,SmokeRunner}.swift` (isolated first-run scenarios, run from the packaged-app tail), `PrivacyLogScanner.swift`.
@@ -23,7 +23,7 @@ Registered in `TranscriptedQA.configuration`; `validate-all` is the default.
 
 What each smoke does and does not prove:
 
-- `imported-audio-smoke`: requires `--producer <executable>` for real Core imported-transcription/save/retention using synthetic engines, or explicit `--fixture-only` for parser/validator fixtures with no pipeline proof. `bash scripts/dev/run-imported-audio-smoke.sh` builds the source-linked Core producer and runs the QA validators. It checks `system_audio` metadata, retained bytes and discovery, but does not exercise the app preparer, native picker, or real ML accuracy.
+- `imported-audio-smoke`: requires `--producer <executable>` for real Core imported-transcription/save/retention using synthetic engines, or explicit `--fixture-only` for parser/validator fixtures with no pipeline proof. It checks `system_audio` metadata, retained bytes and discovery, but does not exercise the app preparer, native picker, or real ML accuracy.
 - `imported-audio-native-smoke`: drives the native import picker; needs Accessibility and local models.
 - `ui-smoke`: stable AX identifiers across onboarding, menu bar, Home, Settings. Exits `3` for Accessibility/TCC blockers.
 - `sparkle-update-smoke`: fake update-available and downloading states, real menu snapshot. Each run writes its launch reports and logs under `<output>/runs/<runID>/<state>/`, so overlapping runs on one output don't touch each other. Every owned directory below the explicit output root must be a real directory, and launch reports/logs must not be symlinks. Local UI proof only, not live appcast/download/install.
@@ -47,7 +47,7 @@ swift run --package-path Tools/TranscriptedQA transcripted-qa packaged-app-smoke
 ## Gotchas
 
 - Adding or removing a subcommand means editing `TranscriptedQA.configuration`, this doc, and the matching test file.
-- Native app-launch smokes (UI, imported audio native, first-run, Sparkle UI) refuse to run in the active macOS account; use a separate account or a verified hosted CI runner. A temporary `HOME` does not isolate `UserDefaults.standard`. `NativeSmokeIsolationTests` pins this.
-- Default paths come from the app-selected capture library (`mcp-directories.json` or `transcriptSaveLocation`). Missing current paths fall back to legacy Draft exports, then `~/Documents/Transcripted/`. `LegacyCaptureDirectoriesContractTests` guards that layout against `CaptureLibraryResolver.legacyCaptureDirectories`. The current layout keeps state and logs under `~/Library/Application Support/Transcripted/`; explicit legacy capture paths can infer legacy state/log locations as described below.
+- Native app-launch smokes (UI, imported audio native, first-run, Sparkle UI) refuse to run in the active macOS account; use a separate account or a verified hosted CI runner. A temporary `HOME` does not isolate `UserDefaults.standard`.
+- Default paths come from the app-selected capture library (`mcp-directories.json` or `transcriptSaveLocation`). Missing current paths fall back to legacy Draft exports, then `~/Documents/Transcripted/`. The current layout keeps state and logs under `~/Library/Application Support/Transcripted/`; explicit legacy capture paths can infer legacy state/log locations as described below.
 - `--path` chooses the meetings directory and infers the base layout for unspecified dictation, state and log paths. A path under legacy Draft meetings inherits its legacy state directory and log file; a legacy shared capture path inherits that shared layout. Set `--state-dir` and `--log-path` explicitly when those should use current app state. Use `--dictations-path` and `--writing-path` for other overrides. With `--path`, writing is inferred only from a `writing/` folder beside a `meetings` path or inside the given root.
 - Validators run synchronously; SQLite readers open read-only with no queueing. Callers own thread safety.

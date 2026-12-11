@@ -12,7 +12,7 @@
 
 The two speaker-identity features that merged into `main` in 2026-07 were measured against the
 legacy single-average matcher on **real** cross-condition speaker embeddings (AMI + VoxCeleb, the
-same audio-degradation qmatrix used by `Tools/SpeakerEvalHarness`). Both help, neither is free:
+same audio-degradation qmatrix the speaker eval harness used). Both help, neither is free:
 
 - **Multi-exemplar voiceprints (#1488) is a real recall win with a real safety cost.** On AMI
   returning speakers arriving in degraded audio it lifts match recall **+10.9 pp (54.9% → 65.9%)**
@@ -72,25 +72,16 @@ SQLite. No RNG — fully deterministic (splits by sorted meeting/quality order).
 
 - Repo: `r3dbars/transcripted`, branch `eval/exemplar-delta-2026-07`, off `main@17601969` (both
   #1487 and #1488 merged: `eb1ecf19`, `aa74fed8`).
-- Harness (new): [`Tests/TranscriptedCoreTests/SpeakerTests/SpeakerExemplarDeltaEvalTests.swift`](../Tests/TranscriptedCoreTests/SpeakerTests/SpeakerExemplarDeltaEvalTests.swift)
+- Harness: `SpeakerExemplarDeltaEvalTests` in the Core speaker tests, now removed along with the
+  speaker eval harness and the raw result JSON. The numbers below were copied from that run.
 - Feature code under test:
   - `Sources/TranscriptedCore/Speaker/SpeakerExemplarPolicy.swift`,
     `SpeakerVectorMath.bestSimilarity` (multi-exemplar, #1488)
   - `Sources/TranscriptedCore/Speaker/SpeakerNegativeExemplarPolicy.swift`,
     `SpeakerNegativeExemplarStore.swift` (negative veto, #1487)
   - `SpeakerNamingPolicy.shouldAutoAccept`, `SpeakerEmbeddingThresholds.weSpeaker` (operating point)
-- Real embeddings: `Tools/SpeakerEvalHarness` per-quality fingerprint caches
-  (`data/eval/qmatrix/<corpus>_<quality>/fingerprints.json`), 256-d WeSpeaker means from the real
-  diarizer, produced by `ladder-fingerprints`. Not in-tree (~11 GB); the test XCTSkip's without them.
-- Build deps: `bash build-deps.sh` (or symlink prebuilt `deps-*` from a built checkout).
-- Run:
-  ```bash
-  SPEAKER_EVAL_QMATRIX_DIR=/path/to/data/eval/qmatrix \
-  SPEAKER_EVAL_OUT=docs/archive/speaker-eval-exemplar-delta-2026-07.result.json \
-    swift test --filter SpeakerExemplarDeltaEvalTests
-  ```
-- Raw output: [`docs/archive/speaker-eval-exemplar-delta-2026-07.result.json`](archive/speaker-eval-exemplar-delta-2026-07.result.json)
-  (values below copied from it verbatim).
+- Real embeddings: the speaker eval harness's per-quality fingerprint caches, 256-d WeSpeaker means
+  from the real diarizer. Not in-tree (~11 GB).
 
 ## Results — multi-exemplar (#1488), degraded cross-condition identification
 
@@ -193,8 +184,7 @@ its best exemplar, so its margin still clears; a lucky-exemplar impostor is far 
 its average-based margin collapses and the auto-accept is withheld (routed to suggest/ask). Legacy
 single-average profiles pass `nil` and behave exactly as before.
 
-Re-run of this harness on the same corpus, WITH arm (multi-exemplar), AMI degraded slice — raw output
-in [`docs/archive/speaker-eval-exemplar-delta-2026-07.after-fix.result.json`](archive/speaker-eval-exemplar-delta-2026-07.after-fix.result.json):
+Re-run of this harness on the same corpus, WITH arm (multi-exemplar), AMI degraded slice:
 
 | metric | pre-fix (best-exemplar margin) | post-fix (average margin) | Δ |
 |---|---:|---:|---:|
@@ -249,11 +239,7 @@ bound (§ caveats), not an expected production rate.
 
 ## Tests run
 
-- `swift test --filter SpeakerNamingSimulationRunnerTests` — 7/7 pass (existing functional
-  regression; confirms the Core test target builds + runs with the exemplar features on `main`).
-- `swift test --filter SpeakerExemplarDeltaEvalTests` — passes (this eval; ~3.4 s), writes
-  `docs/archive/speaker-eval-exemplar-delta-2026-07.result.json` (pre-fix) and, re-run after the retune,
-  `docs/archive/speaker-eval-exemplar-delta-2026-07.after-fix.result.json` (12 → 2 false-auto, recall held).
-- `swift test --filter SpeakerAutoAcceptMarginTests` — corpus-free, in-tree proof of the retune:
-  constructs the lucky-exemplar impostor fixture and asserts the average-based margin withholds it
-  while a genuine owner still auto-accepts (both at the policy gate and through `matchAgainstProfiles`).
+At the time: `SpeakerNamingSimulationRunnerTests` (7/7), `SpeakerExemplarDeltaEvalTests` (this eval,
+pre-fix and after the retune: 12 → 2 false-auto, recall held) and the corpus-free
+`SpeakerAutoAcceptMarginTests` (lucky-exemplar impostor withheld, genuine owner still auto-accepts).
+None of these tests are in the repo any more.

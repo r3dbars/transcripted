@@ -180,18 +180,6 @@ enum MeetingInviteeSuggestionPolicy {
         return result
     }
 
-    /// The row's name list with the invitees moved to the top, right after
-    /// "You" when the list starts with it.
-    static func labelsWithInviteesFirst(labels: [String], inviteeLabels: [String]) -> [String] {
-        guard !inviteeLabels.isEmpty else { return labels }
-        let inviteeSet = Set(inviteeLabels)
-        let rest = labels.filter { !inviteeSet.contains($0) }
-        if let first = rest.first, SpeakerNameSelectionPolicy.isOwnerLabel(first) {
-            return [first] + inviteeLabels + rest.dropFirst()
-        }
-        return inviteeLabels + rest
-    }
-
     /// A 1:1 on the calendar where the whole meeting heard one remote voice,
     /// that voice is up for review, and it has no suggested name: that voice
     /// is almost certainly the one other invitee. Returns the name to

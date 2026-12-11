@@ -31,9 +31,7 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
     /// Titles and summaries and Smarter cleanup are both off, so the model
     /// they share can go.
     let meetingTitlesModelIsReclaimable: Bool
-    /// Better search for agents exists in this build (its line always shows).
-    var agentSearchIsAvailable = false
-    /// No agent uses the agent search model (or this build doesn't), so it can go.
+    /// No agent uses the agent search model, so it can go.
     var agentSearchModelIsReclaimable = true
 
     let onChooseCaptureLibrary: () -> Void
@@ -379,7 +377,6 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
     private func agentSearchLine(_ snapshot: ModelCacheSnapshot) -> some View {
         if let value = AgentSearchSettingsCopy.storageLine(
             bytes: snapshot.agentSearchModelBytes,
-            featureAvailable: agentSearchIsAvailable,
             isReclaimable: agentSearchModelIsReclaimable
         ) {
             breakdownLine(AgentSearchSettingsCopy.storageTitle, value)
@@ -539,7 +536,6 @@ private extension StorageSettingsPage {
                 removesWritingModels: (modelCacheSnapshot?.writingModelBytes ?? 0) > 0,
                 removesAgentSearchModel: agentSearchModelIsReclaimable
                     && (modelCacheSnapshot?.agentSearchModelBytes ?? 0) > 0,
-                agentSearchIsAvailable: agentSearchIsAvailable,
                 removedCohereModelTitles: (modelCacheSnapshot?.reclaimableCohereVariants(selected: selectedCohereVariants) ?? [])
                     .map(\.modelChoice.title)
             ))

@@ -52,8 +52,7 @@ struct DictationCardBar: View {
             HomeRowActionButtons(
                 isCopied: isCopied,
                 onCopy: onCopy,
-                menuItems: menuItems,
-                copyAutomationIdentifier: "transcripted.dictations.row.copy"
+                menuItems: menuItems
             )
             .frame(height: 22)
             // Hidden from the pointer until hover, never from VoiceOver.
@@ -74,7 +73,7 @@ struct DictationCardBar: View {
     }
 
     private var accessibilitySummary: String {
-        let summary = DictationCardFormatting.accessibilitySummary(metadata)
+        let summary = metadata.map(\.text).joined(separator: ", ")
         return isTranscribingAgain ? summary + ", transcribing again" : summary
     }
 

@@ -66,8 +66,7 @@ enum DictationTerminationAdmissionPolicy {
 /// checkpoint and a real WAV, Quit is refused before anything cancels the
 /// in-flight audio, so the only copy is never thrown away.
 /// `DictationSessionController.finishDictationForTermination` runs this with
-/// the real session; `Tests/DictationTerminationCheckpointTests.swift` runs it
-/// with fakes.
+/// the real session.
 @MainActor
 enum DictationTerminationFinisher {
     static let unsafeQuitMessage =

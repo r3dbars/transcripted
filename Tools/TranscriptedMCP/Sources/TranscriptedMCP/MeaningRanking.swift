@@ -94,30 +94,6 @@ enum MeaningRanking {
         var poolCount: Int { ordered.count }
     }
 
-    /// Compatibility overload accepting dictionary coverage (`[Int64: Set<Int>]`).
-    static func rank(
-        snapshot: MeaningSnapshot,
-        query: [Float],
-        coverage: [Int64: Set<Int>],
-        termCount: Int,
-        scope: Scope,
-        words: WordSearchOutcome,
-        mode: Mode,
-        liveStamps: [String: Double]?,
-        timeZone: TimeZone = .current
-    ) -> Outcome {
-        var flat = [UInt16](repeating: 0, count: snapshot.passageCount)
-        for (id, termSet) in coverage {
-            if let pos = snapshot.positionByID[id] {
-                flat[Int(pos)] = TermMask(termSet).bits
-            }
-        }
-        return rank(
-            snapshot: snapshot, query: query, coverage: flat, termCount: termCount,
-            scope: scope, words: words, mode: mode, liveStamps: liveStamps, timeZone: timeZone
-        )
-    }
-
     /// Captures in scope, best first. `coverage` is a flat `UInt16` term-bitmask
     /// array indexed by snapshot position (`0..<snapshot.passageCount`); `words`
     /// are the word matches for the same scope (merged in hybrid; in semantic

@@ -2,12 +2,7 @@
 // Pure "is this browser mic use really a call?" policy for the detected-call
 // prompt. Foundation only, so the fast-test runner can pin every rule.
 //
-// Why this exists: MicActivityMonitor can only say *which process* holds the
-// mic, and for a browser that is a shared helper (`com.google.Chrome.helper`,
-// `com.apple.WebKit.GPU`). Every browser mic user used to become a Google Meet
-// call, so ChatGPT or Claude voice, web dictation, Loom and voice search all
-// raised "Call detected in your browser". In 30 days that prompt was dismissed
-// far more often than it was used (customers/pain-points.md #4).
+// A browser's mic is held by a shared helper process; this decides if it is a call.
 //
 // The evidence ladder, strongest first:
 // 1. A window title that only exists during a call (a Meet tab, the Zoom web
@@ -30,10 +25,7 @@
 // is not seen until the user looks at it again. The first read happens a few
 // seconds after joining, while the Meet tab is almost always in front.
 //
-// The camera only corroborates. PostHog (30 days to 2026-09-23, CI builds
-// excluded) showed camera-on browser prompts were recorded 11% of the time vs
-// 20% with the camera off, and only 48% of recorded browser calls had the
-// camera on, so it is neither proof of a call nor needed for one.
+// The camera only corroborates.
 //
 // Window titles come from Accessibility, which Transcripted holds for
 // paste-back when dictation is on. No new permission, and it is never asked
@@ -54,12 +46,6 @@ struct BrowserWindowTitle: Equatable {
     /// AX focused. Auto-record uses this so a background Meet tab cannot
     /// start capture.
     let isSystemFront: Bool
-
-    init(title: String, isFocused: Bool, isSystemFront: Bool? = nil) {
-        self.title = title
-        self.isFocused = isFocused
-        self.isSystemFront = isSystemFront ?? isFocused
-    }
 
     /// AX focused on a background browser is not the Mac's front window.
     static func isSystemFront(appPID: Int32, frontmostPID: Int32?, windowIsAppFocused: Bool) -> Bool {
@@ -106,11 +92,6 @@ enum MeetingPromptCallEvidence: String, Equatable {
     /// The focused browser window is a known non-call site (ChatGPT voice,
     /// Loom). Only on `not_a_call` suppressions; it never prompts.
     case nonCallSite = "non_call_site"
-
-    /// A browser call named by a title that only exists during a call.
-    var isNamedBrowserCall: Bool {
-        self == .tabTitle
-    }
 
     /// Browser evidence that is only a guess from how long the mic was held
     /// and what else was going on. Includes the camera: it corroborates but
@@ -169,26 +150,10 @@ enum BrowserCallEvidence {
     /// read must not keep a real call quiet; after this the timing rules run,
     /// and a late title can still upgrade or suppress before the wait ends.
     static let titleReadGiveUp: TimeInterval = 1
-
-    struct Timing: Equatable {
-        var corroboratedDelay: TimeInterval
-        var uncorroboratedDelay: TimeInterval
-        var titleRecheckInterval: TimeInterval
-        var nonCallSiteRecheckInterval: TimeInterval = BrowserCallEvidence.nonCallSiteRecheckInterval
-        var micReleaseGrace: TimeInterval = BrowserCallEvidence.micReleaseGrace
-        var nonCallSiteStickyWindow: TimeInterval = BrowserCallEvidence.nonCallSiteStickyWindow
-        var titleReadGiveUp: TimeInterval = BrowserCallEvidence.titleReadGiveUp
-        /// Minimum spacing between title reads within one browser session.
-        /// Several sensor edges can land in the same second; one read answers
-        /// all of them.
-        var titleReadSpacing: TimeInterval = 2
-
-        static let standard = Timing(
-            corroboratedDelay: BrowserCallEvidence.corroboratedDelay,
-            uncorroboratedDelay: BrowserCallEvidence.uncorroboratedDelay,
-            titleRecheckInterval: BrowserCallEvidence.titleRecheckInterval
-        )
-    }
+    /// Minimum spacing between title reads within one browser session.
+    /// Several sensor edges can land in the same second; one read answers
+    /// all of them.
+    static let titleReadSpacing: TimeInterval = 2
 
     // MARK: Decision
 
@@ -211,8 +176,7 @@ enum BrowserCallEvidence {
         cameraInUse: Bool,
         browserPlayingAudio: Bool,
         micSince: Date,
-        now: Date,
-        timing: Timing = .standard
+        now: Date
     ) -> Decision {
         let evidence: MeetingPromptCallEvidence
         var provider: MeetingPromptProvider?
@@ -234,14 +198,14 @@ enum BrowserCallEvidence {
             }
         }
 
-        let delay = evidence == .micOnly ? timing.uncorroboratedDelay : timing.corroboratedDelay
+        let delay = evidence == .micOnly ? uncorroboratedDelay : corroboratedDelay
         let promptAt = micSince.addingTimeInterval(delay)
         if now >= promptAt {
             return .prompt(provider: provider, evidence: evidence)
         }
         // Re-read titles on the recheck cadence, but never later than the
         // moment the wait runs out.
-        return .wait(recheckAt: min(promptAt, now.addingTimeInterval(timing.titleRecheckInterval)))
+        return .wait(recheckAt: min(promptAt, now.addingTimeInterval(titleRecheckInterval)))
     }
 
     // MARK: App shortcuts
@@ -277,23 +241,13 @@ enum BrowserCallEvidence {
         frontmostShortcut: MeetingPromptProvider?,
         recentProvider: MeetingPromptProvider?,
         recentActivationAt: Date?,
-        sessionStartedAt: Date,
-        slack: TimeInterval = callShortcutActivationSlack
+        sessionStartedAt: Date
     ) -> MeetingPromptProvider? {
         if let frontmostShortcut { return frontmostShortcut }
         guard let recentProvider, let recentActivationAt else { return nil }
         let delta = recentActivationAt.timeIntervalSince(sessionStartedAt)
-        guard abs(delta) <= slack else { return nil }
+        guard abs(delta) <= callShortcutActivationSlack else { return nil }
         return recentProvider
-    }
-
-    /// `nil` while the first title read should still hold the prompt; `.unknown`
-    /// once that hold has run out, so the timing rules can start.
-    static func verdictBeforeTitleReadLands(
-        pendingFor: TimeInterval,
-        giveUp: TimeInterval
-    ) -> BrowserCallTitleVerdict? {
-        pendingFor >= giveUp ? .unknown : nil
     }
 
     // MARK: Title classification
@@ -384,12 +338,6 @@ enum BrowserCallEvidence {
     /// `nil` when the title is not a call app or site; `.some(provider)` when
     /// it is, with the provider when we have one for it. Only meaningful for
     /// the focused window.
-    static func callSite(forTitle rawTitle: String) -> MeetingPromptProvider?? {
-        let title = normalized(rawTitle)
-        guard !isMailOrCalendarTitle(title) else { return nil }
-        return callSite(normalizedTitle: title)
-    }
-
     private static func callSite(normalizedTitle title: String) -> MeetingPromptProvider?? {
         guard !title.isEmpty else { return nil }
         if title.contains("google meet") {

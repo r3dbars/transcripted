@@ -17,11 +17,6 @@ struct PageStatus: Equatable {
 
     var isEmpty: Bool { clauses.isEmpty }
 
-    /// The whole sentence as plain text, for VoiceOver.
-    var plainText: String {
-        clauses.map(\.text).joined(separator: Self.separator)
-    }
-
     /// Plain and attention clauses in reading order. A blank clause is
     /// dropped, so a page with nothing to say shows no status at all.
     init(count: String? = nil, plain: String? = nil, attention: String? = nil) {

@@ -58,16 +58,14 @@ extension TranscriptionTaskManager {
         systemURL: URL?,
         splitLocalSpeakers: Bool = false,
         shouldRemoveTemporaryAudio: Bool = true,
-        shouldRemoveMicAudio: Bool? = nil,
-        shouldRemoveSystemAudio: Bool? = nil,
+        shouldRemoveMicAudio: Bool,
+        shouldRemoveSystemAudio: Bool,
         sourceFailedTranscriptionId: UUID? = nil,
         clips: [SpeakerNamingEntry],
         importedRecoverySession: (any ImportedTranscriptionRecoverySession)? = nil,
-        requestId: UUID? = nil,
+        requestId: UUID,
         inputSnapshot: RetainedAudioInputSnapshot? = nil
     ) {
-        let removeMicAudio = shouldRemoveMicAudio ?? shouldRemoveTemporaryAudio
-        let removeSystemAudio = shouldRemoveSystemAudio ?? shouldRemoveTemporaryAudio
         let speakerDB = transcription.speakerDB
         let currentTranscriptDirectory = transcriptDirectoryProvider
         let clipsDirectory = transcription.speakerClipsDirectory
@@ -108,8 +106,7 @@ extension TranscriptionTaskManager {
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
             let requestIsCurrent = {
-                guard let requestId else { return true }
-                return TranscriptSaver.serializeTranscriptFileUpdate {
+                TranscriptSaver.serializeTranscriptFileUpdate {
                     self.speakerNamingRequestOwnership.isCurrent(
                         requestId: requestId,
                         transcriptId: transcriptId
@@ -203,8 +200,7 @@ extension TranscriptionTaskManager {
             var finalizedTranscriptData: Data?
             let finalizeTranscript = {
                 TranscriptSaver.serializeTranscriptFileUpdate {
-                    if let requestId,
-                       !self.speakerNamingRequestOwnership.isCurrent(
+                    if !self.speakerNamingRequestOwnership.isCurrent(
                         requestId: requestId,
                         transcriptId: transcriptId
                        ) {
@@ -468,8 +464,8 @@ extension TranscriptionTaskManager {
                         clips: clips,
                         micURL: micURL,
                         systemURL: systemURL,
-                        shouldRemoveMicAudio: removeMicAudio,
-                        shouldRemoveSystemAudio: removeSystemAudio,
+                        shouldRemoveMicAudio: shouldRemoveMicAudio,
+                        shouldRemoveSystemAudio: shouldRemoveSystemAudio,
                         importedRecoverySession: importedRecoverySession
                     )
                 case .metadataPublicationFailed:

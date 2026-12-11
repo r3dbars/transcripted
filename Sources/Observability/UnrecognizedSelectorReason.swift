@@ -18,7 +18,6 @@ enum UnrecognizedSelectorReason {
     struct Parsed: Equatable {
         let receiver: String
         let selector: String
-        let isClassMethod: Bool
     }
 
     static func parse(_ reason: String?) -> Parsed? {
@@ -29,12 +28,7 @@ enum UnrecognizedSelectorReason {
               open > reason.startIndex else { return nil }
 
         // The dispatch prefix immediately before '[' is '-' (instance) or '+' (class).
-        let isClassMethod: Bool
-        switch reason[reason.index(before: open)] {
-        case "+": isClassMethod = true
-        case "-": isClassMethod = false
-        default: return nil
-        }
+        guard "+-".contains(reason[reason.index(before: open)]) else { return nil }
 
         let inner = reason[reason.index(after: open)..<close]   // e.g. "NSButton someSelector:"
         let parts = inner.split(separator: " ", maxSplits: 1)
@@ -43,6 +37,6 @@ enum UnrecognizedSelectorReason {
         let selector = String(parts[1])
         guard !receiver.isEmpty, !selector.isEmpty else { return nil }
 
-        return Parsed(receiver: receiver, selector: selector, isClassMethod: isClassMethod)
+        return Parsed(receiver: receiver, selector: selector)
     }
 }

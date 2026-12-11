@@ -6,7 +6,6 @@ import Foundation
 /// writes the same preference from another process).
 enum CustomDictionaryPreferences {
     private static let rawTextKey = CustomDictionaryFormat.preferenceKey
-    static let maxRawTextLength = CustomDictionaryFormat.maxRawTextLength
 
     static func rawText(userDefaults: UserDefaults = .standard) -> String {
         userDefaults.string(forKey: rawTextKey) ?? ""
@@ -20,10 +19,6 @@ enum CustomDictionaryPreferences {
     ) -> String {
         CFPreferencesAppSynchronize(domain as CFString)
         return rawText(userDefaults: userDefaults)
-    }
-
-    static func setRawText(_ rawText: String, userDefaults: UserDefaults = .standard) {
-        userDefaults.set(clampedRawText(rawText), forKey: rawTextKey)
     }
 
     private static let parsedCacheLock = NSLock()

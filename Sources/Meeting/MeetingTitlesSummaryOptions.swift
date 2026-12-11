@@ -37,8 +37,6 @@ struct MeetingTitlesSummaryOptions: Equatable, Sendable {
         self.instruction = Self.cleanedInstruction(instruction)
     }
 
-    var isStandard: Bool { self == .standard }
-
     static func load(from defaults: UserDefaults) -> MeetingTitlesSummaryOptions {
         MeetingTitlesSummaryOptions(
             length: defaults.string(forKey: lengthKey).flatMap(MeetingTitlesSummaryLength.init(rawValue:)) ?? .short,

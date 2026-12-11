@@ -32,18 +32,8 @@ enum SecureLocalStorage {
         )
     }
 
-    static func openFileForReadingAndAppending(at file: URL) -> FileHandle? {
-        openOwnerOnlyFile(at: file, flags: O_RDWR | O_CREAT, lock: LOCK_EX)
-    }
-
     static func openExistingFileForReading(at file: URL) -> FileHandle? {
         openOwnerOnlyFile(at: file, flags: O_RDONLY, lock: LOCK_SH)
-    }
-
-    /// Opens an existing owner-only regular file without following symlinks.
-    /// Unlike the append helpers this never creates the leaf.
-    static func openExistingFileForReadingAndWriting(at file: URL) -> FileHandle? {
-        openOwnerOnlyFile(at: file, flags: O_RDWR, lock: LOCK_EX)
     }
 
     /// Creates or validates an owner-only directory without following any
@@ -203,109 +193,6 @@ enum SecureLocalStorage {
             createdSeconds = info.st_birthtimespec.tv_sec
             createdNanoseconds = info.st_birthtimespec.tv_nsec
         }
-    }
-
-    /// Makes an APFS copy-on-write snapshot of an owner-only regular file,
-    /// opens it, and immediately unlinks its name. The returned descriptor is
-    /// therefore unaffected by later path replacement or in-place writes to
-    /// the installed source inode.
-    static func openUnlinkedCloneForReading(at source: URL) -> FileHandle? {
-        openUnlinkedCloneForReading(at: source, fingerprint: nil)
-    }
-
-    /// `openUnlinkedCloneForReading(at:)` that also reports the source's
-    /// content fingerprint, taken on the same descriptor the clone is made
-    /// from while the directory lock is held: the clone holds exactly the
-    /// bytes that fingerprint describes.
-    static func openUnlinkedCloneForReading(
-        at source: URL,
-        fingerprint: UnsafeMutablePointer<FileContentFingerprint?>?
-    ) -> FileHandle? {
-        withLockedOwnerOnlySource(at: source) { directoryDescriptor, sourceDescriptor, info in
-            fingerprint?.pointee = FileContentFingerprint(info)
-            return cloneAndUnlink(sourceDescriptor, into: directoryDescriptor)
-        } ?? nil
-    }
-
-    /// The installed source's content fingerprint, read under the directory
-    /// lock with the same checks as `openUnlinkedCloneForReading`, without
-    /// cloning or changing anything.
-    static func contentFingerprint(ofOwnerOnlyFileAt source: URL) -> FileContentFingerprint? {
-        withLockedOwnerOnlySource(at: source) { _, _, info in FileContentFingerprint(info) }
-    }
-
-    /// A fresh unlinked read-only clone of an already open clone (for example
-    /// one `openUnlinkedCloneForReading` returned), made in `directory`. The
-    /// new descriptor has its own file offset and inode, and shares nothing
-    /// writable with any named file.
-    static func openUnlinkedClone(of handle: FileHandle, inDirectory directory: URL) -> FileHandle? {
-        guard let directoryDescriptor = secureDirectoryDescriptor(at: directory) else { return nil }
-        defer { close(directoryDescriptor) }
-        var info = stat()
-        guard flock(directoryDescriptor, LOCK_EX) == 0,
-              fstat(handle.fileDescriptor, &info) == 0,
-              info.st_mode & S_IFMT == S_IFREG,
-              info.st_uid == getuid(),
-              info.st_mode & 0o7777 == 0o400 || info.st_mode & 0o7777 == 0o600 else { return nil }
-        return cloneAndUnlink(handle.fileDescriptor, into: directoryDescriptor)
-    }
-
-    private static func withLockedOwnerOnlySource<T>(
-        at source: URL,
-        _ body: (_ directoryDescriptor: Int32, _ sourceDescriptor: Int32, _ info: stat) -> T
-    ) -> T? {
-        let directory = source.deletingLastPathComponent()
-        guard !source.lastPathComponent.isEmpty,
-              let directoryDescriptor = secureDirectoryDescriptor(at: directory) else { return nil }
-        defer { close(directoryDescriptor) }
-        guard flock(directoryDescriptor, LOCK_EX) == 0 else { return nil }
-
-        let sourceDescriptor = openat(
-            directoryDescriptor,
-            source.lastPathComponent,
-            O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC
-        )
-        guard sourceDescriptor >= 0 else { return nil }
-        defer { close(sourceDescriptor) }
-        var info = stat()
-        guard fstat(sourceDescriptor, &info) == 0,
-              info.st_mode & S_IFMT == S_IFREG,
-              info.st_uid == getuid(),
-              info.st_mode & 0o7777 == 0o600,
-              info.st_nlink > 0 else { return nil }
-        return body(directoryDescriptor, sourceDescriptor, info)
-    }
-
-    /// Clones `sourceDescriptor` into the locked directory, opens the clone
-    /// read-only at 0400, and unlinks its name before returning it.
-    private static func cloneAndUnlink(_ sourceDescriptor: Int32, into directoryDescriptor: Int32) -> FileHandle? {
-        let snapshotName = ".model-runtime-\(UUID().uuidString)"
-        guard fclonefileat(sourceDescriptor, directoryDescriptor, snapshotName, 0) == 0 else {
-            return nil
-        }
-        let snapshotDescriptor = openat(
-            directoryDescriptor,
-            snapshotName,
-            O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC
-        )
-        guard snapshotDescriptor >= 0 else {
-            _ = unlinkat(directoryDescriptor, snapshotName, 0)
-            return nil
-        }
-        var info = stat()
-        guard fstat(snapshotDescriptor, &info) == 0,
-              info.st_mode & 0o7777 == 0o400 || fchmod(snapshotDescriptor, 0o400) == 0,
-              fstat(snapshotDescriptor, &info) == 0,
-              info.st_mode & S_IFMT == S_IFREG,
-              info.st_uid == getuid(),
-              info.st_mode & 0o7777 == 0o400,
-              unlinkat(directoryDescriptor, snapshotName, 0) == 0,
-              clearNonblocking(snapshotDescriptor) else {
-            close(snapshotDescriptor)
-            _ = unlinkat(directoryDescriptor, snapshotName, 0)
-            return nil
-        }
-        return FileHandle(fileDescriptor: snapshotDescriptor, closeOnDealloc: true)
     }
 
     private static func openOwnerOnlyFile(

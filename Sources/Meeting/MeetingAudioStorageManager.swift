@@ -109,7 +109,7 @@ enum MeetingAudioStorageManager {
     ) async -> Bool {
         beginRetainedAudioMaintenance()
         defer { endRetainedAudioMaintenance() }
-        let audioDirectory = audioDirectoryURL(forTranscript: transcriptURL)
+        let audioDirectory = MeetingArtifactRenamer.audioDirectoryURL(for: transcriptURL)
         let didMix = await createPlaybackMixIfNeeded(
             in: audioDirectory,
             now: now,
@@ -363,10 +363,6 @@ enum MeetingAudioStorageManager {
     /// existing destination, move it into place, and restrict it to the owner.
     /// The temp file is always removed on cancellation or failure. The caller
     /// owns whether to delete or retain `sourceURL`.
-    ///
-    /// This is the single implementation shared by retained-audio compression
-    /// and failed-meeting audio promotion, which previously duplicated the whole
-    /// temp/convert/validate/move/cleanup flow.
     private static func convertWAVToM4AAtomically(
         sourceURL: URL,
         destinationURL: URL,
@@ -498,42 +494,33 @@ enum MeetingAudioStorageManager {
         )
     }
 
-    @discardableResult
-    static func removeStaleTemporaryAudioFiles(
+    private static func removeStaleTemporaryAudioFiles(
         in audioDirectory: URL,
         now: Date = Date(),
-        minimumAge: TimeInterval = staleTemporaryAudioAge,
         fileManager: FileManager = .default
-    ) -> Int {
-        guard isSafeNonSymlinkDirectory(audioDirectory, fileManager: fileManager) else { return 0 }
+    ) {
+        guard isSafeNonSymlinkDirectory(audioDirectory, fileManager: fileManager) else { return }
         guard let files = try? fileManager.contentsOfDirectory(
             at: audioDirectory,
             includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey],
             options: []
         ) else {
-            return 0
+            return
         }
 
-        var removedCount = 0
         for file in files where isStaleTemporaryAudioFile(
             file,
             now: now,
-            minimumAge: minimumAge,
+            minimumAge: staleTemporaryAudioAge,
             fileManager: fileManager
         ) {
             do {
                 try fileManager.removeItem(at: file)
-                removedCount += 1
             } catch {
                 reportMaintenanceFailure("stale_temp_cleanup", error)
                 continue
             }
         }
-        return removedCount
-    }
-
-    private static func audioDirectoryURL(forTranscript transcriptURL: URL) -> URL {
-        MeetingArtifactRenamer.audioDirectoryURL(for: transcriptURL)
     }
 
     private static func isWAVFile(_ url: URL, fileManager: FileManager) -> Bool {

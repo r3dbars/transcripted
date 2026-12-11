@@ -277,12 +277,11 @@ extension Audio {
             }
             guard sessionGeneration == recordingSessionGeneration else { return }
             do {
-                let selection = try pinnedMicrophoneReplacementLookupForTesting?(failedDeviceID)
-                    ?? MeetingInputDeviceLookup.preferredInputSelection(
-                        mode: meetingInputDeviceSelectionModeForCurrentRecording,
-                        preferredInputUID: meetingPreferredInputDeviceUIDForCurrentRecording,
-                        excludingDeviceID: failedDeviceID
-                    )
+                let selection = try MeetingInputDeviceLookup.preferredInputSelection(
+                    mode: meetingInputDeviceSelectionModeForCurrentRecording,
+                    preferredInputUID: meetingPreferredInputDeviceUIDForCurrentRecording,
+                    excludingDeviceID: failedDeviceID
+                )
                 guard selection.selectedInput.id != failedDeviceID else {
                     throw PinnedMicrophoneReplacementUnavailable()
                 }

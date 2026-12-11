@@ -2,7 +2,6 @@ import Combine
 import TranscriptedCore
 
 /// Meeting owns the live Core Audio backend; Support owns the bounded request.
-@available(macOS 26.0, *)
 @MainActor
 extension SystemAudioPermissionRequester {
     convenience init() {

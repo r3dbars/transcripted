@@ -8,13 +8,10 @@ enum RetentionTelemetry {
     private static let firstValuePrefix = "retentionFirstValueObserved."
     private static let lock = NSLock()
 
-    static func observeOnboarding(
-        previouslyCompleted: Bool,
-        now: Date = Date(),
-        userDefaults: UserDefaults = .standard,
-        isAutomatedLaunch: Bool = AutomatedLaunchEnvironment.isActive()
-    ) {
-        guard !isAutomatedLaunch, AnalyticsPreferences.isEnabled(userDefaults: userDefaults), !previouslyCompleted else { return }
+    static func observeOnboarding(previouslyCompleted: Bool) {
+        let now = Date()
+        let userDefaults = UserDefaults.standard
+        guard !AutomatedLaunchEnvironment.isActive(), AnalyticsPreferences.isEnabled(userDefaults: userDefaults), !previouslyCompleted else { return }
         lock.lock()
         defer { lock.unlock() }
         guard !userDefaults.bool(forKey: ActivationTelemetry.firstArtifactSavedTrackedKey),
@@ -22,9 +19,10 @@ enum RetentionTelemetry {
         userDefaults.set(now, forKey: onboardingStartedKey)
     }
 
-    static func completeOnboarding(now: Date = Date(), userDefaults: UserDefaults = .standard,
-                                   isAutomatedLaunch: Bool = AutomatedLaunchEnvironment.isActive()) {
-        guard !isAutomatedLaunch, AnalyticsPreferences.isEnabled(userDefaults: userDefaults) else { return }
+    static func completeOnboarding() {
+        let now = Date()
+        let userDefaults = UserDefaults.standard
+        guard !AutomatedLaunchEnvironment.isActive(), AnalyticsPreferences.isEnabled(userDefaults: userDefaults) else { return }
         lock.lock()
         defer { lock.unlock() }
         guard userDefaults.object(forKey: onboardingStartedKey) is Date,
@@ -54,10 +52,9 @@ enum RetentionTelemetry {
     static func firstValueProperties(
         artifactKind: ActivationTelemetry.ArtifactKind,
         now: Date = Date(),
-        userDefaults: UserDefaults = .standard,
-        isAutomatedLaunch: Bool = AutomatedLaunchEnvironment.isActive()
+        userDefaults: UserDefaults = .standard
     ) -> [String: String]? {
-        guard !isAutomatedLaunch, AnalyticsPreferences.isEnabled(userDefaults: userDefaults), artifactKind != .unknown else { return nil }
+        guard !AutomatedLaunchEnvironment.isActive(), AnalyticsPreferences.isEnabled(userDefaults: userDefaults), artifactKind != .unknown else { return nil }
         lock.lock()
         defer { lock.unlock() }
         let key = firstValuePrefix + artifactKind.rawValue

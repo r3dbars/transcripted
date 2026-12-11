@@ -19,10 +19,6 @@ enum DictationShortcutUpgrade {
     static let oneKeyReleaseVersion = "1.1.70"
     static let movedToRightOptionNoticeKey = "dictation-shortcut-moved-to-right-option-notice"
     static let movedToRightOptionNotice = "Dictation moved to Right Option"
-    static let movedToRightOptionNoticeIdentifier =
-        "transcripted.settings.general.dictation-key-moved-note"
-    static let movedToRightOptionNoticeDismissIdentifier =
-        "transcripted.settings.general.dictation-key-moved-note-dismiss"
     static let legacyHoldDefault = PhysicalDictationTriggerBinding(keyCode: UInt32(kVK_Function))
 
     static func rememberPreviousLaunchedVersion(

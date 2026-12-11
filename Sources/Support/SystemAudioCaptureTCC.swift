@@ -1,12 +1,4 @@
-import AppKit
-import AVFoundation
-import ApplicationServices
-import CoreAudio
-import Combine
-import EventKit
-#if canImport(TranscriptedCore)
-import TranscriptedCore
-#endif
+import Foundation
 
 enum SystemAudioCaptureTCCStatus: String, Equatable, Sendable {
     case authorized

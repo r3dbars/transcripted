@@ -4,18 +4,6 @@ import Foundation
 import TranscriptedCore
 #endif
 
-/// HAL and AX use this same monotonic host clock. The poll cadence's
-/// ContinuousClock is separate and never supplies a recording-file offset.
-struct CallSpeakerHostClock: Sendable {
-    var now: @Sendable () -> UInt64
-    var ticksPerSecond: Double
-
-    static let live = CallSpeakerHostClock(
-        now: { AudioGetCurrentHostTime() },
-        ticksPerSecond: AudioGetHostClockFrequency()
-    )
-}
-
 struct CallSpeakerReadTiming: Sendable, Equatable {
     let startHostTime: UInt64
     let endHostTime: UInt64
@@ -26,10 +14,12 @@ struct CallSpeakerReadTiming: Sendable, Equatable {
     }
 
     /// Called on the reader's serial queue around the AX operations only.
-    static func measure(clock: CallSpeakerHostClock, scan: () -> CallSpeakerReadResult) -> CallSpeakerReadResult {
-        let start = clock.now()
+    /// HAL and AX use this same monotonic host clock. The poll cadence's
+    /// ContinuousClock is separate and never supplies a recording-file offset.
+    static func measure(scan: () -> CallSpeakerReadResult) -> CallSpeakerReadResult {
+        let start = AudioGetCurrentHostTime()
         var result = scan()
-        result.timing = .init(startHostTime: start, endHostTime: clock.now())
+        result.timing = .init(startHostTime: start, endHostTime: AudioGetCurrentHostTime())
         return result
     }
 }

@@ -1,16 +1,5 @@
 import Foundation
 
-/// The model boundary. Tests hold individual operations open to prove
-/// ownership and cleanup without loading models or opening audio devices.
-protocol LiveMeetingCaptionRecognizing: Sendable {
-    func loadModels() async throws
-    func process(_ samples: [Float]) async throws
-    func partialTranscript() async -> String
-    func endOfUtteranceDetected() async -> Bool
-    func reset() async
-    func cleanup() async
-}
-
 /// Drives one FluidAudio streaming Parakeet EOU recognizer for one capture
 /// track. One per track: the recognizer holds a single decoder and endpoint
 /// state, so mixing mic and call audio would corrupt both.
@@ -44,11 +33,7 @@ actor LiveMeetingCaptionTrack {
     private let flushSamples: Int
 
     nonisolated let queue = LiveMeetingCaptionSampleQueue()
-    /// `eouDebounceMs: 0` closes at the end-of-utterance token itself.
-    /// FluidAudio's default waits ~1.3 s to confirm it, and its decoder skips
-    /// every chunk in that window, so speech resuming after a short pause was
-    /// never decoded.
-    private let manager: any LiveMeetingCaptionRecognizing
+    private let manager: FluidLiveMeetingCaptionRecognizer
     private var onEvent: (@Sendable (Event, Int) async -> Void)?
     private var eventSequence = 0
     private var shouldYield: (@Sendable () async -> Bool)?
@@ -60,8 +45,8 @@ actor LiveMeetingCaptionTrack {
 
     private let onFailure: @Sendable (String, String) -> Void
 
-    init(recognizer: any LiveMeetingCaptionRecognizing, feedSamples: Int = 5_120,
-         flushSamples: Int = 10_080, onFailure: @escaping @Sendable (String, String) -> Void = { _, _ in }) {
+    init(recognizer: FluidLiveMeetingCaptionRecognizer, feedSamples: Int,
+         flushSamples: Int, onFailure: @escaping @Sendable (String, String) -> Void) {
         precondition(feedSamples > 0 && flushSamples > 0)
         manager = recognizer
         self.feedSamples = feedSamples

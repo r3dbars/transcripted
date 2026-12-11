@@ -246,15 +246,10 @@ extension Audio {
         // A failed earlier attempt can leave no published graph. Rebuild from
         // scratch then; returning here would skip the attempt count, so the
         // watchdog would never give up and the meeting would record silence.
-        // The types are spelled out because older Swift toolchains infer the
-        // unannotated tuple's elements as non-optional and then reject the
-        // `if let` bindings below.
-        let graphSnapshot = withAudioGraphLock { () -> (AVAudioEngine?, AVAudioInputNode?, Bool) in
+        let (currentEngine, currentInputNode, currentVoiceProcessingEnabled) = withAudioGraphLock {
+            () -> (AVAudioEngine?, AVAudioInputNode?, Bool) in
             (self.engine, self.inputNode, self.voiceProcessingEnabled)
         }
-        let currentEngine: AVAudioEngine? = graphSnapshot.0
-        let currentInputNode: AVAudioInputNode? = graphSnapshot.1
-        let currentVoiceProcessingEnabled: Bool = graphSnapshot.2
 
         // Track device switch for health monitoring. Deliberate processing
         // restarts and the restart after the Mac wakes stay out of
@@ -267,7 +262,7 @@ extension Audio {
         // A fresh-graph retry after a failed in-place restart is the same
         // switch, so it is not counted twice.
         if !freshGraphRequested,
-           MicDeviceSwitchCountingPolicy.counts(reason: reason, afterSystemWake: afterSystemWake) {
+           reason == .deviceChange && !afterSystemWake {
             // Atomic read-modify-write: the SCK-path recovery-event
             // subscription can increment this same counter concurrently on
             // main (see `Audio.incrementDeviceSwitchCount()`), so a plain
@@ -376,8 +371,7 @@ extension Audio {
             } else {
                 unsettledGraph = try makeReadyMeetingInputGraph(
                     operation: "device_recovery",
-                    resetMeetingSelectionBeforeRetry: MicRecoveryRetryPolicy
-                        .shouldResetMeetingSelectionBeforeRetry(for: reason),
+                    resetMeetingSelectionBeforeRetry: reason == .deviceChange,
                     sessionGeneration: sessionGeneration,
                     routeWasUnstable: bluetoothInputWasSelected
                 )
@@ -663,18 +657,12 @@ extension Audio {
         let deadline = CACurrentMediaTime() + timeout
         while CACurrentMediaTime() < deadline {
             guard sessionGeneration == recordingSessionGeneration else { return false }
-            if MicRecoveryReadinessPolicy.deliveredNewBuffer(
-                before: previousBufferCount,
-                after: micBufferCount
-            ) {
+            if micBufferCount > previousBufferCount {
                 return true
             }
             Thread.sleep(forTimeInterval: 0.02)
         }
         guard sessionGeneration == recordingSessionGeneration else { return false }
-        return MicRecoveryReadinessPolicy.deliveredNewBuffer(
-            before: previousBufferCount,
-            after: micBufferCount
-        )
+        return micBufferCount > previousBufferCount
     }
 }

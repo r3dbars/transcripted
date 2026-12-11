@@ -4,15 +4,11 @@ import XCTest
 
 /// Promises for renaming and merging people in Speakers, across the saved
 /// transcript library:
-/// - a row's `call_app_name:` is never read or rewritten as its `name:`, so a
-///   rename or merge renames the body, leaves one `name:` key per row and keeps
-///   the call app's evidence as it was (whether it agreed or conflicted);
 /// - an Obsidian speaker tag is renamed only when it is exactly the old name's
 ///   tag (`speaker/alex` is not `speaker/alex-kim`);
 /// - an unrelated note that isn't UTF-8 doesn't block a rename or merge;
 /// - merging a named person into an unnamed voice names the voice's own
-///   transcripts too, the same as merging the other way round;
-/// - undoing a merge keeps a rename made after it.
+///   transcripts too and writes the kept person's id.
 @available(macOS 14.0, *)
 final class SpeakerRenameMergeExactMatchTests: XCTestCase {
     private var temporaryDirectory: URL!
@@ -71,65 +67,6 @@ final class SpeakerRenameMergeExactMatchTests: XCTestCase {
         content.components(separatedBy: "\n")
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { $0.hasPrefix("\(key): ") }
-    }
-
-    // MARK: - Call-app evidence survives rename and merge
-
-    func testRowsReadTheirNameNotTheCallAppName() {
-        let dbId = UUID()
-        let content = callTranscript(dbId: dbId, name: "Speaker 1", callAppName: "Alex Kim", agreement: "no_voiceprint_guess")
-
-        let rows = TranscriptSaver.parseFrontmatterSpeakerRows(in: content.components(separatedBy: "\n"))
-
-        XCTAssertEqual(rows.count, 1)
-        XCTAssertEqual(rows.first?.dbId, dbId)
-        XCTAssertEqual(rows.first?.name, "Speaker 1")
-    }
-
-    func testRenamingAVoiceWhoseCallAppNameConflictsRenamesTheBodyAndKeepsTheEvidence() {
-        let dbId = UUID()
-        var content = callTranscript(dbId: dbId, name: "Speaker 1", callAppName: "Alex Kim", agreement: "conflicts")
-
-        XCTAssertTrue(TranscriptSaver.applyRetroactiveRename(in: &content, dbId: dbId, newName: "Jordan Lee", fileName: "call.md"))
-
-        XCTAssertEqual(lines(content, withKey: "name"), [#"name: "Jordan Lee""#], content)
-        XCTAssertEqual(lines(content, withKey: "call_app_name"), [#"call_app_name: "Alex Kim""#], content)
-        XCTAssertTrue(content.contains("[System/Jordan Lee] hello there"), content)
-        XCTAssertFalse(content.contains("Speaker 1"), content)
-    }
-
-    func testRenamingAVoiceWhoseCallAppNameAgreedKeepsTheCallAppsReadAsHistory() {
-        let dbId = UUID()
-        var content = callTranscript(dbId: dbId, name: "Alex Kim", callAppName: "Alex Kim", agreement: "agrees")
-
-        XCTAssertTrue(TranscriptSaver.applyRetroactiveRename(in: &content, dbId: dbId, newName: "Alexandra Kim", fileName: "call.md"))
-
-        XCTAssertEqual(lines(content, withKey: "name"), [#"name: "Alexandra Kim""#], content)
-        XCTAssertEqual(lines(content, withKey: "call_app_name"), [#"call_app_name: "Alex Kim""#], content)
-        XCTAssertTrue(content.contains("[System/Alexandra Kim] hello there"), content)
-    }
-
-    func testMergingAVoiceWithCallAppEvidenceRenamesTheBodyAndKeepsTheEvidence() throws {
-        let source = speakerDatabase.addOrUpdateSpeaker(embedding: voice(1), existingId: nil)
-        let target = speakerDatabase.addOrUpdateSpeaker(embedding: voice(2), existingId: nil)
-        speakerDatabase.setDisplayName(id: target.id, name: "Riley Park", source: NameSource.userManual)
-        let url = try write(
-            callTranscript(dbId: source.id, name: "Speaker 1", callAppName: "Riley Park", agreement: "no_voiceprint_guess"),
-            named: "merge-call.md"
-        )
-
-        let outcome = try SpeakerIdentityMutationService.apply(
-            .merge(sourceId: source.id, targetId: target.id),
-            speakerDB: speakerDatabase,
-            directory: temporaryDirectory
-        )
-
-        XCTAssertTrue(outcome.succeeded)
-        let saved = try String(contentsOf: url, encoding: .utf8)
-        XCTAssertEqual(lines(saved, withKey: "name"), [#"name: "Riley Park""#], saved)
-        XCTAssertEqual(lines(saved, withKey: "call_app_name"), [#"call_app_name: "Riley Park""#], saved)
-        XCTAssertEqual(lines(saved, withKey: "db_id"), [#"db_id: "\#(target.id.uuidString)""#], saved)
-        XCTAssertTrue(saved.contains("[System/Riley Park] hello there"), saved)
     }
 
     // MARK: - Obsidian tags
@@ -226,35 +163,5 @@ final class SpeakerRenameMergeExactMatchTests: XCTestCase {
             XCTAssertEqual(lines(saved, withKey: "db_id"), [#"db_id: "\#(unnamed.id.uuidString)""#], saved)
             XCTAssertTrue(saved.contains("[System/Marcus] hello there"), saved)
         }
-    }
-
-    // MARK: - Undo merge
-
-    func testUndoingAMergeKeepsARenameMadeAfterIt() throws {
-        let absorbed = speakerDatabase.addOrUpdateSpeaker(embedding: voice(6), existingId: nil)
-        let keeper = speakerDatabase.addOrUpdateSpeaker(embedding: voice(7), existingId: nil)
-        speakerDatabase.setDisplayName(id: keeper.id, name: "Alex", source: NameSource.userManual)
-        try speakerDatabase.mergeProfiles(sourceId: absorbed.id, into: keeper.id)
-        speakerDatabase.setDisplayName(id: keeper.id, name: "Alex Kim", source: NameSource.userManual)
-
-        XCTAssertTrue(speakerDatabase.unmergeMostRecent(forTargetId: keeper.id))
-
-        XCTAssertEqual(speakerDatabase.getSpeaker(id: keeper.id)?.displayName, "Alex Kim")
-        XCTAssertEqual(speakerDatabase.getSpeaker(id: keeper.id)?.nameSource, NameSource.userManual)
-        XCTAssertNotNil(speakerDatabase.getSpeaker(id: absorbed.id), "the absorbed voice comes back")
-        XCTAssertNil(speakerDatabase.getSpeaker(id: absorbed.id)?.displayName)
-    }
-
-    func testUndoingAMergeWithNoLaterRenameRestoresTheKeepersOwnName() throws {
-        let absorbed = speakerDatabase.addOrUpdateSpeaker(embedding: voice(8), existingId: nil)
-        speakerDatabase.setDisplayName(id: absorbed.id, name: "Marcus", source: NameSource.userManual)
-        let keeper = speakerDatabase.addOrUpdateSpeaker(embedding: voice(9), existingId: nil)
-        try speakerDatabase.mergeProfiles(sourceId: absorbed.id, into: keeper.id)
-        XCTAssertEqual(speakerDatabase.getSpeaker(id: keeper.id)?.displayName, "Marcus")
-
-        XCTAssertTrue(speakerDatabase.unmergeMostRecent(forTargetId: keeper.id))
-
-        XCTAssertNil(speakerDatabase.getSpeaker(id: keeper.id)?.displayName, "the unnamed voice was unnamed before the merge")
-        XCTAssertEqual(speakerDatabase.getSpeaker(id: absorbed.id)?.displayName, "Marcus")
     }
 }

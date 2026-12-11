@@ -11,12 +11,12 @@ import SwiftUI
 ///    recent agent activity from the local log, then a collapsed "Folders & CLI".
 struct AgentConnectionSettingsPage: View {
     let writingController: WritingController
-    var isWindowOpen: Bool = true
+    let isWindowOpen: Bool
 
     @StateObject private var searchModel: SearchSettingsViewModel
     @StateObject private var activity: AgentActivityModel
 
-    init(writingController: WritingController, isWindowOpen: Bool = true) {
+    init(writingController: WritingController, isWindowOpen: Bool) {
         self.writingController = writingController
         self.isWindowOpen = isWindowOpen
         _searchModel = StateObject(wrappedValue: SearchSettingsViewModel(writingController: writingController))
@@ -328,7 +328,6 @@ struct AgentConnectionSettingsPage: View {
                 )
                 ActivationTelemetry.trackAgentPromptAction(
                     promptKind: .localAgentPrompt,
-                    actionKind: .copied,
                     agentTarget: .localAgent,
                     surface: .agentSettings
                 )
@@ -586,26 +585,9 @@ struct AgentConnectionSettingsPage: View {
         priorStatus: ActivationTelemetry.AgentSetupPriorStatus,
         result: ActivationTelemetry.AgentSetupResult
     ) {
-        let setupKind: ActivationTelemetry.AgentSetupKind
-        let agentTarget: ActivationTelemetry.AgentTarget
-        switch agent {
-        case .claudeDesktop:
-            setupKind = .claudeDesktop
-            agentTarget = .claudeDesktop
-        case .claudeCode:
-            setupKind = .claudeCode
-            agentTarget = .claudeCode
-        case .codex:
-            setupKind = .codexTools
-            agentTarget = .codex
-        case .cursor:
-            setupKind = .cursor
-            agentTarget = .cursor
-        }
-
         ActivationTelemetry.trackAgentSetupCTA(
-            setupKind: setupKind,
-            agentTarget: agentTarget,
+            setupKind: AgentSetupLifecycleTelemetry.setupKind(for: agent),
+            agentTarget: AgentSetupLifecycleTelemetry.agentTarget(for: agent),
             surface: .agentSettings,
             priorStatus: priorStatus,
             result: result
@@ -620,14 +602,10 @@ struct AgentConnectionSettingsPage: View {
         pasteboard.setString(text, forType: .string)
 
         guard let copiedFlag else { return }
-        showCopiedFeedback(copiedFlag)
-    }
-
-    private func showCopiedFeedback(_ flag: Binding<Bool>) {
-        flag.wrappedValue = true
+        copiedFlag.wrappedValue = true
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
-            flag.wrappedValue = false
+            copiedFlag.wrappedValue = false
         }
     }
 

@@ -11,10 +11,6 @@ extension Audio {
 
     // MARK: - Mic Audio Level
 
-    func calculateLevel(buffer: AVAudioPCMBuffer) {
-        publishMicLevel(normalizedRMSLevel(buffer: buffer))
-    }
-
     func publishMicLevel(_ measurement: @autoclosure () -> Float) {
         // Mic buffers arrive ~12x/s; publishing each one fans two @Published
         // mutations out through the capture bridge into SwiftUI observers, so
@@ -51,10 +47,6 @@ extension Audio {
         }
     }
 
-    func linearPeak(buffer: AVAudioPCMBuffer) -> Float {
-        Self.linearPeak(buffer: buffer)
-    }
-
     static func linearPeak(buffer: AVAudioPCMBuffer) -> Float {
         let frameCount = vDSP_Length(buffer.frameLength)
         guard frameCount > 0,
@@ -79,10 +71,6 @@ extension Audio {
             peak = max(peak, channelPeak)
         }
         return peak.isFinite ? peak : 0
-    }
-
-    func normalizedRMSLevel(buffer: AVAudioPCMBuffer) -> Float {
-        Self.normalizedRMSLevel(buffer: buffer)
     }
 
     static func normalizedRMSLevel(buffer: AVAudioPCMBuffer) -> Float {
@@ -120,8 +108,6 @@ extension Audio {
     // MARK: - Silence Detection
 
     /// Updates silence tracking based on current audio level.
-    /// `now` is injectable so tests can drive deterministic transitions; production
-    /// callers omit it and get the wall-clock time at the call, unchanged.
     func updateSilenceTracking(currentLevel: Float, now: Date = Date()) {
         if currentLevel > silenceThreshold {
             // Audio detected - reset silence tracking
@@ -144,7 +130,6 @@ extension Audio {
     }
 
     /// Reset silence tracking (call when recording starts).
-    /// `now` is injectable for deterministic tests; production callers omit it.
     func resetSilenceTracking(now: Date = Date()) {
         lastNonSilentTime = now
         silenceDuration = 0
@@ -160,12 +145,11 @@ extension Audio {
     static let systemLevelPublishInterval: CFTimeInterval = 0.13
 
     func calculateSystemLevel(buffer: AVAudioPCMBuffer) {
-        recordSystemSignalPeak(linearPeak(buffer: buffer))
+        recordSystemSignalPeak(Self.linearPeak(buffer: buffer))
 
         // System buffers land far more often than mic buffers. A time gate
         // like the mic path's, so the visualizer history publishes on a fixed
-        // cadence instead of per callback (the old every-4th-callback counter
-        // still updated ~24x/s).
+        // cadence instead of per callback.
         let shouldProcess: Bool = systemLevelLock.withLock {
             let now = CACurrentMediaTime()
             guard now - lastSystemLevelPublishTime >= Audio.systemLevelPublishInterval else { return false }
@@ -174,7 +158,7 @@ extension Audio {
         }
         guard shouldProcess else { return }
 
-        let level = normalizedRMSLevel(buffer: buffer)
+        let level = Self.normalizedRMSLevel(buffer: buffer)
 
         // Track system audio silence for warning indicator
         updateSystemAudioSilenceTracking(peakLevel: level)

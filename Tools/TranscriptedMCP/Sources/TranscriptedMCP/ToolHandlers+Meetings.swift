@@ -16,7 +16,7 @@ func handleListMeetings(params: CallTool.Parameters, index: TranscriptIndex, mee
     for i in results.indices {
         guard let mdURL = resolveRegularMeetingFile(named: results[i].filename, inResolvedRoots: resolvedRoots) else { continue }
         if let content = CaptureMarkdown.readFrontmatterPrefix(of: mdURL) {
-            results[i].title = extractTitle(from: content) ?? results[i].filename
+            results[i].title = CaptureMarkdown.displayTitle(from: content) ?? results[i].filename
         }
     }
 
@@ -33,13 +33,6 @@ func handleListMeetings(params: CallTool.Parameters, index: TranscriptIndex, mee
 
     let json = try JSONEncoder.pretty.encode(results)
     return textResult(String(data: json, encoding: .utf8) ?? "[]")
-}
-
-/// Extract title from markdown YAML frontmatter
-/// The meeting title agents see: the person's or calendar's title, else the
-/// on-device title, else the app's (`CaptureMarkdown.displayTitle`).
-func extractTitle(from content: String) -> String? {
-    CaptureMarkdown.displayTitle(from: content)
 }
 
 /// Returns non-empty transcript dialogue lines from the `## Full Transcript` section, filtering boilerplate.
@@ -71,13 +64,12 @@ func handleReadMeeting(params: CallTool.Parameters, meetingDirs: [URL], time: MC
     let offset = read.offset
     let limit = read.limit
     let paginationRequested = limit != nil || offset > 0
-    let window = MeetingWindowContext(time: time, notices: read.notices)
     if let pointer = CaptureFileSuggestions.otherToolMessage(for: filename, kind: .meeting) {
         return invalidAgentCaptureQueryInputResult(pointer)
     }
 
     let mdURL: URL
-    switch PathSecurity.resolveReadableFile(named: filename, appendingExtension: "md", in: meetingDirs) {
+    switch CapturePathSecurity.resolveReadableFile(named: filename, appendingExtension: "md", in: meetingDirs) {
     case .valid(let url):
         mdURL = url
     case .missing:
@@ -114,7 +106,7 @@ func handleReadMeeting(params: CallTool.Parameters, meetingDirs: [URL], time: MC
         }
         return try meetingTranscriptPageResult(
             parsed: parsed, content: content, filename: filename,
-            offset: offset, limit: limit, includeFrontmatter: false, rawFallback: raw, window: window
+            offset: offset, limit: limit, includeFrontmatter: false, rawFallback: raw, time: time, notices: read.notices
         )
 
     case "speakers":
@@ -151,15 +143,9 @@ func handleReadMeeting(params: CallTool.Parameters, meetingDirs: [URL], time: MC
         }
         return try meetingTranscriptPageResult(
             parsed: parsed, content: content, filename: filename,
-            offset: offset, limit: limit, includeFrontmatter: true, rawFallback: content, window: window
+            offset: offset, limit: limit, includeFrontmatter: true, rawFallback: content, time: time, notices: read.notices
         )
     }
-}
-
-/// Time and argument notices a paginated meeting window carries.
-private struct MeetingWindowContext {
-    let time: MCPTimeContext
-    let notices: [String]
 }
 
 /// Bounded transcript read: frontmatter metadata plus one utterance window and
@@ -174,7 +160,8 @@ private func meetingTranscriptPageResult(
     limit: Int?,
     includeFrontmatter: Bool,
     rawFallback: String,
-    window: MeetingWindowContext
+    time: MCPTimeContext,
+    notices: [String]
 ) throws -> CallTool.Result {
     guard let parsed, !parsed.utterances.isEmpty else {
         trackAgentCaptureQueryObserved(
@@ -239,8 +226,8 @@ private func meetingTranscriptPageResult(
         nextOffset: nextOffset,
         hint: hint,
         utterances: utterances,
-        datetime: window.time.localTimestamp(parsed.datetime),
-        notices: window.notices.isEmpty ? nil : window.notices
+        datetime: time.localTimestamp(parsed.datetime),
+        notices: notices.isEmpty ? nil : notices
     )
 
     let json = try JSONEncoder.pretty.encode(page)
@@ -255,11 +242,6 @@ private func meetingTranscriptPageResult(
 
 /// Raw YAML frontmatter block, matching the exact slice the speakers section
 /// has always returned (both fences plus the character after the closing one).
-///
-/// Internal (not private) so FrontmatterCorpusParityTests can pin this
-/// against the shared corpus in Tests/Fixtures/frontmatter-corpus/ — see
-/// that directory's README for why this fence-detection copy is one of
-/// three independent implementations audit W3-A is guarding against drift.
 func frontmatterBlock(of content: String) -> String? {
     guard content.count >= 8, content.hasPrefix("---"),
           let endRange = content.range(of: "\n---\n", range: content.index(content.startIndex, offsetBy: 3)..<content.endIndex) else {
@@ -287,7 +269,7 @@ private func resolvedMeetingRoots(_ meetingDirs: [URL]) -> [String] {
 
 /// Fast single-`lstat` lookup of `<filename>.md` inside pre-resolved meeting
 /// roots: rejects traversal, non-regular files, and symlinks identically to
-/// `PathSecurity.resolveReadableFile`, without repeating `realpath` per file.
+/// `CapturePathSecurity.resolveReadableFile`, without repeating `realpath` per file.
 private func resolveRegularMeetingFile(named filename: String, inResolvedRoots roots: [String]) -> URL? {
     let candidateName = filename.hasSuffix(".md") ? filename : filename + ".md"
     guard !candidateName.isEmpty,
@@ -302,7 +284,7 @@ private func resolveRegularMeetingFile(named filename: String, inResolvedRoots r
         var info = stat()
         if lstat(path, &info) == 0 {
             // Fail closed on symlinks or non-regular entries in an earlier root,
-            // matching PathSecurity.resolveReadableFile.
+            // matching CapturePathSecurity.resolveReadableFile.
             return (info.st_mode & S_IFMT) == S_IFREG
                 ? URL(fileURLWithPath: path, isDirectory: false)
                 : nil
@@ -314,7 +296,7 @@ private func resolveRegularMeetingFile(named filename: String, inResolvedRoots r
 /// Frontmatter title for a meeting markdown file, or nil when the file is
 /// unreadable or its frontmatter has no title.
 func frontmatterMeetingTitle(for filename: String, meetingDirs: [URL]) -> String? {
-    guard case .valid(let mdURL) = PathSecurity.resolveReadableFile(
+    guard case .valid(let mdURL) = CapturePathSecurity.resolveReadableFile(
         named: filename,
         appendingExtension: "md",
         in: meetingDirs
@@ -322,7 +304,7 @@ func frontmatterMeetingTitle(for filename: String, meetingDirs: [URL]) -> String
     let content = CaptureMarkdown.readFrontmatterPrefix(of: mdURL) else {
         return nil
     }
-    return extractTitle(from: content)
+    return CaptureMarkdown.displayTitle(from: content)
 }
 
 /// Read each meeting at most once per response. Missing titles stay absent so
@@ -333,7 +315,7 @@ func frontmatterMeetingTitles(for filenames: [String], meetingDirs: [URL]) -> [S
     for filename in Set(filenames) {
         if let mdURL = resolveRegularMeetingFile(named: filename, inResolvedRoots: roots),
            let content = CaptureMarkdown.readFrontmatterPrefix(of: mdURL),
-           let title = extractTitle(from: content) {
+           let title = CaptureMarkdown.displayTitle(from: content) {
             titles[filename] = title
         }
     }

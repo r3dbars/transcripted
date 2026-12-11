@@ -5,19 +5,6 @@ import AVFoundation
 import Combine
 import Foundation
 
-/// What the controller needs from a player. `AVDictationAudioPlayer` is the
-/// real one; tests pass a fake.
-@MainActor
-protocol DictationAudioPlayback: AnyObject {
-    var duration: TimeInterval { get }
-    var currentTime: TimeInterval { get set }
-    /// Called once when playback reaches the end.
-    var onFinish: (() -> Void)? { get set }
-    func play() -> Bool
-    func pause()
-    func stop()
-}
-
 /// Owns the page's single player. Starting a take stops whatever was
 /// playing; pausing keeps the player open; reaching the end, `stop()`, or
 /// leaving the page folds the card back to its resting bar.
@@ -38,12 +25,7 @@ final class DictationPlaybackController: ObservableObject {
     }
 
     @Published private(set) var session: Session?
-    private var player: DictationAudioPlayback?
-    private let makePlayer: @MainActor (URL) throws -> DictationAudioPlayback
-
-    init(makePlayer: @escaping @MainActor (URL) throws -> DictationAudioPlayback = { try AVDictationAudioPlayer(url: $0) }) {
-        self.makePlayer = makePlayer
-    }
+    private var player: AVDictationAudioPlayer?
 
     func isActive(_ entryID: String) -> Bool {
         session?.entryID == entryID
@@ -75,7 +57,7 @@ final class DictationPlaybackController: ObservableObject {
         }
 
         stop()
-        guard let url = resolveURL(), let newPlayer = try? makePlayer(url) else { return false }
+        guard let url = resolveURL(), let newPlayer = try? AVDictationAudioPlayer(url: url) else { return false }
         newPlayer.onFinish = { [weak self, weak newPlayer] in
             guard let self, let newPlayer, self.player === newPlayer else { return }
             self.stop()
@@ -133,9 +115,9 @@ final class DictationPlaybackController: ObservableObject {
     }
 }
 
-/// `AVAudioPlayer` behind `DictationAudioPlayback`.
+/// `AVAudioPlayer` for the controller.
 @MainActor
-final class AVDictationAudioPlayer: NSObject, DictationAudioPlayback, AVAudioPlayerDelegate {
+final class AVDictationAudioPlayer: NSObject, AVAudioPlayerDelegate {
     private let player: AVAudioPlayer
     var onFinish: (() -> Void)?
 

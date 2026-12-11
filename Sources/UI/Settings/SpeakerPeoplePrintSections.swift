@@ -21,8 +21,7 @@ struct SpeakerPrintSectionsView: View {
         // moved the scroll under the reader on macOS 26.6: a LazyVStack per
         // section hung it mid-scroll (and jumped back on macOS 27), and one
         // LazyVStack, with Section headers or with the titles as plain items,
-        // still jumped back about 1,400 pt now and then while it placed rows
-        // (scripts/dev/test-speakers-directory-scroll.sh).
+        // still jumped back about 1,400 pt now and then while it placed rows.
         VStack(alignment: .leading, spacing: 18) {
             ForEach(sections, id: \.section) { entry in
                 VStack(alignment: .leading, spacing: 2) {

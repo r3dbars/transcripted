@@ -3,13 +3,7 @@ import Foundation
 
 // MARK: - Meeting list filtering
 
-/// Foundation-pure matching for the Home meetings filter box.
-///
-/// The Home meetings list filter matches the user's query against each
-/// meeting's metadata (title, a derived date string, and named speakers) so
-/// filtering stays cheap and never reads transcript bodies off disk. The
-/// decision lives here so it can be fast-tested; `HomeMeetingSearchIndex` and
-/// `TranscriptedSettingsView` call in.
+/// Home meetings filter: metadata only, never transcript bodies.
 enum HomeMeetingListFilter {
     /// Returns true when every whitespace-separated token in `query` appears in
     /// at least one of `fields` (case- and diacritic-insensitive). An empty or
@@ -18,16 +12,12 @@ enum HomeMeetingListFilter {
         matches(tokens: tokens(in: query), haystack: haystack(for: fields))
     }
 
-    /// The query split into the whitespace-separated tokens `matches` ANDs.
     static func tokens(in query: String) -> [String] {
         query
             .split(whereSeparator: { $0.isWhitespace })
             .map(String.init)
     }
 
-    /// The single string `matches` searches for a set of fields. Callers that
-    /// match one row against many queries (the Home search index) build it
-    /// once per row.
     static func haystack(for fields: [String]) -> String {
         fields.joined(separator: "\n")
     }

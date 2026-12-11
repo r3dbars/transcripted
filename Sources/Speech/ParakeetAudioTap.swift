@@ -7,10 +7,6 @@
 // new captures, logging, locks, and ObjC calls; it only appends into
 // `pendingSamples` under `pendingSamplesLock` and hops to the main actor
 // for events and the level meter.
-//
-// These are internal collaborator methods on ParakeetEngine. ParakeetEngine
-// (ParakeetEngine.swift) stays the public-API owner and @MainActor home for
-// the state; this file only groups one slice of its implementation.
 
 @preconcurrency import AVFoundation
 import Foundation

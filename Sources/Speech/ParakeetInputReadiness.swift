@@ -5,10 +5,6 @@
 //
 // Pinned-microphone dictation takes its early branch before any engine
 // work here, so a Bluetooth default input is never bound by prewarm.
-//
-// These are internal collaborator methods on ParakeetEngine. ParakeetEngine
-// (ParakeetEngine.swift) stays the public-API owner and @MainActor home for
-// the state; this file only groups one slice of its implementation.
 
 @preconcurrency import AVFoundation
 import Foundation

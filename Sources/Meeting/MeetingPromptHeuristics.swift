@@ -592,22 +592,19 @@ enum MeetingPromptHeuristics {
         now: Date,
         meetingShortcut: String
     ) -> RuntimeMeetingPromptPresentation? {
+        let score: Int
         if isFrontmost {
-            return RuntimeMeetingPromptPresentation(
-                title: "\(providerName) is open",
-                detail: runtimeReminderDetail(meetingShortcut: meetingShortcut),
-                score: 4
-            )
+            score = 4
+        } else {
+            guard let lastActiveAt else { return nil }
+            let age = now.timeIntervalSince(lastActiveAt)
+            guard age >= 0, age <= runtimeActivityFreshness else { return nil }
+            score = 3
         }
-
-        guard let lastActiveAt else { return nil }
-        let age = now.timeIntervalSince(lastActiveAt)
-        guard age >= 0, age <= runtimeActivityFreshness else { return nil }
-
         return RuntimeMeetingPromptPresentation(
             title: "\(providerName) is open",
             detail: runtimeReminderDetail(meetingShortcut: meetingShortcut),
-            score: 3
+            score: score
         )
     }
 
@@ -622,7 +619,7 @@ enum MeetingPromptHeuristics {
     static func micInputPresentation(title: String, meetingShortcut: String) -> RuntimeMeetingPromptPresentation {
         RuntimeMeetingPromptPresentation(
             title: title,
-            detail: "Or press \(meetingShortcut) anytime.",
+            detail: runtimeReminderDetail(meetingShortcut: meetingShortcut),
             score: micInputPromptScore
         )
     }

@@ -287,16 +287,6 @@ extension SpeakerDatabase {
         try queue.sync { try write() }
     }
 
-    /// The meeting id a confirmation for `transcriptId` counts toward.
-    public func confirmationWouldIncreaseCount(profileId: UUID, transcriptId: UUID, meetingId: UUID? = nil) throws -> Bool {
-        let read = {
-            let key = try meetingId?.uuidString ?? self.confirmationMeetingIdImpl(for: transcriptId)
-            return try !self.confirmationExistsImpl(profileId: profileId, transcriptId: key)
-        }
-        if isExecutingOnQueue { return try read() }
-        return try queue.sync { try read() }
-    }
-
     /// All profile IDs that already have a confirmation recorded for this
     /// recording (`meetingId` when provided, else the aliased meeting id for
     /// `transcriptId`). Single indexed lookup replacing per-profile queries.

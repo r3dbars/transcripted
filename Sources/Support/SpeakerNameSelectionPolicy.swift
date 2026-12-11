@@ -109,34 +109,6 @@ enum SpeakerNameSelectionPolicy {
             .map { $0.label }
     }
 
-    static func completedLabel<Option>(
-        for partial: String,
-        labels: [String],
-        optionsByLabel: [String: Option],
-        displayName: (Option) -> String,
-        callCount: (Option) -> Int
-    ) -> String? {
-        let normalizedPartial = normalizedSearchText(partial)
-        guard !normalizedPartial.isEmpty else { return nil }
-
-        let matches = sortedLabels(
-            matching: partial,
-            labels: labels,
-            optionsByLabel: optionsByLabel,
-            displayName: displayName,
-            callCount: callCount
-        )
-
-        let prefixMatches = matches.filter { label in
-            let name = optionsByLabel[label].map(displayName) ?? label
-            return normalizedSearchText(name).hasPrefix(normalizedPartial)
-                || normalizedSearchText(label).hasPrefix(normalizedPartial)
-        }
-
-        guard prefixMatches.count == 1 else { return nil }
-        return prefixMatches[0]
-    }
-
     static func option<Option>(
         matching input: String,
         optionsByLabel: [String: Option],

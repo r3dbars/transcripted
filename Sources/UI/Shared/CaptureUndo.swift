@@ -34,10 +34,6 @@ enum CaptureUndoMessage {
 final class CaptureUndoManager: ObservableObject {
     static let shared = CaptureUndoManager()
 
-    /// `nonisolated` because it is a plain constant used in a default
-    /// argument expression, which is evaluated outside actor isolation.
-    nonisolated static let defaultGraceWindow: TimeInterval = 6
-
     @Published private(set) var offers: [UndoOffer] = []
 
     private var pending: [String: PendingUndo] = [:]
@@ -45,16 +41,9 @@ final class CaptureUndoManager: ObservableObject {
     private var pausedRemaining: [String: TimeInterval] = [:]
     /// Off-main work making finalized deletes permanent, still running.
     private var permanentWork: [UUID: Task<Void, Never>] = [:]
-    private let graceWindow: TimeInterval
-    private let now: () -> Date
+    private let graceWindow: TimeInterval = 6
 
-    init(
-        graceWindow: TimeInterval = CaptureUndoManager.defaultGraceWindow,
-        now: @escaping () -> Date = Date.init
-    ) {
-        self.graceWindow = graceWindow
-        self.now = now
-    }
+    private init() {}
 
     /// True while `id` still has a live undo offer.
     func isPending(_ id: String) -> Bool {
@@ -68,7 +57,7 @@ final class CaptureUndoManager: ObservableObject {
     /// Hover freezes the remaining grace period until the pointer leaves.
     func pause(_ id: String) {
         guard pausedRemaining[id] == nil, let offer = offer(for: id) else { return }
-        let remaining = offer.expiresAt.timeIntervalSince(now())
+        let remaining = offer.expiresAt.timeIntervalSince(Date())
         guard remaining > 0 else {
             finalize(id)
             return
@@ -81,12 +70,11 @@ final class CaptureUndoManager: ObservableObject {
         guard let index = offers.firstIndex(where: { $0.id == id }),
               let remaining = pausedRemaining.removeValue(forKey: id) else { return }
         let offer = offers[index]
-        offers[index] = UndoOffer(id: id, message: offer.message, expiresAt: now().addingTimeInterval(remaining))
+        offers[index] = UndoOffer(id: id, message: offer.message, expiresAt: Date().addingTimeInterval(remaining))
         scheduleExpiration(id, after: remaining)
     }
 
     func remainingFraction(for offer: UndoOffer, at date: Date) -> Double {
-        guard graceWindow > 0 else { return 0 }
         let remaining = pausedRemaining[offer.id] ?? offer.expiresAt.timeIntervalSince(date)
         return min(1, max(0, remaining / graceWindow))
     }
@@ -170,7 +158,7 @@ final class CaptureUndoManager: ObservableObject {
         finalize: @escaping () -> Void,
         makePermanent: (@Sendable () -> Void)?
     ) -> UndoOffer {
-        let offer = UndoOffer(id: id, message: message, expiresAt: now().addingTimeInterval(graceWindow))
+        let offer = UndoOffer(id: id, message: message, expiresAt: Date().addingTimeInterval(graceWindow))
         pending[id] = PendingUndo(revert: revert, finalize: finalize, makePermanent: makePermanent)
         offers.append(offer)
         scheduleExpiration(id, after: graceWindow)

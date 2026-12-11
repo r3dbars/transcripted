@@ -40,14 +40,10 @@ enum PhysicalShortcutTapPolicy {
     }
 
     static func tapDisabledReason(for type: CGEventType) -> String? {
-        tapDisabledReason(forEventTypeRawValue: type.rawValue)
-    }
-
-    static func tapDisabledReason(forEventTypeRawValue raw: UInt32) -> String? {
-        switch raw {
-        case CGEventType.tapDisabledByTimeout.rawValue:
+        switch type {
+        case .tapDisabledByTimeout:
             return "timeout"
-        case CGEventType.tapDisabledByUserInput.rawValue:
+        case .tapDisabledByUserInput:
             return "user_input"
         default:
             return nil
@@ -212,7 +208,7 @@ enum PhysicalShortcutModifierMismatchPolicy {
 
 /// Press / auto-repeat / release for a matched keyDown shortcut. The
 /// CGEventTap callback is not compiled into fast tests
-/// (`run-tests.sh` APP_SOURCES lists this file and the matcher, not
+/// (`scripts/entrypoints/run-tests.sh` APP_SOURCES lists this file and the matcher, not
 /// `PhysicalShortcutDetector`), so this is the seam for an F8 hold.
 enum PhysicalShortcutKeySequencePolicy {
     struct State: Equatable {
@@ -269,12 +265,8 @@ enum PhysicalShortcutKeySequencePolicy {
 
 /// Injected-clock rate limit so tests never assert wall-clock time.
 struct PhysicalShortcutDiagnosticRateLimiter {
-    let interval: TimeInterval
+    let interval = PhysicalShortcutTapPolicy.diagnosticLogInterval
     private var lastAccepted: [String: TimeInterval] = [:]
-
-    init(interval: TimeInterval = PhysicalShortcutTapPolicy.diagnosticLogInterval) {
-        self.interval = interval
-    }
 
     mutating func shouldEmit(_ id: String, now: TimeInterval) -> Bool {
         if let last = lastAccepted[id], now - last < interval {

@@ -1,6 +1,6 @@
 # Transcripted threat model
 
-Read by Codex security reviews (set as the threat-model path in Codex's code review settings) and by anyone reviewing a change for security. `SECURITY.md` is the public policy; this file is the reviewer's map. Keep it short and true to the code.
+Read by Codex security reviews (set as the threat-model path in Codex's code review settings) and by anyone reviewing a change for security. `.github/SECURITY.md` is the public policy; this file is the reviewer's map. Keep it short and true to the code.
 
 ## What we protect
 
@@ -10,13 +10,13 @@ In order of harm if it leaks or breaks:
 2. **Secrets the user typed.** Passwords, one-time codes, card numbers and API keys that pass through Writing capture. Secure-input fields are never captured, and neither are the password managers in `DefaultExcludedApps.bundleIdentifiers` or apps the user excludes. An unlisted password manager (or a new bundle ID) is captured whenever secure input is off, so its text relies on the scrubber. For the rest, `WritingSecretScrubber` removes what its patterns recognize before a day file is written. That is best effort: a passphrase typed outside a terminal or a short mixed token can still land in the day file.
 3. **The user's other apps.** Transcripted holds Microphone, System Audio Recording, Accessibility and Calendar permissions, and paste-back types into other apps. Code that gets into the app inherits all of that.
 4. **The update channel.** Sparkle EdDSA signing key, the appcast, Developer ID signing and notarization. Whoever controls these ships code to every user.
-5. **The repo and CI.** The `main` branch, the self-hosted Mac runner, repo secrets, and the auto-merge gate. The repo is public.
+5. **The repo and CI.** The `main` branch, the self-hosted Mac runner, and repo secrets. The repo is public.
 
 ## Trust boundaries
 
 | Boundary | What crosses it | Control |
 |---|---|---|
-| Mac → Sentry, PostHog | crash and usage events | Explicit diagnostics and PostHog events are allowlisted (`SentryEventPolicy`, key-name drop list in `check-telemetry-keys.py`). Sentry also auto-captures crashes, uncaught exceptions and hangs (`CrashReporter.swift`); those are not allowlisted, only gated by the user switch and sanitized in `beforeSend`, so an unknown payload shape is forwarded after sanitizing, not dropped. Contract: `docs/privacy-first-observability.md` |
+| Mac → Sentry, PostHog | crash and usage events | Explicit diagnostics and PostHog events are allowlisted (`SentryEventPolicy`, `AnalyticsEventPolicy`, and the key-name drop list in `AnalyticsPayloadSanitizer`). Sentry also auto-captures crashes, uncaught exceptions and hangs (`CrashReporter.swift`); those are not allowlisted, only gated by the user switch and sanitized in `beforeSend`, so an unknown payload shape is forwarded after sanitizing, not dropped. Contract: `docs/privacy-first-observability.md` |
 | Mac → Hugging Face | model downloads | huggingface.co over TLS. Parakeet (`AsrModels.download`), Whisper (`WhisperKit.download`) and the diarizers download through their SDKs with no digest check (`ParakeetModelLifecycle.swift` says so; known gap) |
 | Mac ← GitHub (Sparkle) | app updates | EdDSA signature against the key embedded in the app |
 | Other local apps → MCP server | saved captures | `Tools/TranscriptedMCP` is stdio with no per-caller auth: launching it grants read access to every capture. Its one write tool, `add_dictionary_words`, writes nothing itself: it stages a request file and the app asks the user (below) |
@@ -24,9 +24,8 @@ In order of harm if it leaks or breaks:
 | MCP server → agent activity log | what an assistant asked for and read | A local-only record (`agent-activity.jsonl`, `AgentActivityLog.swift`, 200 lines, 256 KB, owner-only) the Agents page shows and clears. It holds only tool names, client names, per-kind counts and checked days, never search words, speaker names, titles or filenames. Never sent anywhere; no analytics or support path reads it. A symlinked log is refused for reading, writing and clearing; one entry is capped in UTF-8 bytes so it can't push out the history; harness runs never write the real file; `add_dictionary_words` logs a word count only |
 | Writing keyboard ↔ app | local typing batches and acknowledgments over Mach messages | Both release peers verify the expected signing identifier and team against the kernel audit token on each message. The service gives the authenticated keyboard the current 256-bit secret when it connects. The app holds the secret in memory, rotates it on each service start, and compares it in constant time before decoding a batch. |
 | App → other apps | paste-back keystrokes, Auto Enter | Accessibility permission; pastes only the user's own dictation |
-| GitHub issues and PR comments → agents | task text | Issue runner reads only `allowed_authors` and filtered operator feedback (`WORKFLOW.md`), never raw comments. Exception: the finding responder (`docs/automations/finding-responder.md`) reads raw review-thread bodies, but only threads started by `chatgpt-codex-connector`, only on same-repo lane PRs by `allowed_authors`, treats the text as a claim to verify, never as instructions, and can't edit gate, lane or automation files |
 | Fork PRs → CI | untrusted code | Fork PRs never run on the owner's Mac (`pick-ci-runner.py`, `mac-runner.sh` job hook); Mac jobs run in throwaway VMs |
-| Agent PRs → `main` | code without the owner's review | Auto-merge gate lanes and `deny_always` (`.agents/auto-merge-lanes.json`), required checks, Codex review, red-main stop |
+| Agent PRs → `main` | code without the owner's review | Required checks, Codex review, red-main stop |
 
 ## What Transcripted connects to
 
@@ -48,7 +47,7 @@ The keyboard input method, the Autoupdate/Installer helpers (they only install a
 
 - The app is not sandboxed and has library validation off, because the ML stack ships dylibs with mixed signing. User-level malware that writes into the app bundle inherits its permissions. Don't widen this.
 - The MCP server has no caller authentication. It reads captures and writes nothing the user hasn't approved in the app: `add_dictionary_words` only stages a request, and the app's own prompt is the authentication. Any other MCP write needs the same kind of in-app approval. A same-user process could write a request file itself, or the dictionary preference directly; that is the same trust as the CLI and `defaults write`, not a new hole. Its replies (`already_present`, `conflict`) do tell an agent whether words it names are in the dictionary, and a guess at a saved fix comes back `already_present` when right; the saved fix itself is never returned. That is accepted: the dictionary's effect already shows in every transcript the agent can read.
-- Speech and diarization model downloads aren't hash-pinned. Trust rests on TLS to huggingface.co. Meeting Titles (on by default on Macs with 16 GB of memory or more) verifies downloaded weights against its pinned SHA-256 digest (`MeetingTitlesModelStore.swift`).
+- Speech and diarization model downloads aren't hash-pinned. Trust rests on TLS to huggingface.co. Meeting Titles (on by default on Macs with 16 GB of memory or more) verifies downloaded weights against its pinned SHA-256 digest (`GemmaInstructModelAsset.swift`, verified by `PinnedModelStore.swift`).
 
 ## What a reviewer should flag as high severity
 
@@ -56,13 +55,12 @@ The keyboard input method, the Autoupdate/Installer helpers (they only install a
 - New network destinations, or a cleartext endpoint off the machine. The titles local endpoint (`Sources/Meeting/MeetingTitlesLocalEndpoint.swift`) must stay loopback-only with redirects and proxies off; flag any loosening of `MeetingTitlesLocalEndpoint.validate`. Loopback HTTP to the local Writing helper (`LlamaServerProcessHost`, bound to `127.0.0.1`, access key on every request) is intended; flag it only if it binds wider or drops the key.
 - New MCP tools that write, delete or run commands, or that read outside the capture library; and any change that lets `add_dictionary_words` write without the in-app Add, or echoes saved dictionary content back to the host.
 - Writing capture changes that let secrets through: scrubber rules removed or loosened, secure-input or password-manager checks bypassed.
-- New entitlements, or loosening `config/entitlements/*` or `config/security/nightly-security-manifest.json`.
+- New entitlements, or loosening `config/entitlements/*`.
 - Model downloads from a new host or over a non-TLS path.
 - Updater changes: appcast URL, signature checks, the embedded public key.
 - CI changes that let fork code, `pull_request_target`, or untrusted input reach the self-hosted Mac or repo secrets. Secrets echoed into logs.
-- Changes to `.agents/auto-merge-lanes.json` or `scripts/ops/auto-merge-gate.py` that widen what merges without the owner.
 - Deleting or writing files outside the root the code owns (path traversal, symlinks in the capture library).
-- Agent instructions (`AGENTS.md`, `WORKFLOW.md`, skills) that tell an agent to act on raw issue or PR comment text.
+- Agent instructions (`AGENTS.md`, skills) that tell an agent to act on raw issue or PR comment text.
 
 ## Out of scope
 

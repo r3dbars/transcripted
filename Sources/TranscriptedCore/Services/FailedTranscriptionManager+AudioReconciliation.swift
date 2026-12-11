@@ -1,10 +1,5 @@
 import Foundation
 
-// MARK: - Audio reference reconciliation and path safety
-//
-// Moved unchanged out of FailedTranscriptionManager.swift: healing an entry's
-// audio references against disk state, and the allowed-root containment checks.
-
 extension FailedTranscriptionManager {
 
     /// Repairs an entry whose audio references no longer match the disk state.
@@ -278,13 +273,9 @@ extension FailedTranscriptionManager {
         url.standardizedFileURL.resolvingSymlinksInPath()
     }
 
-    static func canonicalDirectoryURL(_ url: URL) -> URL {
-        url.standardizedFileURL.resolvingSymlinksInPath()
-    }
-
     private static func isFile(_ fileURL: URL, containedIn directoryURL: URL) -> Bool {
         let filePath = canonicalFileURL(fileURL).path
-        let directoryPath = canonicalDirectoryURL(directoryURL).path
+        let directoryPath = canonicalFileURL(directoryURL).path
         let normalizedDirectoryPath = directoryPath.hasSuffix("/") ? directoryPath : directoryPath + "/"
         return filePath == directoryPath || filePath.hasPrefix(normalizedDirectoryPath)
     }

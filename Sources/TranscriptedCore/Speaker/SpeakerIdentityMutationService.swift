@@ -2,52 +2,16 @@ import Foundation
 
 // MARK: - Speaker Identity Mutation Service
 //
-// "Write a speaker identity change to both the speaker DB and saved transcripts" used to
-// be implemented three different ways with three different orderings:
+// The one way to write a speaker identity change (rename or merge) to both the speaker DB
+// and saved transcripts: plan which saved transcripts reference the affected profile(s),
+// snapshot them, rewrite them, commit the DB change in one SQL transaction
+// (`SpeakerStore.performMutationBatch`), and if that throws, restore every rewritten
+// transcript from its snapshot. Clip side effects run last, only after both stores agree.
 //
-// 1. `SpeakerNamingCoordinator.handleNamingComplete` (per-meeting naming flow): rewrites
-//    the just-finalized transcript first (it has the `TranscriptionResult` in memory, so
-//    it can rewrite by utterance position instead of by name text), then applies the DB
-//    mutation batch, and rolls the transcript back to its pre-rewrite snapshot if the DB
-//    step throws. This is the only one of the three that had any rollback at all.
-// 2. `SpeakerPeopleSettingsViewModel.rename` (Settings > People): wrote the DB change
-//    first, then scanned every saved transcript on disk and rewrote each one, logging and
-//    continuing past per-file failures. A DB write that succeeded while a later transcript
-//    write failed left the two stores permanently disagreeing about the speaker's name.
-// 3. The merge path (`SpeakerPeopleSettingsViewModel.merge` +
-//    `SpeakerProfileMergeSideEffectCoordinator`): DB merge, then clip promotion/deletion,
-//    then a separate un-rolled-back transcript scan — its own ordering and its own subset
-//    of side effects.
-//
-// This type is the single canonical implementation of that sequence: plan which saved
-// transcripts reference the affected profile(s), snapshot their current content, rewrite
-// them, commit the database change inside a real SQL transaction
-// (`SpeakerStore.performMutationBatch`), and — if that transaction throws — restore every
-// transcript this call rewrote back to its snapshot. Clip side effects run last, only
-// after both stores agree.
-//
-// Deliberate ordering note: transcripts are rewritten *before* the DB transaction, not
-// after. `performMutationBatch` already gets a free, exact rollback from SQLite's own
-// ROLLBACK when the batch throws — nothing extra to do there. A transcript rewrite has no
-// equivalent undo once a DB merge has *committed* (there is no way to losslessly reverse
-// "the source profile's row was deleted and its embedding blended into the target"; even
-// `unmergeMostRecent` only approximately reconstructs it from stored history). Restoring
-// a transcript from an in-memory snapshot, on the other hand, is always exact. So the step
-// with a free, exact rollback (the DB write) is the one that safely goes last — same
-// ordering `SpeakerNamingCoordinator` already used and the model for this service.
-//
-// Engine note: this service reuses `TranscriptSaver.applyRetroactiveRename` — the same
-// frontmatter-row-scoped, name-conflict-aware rewrite engine already shared by the legacy
-// `retroactivelyUpdateSpeaker`/`retroactivelyMergeSpeaker` entry points — as the one
-// library-scan rewrite engine for rename and merge. It intentionally does *not* adopt
-// `SpeakerNamingCoordinator`'s utterance-position engine
-// (`TranscriptSaver.updateSpeakerNames(transcriptURL:updates:transcriptionResult:)`):
-// that engine requires the in-memory `TranscriptionResult` from the transcription that
-// just finished, which does not exist for historical transcripts being scanned from disk.
-// The two engines are not interchangeable, so "pick the strictest" is scoped to the
-// engines that could actually replace each other; see the PR description for the full
-// engine census, including the still-separate single-transcript
-// `updateDeferredSpeakerName` engine intentionally left out of this unification.
+// Transcripts are rewritten *before* the DB transaction, not after. The DB batch gets an
+// exact rollback from SQLite's ROLLBACK when it throws; a committed merge has no lossless
+// undo, while restoring a transcript from an in-memory snapshot is always exact. So the
+// step with a free, exact rollback (the DB write) goes last.
 @available(macOS 14.0, *)
 public enum SpeakerIdentityMutationService {
 
@@ -243,30 +207,11 @@ public enum SpeakerIdentityMutationService {
         // Mirrors SpeakerDatabase.mergeProfilesImpl's own merged-name rule so the transcript
         // rewrite (which must happen before the DB commit) uses the exact name the DB
         // mutation is about to produce.
-        //
-        // Ordering/race note: this read happens inside the same `serializeTranscriptFileUpdate`
-        // lock `apply(_:)` already holds for the whole call, so it can't interleave with
-        // another `SpeakerIdentityMutationService.apply` call or with
-        // `SpeakerNamingCoordinator`'s own transcript-write-then-DB-mutation block, which is
-        // also wrapped in one `serializeTranscriptFileUpdate` closure — those two either fully
-        // precede or fully follow this read. The one residual window: Coordinator's
-        // collapse/discard DB side effects (`restoreCollapsedMatchedSpeakers`,
-        // `applyDiscardedSpeakerActions`, the collapsed-mic-profile delete loop) run *after*
-        // that closure returns and the lock is released, on a background queue — a merge that
-        // lands in that specific gap could still read a display name Coordinator is about to
-        // overwrite or restore. Closing that fully would mean moving those DB writes inside
-        // Coordinator's lock, a change to a separately deeply-tested 900-line file that is out
-        // of scope here (see the PR description). Documented, not silently assumed away.
+        // Runs inside apply(_:)'s serializeTranscriptFileUpdate lock; a residual race remains with
+        // Coordinator's collapse/discard DB writes, which run after its own lock is released.
         let sourceProfile = speakerDB.getSpeaker(id: sourceId)
         let targetProfile = speakerDB.getSpeaker(id: targetId)
-        // No `?? "Speaker <uuid-prefix>"` fallback: mergeProfilesImpl binds SQL NULL
-        // when neither profile has a display name, so when both are unnamed there is
-        // no name to mirror. Fabricating one stamped a database identifier into the
-        // YAML `name:` and every body label, which is exactly what the invariant
-        // above says this must not do. Reachable in normal use —
-        // SpeakerDuplicateMatchPolicy.reason flags two unnamed profiles at
-        // cosine >= 0.90 as a suggested duplicate, and SpeakerMergeTargetIndex
-        // applies no name filter.
+        // No fabricated fallback name: when both profiles are unnamed, the DB keeps NULL too.
         let resolvedName = targetProfile?.displayName ?? sourceProfile?.displayName
 
         let sourceIds = speakerDB.mergedAliasIds(of: sourceId).union([sourceId])
@@ -412,12 +357,7 @@ public enum SpeakerIdentityMutationService {
         return true
     }
 
-    // Not private: SpeakerIdentityMutationServiceTests exercises restoreOrThrow directly
-    // (a real end-to-end filesystem repro of "the rewrite succeeded but the later restore
-    // of that exact path then fails" isn't constructible with static POSIX permissions —
-    // both operations target the identical path under identical permissions — so the
-    // retry/throw mechanism itself is what's under test here).
-    struct PlannedRewrite {
+    private struct PlannedRewrite {
         let url: URL
         let originalContent: String
         let rewrittenContent: String
@@ -501,9 +441,7 @@ public enum SpeakerIdentityMutationService {
     /// point the thrown error is this call's way of refusing to report success it can't
     /// back up; recovery is an out-of-band, on-disk repair (or a future retry once the
     /// underlying condition clears), not something this call can complete for the caller.
-    ///
-    /// Not private, for the same testability reason as `PlannedRewrite`.
-    static func restoreOrThrow(_ plans: [PlannedRewrite]) throws {
+    private static func restoreOrThrow(_ plans: [PlannedRewrite]) throws {
         var stillFailing = plans.filter { !attemptRestore($0) }
         guard !stillFailing.isEmpty else { return }
 

@@ -77,13 +77,6 @@ enum LaunchTimingTelemetry {
         return properties
     }
 
-    /// Milliseconds between two moments, or nil when the gap can't be a real
-    /// launch timing (no start, the clock moved backwards, or over 10 minutes).
-    static func elapsedMilliseconds(from start: Date?, to end: Date) -> Int? {
-        guard let start else { return nil }
-        return boundedMilliseconds(seconds: end.timeIntervalSince(start))
-    }
-
     static func boundedMilliseconds(seconds: TimeInterval) -> Int? {
         let milliseconds = seconds * 1_000
         guard milliseconds >= 0, milliseconds < 600_000 else { return nil }
@@ -107,22 +100,10 @@ enum LaunchTimingTelemetry {
     /// sync often steps it right after login) can't skew later marks, and
     /// sleep partway through launch doesn't count.
     private static let clockAnchor: ClockAnchor? = {
-        guard let processStartDate else { return nil }
+        guard let processStartDate = LaunchNetworkQuietPeriod.kernelProcessStartDate else { return nil }
         return ClockAnchor(
             ageSeconds: Date().timeIntervalSince(processStartDate),
             uptimeNanoseconds: clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         )
-    }()
-
-    /// When the kernel started this process, so launch marks include the
-    /// time before any app code ran (dyld, framework loading, delegate init).
-    static let processStartDate: Date? = {
-        var info = kinfo_proc()
-        var size = MemoryLayout<kinfo_proc>.stride
-        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
-        guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0, size > 0 else { return nil }
-        let started = info.kp_proc.p_starttime
-        guard started.tv_sec > 0 else { return nil }
-        return Date(timeIntervalSince1970: TimeInterval(started.tv_sec) + TimeInterval(started.tv_usec) / 1_000_000)
     }()
 }

@@ -302,7 +302,7 @@ public struct FailedTranscription: Identifiable, Codable, Equatable {
         return nil
     }
 
-    private static func isRecordingTooShortMessage(_ message: String) -> Bool {
+    public static func isRecordingTooShortMessage(_ message: String) -> Bool {
         let mentionsAudioMinimum = (
             message.contains("at least 1 second")
                 || message.contains("at least 2 seconds")

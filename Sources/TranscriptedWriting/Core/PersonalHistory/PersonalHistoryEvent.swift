@@ -239,33 +239,6 @@ public struct PersonalHistoryCapturePolicy: Equatable, Sendable {
         enabled: Bool,
         secureInput: Bool,
         appBundleIdentifier: String?,
-        excludedApps: Set<String>,
-        appScope: WritingAppScope = .all
-    ) -> Decision {
-        guard enabled else { return .blocked(.disabled) }
-        guard !secureInput else { return .blocked(.secureInput) }
-        guard let appBundleIdentifier,
-              PersonalHistoryEvent.validBundleIdentifier(appBundleIdentifier) else {
-            return .blocked(.missingOrInvalidApp)
-        }
-        // Same always-excluded check as Screen Memory's CaptureTriggerPolicy
-        // — password managers and Keychain Access are blocked regardless of
-        // what the caller passed in. Routed through the one shared helper
-        // (`DefaultExcludedApps.isExcluded`) so every other Personal
-        // History call site (`PersonalHistoryController.ingestSerially`,
-        // `finishReplay`) that needs the same check cannot silently drift
-        // to checking `excludedApps` alone.
-        guard !DefaultExcludedApps.isExcluded(appBundleIdentifier, configuredExcludedApps: excludedApps) else {
-            return .blocked(.excludedApp)
-        }
-        guard appScope.includes(appBundleIdentifier) else { return .blocked(.outsideAppScope) }
-        return .allowed(appBundleIdentifier: appBundleIdentifier)
-    }
-
-    public func decision(
-        enabled: Bool,
-        secureInput: Bool,
-        appBundleIdentifier: String?,
         lowercasedExcludedApps: Set<String>,
         appScope: WritingAppScope = .all
     ) -> Decision {

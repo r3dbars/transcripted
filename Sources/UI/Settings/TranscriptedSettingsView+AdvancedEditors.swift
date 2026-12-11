@@ -24,9 +24,7 @@ extension TranscriptedSettingsView {
                 get: { autoDetectCallsEnabled && autoRecordDetectedCallsEnabled },
                 set: { newValue in
                     guard autoDetectCallsEnabled else { return }
-                    if newValue, AutoRecordDetectedCallsConsentPolicy.shouldConfirm(
-                        acknowledged: AutoRecordDetectedCallsPreferences.hasAcknowledgedConsent()
-                    ) {
+                    if newValue, !AutoRecordDetectedCallsPreferences.hasAcknowledgedConsent() {
                         confirmsAutoRecordConsent = true
                         return
                     }
@@ -87,7 +85,7 @@ extension TranscriptedSettingsView {
             permissionsEditor: { generalPermissionsEditor },
             aboutEditor: { aboutPage },
             supportFilesEditor: {
-                SupportFilesSettingsRow(folder: appStateFolder.deletingLastPathComponent())
+                SupportFilesSettingsRow(folder: FileManager.default.transcriptedStateDir.deletingLastPathComponent())
             }
         )
     }

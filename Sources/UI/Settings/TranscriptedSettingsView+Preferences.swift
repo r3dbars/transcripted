@@ -562,11 +562,9 @@ extension TranscriptedSettingsView {
     }
 
     func autoEnterDisplayName(for bundleID: String) -> String {
-        AutoEnterDisplayNameResolver.resolve(
-            bundleID: bundleID,
-            candidateNames: autoEnterAppCandidates.map { ($0.bundleID, $0.name) },
-            workspaceLookup: { autoEnterInstalledAppNames[$0] }
-        )
+        autoEnterAppCandidates.first { $0.bundleID == bundleID }?.name
+            ?? autoEnterInstalledAppNames[bundleID]
+            ?? bundleID
     }
 
     var settingsUpdateActionID: String {
@@ -592,37 +590,12 @@ extension TranscriptedSettingsView {
         )
     }
 
-    private var isCaptureActiveForUpdateSafety: Bool {
-        updateBlockedReason != nil
-    }
-
     func updateActionEnabled(for status: SparkleUpdaterController.UpdateStatus) -> Bool {
         UpdateActionSafetyPolicy.canRunUserAction(
-            state: updateActionSafetyState(for: status.state),
+            state: status.actionSafetyState,
             sparkleCanRunUserAction: status.canRunUserUpdateAction,
             availableUpdateDownloadsAutomatically: sparkleUpdater.availableUpdateDownloadsAutomatically,
-            isCaptureActive: isCaptureActiveForUpdateSafety
+            isCaptureActive: updateBlockedReason != nil
         )
-    }
-
-    func updateActionSafetyState(
-        for state: SparkleUpdaterController.UpdateStatus.State
-    ) -> UpdateActionSafetyState {
-        switch state {
-        case .unknown:
-            return .unknown
-        case .readyToCheck:
-            return .readyToCheck
-        case .checking:
-            return .checking
-        case .noUpdateAvailable:
-            return .noUpdateAvailable
-        case .updateAvailable:
-            return .updateAvailable
-        case .downloading:
-            return .downloading
-        case .readyToInstall:
-            return .readyToInstall
-        }
     }
 }

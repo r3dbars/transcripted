@@ -8,35 +8,6 @@ import Synchronization
 // Generation-scoped consecutive write-error counters for the mic and
 // system writers.
 extension Audio {
-    var consecutiveMicWriteErrors: Int {
-        get {
-            let generation = recordingSessionGeneration
-            return writeErrorLock.withLock {
-                micWriteErrorsByGeneration[generation] ?? 0
-            }
-        }
-        set {
-            let generation = recordingSessionGeneration
-            writeErrorLock.withLock {
-                micWriteErrorsByGeneration[generation] = newValue
-            }
-        }
-    }
-    var consecutiveSystemWriteErrors: Int {
-        get {
-            let generation = recordingSessionGeneration
-            return writeErrorLock.withLock {
-                systemWriteErrorsByGeneration[generation] ?? 0
-            }
-        }
-        set {
-            let generation = recordingSessionGeneration
-            writeErrorLock.withLock {
-                systemWriteErrorsByGeneration[generation] = newValue
-            }
-        }
-    }
-
     func beginWriteErrorTracking(generation: UInt64) {
         writeErrorLock.withLock {
             micWriteErrorsByGeneration[generation] = 0

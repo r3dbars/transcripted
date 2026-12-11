@@ -97,9 +97,7 @@ struct Transcribe: AsyncParsableCommand {
 
             Self.logProgress("Transcribing \(mediaURL.lastPathComponent) (\(Self.formattedDuration(decoded.durationSeconds)))...")
             let startedAt = Date()
-            // FluidAudio 0.15.x hands decoder-state ownership to the caller
-            // (the 0.7.9 `source:` parameter is gone). Fresh state per file so
-            // batch runs can never leak decoder context between inputs.
+            // Fresh decoder state per file.
             let decoderLayers = await manager.decoderLayerCount
             var decoderState = try TdtDecoderState(decoderLayers: decoderLayers)
             let result = try await manager.transcribe(samples, decoderState: &decoderState)
@@ -252,9 +250,7 @@ enum TranscribeModelResolver {
             // own cache (which import-audio resolves to) keeps self-repair,
             // except under --no-download, where that repair is a download.
             // The flag is process-wide, so restore it before diarization
-            // fetches its models. FluidAudio 0.16 renamed 0.15's
-            // `DownloadUtils.enforceOffline` to `ModelHub.offlineMode`; it still
-            // blocks the purge-and-redownload recovery in `AsrModels.load`.
+            // fetches its models.
             let isFluidAudioCache = directory.path == AsrModels.defaultCacheDirectory(for: .v3).standardizedFileURL.path
             let previousOfflineMode = ModelHub.offlineMode
             if blocksLoadRecovery(isFluidAudioCache: isFluidAudioCache, allowDownload: allowDownload) {
@@ -287,8 +283,7 @@ enum TranscribeModelResolver {
             models = try await AsrModels.load(from: directory, version: .v3)
         }
 
-        // Match the app: FluidAudio 0.15.x values for the two new long-form defaults
-        // (see ParakeetModelLifecycle for what 0.17 changed without a switch).
+        // Match the app's long-form defaults (see ParakeetModelLifecycle).
         let manager = AsrManager(config: ASRConfig(melChunkContext: true, seamGapRepair: false))
         try await manager.loadModels(models)
         return manager

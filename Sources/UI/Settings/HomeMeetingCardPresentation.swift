@@ -38,8 +38,6 @@ enum HomeMeetingCardPresentation {
         return max(minimumTimeColumnWidth, (chrome + text).rounded(.up))
     }
 
-    /// An opened transcript shows this many lines before "Show all N lines".
-    static let openedLineLimit = 60
     /// The closed row's summary wraps to at most this many lines.
     static let summaryLineLimit = 2
     /// Names in a subtitle before "+N".
@@ -206,39 +204,10 @@ enum HomeMeetingCardPresentation {
 
     // MARK: The opened card
 
-    /// "2:00 PM · 48 min · You, Marcus, Priya".
-    static func openedSubtitle(time: String, start: Date?, end: Date?, people: [String]) -> String {
-        ([time] + [durationText(start: start, end: end), participantsText(people)].compactMap { $0 })
-            .joined(separator: " \u{00B7} ")
-    }
-
-    /// The reveal row under the player: "Full transcript", its chevron
-    /// turned while open.
-    static func revealTitle(isShown: Bool) -> String {
-        "Full transcript"
-    }
-
     /// "214 lines" on the reveal row's right; nil until the file is read.
     static func lineCountText(_ count: Int?) -> String? {
         guard let count else { return nil }
         return count == 1 ? "1 line" : "\(count) lines"
-    }
-
-    /// "Show all 214 lines" under a revealed transcript that holds back the rest.
-    static func showAllTitle(totalLineCount: Int) -> String? {
-        totalLineCount > openedLineLimit ? "Show all \(totalLineCount) lines" : nil
-    }
-
-    /// How many transcript lines a revealed transcript draws.
-    static func shownLineCount(total: Int, showsAll: Bool) -> Int {
-        showsAll ? total : min(total, openedLineLimit)
-    }
-
-    /// The opened card's ⋯ menu, before Option: Rename, Who spoke?,
-    /// Transcribe again, Transcribe again in…, Keep audio, Show in Finder, Delete (the conditional
-    /// ones drop out as they always have; `HomeRowMenuPolicy`).
-    static func openedMenuEntries(_ entries: [HomeRowMenuEntry]) -> [HomeRowMenuEntry] {
-        HomeRowMenuPolicy.visibleMenuEntries(entries)
     }
 
     /// The scrubber's "0:42" and "48:00", or nil while the length is still
@@ -458,12 +427,11 @@ struct MeetingsPageDayRow<Item> {
 /// Which row is open and whether its transcript is showing. Only one row is
 /// open at a time, and opening a row (even the same one again) always starts
 /// with the transcript closed. A rename changes a meeting's id (its path);
-/// `followRename` carries the open card, its reveal and Show all across it,
+/// `followRename` carries the open card and its reveal across it,
 /// and keeps the old id open until the list shows the renamed row.
 struct MeetingsPageOpenState: Equatable {
     private(set) var openID: String?
     private(set) var isTranscriptShown = false
-    private(set) var showsAllLines = false
     /// The open meeting's id before its last rename.
     private(set) var renamedFromID: String?
 
@@ -486,7 +454,6 @@ struct MeetingsPageOpenState: Equatable {
         guard newID != openID else { return false }
         openID = newID
         isTranscriptShown = false
-        showsAllLines = false
         renamedFromID = nil
         return newID != nil
     }
@@ -509,20 +476,10 @@ struct MeetingsPageOpenState: Equatable {
     mutating func toggleTranscript() {
         guard openID != nil else { return }
         isTranscriptShown.toggle()
-        if !isTranscriptShown { showsAllLines = false }
-    }
-
-    mutating func showAllLines() {
-        guard isTranscriptShown else { return }
-        showsAllLines = true
     }
 
     func isTranscriptShown(for id: String) -> Bool {
         matches(id) && isTranscriptShown
-    }
-
-    func showsAllLines(for id: String) -> Bool {
-        matches(id) && showsAllLines
     }
 
     private func matches(_ id: String) -> Bool {

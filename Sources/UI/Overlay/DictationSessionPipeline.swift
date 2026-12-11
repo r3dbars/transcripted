@@ -205,17 +205,6 @@ extension DictationSessionPipelineHost {
 
     /// A successful ordinary start never changes focus. Only a real native
     /// start failure can request this one recovery step for the current session.
-    ///
-    /// This is now the second line of defence, not the first: issue #1743's
-    /// front-loaded preparation — the App Nap suppression assertion, taken
-    /// before the first microphone open — is what a background start relies
-    /// on. This stays for the case where the process was prepared and the
-    /// open still failed.
-    ///
-    /// The guard reads `allowsForegroundActivationEscalation` rather than
-    /// listing triggers inline as PR #1744 did. That list named two trigger
-    /// cases nothing constructed, so it read as coverage it did not have;
-    /// those cases have since been removed.
     func recoverBackgroundHotkeyStart(sessionID: UUID) async {
         guard let usesMeetingMic = activeMeetingMicCheck,
               startActivationRecoveryGate.admit(
@@ -308,12 +297,7 @@ extension DictationSessionPipelineHost {
         let checkpoint = await DictationStopCheckpoint.run(
             DictationStopCheckpoint.Steps<Snapshot, DictationStoppedAudioRecovery?>(
                 isCurrent: {
-                    DictationStoppedAudioRecoveryCommitPolicy.shouldPersist(
-                        taskCancelled: Task.isCancelled,
-                        isDictating: self.isDictating,
-                        taskSessionID: taskSessionID,
-                        currentSessionID: self.currentDictationSessionID
-                    )
+                    !Task.isCancelled && self.isDictating && taskSessionID == self.currentDictationSessionID
                 },
                 stopMicrophone: steps.stopMicrophone,
                 playStopCue: steps.playStopCue,
@@ -321,10 +305,7 @@ extension DictationSessionPipelineHost {
                 checkpointWork: steps.checkpointWork,
                 discardWork: steps.discardWork,
                 keepAbandonedCheckpoint: {
-                    DictationStoppedAudioRecoveryCommitPolicy.shouldRetainPersistedRecovery(
-                        taskSessionID: taskSessionID,
-                        preservationSessionID: self.stoppedAudioRecoveryPreservationSessionID
-                    )
+                    taskSessionID == self.stoppedAudioRecoveryPreservationSessionID
                 },
                 hasRecoverableRecording: steps.hasRecoverableRecording,
                 now: steps.now

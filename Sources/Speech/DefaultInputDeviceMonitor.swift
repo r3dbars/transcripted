@@ -2,28 +2,8 @@
 // Single-registration facade over CoreAudio's
 // kAudioHardwarePropertyDefaultInputDevice change notification.
 //
-// Before this file existed, three independent consumers each registered
-// their own `AudioObjectAddPropertyListenerBlock` for that property:
-//   - PersistentDictationInputController.installDefaultInputListener
-//   - ParakeetEngine.installInputDeviceChangeListenerIfNeeded (ParakeetDeviceRecovery.swift)
-//   - MicActivityMonitor.installListeners
-// CoreAudio gives no ordering guarantee across independent registrations on
-// the same property/object. Worse, PersistentDictationInputController's own
-// preference-apply path *writes* the very property everyone listens on
-// (`CoreAudioInputDeviceLookup.setDefaultInputDeviceID`), which re-fires every
-// listener, including itself. Each consumer grew its own defense against that
-// feedback loop (a recovery-marker short-circuit, ParakeetEngine's
-// `ignoreInputSelectionConfigChangesUntil`, MicActivityMonitor's tolerance for
-// a harmless extra re-scan).
-//
-// This type owns the one CoreAudio registration, applies a single self-write
-// suppression centrally (instead of three defensive copies), and fans out to
-// subscribers in a defined, documented order. Consumers keep their own
-// post-event behavior (recovery, rewarm, re-scan) unchanged; only the trigger
-// plumbing moves here. See the per-consumer migration notes in
-// PersistentDictationInputController.swift, ParakeetDeviceRecovery.swift, and
-// MicActivityMonitor.swift for what each one used to do on a self-write event
-// versus what happens now that the write is suppressed once, upstream.
+// One CoreAudio registration for every consumer. Self-writes are classified
+// once, here, and each subscriber gets every change plus `isSelfWrite`.
 //
 // Threading: the add itself runs on `HALListenerRegistrationQueue` (off
 // main), because at launch it is the app's first CoreAudio call and pays for
@@ -43,12 +23,6 @@
 // delivery back onto that queue before doing anything (see
 // MicActivityMonitor.swift). That is a second, consumer-owned hop, not a
 // second hop performed by this monitor.
-//
-// The observer registry and self-write tracker this class owns live in
-// DefaultInputDeviceMonitorSupport.swift as dependency-free pure types (no
-// EventReporter, no CoreAudioInputDeviceLookup) so the fast-test runner can
-// compile and exercise them directly — see that file's header and
-// Tests/DefaultInputDeviceMonitorTests.swift.
 
 import CoreAudio
 import Foundation
@@ -207,15 +181,7 @@ final class DefaultInputDeviceMonitor: DefaultInputDeviceSubscribing, @unchecked
         }
     }
 
-    // Every notification is delivered to every subscriber — the monitor
-    // itself does not decide who cares about a self-write (codex review of
-    // PR #1640, P2: a global drop here hid the event from MicActivityMonitor,
-    // which never writes the property and relied on seeing every change,
-    // including PersistentDictationInputController's self-reassertion
-    // writes, to re-point its "running somewhere" listener). Each observer's
-    // handler receives `isSelfWrite` and decides for itself — see the
-    // per-consumer handlers in PersistentDictationInputController.swift,
-    // ParakeetDeviceRecovery.swift, and MicActivityMonitor.swift.
+    // Every observer gets every change with `isSelfWrite`; never drop globally.
     private func handlePropertyChanged() {
         let notificationAt = CFAbsoluteTimeGetCurrent()
         guard let dispatcher = notificationLookupDispatcher else { return }

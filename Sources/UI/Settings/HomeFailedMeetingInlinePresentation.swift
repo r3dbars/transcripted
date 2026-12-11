@@ -135,7 +135,7 @@ struct HomeFailedMeetingRowActions: Equatable {
     let deleteDisabled: Bool
 
     static func make(
-        item: FailedMeetingPresentation.FailedMeetingItem,
+        item: FailedMeetingItem,
         canRetry: Bool
     ) -> HomeFailedMeetingRowActions {
         HomeFailedMeetingRowActions(

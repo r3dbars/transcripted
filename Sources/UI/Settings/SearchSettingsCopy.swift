@@ -4,8 +4,6 @@ import Foundation
 /// section (`AgentSearchSection`), kept out of SwiftUI views so they stay easy to test.
 enum SearchSettingsCopy {
     static let smartSearchTitle = "Smart search"
-    static let smartSearchOnTitle = "Smart search is on"
-    static let smartSearchOffTitle = "Smart search is off"
     /// What Smart search does, said plainly on the Agents page card.
     static let smartSearchPlainSummary = "Finds meetings, dictations and writing by meaning, not just exact words. Runs on this Mac."
     /// The model and its download size, as the card's label.
@@ -31,24 +29,12 @@ enum SearchSettingsCopy {
         }
     }
 
-    static func meetingsSubtitle(enabled: Bool, fileCount: Int, hasLoadedSnapshot: Bool = true) -> String {
-        guard enabled else { return "Off" }
-        guard hasLoadedSnapshot else { return "" }
-        return "\(fileCount)"
-    }
-
     static func meetingsHelp(enabled: Bool, fileCount: Int, hasLoadedSnapshot: Bool = true) -> String {
         guard enabled else { return "Hidden from your AI" }
         guard hasLoadedSnapshot else { return "Meetings searchable by your AI" }
         return fileCount == 1
             ? "1 meeting searchable by your AI"
             : "\(fileCount) meetings searchable by your AI"
-    }
-
-    static func dictationsSubtitle(enabled: Bool, dayCount: Int, hasLoadedSnapshot: Bool = true) -> String {
-        guard enabled else { return "Off" }
-        guard hasLoadedSnapshot else { return "" }
-        return dayCount == 1 ? "1 day" : "\(dayCount) days"
     }
 
     static func dictationsHelp(enabled: Bool, dayCount: Int, hasLoadedSnapshot: Bool = true) -> String {
@@ -61,22 +47,10 @@ enum SearchSettingsCopy {
 
     static func writingSubtitle(
         searchEnabled: Bool,
-        captureEnabled: Bool,
         isPaused: Bool = false,
-        pauseResumeTime: String? = nil,
         dayCount: Int,
-        pickedAppCount: Int? = nil,
-        hasLoadedSnapshot: Bool = true
+        pickedAppCount: Int? = nil
     ) -> String {
-        if !captureEnabled {
-            if !hasLoadedSnapshot {
-                return ""
-            }
-            if dayCount == 0 || !searchEnabled {
-                return "Off"
-            }
-            return dayCount == 1 ? "1 day · capture off" : "\(dayCount) days · capture off"
-        }
         guard searchEnabled else {
             return isPaused ? "Hidden · paused" : "Hidden · capturing"
         }
@@ -135,10 +109,7 @@ enum SearchSettingsCopy {
         return "Indexing…"
     }
 
-    static func readySummary(searchableCount: Int, embeddedFiles: Int, isIndexing: Bool, indexDone: Int?, indexTotal: Int?) -> String {
-        if isIndexing {
-            return indexingSubtitle(done: indexDone, total: indexTotal)
-        }
+    static func readySummary(searchableCount: Int, embeddedFiles: Int) -> String {
         if searchableCount == 0 {
             return "On"
         }

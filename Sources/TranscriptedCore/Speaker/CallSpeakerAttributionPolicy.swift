@@ -30,23 +30,9 @@ import Foundation
 /// the output uses the spelling seen most often. Names are user content:
 /// callers must never log them.
 public enum CallSpeakerAttributionPolicy {
-    public struct Thresholds: Sendable, Equatable {
-        public var minEvidenceSeconds: Double
-        public var minShare: Double
-        public var minCoveredFraction: Double
-
-        public init(
-            minEvidenceSeconds: Double = 3.0,
-            minShare: Double = 0.7,
-            minCoveredFraction: Double = 0.2
-        ) {
-            self.minEvidenceSeconds = minEvidenceSeconds
-            self.minShare = minShare
-            self.minCoveredFraction = minCoveredFraction
-        }
-
-        public static let `default` = Thresholds()
-    }
+    private static let minEvidenceSeconds = 3.0
+    private static let minShare = 0.7
+    private static let minCoveredFraction = 0.2
 
     /// One stretch of a diarized voice's speech, in seconds from recording start.
     public struct SpeechSpan: Sendable, Equatable {
@@ -69,13 +55,6 @@ public enum CallSpeakerAttributionPolicy {
         case namesDisagree = "names_disagree"
         /// Evidence covered less than `minCoveredFraction` of the voice's speech.
         case lowCoverage = "low_coverage"
-        /// Legacy reason retained for API compatibility; roster-only reads now yield `noEvidence`.
-        case rosterNotSingle = "roster_not_single"
-        /// Legacy reason retained for API compatibility; roster-only reads now yield `noEvidence`.
-        case voicesNotSingle = "voices_not_single"
-        /// Legacy reason retained for API compatibility: call-app names are
-        /// no longer labels, so two voices may carry the same one.
-        case nameShared = "name_shared"
     }
 
     /// How strongly the call app pointed at a named voice's name. Numbers
@@ -120,8 +99,7 @@ public enum CallSpeakerAttributionPolicy {
 
     public static func attribute(
         activity: CallSpeakerActivity,
-        clusters: [String: [SpeechSpan]],
-        thresholds: Thresholds = .default
+        clusters: [String: [SpeechSpan]]
     ) -> Outcome {
         guard !clusters.isEmpty else { return Outcome() }
 
@@ -159,11 +137,11 @@ public enum CallSpeakerAttributionPolicy {
             let best = overlapByKey.max { lhs, rhs in
                 lhs.value == rhs.value ? lhs.key > rhs.key : lhs.value < rhs.value
             }!
-            if best.value < thresholds.minEvidenceSeconds {
+            if best.value < minEvidenceSeconds {
                 outcome.withheld[clusterId] = .tooLittleEvidence
-            } else if best.value / evidenceTotal < thresholds.minShare {
+            } else if best.value / evidenceTotal < minShare {
                 outcome.withheld[clusterId] = .namesDisagree
-            } else if evidenceTotal < thresholds.minCoveredFraction * totalSpeech {
+            } else if evidenceTotal < minCoveredFraction * totalSpeech {
                 outcome.withheld[clusterId] = .lowCoverage
             } else {
                 outcome.names[clusterId] = spellings[best.key] ?? best.key

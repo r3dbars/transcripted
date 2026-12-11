@@ -25,7 +25,7 @@ private let breakdownSectionFooterCandidates: [String] = [
 
 extension TranscriptSaver {
 
-    /// Fallback used when `rewriteRemoteSpeakerBreakdown` / `rewriteLocalSpeakerBreakdownIfPresent`
+    /// Fallback used when `rewriteSpeakerBreakdownIfPresent`
     /// can't prove their rewrite is unambiguous: for each speaker with exactly one
     /// matching breakdown row, swap the row via a placeholder token first (so
     /// overlapping old/new names can't collide mid-pass), then resolve the tokens
@@ -107,48 +107,20 @@ extension TranscriptSaver {
         return headerRange.upperBound..<footerStart
     }
 
-    static func rewriteRemoteSpeakerBreakdown(
+    /// Rewrites the channel's speaker breakdown section. Returns true when the
+    /// section is absent (nothing to do) or was rewritten, false when its end
+    /// can't be found.
+    static func rewriteSpeakerBreakdownIfPresent(
         in content: inout String,
         result: TranscriptionResult,
-        updatesByChannelKey: [String: (oldName: String, newName: String)]
-    ) -> Bool {
-        guard content.contains("#### Remote Speaker Breakdown\n\n") else { return true }
-
-        return rewriteSpeakerBreakdown(
-            in: &content,
-            header: "#### Remote Speaker Breakdown\n\n",
-            utterances: result.systemUtterances,
-            channel: .system,
-            updatesByChannelKey: updatesByChannelKey
-        )
-    }
-
-    static func rewriteLocalSpeakerBreakdownIfPresent(
-        in content: inout String,
-        result: TranscriptionResult,
-        updatesByChannelKey: [String: (oldName: String, newName: String)]
-    ) -> Bool {
-        guard content.contains("#### Local Speaker Breakdown\n\n") else { return true }
-
-        return rewriteSpeakerBreakdown(
-            in: &content,
-            header: "#### Local Speaker Breakdown\n\n",
-            utterances: result.micUtterances,
-            channel: .mic,
-            updatesByChannelKey: updatesByChannelKey
-        )
-    }
-
-    private static func rewriteSpeakerBreakdown(
-        in content: inout String,
-        header: String,
-        utterances: [TranscriptionUtterance],
         channel: UtteranceChannel,
         updatesByChannelKey: [String: (oldName: String, newName: String)]
     ) -> Bool {
-        guard let headerRange = content.range(of: header) else {
-            return false
-        }
+        let header = channel == .mic
+            ? "#### Local Speaker Breakdown\n\n"
+            : "#### Remote Speaker Breakdown\n\n"
+        let utterances = channel == .mic ? result.micUtterances : result.systemUtterances
+        guard let headerRange = content.range(of: header) else { return true }
 
         guard let footerRange = breakdownSectionFooterCandidates.compactMap({
             content.range(of: $0, range: headerRange.upperBound..<content.endIndex)

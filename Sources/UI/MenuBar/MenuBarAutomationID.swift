@@ -1,7 +1,7 @@
 // MenuBarAutomationID.swift
 // Stable accessibility identifiers for the status item and the popover's rows.
 // External automation finds controls by these strings (Tools/TranscriptedQA
-// UISmoke, the build.sh launch smoke, scripts/ops/packaged-app-smoke.py), so a
+// UISmoke, the build.sh launch smoke), so a
 // raw value only changes in lockstep with those lists.
 
 enum MenuBarAutomationID: String, CaseIterable {

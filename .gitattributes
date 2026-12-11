@@ -11,10 +11,6 @@
 
 # --- Append-only analytics taxonomy (union merge) ---
 # The PostHog event registry is line-oriented: each event/property entry is a
-# self-contained line. Union merge is safe there, and the normalizer below
-# re-sorts/dedupes after a merge. Do not use union merge on brace-balanced
-# Swift test/code blocks.
+# self-contained line, so union merge is safe there. Do not use union merge on
+# Swift code.
 *.psv merge=union
-docs/privacy-first-observability.md merge=union
-docs/install-attribution-map.md merge=union
-docs/activation-lane.md merge=union

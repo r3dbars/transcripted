@@ -8,8 +8,7 @@
 import AppKit
 
 /// Holds a row's VoicePrintView and reports the pointer resting on it, for
-/// the tip. It never clips, so the match animation can spill past the print
-/// (`VoicePrintView.cascadeOutset`).
+/// the tip. It never clips, so the match animation can spill past the print.
 @MainActor
 final class NotchIslandPrintSlot: NSView {
     let print: VoicePrintView

@@ -269,9 +269,6 @@ enum VoicePrintCascadePlan {
     static let reducedPixelOpacity = Track(keyTimes: [0, 0.35, 1], values: [0, 1, 0], curves: [.easeOut, .easeOut])
     /// Reduce Motion: the glow fades in this fast instead of blooming.
     static let reducedGlowFade = 0.5
-    /// When the full version's print has re-formed (the mockup ticks the
-    /// "named automatically" counter here); 0 under Reduce Motion.
-    static let landedDelay = 0.82
     /// The footer's "named automatically" moment plays after the print, one
     /// beat at a time, so it never lands on top of the cascade: the dot waits
     /// until the print has settled, pops in, its sparkle follows, and the count
@@ -288,9 +285,6 @@ enum VoicePrintCascadePlan {
         static let countDelay = 0.6
         static let countTickDuration = 0.8
     }
-
-    /// By now every square and dot has finished (the mockup drops them here).
-    static let finishedBy = 1.9
 
     // MARK: - Squares and dots
 
@@ -320,7 +314,7 @@ enum VoicePrintCascadePlan {
             }
             let push = timing.pushBase + Double(cell.band) * timing.pushPerBand + cell.e * timing.pushJitter
             let delay = Double(cell.band) * timing.bandStagger
-                + angularDistance(cell.angle, origin) / 180 * timing.sweep
+                + VoicePrintStyle.angularDistance(cell.angle, origin) / 180 * timing.sweep
                 + cell.a * 0.03
             pixels.append(Pixel(
                 x: cell.x,
@@ -361,7 +355,7 @@ enum VoicePrintCascadePlan {
                 let x1 = jsRound(ux * ring.reach / pitch) * pitch
                 let y1 = jsRound(uy * ring.reach / pitch) * pitch
                 let twinkles = sparkle < 0.16
-                let delay = 0.26 + Double(ringIndex) * 0.07 + angularDistance(angle, origin) / 180 * 0.08 + jitter * 0.02
+                let delay = 0.26 + Double(ringIndex) * 0.07 + VoicePrintStyle.angularDistance(angle, origin) / 180 * 0.08 + jitter * 0.02
                 dots.append(BurstDot(
                     x: x0,
                     y: y0,
@@ -407,7 +401,7 @@ enum VoicePrintCascadePlan {
 
     /// Inside the 20% gap centered on `gapCenter`.
     static func isInGap(angle: Double, gapCenter: Double) -> Bool {
-        angularDistance(angle, gapCenter) < VoicePrintGeometry.gapHalfAngle
+        VoicePrintStyle.angularDistance(angle, gapCenter) < VoicePrintGeometry.gapHalfAngle
     }
 
     // MARK: - Private
@@ -446,11 +440,6 @@ enum VoicePrintCascadePlan {
             }
         }
         return cells
-    }
-
-    private static func angularDistance(_ a: Double, _ b: Double) -> Double {
-        let d = abs(VoicePrintGeometry.normalized(a) - VoicePrintGeometry.normalized(b))
-        return min(d, 360 - d)
     }
 
     /// JavaScript's Math.round: halves round up, also below zero.

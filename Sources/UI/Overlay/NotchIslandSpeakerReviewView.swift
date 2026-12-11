@@ -5,7 +5,6 @@
 import AppKit
 import TranscriptedCore
 
-@available(macOS 14.0, *)
 @MainActor
 final class NotchIslandSpeakerReviewView: NSView {
     static let contentWidth = NotchIslandGeometry.dropWidth - 40

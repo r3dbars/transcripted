@@ -283,34 +283,13 @@ enum ImportedTranscriptionQueueJournal {
         }
     }
 
-    /// Legacy/crash-window migration fallback — the one remaining place
-    /// recovery still consults live filesystem state instead of the journal
-    /// alone.
-    ///
-    /// `recoveryAction(phase:)` is authoritative whenever the journal already
-    /// claims an outcome. This function only runs when it does not (`.queued`
-    /// or `.active`, i.e. no commit marker yet), which happens for two
-    /// distinct reasons:
-    ///
-    /// 1. A journal written by an app version that predates the
-    ///    transcript-commit phase transition. `ImportedTranscriptionQueueJournalRecord`
-    ///    decodes a missing `phase` key as `.queued`, so an old in-flight
-    ///    journal always looks unstarted even when its transcript was already
-    ///    saved before the app updated.
-    /// 2. The crash window between the transcript Markdown file being durably
-    ///    written and the `.transcriptCommitted` journal write that follows it
-    ///    immediately after. Those are two different files on two different
-    ///    fsync/rename operations, so no single atomic write can cover both —
-    ///    a crash in that exact window is a real possibility on every launch,
-    ///    not just a migration concern for old installs.
-    ///
-    /// In both cases the filesystem is searched once, at startup recovery, for
-    /// a transcript stamped with the journal's job id
-    /// (`TranscriptSaver.existingTranscriptURLs`). Finding one hands the
-    /// scratch audio off (recorded work is not lost) and the caller durably
-    /// upgrades the journal to `.transcriptCommitted` via
-    /// `transcriptCommitConfirmed()`, so the *next* recovery pass for the same
-    /// journal never needs this fallback again — the migration self-heals.
+    /// Filesystem fallback for when the journal claims no outcome yet
+    /// (`.queued` / `.active`). Two causes: an old journal with no `phase` key
+    /// (decodes as `.queued` even if its transcript was saved), or a crash
+    /// between writing the transcript and the `.transcriptCommitted` journal
+    /// write. Startup recovery checks once for a transcript stamped with the
+    /// job id; finding one hands the scratch audio off, and the caller upgrades
+    /// the journal via `transcriptCommitConfirmed()`, so it self-heals.
     static func legacyRecoveryAction(
         phase: ImportedTranscriptionQueueJournalPhase,
         stableTranscriptExists: Bool

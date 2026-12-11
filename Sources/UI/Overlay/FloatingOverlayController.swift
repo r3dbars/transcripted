@@ -82,8 +82,8 @@ class FloatingOverlayController {
     var messageCanGiveWayToNextStart = false
     private var errorActionTitle: String?
     private var errorActionHandler: (() -> Void)?
-    /// The shown action hands off elsewhere and shows nothing next
-    /// (`DictationMessageActionFollowUp`).
+    /// The shown action hands off elsewhere and shows nothing next, so the
+    /// island closes once its handler returns.
     private var errorActionShowsNothingNext = false
     /// A dictation that didn't paste: its words, shown in the island, and
     /// what the island's Paste button does. Kept apart from the actionable
@@ -95,9 +95,6 @@ class FloatingOverlayController {
     /// The shown notice's countdown, or nil when it stays (`NotPastedNotice`).
     private var notPastedDismissAfter: Double?
     private var notPastedKeyMonitor: Any?
-    /// Seconds in the loading state. The island doesn't show it, so a tick
-    /// doesn't push island state; everything the island reads pushes itself.
-    var loadingElapsedSeconds: Int = 0
     var loadingPresentation: LoadingPresentation = .initial {
         didSet { pushStateToIsland() }
     }
@@ -130,7 +127,6 @@ class FloatingOverlayController {
         if let localEscapeMonitor { NSEvent.removeMonitor(localEscapeMonitor) }
         if let notPastedKeyMonitor { NSEvent.removeMonitor(notPastedKeyMonitor) }
         errorDismissTask?.cancel()
-        loadingTimerTask?.cancel()
         successDismissTask?.cancel()
         escapeConfirmResetTask?.cancel()
         islandSourceAppNameTask?.cancel()
@@ -272,11 +268,10 @@ class FloatingOverlayController {
             let showsNothingNext = errorActionShowsNothingNext
             clearActionableErrorWithoutHiding()
             handler?()
-            if DictationMessageActionFollowUp.closesIsland(
-                actionShowsNothingNext: showsNothingNext,
-                stillOnClearedMessage: isOnClearedMessage
-            ) {
-                _performHide()
+            // An action that shows nothing next (Open microphone settings)
+            // closes the island, unless the handler already put something up.
+            if showsNothingNext && isOnClearedMessage {
+                hide()
             }
         case .dictationDismissMessage:
             dismissError()
@@ -292,8 +287,6 @@ class FloatingOverlayController {
         // Cancel stale timers from a previous session
         errorDismissTask?.cancel()
         errorDismissTask = nil
-        loadingTimerTask?.cancel()
-        loadingTimerTask = nil
         successDismissTask?.cancel()
         successDismissTask = nil
 
@@ -306,8 +299,6 @@ class FloatingOverlayController {
     func showStartingState(near sourceApp: NSRunningApplication?) {
         errorDismissTask?.cancel()
         errorDismissTask = nil
-        loadingTimerTask?.cancel()
-        loadingTimerTask = nil
         successDismissTask?.cancel()
         successDismissTask = nil
         errorMessage = ""
@@ -333,21 +324,9 @@ class FloatingOverlayController {
         showStartingState(near: sourceApp)
     }
 
-    // MARK: - Hide
-
-    func hideWithConfirmAnimation(completion: (() -> Void)? = nil) {
-        completion?()
-        _performHide()
-    }
-
-    func hideWithCancelAnimation() {
-        _performHide()
-    }
-
     // MARK: - Error & Loading
 
     private var errorDismissTask: Task<Void, Never>?
-    private var loadingTimerTask: Task<Void, Never>?
     private var successDismissTask: Task<Void, Never>?
 
     func showLoadingState(
@@ -361,25 +340,11 @@ class FloatingOverlayController {
         if let presentation {
             loadingPresentation = presentation
         }
-        let enteringLoading = state != .loading
-        if enteringLoading {
-            loadingElapsedSeconds = 0
-        }
         state = .loading
         if !isVisible {
             showPanel(near: sourceApp)
         } else {
             retargetIslandSourceApp(sourceApp)
-        }
-        if enteringLoading || loadingTimerTask == nil {
-            loadingTimerTask?.cancel()
-            loadingTimerTask = Task { @MainActor [weak self] in
-                while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
-                    guard let self = self, !Task.isCancelled, self.state == .loading else { break }
-                    self.loadingElapsedSeconds += 1
-                }
-            }
         }
     }
 
@@ -404,7 +369,7 @@ class FloatingOverlayController {
     /// "Writing" its cleared message fell back to.
     func closeIfOnClearedMessage() {
         guard isOnClearedMessage else { return }
-        _performHide()
+        hide()
     }
 
     private var isOnClearedMessage: Bool {
@@ -510,11 +475,12 @@ class FloatingOverlayController {
     }
 
     /// Cap-saved words in the same notice as any take that didn't paste; they're in Dictations too.
+    /// Cap-saved words never close by themselves.
     func showSavedNotPastedNotice(_ text: String, hint: String, fallbackMessage: String, paste: @escaping () -> Void) {
         guard isIslandMode else { return showSavedNotice(fallbackMessage, actionTitle: "Paste", action: paste) }
         showMessage("Not pasted", tone: .saved, kind: .other, notPasted: NotPastedNotice(
             text: text, actionTitle: "Paste", hint: hint, watchesForManualPaste: false,
-            dismissSeconds: NotPastedNotice.capSavedDismissSeconds, action: paste
+            dismissSeconds: nil, action: paste
         ))
     }
 
@@ -552,8 +518,6 @@ class FloatingOverlayController {
                 watchForManualPaste(of: notPasted.text)
             }
         }
-        loadingTimerTask?.cancel()
-        loadingTimerTask = nil
         discardActionableMessageIfNeeded()
         errorMessage = message
         messageTone = tone
@@ -640,7 +604,7 @@ class FloatingOverlayController {
         errorDismissTask = nil
         errorMessage = ""
         discardActionableMessageIfNeeded()
-        _performHide()
+        hide()
     }
 
     private func discardActionableMessageIfNeeded() {
@@ -706,7 +670,7 @@ class FloatingOverlayController {
             } catch { return }
             guard let self = self else { return }
             self.errorMessage = ""
-            self.hideWithConfirmAnimation()
+            self.hide()
         }
     }
 
@@ -715,7 +679,6 @@ class FloatingOverlayController {
     func showSuccessAndDismiss(title: String = "Pasted", recordsDictationInsertion: Bool = true, completion: (() -> Void)? = nil) {
         errorDismissTask?.cancel()
         clearNotPasted()
-        loadingTimerTask?.cancel()
         successDismissTask?.cancel()
         errorMessage = ""
         messageTone = .error
@@ -736,21 +699,19 @@ class FloatingOverlayController {
                 try await Task.sleep(nanoseconds: 800_000_000)
             } catch { return }
             guard let self else { return }
-            self.hideWithConfirmAnimation(completion: completion)
+            completion?(); self.hide()
         }
     }
 
     // MARK: - Internal Hide
 
-    private func _performHide() {
+    func hide() {
         guard isVisible else { return }
         removeEscapeMonitor()
 
         isVisible = false
         errorDismissTask?.cancel()
         errorDismissTask = nil
-        loadingTimerTask?.cancel()
-        loadingTimerTask = nil
         successDismissTask?.cancel()
         successDismissTask = nil
         state = .idle
@@ -765,7 +726,6 @@ class FloatingOverlayController {
     // MARK: - System Wake Recovery & Periodic AG Refresh
 
     func handleSystemWake() {
-        // No NSHostingView to recreate. AppKit views survive sleep/wake without corruption.
         // Reset state to idle as a safety measure.
         guard !isVisible else { return }
         state = .idle

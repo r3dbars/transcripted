@@ -62,10 +62,6 @@ enum EmbeddingModelCheck {
         return EmbeddingVerifiedModel(descriptor: opened.descriptor, device: opened.device, inode: opened.inode)
     }
 
-    static func openVerified(layout: EmbeddingLayout) throws -> EmbeddingVerifiedModel {
-        try verify(open(layout: layout), layout: layout)
-    }
-
     private static func hasGGUFMagic(_ descriptor: Int32) -> Bool {
         var magic = [UInt8](repeating: 0, count: 4)
         return pread(descriptor, &magic, 4, 0) == 4 && magic == [0x47, 0x47, 0x55, 0x46]

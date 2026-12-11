@@ -86,7 +86,7 @@ enum HomeMeetingTitleEditPolicy {
 
 /// Foundation-pure day-section label derivation for the Home capture lists.
 ///
-/// `HomeViewModel.dayLabel(for:)` maps a day-start `Date` to the section header
+/// `HomeViewModel.groupByDay` uses this to map a day-start `Date` to the section header
 /// string ("Today", "Yesterday", or a formatted weekday/date). The decision and
 /// formatting live here so they stay testable without SwiftUI; the view model
 /// delegates to keep runtime output byte-for-byte identical.
@@ -155,9 +155,6 @@ enum HomeDayGroupedRows {
 /// `HomeMeetingSpeakerColor` (HomeMeetingAudioPlayer.swift) turns the index
 /// into a readable SwiftUI color.
 enum HomeMeetingSpeakerPalette {
-    /// Number of palette slots: the voice-print palette.
-    static var slotCount: Int { VoicePrintStyle.palette.count }
-
     /// A saved person keys by profile ID, exactly like their print; an
     /// unsaved voice by its transcript key, so it stays put across launches.
     /// Takes the identity's parts (`HomeMeetingSpeakerIdentity.persistentSpeakerID`

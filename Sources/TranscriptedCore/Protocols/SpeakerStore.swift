@@ -4,9 +4,6 @@ import Foundation
 // Conformer: SpeakerDatabase
 
 public protocol SpeakerStore: Sendable {
-    /// Match a voice embedding against known speaker profiles
-    func matchSpeaker(embedding: [Float], threshold: Double) -> SpeakerMatchResult?
-
     /// Add a new speaker or update an existing profile with a new embedding
     func addOrUpdateSpeaker(embedding: [Float], existingId: UUID?) -> SpeakerProfile
 
@@ -60,18 +57,8 @@ public protocol SpeakerStore: Sendable {
     /// it: the review, a re-transcription, Settings, or a merge.
     func recordConfirmationMeetingAlias(transcriptId: UUID, meetingId: UUID) throws
 
-    /// Whether confirming this recording adds a distinct meeting to this profile.
-    /// An explicit meeting id covers an import before its alias is committed.
-    func confirmationWouldIncreaseCount(profileId: UUID, transcriptId: UUID, meetingId: UUID?) throws -> Bool
-
-    /// Merge obviously duplicate profiles (high cosine similarity)
-    func mergeDuplicates()
-
     /// Merge obvious duplicates while preserving profiles that are still tied to pending review rows
     func mergeDuplicates(protecting protectedIds: Set<UUID>)
-
-    /// Remove weak/unnamed profiles with low confidence
-    func pruneWeakProfiles()
 
     /// Remove weak/unnamed profiles while keeping ones an open speaker review still references
     func pruneWeakProfiles(protecting protectedIds: Set<UUID>)
@@ -88,9 +75,6 @@ public protocol SpeakerStore: Sendable {
     /// Reset dispute count for a confirmed speaker
     func resetDisputeCount(id: UUID)
 
-    /// Record one auto-accept or review verdict in the speaker's recognition lifeline
-    func recordMatchOutcome(_ outcome: SpeakerMatchOutcome)
-
     /// Record a batch of lifeline outcomes (one review submit / one saved meeting)
     func recordMatchOutcomes(_ outcomes: [SpeakerMatchOutcome])
 
@@ -104,79 +88,4 @@ public protocol SpeakerStore: Sendable {
     /// All negative exemplars grouped by profile id, fetched once per recording so the matcher can
     /// veto profiles whose rejected samples a candidate embedding too closely resembles.
     func negativeExemplarsByProfile() -> [UUID: [[Float]]]
-}
-
-public extension SpeakerStore {
-    func performMutationBatch(_ mutations: () throws -> Void) throws {
-        try mutations()
-    }
-
-    /// Back-compat default for test doubles: fails like `SpeakerDatabase` when the row is gone.
-    func requireDisplayNameUpdate(id: UUID, name: String, source: String) throws {
-        guard getSpeaker(id: id) != nil else {
-            throw SpeakerStoreProfileMissingError(id: id)
-        }
-        setDisplayName(id: id, name: name, source: source)
-    }
-
-    /// Back-compat default for test doubles and lightweight stores that do not
-    /// persist the explicit-confirmation ledger.
-    func recordUserConfirmations(_ confirmations: [SpeakerUserConfirmation]) throws {}
-
-    func recordConfirmationMeetingAlias(transcriptId: UUID, meetingId: UUID) throws {}
-
-    func confirmationWouldIncreaseCount(profileId: UUID, transcriptId: UUID, meetingId: UUID?) throws -> Bool { true }
-
-    func mergeDuplicates(protecting protectedIds: Set<UUID>) {
-        guard protectedIds.isEmpty else { return }
-        mergeDuplicates()
-    }
-
-    func pruneWeakProfiles(protecting protectedIds: Set<UUID>) {
-        guard protectedIds.isEmpty else { return }
-        pruneWeakProfiles()
-    }
-
-    /// Back-compat default: stores without a merge log cannot follow a merged profile.
-    func mergeSurvivorId(of profileId: UUID) -> UUID? { nil }
-
-    func mergedAliasIds(of profileId: UUID) -> Set<UUID> { [] }
-
-    /// Back-compat default: stores without match history fall back to the full snapshot restore.
-    func revertMatchContribution(snapshot: SpeakerProfile) {
-        restoreProfile(snapshot)
-    }
-
-    func revertMatchContribution(snapshot: SpeakerProfile, rejectedEmbedding _: [Float]?) {
-        revertMatchContribution(snapshot: snapshot)
-    }
-
-    /// Back-compat default: conformers that don't model an EMA blend weight (test doubles, simple
-    /// stores) fall back to the standard write-back, ignoring `blendAlpha`. `SpeakerDatabase`
-    /// provides a real implementation that honours the gate.
-    func addOrUpdateSpeaker(embedding: [Float], existingId: UUID?, blendAlpha: Float) -> SpeakerProfile {
-        addOrUpdateSpeaker(embedding: embedding, existingId: existingId)
-    }
-
-    /// Back-compat defaults: stores that don't persist the recognition lifeline (test doubles,
-    /// simple stores) drop outcomes and report none, which keeps health assessment permissive.
-    /// `SpeakerDatabase` provides the real SQLite-backed implementations.
-    func recordMatchOutcome(_ outcome: SpeakerMatchOutcome) {}
-
-    func recordMatchOutcomes(_ outcomes: [SpeakerMatchOutcome]) {
-        for outcome in outcomes { recordMatchOutcome(outcome) }
-    }
-
-    func recentMatchOutcomes(profileId: UUID, limit: Int) -> [SpeakerMatchOutcome] { [] }
-
-    /// Back-compat defaults: stores that don't persist negative exemplars (test doubles, simple
-    /// stores) drop the signal and report none, which leaves matching at its positive-only behavior.
-    /// `SpeakerDatabase` provides the real SQLite-backed implementations.
-    func recordNegativeExemplar(profileId: UUID, embedding: [Float]) {}
-
-    func negativeExemplarsByProfile() -> [UUID: [[Float]]] { [:] }
-}
-
-private struct SpeakerStoreProfileMissingError: Error {
-    let id: UUID
 }

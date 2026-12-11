@@ -6,7 +6,7 @@ import Sparkle
 extension SparkleUpdaterController: SPUUpdaterDelegate {
     func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
         cancelObservedUpdateCheckTimeout()
-        let version = versionString(for: item)
+        let version = Self.displayVersionString(for: item)
         if case .readyToInstall(let heldVersion) = updateStatus.state, heldVersion == version {
             // A probe resumes an update Sparkle already downloaded and still
             // holds. It is still ready to install; keep "Restart to Update".
@@ -38,7 +38,7 @@ extension SparkleUpdaterController: SPUUpdaterDelegate {
     }
 
     func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem, with request: NSMutableURLRequest) {
-        let version = versionString(for: item)
+        let version = Self.displayVersionString(for: item)
         let state = UpdateStatus.State.downloading(version: version)
         // The download itself answers an Install click made during the
         // feed read; the menu now shows it preparing.
@@ -49,14 +49,14 @@ extension SparkleUpdaterController: SPUUpdaterDelegate {
     }
 
     func updater(_ updater: SPUUpdater, didDownloadUpdate item: SUAppcastItem) {
-        let version = versionString(for: item)
+        let version = Self.displayVersionString(for: item)
         let state = UpdateStatus.State.downloading(version: version)
         setUpdateStatus(state, canCheckForUpdates: updater.canCheckForUpdates)
         trackUpdateLifecycleEvent("update_download_finished", state: state, version: version)
     }
 
     func updater(_ updater: SPUUpdater, failedToDownloadUpdate item: SUAppcastItem, error: any Error) {
-        let version = versionString(for: item)
+        let version = Self.displayVersionString(for: item)
         let state = UpdateStatus.State.updateAvailable(version: version)
         let failureKind = UpdateFailureKind.classify(error, fallback: .downloadFailed).rawValue
         let failureCode = UpdateFailureKind.diagnosticCode(error)
@@ -87,7 +87,7 @@ extension SparkleUpdaterController: SPUUpdaterDelegate {
         willInstallUpdateOnQuit item: SUAppcastItem,
         immediateInstallationBlock immediateInstallHandler: @escaping () -> Void
     ) -> Bool {
-        let version = versionString(for: item)
+        let version = Self.displayVersionString(for: item)
         pendingImmediateInstallHandler = immediateInstallHandler
         pendingImmediateInstallVersion = version
         // Sparkle installs a staged update whenever the app quits. Record it
@@ -241,7 +241,7 @@ extension SparkleUpdaterController: SPUUpdaterDelegate {
             case .downloaded, .installing:
                 // Sparkle keeps a dismissed downloaded update and installs it
                 // on quit, so it reads as ready to restart, not "Preparing".
-                markUpdateReadyToInstall(from: updater, version: versionString(for: updateItem))
+                markUpdateReadyToInstall(from: updater, version: Self.displayVersionString(for: updateItem))
             case .notDownloaded:
                 // "Remind me later": the badge is that reminder.
                 break

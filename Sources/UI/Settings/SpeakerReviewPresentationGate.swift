@@ -21,11 +21,6 @@ struct SpeakerReviewPresentationGate: Equatable {
     private(set) var presentedRequestID: UUID?
     private(set) var isMeetingCaptureActive = false
 
-    /// True while a review is waiting for the recording to stop.
-    var isHoldingReview: Bool {
-        currentRequestID != nil && presentedRequestID != currentRequestID
-    }
-
     mutating func requestChanged(to requestID: UUID?) -> Action {
         currentRequestID = requestID
         guard let requestID else {

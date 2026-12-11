@@ -15,8 +15,6 @@ struct MeetingAudioAttachment: Equatable, Sendable {
     /// The files' standardized paths, joined. Stored, not computed: every
     /// play button on the Meetings page compares it on each render.
     let id: String
-    /// The audio folder, standardized (where a source pick is remembered).
-    let directoryKey: String
     /// What playback treats as the same meeting across a rescan: its own
     /// archive folder, which WAV→M4A recompression and the post-save mix
     /// don't rename. A failed meeting's raw recordings share one temp folder
@@ -33,9 +31,9 @@ struct MeetingAudioAttachment: Equatable, Sendable {
         let resolvedRetranscriptionURLs = retranscriptionURLs ?? urls
         self.retranscriptionURLs = resolvedRetranscriptionURLs
         id = urls.map { $0.standardizedFileURL.path }.joined(separator: "|")
-        directoryKey = directoryURL.standardizedFileURL.path
+        let directoryKey = directoryURL.standardizedFileURL.path
         meetingKey = folderIsMeetingsOwn ? directoryKey : id
-        playbackChoices = Self.buildPlaybackChoices(from: urls)
+        playbackChoices = Self.preferredAudioFiles(in: urls).map(Self.playbackChoice(for:))
         retranscriptionInput = MeetingRetranscriptionInput.make(from: resolvedRetranscriptionURLs)
     }
 
@@ -56,27 +54,6 @@ struct MeetingAudioAttachment: Equatable, Sendable {
         )
     }
 
-    var playbackURLs: [URL] {
-        defaultPlaybackChoice?.urls ?? []
-    }
-
-    var playbackURLCandidates: [[URL]] {
-        playbackChoices.map(\.urls)
-    }
-
-    private static func buildPlaybackChoices(from urls: [URL]) -> [MeetingAudioPlaybackChoice] {
-        if urls.count <= 1 {
-            return urls.map { playbackChoice(for: $0) }
-        }
-
-        let preferredURLs = preferredAudioFiles(in: urls)
-        if !preferredURLs.isEmpty {
-            return preferredURLs.map { playbackChoice(for: $0) }
-        }
-
-        return urls.map { playbackChoice(for: $0) }
-    }
-
     var defaultPlaybackChoice: MeetingAudioPlaybackChoice? {
         playbackChoices.first
     }
@@ -84,10 +61,6 @@ struct MeetingAudioAttachment: Equatable, Sendable {
     func playbackChoice(id: String?) -> MeetingAudioPlaybackChoice? {
         guard let id else { return defaultPlaybackChoice }
         return playbackChoices.first { $0.id == id } ?? defaultPlaybackChoice
-    }
-
-    var isCompositePlayback: Bool {
-        playbackURLs.count > 1
     }
 
     private static func preferredAudioFiles(in urls: [URL]) -> [URL] {

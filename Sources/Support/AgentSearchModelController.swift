@@ -30,8 +30,6 @@ final class AgentSearchModelController: ObservableObject {
     /// users may opt into Smarter search before or after connecting an agent).
     @Published private(set) var agentInUse = false
 
-    /// `AgentSearchFeature.bundledServerCanLoadSearchModel` in the app.
-    let isFeatureAvailable: Bool
     let store: PinnedModelStore
     private let defaults: UserDefaults
     private let agentIsInUse: () -> Bool
@@ -59,7 +57,6 @@ final class AgentSearchModelController: ObservableObject {
         return AgentSearchModelController(
             store: paths.modelStore(asset: .agentSearch),
             defaults: .standard,
-            isFeatureAvailable: AgentSearchFeature.bundledServerCanLoadSearchModel,
             agentIsInUse: {
                 // Stat-only check on main actor — never read or copy multi-MB binaries here.
                 guard !AutomatedLaunchEnvironment.isActive() else { return false }
@@ -71,8 +68,7 @@ final class AgentSearchModelController: ObservableObject {
                 guard !AutomatedLaunchEnvironment.isActive() else { return true }
                 let outcome = AgentSearchProgramSync.sync(
                     bundledHelperURL: ClaudeDesktopIntegrationInstaller.bundledMCPBinaryURL(),
-                    programURL: paths.programURL,
-                    featureAvailable: AgentSearchFeature.bundledServerCanLoadSearchModel
+                    programURL: paths.programURL
                 )
                 return outcome == .installed || outcome == .unchanged
             },
@@ -84,7 +80,6 @@ final class AgentSearchModelController: ObservableObject {
     init(
         store: PinnedModelStore,
         defaults: UserDefaults,
-        isFeatureAvailable: Bool,
         agentIsInUse: @escaping () -> Bool,
         ensureProgramInstalled: (@Sendable () -> Bool)? = nil,
         modelFailureMarker: URL? = nil,
@@ -93,7 +88,6 @@ final class AgentSearchModelController: ObservableObject {
     ) {
         self.store = store
         self.defaults = defaults
-        self.isFeatureAvailable = isFeatureAvailable
         self.agentIsInUse = agentIsInUse
         self.ensureProgramInstalled = ensureProgramInstalled ?? { true }
         self.modelFailureMarker = modelFailureMarker
@@ -110,16 +104,15 @@ final class AgentSearchModelController: ObservableObject {
         self.modelStatus = installed ? .ready : .notDownloaded
     }
 
-    /// True while Smarter search is opted in on a build that supports it.
+    /// True while Smarter search is opted in.
     /// Storage lists the model as in use and Free up space leaves it alone.
-    var modelIsInUse: Bool { isFeatureAvailable && isEnabled }
+    var modelIsInUse: Bool { isEnabled }
 
     // MARK: - Opt-in lifecycle
 
     /// Explicit user opt-in from Transcripted › Agent ("Turn on").
     /// Verifies/copies `mcp/llama-server` off-main first, then downloads over any network.
     func enable() {
-        guard isFeatureAvailable else { return }
         AgentSearchPreferences.setEnabled(true, userDefaults: defaults)
         isEnabled = true
         guard modelRemoval == nil, downloadTask == nil, modelCheck == nil, programSyncTask == nil else { return }
@@ -129,7 +122,6 @@ final class AgentSearchModelController: ObservableObject {
     /// Called right after an AI tool is connected: turns Smart search on
     /// automatically over Wi-Fi unless the user previously opted out.
     func enableOnAgentConnect() {
-        guard isFeatureAvailable else { return }
         agentInUse = true
         guard !AgentSearchPreferences.explicitOptOut(userDefaults: defaults) else { return }
         isEnabled = true
@@ -172,7 +164,6 @@ final class AgentSearchModelController: ObservableObject {
     /// - Agent connected (unless user explicitly opted out) or opted in:
     ///   verifies/repairs the installed model, or downloads/resumes over Wi-Fi.
     func checkForAgentUse() {
-        guard isFeatureAvailable else { return }
         guard refreshEnabledSetting() else { return }
         guard modelRemoval == nil, downloadTask == nil, modelCheck == nil, programSyncTask == nil else { return }
         if !hasSyncedProgramThisLaunch {
@@ -190,7 +181,7 @@ final class AgentSearchModelController: ObservableObject {
 
     /// "Try again" / "Download on this network" after a failure or wait. User asked directly, so any network.
     func retry() {
-        guard isFeatureAvailable, isEnabled, downloadTask == nil, modelRemoval == nil, modelCheck == nil, programSyncTask == nil else { return }
+        guard isEnabled, downloadTask == nil, modelRemoval == nil, modelCheck == nil, programSyncTask == nil else { return }
         syncProgramThenProceed(network: .any, forceSync: !hasSyncedProgramThisLaunch)
     }
 

@@ -9,7 +9,6 @@
 
 import AppKit
 
-@available(macOS 14.0, *)
 extension NotchIslandSpeakerReviewView {
     /// The mic line: "On your mic · You" and "Not just me?", or, while each
     /// voice is named, "On your mic" and "Just me" over the rows.

@@ -31,13 +31,12 @@ extension MeetingOverlayController {
         }
         guard let session = meetingSession, session.activeRecordingIdentity == id,
               discardConfirmation.confirm(recordingID: id) else { return }
-        MeetingSessionStateMachine.discardRecordingIfConfirmed(sessionState: { session.state }, confirm: { true }, discard: {
-            // A confirm can outlive Stop; the flow rechecks before canceling.
-            Task { [weak session] in
-                guard let session, session.activeRecordingIdentity == id else { return }
-                await session.cancelRecording(reason: .discardButton)
-            }
-        })
+        // A confirm can outlive Stop; recheck the session before canceling.
+        guard MeetingSessionStateMachine.mayDiscardRecording(sessionState: session.state) else { return }
+        Task { [weak session] in
+            guard let session, session.activeRecordingIdentity == id else { return }
+            await session.cancelRecording(reason: .discardButton)
+        }
     }
 
     private func handlePrimaryActionTapped() {
@@ -122,7 +121,7 @@ extension MeetingOverlayController {
 
     func makeStripMenu() -> NSMenu? {
         // Overlay `.recording` also covers `.stoppingRecording`; the session state decides.
-        if MeetingSessionStateMachine.stripMenuOffersDiscard(overlayIsRecording: state == .recording, sessionState: meetingSession?.state) {
+        if state == .recording, MeetingSessionStateMachine.mayDiscardRecording(sessionState: meetingSession?.state) {
             let menu = NSMenu()
             let discardItem = NSMenuItem(
                 title: MeetingDiscardConfirmCopy.menuTitle,

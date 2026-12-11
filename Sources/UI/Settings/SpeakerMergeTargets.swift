@@ -215,15 +215,6 @@ struct SpeakerMergeTargetList: RandomAccessCollection, Sendable {
         endIndex = 0
     }
 
-    init(explicit targets: [SpeakerProfile]) {
-        order = targets
-        duplicatePositions = []
-        excludedPositions = []
-        knownFirst = nil
-        lazySort = nil
-        endIndex = targets.count
-    }
-
     init(count: Int, knownFirst: SpeakerProfile?, sort: @escaping @Sendable () -> [SpeakerProfile]) {
         order = []
         duplicatePositions = []

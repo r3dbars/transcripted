@@ -56,7 +56,7 @@ struct HomeTranscriptionActivityPresentation: Equatable {
             )
         case .transcriptSaved:
             let transcriptURL = lastSavedTranscriptURL
-            let transcriptName = HomeTranscriptionActivityCopy.resolvedTranscriptName(
+            let transcriptName = Self.resolvedTranscriptName(
                 lastSavedTitle: lastSavedTitle,
                 transcriptURL: transcriptURL
             )
@@ -81,7 +81,7 @@ struct HomeTranscriptionActivityPresentation: Equatable {
                 symbolName: "exclamationmark.circle.fill",
                 title: "Couldn't finish transcript",
                 status: "Needs attention",
-                detail: HomeTranscriptionActivityCopy.failedTranscriptionDetail(for: message),
+                detail: Self.failedTranscriptionDetail(for: message),
                 tone: .caution,
                 progress: nil,
                 transcriptURL: nil
@@ -93,12 +93,7 @@ struct HomeTranscriptionActivityPresentation: Equatable {
         }
 
         switch sessionState {
-        // .startingRecording groups with .loadingModels, not .recording: the
-        // mic-engage window never showed the "Recording meeting audio" card
-        // before the 2026-08 state collapse (`state` stayed whatever it was
-        // pre-start until capture actually confirmed), so this keeps the
-        // same "getting ready" presentation instead of claiming a recording
-        // that hasn't been confirmed yet.
+        // Not recording until capture confirms: starting shows getting ready.
         case .loadingModels, .startingRecording:
             let detail = warmupStatus.detail.isEmpty
                 ? "Transcripted is loading the local models it needs before transcription can start."
@@ -135,5 +130,29 @@ struct HomeTranscriptionActivityPresentation: Equatable {
         case .idle, .ready, .transcribing:
             return nil
         }
+    }
+
+    private static func resolvedTranscriptName(lastSavedTitle: String?, transcriptURL: URL?) -> String? {
+        if let lastSavedTitle, !lastSavedTitle.isEmpty {
+            return lastSavedTitle
+        }
+
+        guard let transcriptURL else { return nil }
+        return transcriptURL.deletingPathExtension().lastPathComponent
+    }
+
+    private static func failedTranscriptionDetail(for message: String) -> String {
+        let normalized = message.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if normalized.contains("audio file")
+            || normalized.contains("convert")
+            || normalized.contains("choose audio") {
+            if normalized.contains("choose")
+                || normalized.contains("try ") {
+                return message
+            }
+            return "\(message) Choose another file, or convert it to WAV or M4A and import it again."
+        }
+
+        return "\(message) If audio was saved, the meeting row below will show Try again."
     }
 }

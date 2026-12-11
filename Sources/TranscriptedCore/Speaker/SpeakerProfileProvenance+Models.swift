@@ -74,7 +74,6 @@ public enum SpeakerProvenanceKind {
 public enum SpeakerMergeKind {
     public static let explicit = "explicit"   // user/coordinator merged two profiles
     public static let duplicate = "duplicate" // auto duplicate-merge after a recording
-    public static let byName = "by_name"      // same-display-name fuse
 }
 
 @available(macOS 14.0, *)

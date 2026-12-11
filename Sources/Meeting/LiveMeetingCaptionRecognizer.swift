@@ -13,7 +13,7 @@ extension LiveMeetingCaptionTrack {
     }
 }
 
-actor FluidLiveMeetingCaptionRecognizer: LiveMeetingCaptionRecognizing {
+actor FluidLiveMeetingCaptionRecognizer {
     // Close at the EOU token itself; the default debounce skips resumed speech.
     private let manager = StreamingEouAsrManager(chunkSize: .ms320, eouDebounceMs: 0)
     private let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000,

@@ -82,7 +82,6 @@ final class PinnedMicrophoneBufferRing: @unchecked Sendable {
     private let receipts: UnsafeMutablePointer<Double>
     private let written = Atomic<Int>(0)
     private let read = Atomic<Int>(0)
-    let received = Atomic<Int>(0)
     let dropped = Atomic<Int>(0)
     /// Set by the producer when a callback's layout no longer matches, and by
     /// the HAL property listeners when the device's format or liveness may
@@ -132,7 +131,6 @@ final class PinnedMicrophoneBufferRing: @unchecked Sendable {
     /// `hostSeconds == 0` means the HAL gave no usable timestamp; the consumer
     /// then skips gap detection for that buffer.
     func push(_ input: UnsafePointer<AudioBufferList>, hostSeconds stampSeconds: Double, received: Double = hostSecondsNow()) {
-        self.received.wrappingAdd(1, ordering: .relaxed)
         guard !formatInvalidated.load(ordering: .acquiring) else {
             dropped.wrappingAdd(1, ordering: .relaxed)
             return

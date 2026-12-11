@@ -9,8 +9,7 @@
 // stays quiet during screen sharing.
 //
 // MenuBarGlyphGeometry is the app icon's own, in its 1024-unit design space
-// (docs/assets/app-icon-options/round8/H-mono-light.svg). It mirrors
-// docs/assets/menu-bar-icon/make_menu_bar_icons.py — keep the numbers in sync.
+// (the glyph in config/Transcripted.icon/Assets). Keep the numbers in sync with it.
 // At menu bar size the icon's outer pair of bars smears into the wall, so the
 // glyph keeps the stem and one pair of side bars.
 
@@ -30,16 +29,12 @@ enum MenuBarGlyph: CaseIterable {
     static let pointSize: CGFloat = 18
 
     /// One image per state and label, so refreshes keep AppKit's cached
-    /// renders instead of redrawing the paths. The status item only asks from
-    /// the main thread today; the lock keeps the cache safe if that changes.
-    // All access is under imageCacheLock.
-    private nonisolated(unsafe) static var imageCache: [String: NSImage] = [:]
-    private static let imageCacheLock = NSLock()
+    /// renders instead of redrawing the paths.
+    @MainActor private static var imageCache: [String: NSImage] = [:]
 
+    @MainActor
     func image(accessibilityDescription: String?) -> NSImage {
         let cacheKey = "\(self)|\(accessibilityDescription ?? "")"
-        Self.imageCacheLock.lock()
-        defer { Self.imageCacheLock.unlock() }
         if let cached = Self.imageCache[cacheKey] {
             return cached
         }
@@ -117,8 +112,6 @@ enum MenuBarGlyph: CaseIterable {
     }
 }
 
-/// Internal (not private) so the fast tests can check these numbers against
-/// docs/assets/menu-bar-icon/make_menu_bar_icons.py.
 enum MenuBarGlyphGeometry {
     static let strokeWidth: CGFloat = 60
     static let left: CGFloat = 236

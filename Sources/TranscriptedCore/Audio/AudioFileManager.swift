@@ -59,7 +59,7 @@ extension Audio {
 
         // When VPIO is off and software AGC is selected, run gain control in
         // the mic tap callback. Raw/off mode deliberately leaves it nil.
-        refreshRealtimeAGCForCurrentProcessingMode(resetExisting: true)
+        refreshRealtimeAGCForCurrentProcessingMode()
         AppLogger.audioMic.info("Mic input format", [
             "sampleRate": "\(recordingSnapshot.sampleRate)",
             "channels": "\(recordingSnapshot.channelCount)",
@@ -427,7 +427,7 @@ extension Audio {
                         )
                         if settledGraph.engine !== unsettledGraph.engine {
                             recordRecordingStartCapturedInput(deviceID: settledGraph.inputNode.auAudioUnit.deviceID)
-                            refreshRealtimeAGCForCurrentProcessingMode(resetExisting: true)
+                            refreshRealtimeAGCForCurrentProcessingMode()
                             AppLogger.audioMic.info("Mic input format after route settled", [
                                 "sampleRate": "\(settledGraph.recordingSnapshot.sampleRate)",
                                 "channels": "\(settledGraph.recordingSnapshot.channelCount)",
@@ -513,7 +513,7 @@ extension Audio {
                             sessionGeneration: sessionGeneration
                         )
                         recordRecordingStartCapturedInput(deviceID: freshGraph.inputNode.auAudioUnit.deviceID)
-                        refreshRealtimeAGCForCurrentProcessingMode(resetExisting: true)
+                        refreshRealtimeAGCForCurrentProcessingMode()
                         return freshGraph
                     },
                     retryGraphFitsSegment: { segmentGraph, retryGraph in

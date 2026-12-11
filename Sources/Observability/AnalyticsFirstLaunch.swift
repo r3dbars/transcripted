@@ -2,12 +2,6 @@ import Foundation
 
 /// `app_first_launch`: one anonymous event, the first time a brand-new install launches.
 ///
-/// Why: the site can count downloads, but until now nothing counted installs
-/// that actually opened. `app_launched` fires on every launch, and the
-/// `first_launch_at` person trait is only the first day the app *observed*
-/// itself, so existing users show up as new on every upgrade. This event is the
-/// top of the in-app funnel: download -> first launch -> `onboarding_shown`.
-///
 /// Fresh versus existing: an install that already has an anonymous ID, a
 /// first-observed day, or a remembered launched version has run an older build,
 /// so it never sends this event. Those keys are written early in launch (the

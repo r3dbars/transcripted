@@ -67,9 +67,6 @@ enum VoicePrintGeometry {
         let startAngle: Double
         /// `startAngle` plus the arc's sweep; may run past 360.
         let endAngle: Double
-
-        /// The middle of the open part, 0..<360.
-        var gapCenter: Double { VoicePrintGeometry.normalized(startAngle - VoicePrintGeometry.gapHalfAngle) }
     }
 
     static let designSize = VoicePrintStyle.designSize
@@ -98,11 +95,6 @@ enum VoicePrintGeometry {
     /// A complete print's glow: a drop shadow in the person's color with this
     /// CSS blur, in design points. Core Animation's shadowRadius is half of it.
     static let glowBlur = 7.0
-
-    /// Points per design point for a print `diameter` points wide.
-    static func scale(forDiameter diameter: Double) -> Double {
-        diameter / designSize
-    }
 
     /// The five arcs, innermost first, each with its gap centered on the
     /// style's gap angle for that ring.

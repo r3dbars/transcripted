@@ -50,7 +50,6 @@ final class WritingCaptureCardModel: ObservableObject {
     @Published private(set) var pickedBundleIdentifiers: Set<String> = []
     @Published private(set) var keyboardStatus: KeyboardStatus = .checking
     @Published private(set) var saveProblem = false
-    @Published private(set) var savedBytes: Int64 = 0
     @Published private(set) var installedApps: [AppChoice] = []
     @Published private(set) var isDeleting = false
     @Published private(set) var deleteFailed = false
@@ -78,10 +77,6 @@ final class WritingCaptureCardModel: ObservableObject {
         return pausedUntil.formatted(date: .omitted, time: .shortened)
     }
 
-    var savedSummary: String {
-        WritingStorageUsage(savedWritingBytes: savedBytes).summary
-    }
-
     var writingFolderURL: URL {
         controller.writingDirectory()
     }
@@ -102,7 +97,6 @@ final class WritingCaptureCardModel: ObservableObject {
         isMounted = true
         refreshState()
         refreshKeyboard()
-        refreshStorage()
         // Rescan each time so an app installed since the last look shows up.
         if scopeMode == .picked { loadInstalledApps() }
         startObserving()
@@ -140,7 +134,6 @@ final class WritingCaptureCardModel: ObservableObject {
         } else {
             refreshKeyboard()
         }
-        refreshStorage()
     }
 
     func pauseForOneHour() {
@@ -197,7 +190,6 @@ final class WritingCaptureCardModel: ObservableObject {
             self.isDeleting = false
             self.deleteFailed = !deleted
             self.refreshState()
-            self.refreshStorage()
         }
     }
 
@@ -256,16 +248,6 @@ final class WritingCaptureCardModel: ObservableObject {
         })
     }
 
-    func refreshStorage() {
-        Task { [weak self] in
-            guard let self else { return }
-            let usage = await self.controller.storageUsage()
-            if self.savedBytes != usage.savedWritingBytes {
-                self.savedBytes = usage.savedWritingBytes
-            }
-        }
-    }
-
     private func loadInstalledAppsIfNeeded() {
         guard !hasLoadedInstalledApps else { return }
         loadInstalledApps()
@@ -293,7 +275,6 @@ final class WritingCaptureCardModel: ObservableObject {
         observers.append(center.addObserver(forName: .writingDayFileDidSave, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.refreshState()
-                self?.refreshStorage()
             }
         })
         observers.append(center.addObserver(forName: .writingRuntimeStateDidChange, object: nil, queue: .main) { [weak self] _ in
@@ -307,7 +288,6 @@ final class WritingCaptureCardModel: ObservableObject {
                 guard let self, self.isMounted else { return }
                 self.refreshState()
                 self.refreshKeyboard()
-                self.refreshStorage()
             }
         })
         let inputSourceNotifications: [CFString?] = [

@@ -16,6 +16,7 @@
 // Privacy: names stay in memory and go only to the pipeline. The run summary
 // carries counts and status enums only.
 
+import CoreAudio
 import Foundation
 #if canImport(TranscriptedCore)
 import TranscriptedCore
@@ -101,13 +102,14 @@ final class CallSpeakerActivityRecorder {
     static let gatedRecheckInterval: Double = 5
     /// Empty polls in a row that drop the current roster.
     static let emptyPollsToClearRoster = 3
+    /// HAL host-clock ticks per second (same clock as the AX read timing).
+    private static let hostTicksPerSecond = AudioGetHostClockFrequency()
 
     struct Environment {
         var isEnabled: @MainActor () -> Bool
         var isAccessibilityTrusted: @Sendable () -> Bool
         var reader: CallSpeakerWindowReading
         var clock: CallSpeakerPollClock
-        var hostClock: CallSpeakerHostClock = .live
     }
 
     private let environment: Environment
@@ -148,7 +150,7 @@ final class CallSpeakerActivityRecorder {
         self.session = session
         self.recordingStartedAt = recordingStartedAt
         origin = environment.clock.now()
-        originHostTime = environment.hostClock.now()
+        originHostTime = AudioGetCurrentHostTime()
         accumulator = CallSpeakerActivityAccumulator()
         gatedChecks = 0
         hasCurrentRoster = false
@@ -193,7 +195,7 @@ final class CallSpeakerActivityRecorder {
         guard !activity.isEmpty || activity.sawSpeakingIndicator || !activity.selfNames.isEmpty else { return nil }
         return CallSpeakerObservedActivity(
             originHostTime: originHostTime,
-            ticksPerSecond: environment.hostClock.ticksPerSecond,
+            ticksPerSecond: Self.hostTicksPerSecond,
             relativeActivity: activity
         )
     }
@@ -269,13 +271,13 @@ final class CallSpeakerActivityRecorder {
                 continue
             }
             guard let midpoint = poll.3?.midpoint, midpoint >= originHostTime,
-                  environment.hostClock.ticksPerSecond.isFinite,
-                  environment.hostClock.ticksPerSecond > 0 else {
+                  Self.hostTicksPerSecond.isFinite,
+                  Self.hostTicksPerSecond > 0 else {
                 accumulator.pause()
                 guard await sleep(seconds: Self.gatedRecheckInterval) else { return }
                 continue
             }
-            let observedSeconds = Double(midpoint - originHostTime) / environment.hostClock.ticksPerSecond
+            let observedSeconds = Double(midpoint - originHostTime) / Self.hostTicksPerSecond
             accumulator.add(poll.2, at: observedSeconds)
             for app in poll.5 { meetingWindowPolls[app, default: 0] += 1 }
             if let app = poll.2.app, poll.2.status == .speakingIndicator || poll.2.status == .rosterOnly {

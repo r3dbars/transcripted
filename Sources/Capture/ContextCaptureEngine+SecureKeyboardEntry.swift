@@ -35,13 +35,7 @@ extension ContextCaptureEngine {
         stopSecureKeyboardEntryWatch()
         guard !AutomatedLaunchEnvironment.isActive() else { return }
 
-        let monitor = SecureKeyboardEntryMonitor(
-            source: LiveSecureEventInputSource(),
-            namer: LiveSecureEventInputProcessNamer(),
-            asyncNameResolver: { pid in
-                await LiveSecureEventInputProcessNamer.resolveDisplayNameOffMain(forProcessID: pid)
-            }
-        )
+        let monitor = SecureKeyboardEntryMonitor()
         monitor.onNoticeChange = { [weak self, weak monitor] text in
             guard let self, let monitor, self.secureKeyboardEntryMonitor === monitor else { return }
             self.secureKeyboardEntryNotice = text
@@ -82,9 +76,7 @@ extension ContextCaptureEngine {
     func evaluateSecureKeyboardEntry(refreshOwner: Bool = false) {
         // A flagsChanged or app-activation hop can already be queued when
         // stopSecureKeyboardEntryWatch runs. Those must not revive the poll.
-        guard SecureKeyboardEntryWarningPolicy.shouldAcceptWatchCallback(
-            isWatching: secureKeyboardEntryMonitor != nil
-        ) else { return }
+        guard secureKeyboardEntryMonitor != nil else { return }
 
         let snapshot = secureKeyboardEntryBindingSnapshot ?? refreshSecureKeyboardEntryBindingSnapshot()
         secureKeyboardEntryMonitor?.check(
@@ -138,9 +130,8 @@ extension ContextCaptureEngine {
     }
 
     private func noteSecureKeyboardEntryFlagsChanged() {
-        guard SecureKeyboardEntryWarningPolicy.shouldAcceptWatchCallback(
-            isWatching: secureKeyboardEntryMonitor != nil
-        ) else { return }
+        // A deferred flagsChanged is a no-op once the watch stopped.
+        guard secureKeyboardEntryMonitor != nil else { return }
         guard !secureKeyboardEntryFlagsCheckPending else { return }
         let nowNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         if secureKeyboardEntryNotice == nil,
@@ -163,8 +154,8 @@ extension ContextCaptureEngine {
         meetingShortcutBlocked: Bool,
         resetBackoff: Bool = false
     ) {
-        let shouldPoll = SecureKeyboardEntryWarningPolicy.shouldStartPoll(
-            isWatching: secureKeyboardEntryMonitor != nil,
+        // Hops already queued at stop must not revive the 2.5 s poll.
+        let shouldPoll = secureKeyboardEntryMonitor != nil && SecureKeyboardEntryWarningPolicy.shouldPoll(
             dictationUsesModifierKey: dictationUsesModifierKey,
             dictationShortcutsEnabled: dictationShortcutsEnabled,
             meetingShortcutBlocked: meetingShortcutBlocked

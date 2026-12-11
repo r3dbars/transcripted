@@ -13,7 +13,7 @@ enum SearchMode: String, Codable, Sendable {
 }
 
 /// Builds one `search` reply from word matches and, when the meaning index
-/// ran, meaning-ranked items (docs/proposals/hybrid-search-ranking-decision.md).
+/// ran, meaning-ranked items.
 ///
 /// - No meaning run (lexical mode, no model, nothing usable in scope, a
 ///   pause after an unanswered query, the query could not be embedded, or

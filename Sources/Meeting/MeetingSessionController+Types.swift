@@ -13,7 +13,6 @@ extension MeetingSessionController {
     enum StartTrigger: String {
         case hotkey = "hotkey"
         case menu = "menu"
-        case onboarding = "onboarding"
         case detectedPrompt = "detected_prompt"
         case fileImport = "file_import"
         case savedMeetingRetranscription = "saved_meeting_retranscription"
@@ -32,8 +31,6 @@ extension MeetingSessionController {
         case audioRouteWarning = "audio_route_warning"
         case systemAudioWarning = "system_audio_warning"
         case newMeetingSplit = "new_meeting_split"
-        case debugControl = "debug_control"
-        case labControl = "lab_control"
         case unknown = "unknown"
     }
 
@@ -41,8 +38,6 @@ extension MeetingSessionController {
         case discardButton = "discard_button"
         case unknown = "unknown"
     }
-
-    typealias TerminalTranscriptionOutcome = MeetingTerminalTranscriptionOutcome
 
     struct RecordingStopSnapshot {
         let telemetryIdentity: UUID?
@@ -193,15 +188,6 @@ extension MeetingSessionController {
         $audioRouteWarning
             .map { $0.map(MeetingRouteWarning.init) }
             .eraseToAnyPublisher()
-    }
-
-    /// The speaker database the Settings people directory should edit: the
-    /// session's own store when it is a `SpeakerDatabase`, otherwise one
-    /// opened at the active embedder's database path. Lives here so the
-    /// Settings window controller doesn't have to name the Core type.
-    func speakerDatabaseForSettings() -> SpeakerDatabase {
-        (services.speakerStore as? SpeakerDatabase)
-            ?? SpeakerDatabase(path: SpeakerEmbedderFactory.activeSpeakerDBURL().path)
     }
 }
 

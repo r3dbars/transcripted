@@ -30,10 +30,9 @@ enum EmbeddingStateVerdict: Equatable {
     /// A ready server is reused by model and program file only; the prompt
     /// version is the client's own business.
     static func classify(_ state: EmbeddingServerState?, now: Date, timings: EmbeddingTimings,
-                         modelSHA256: String, program: EmbeddingFileStamp?,
-                         probe: any EmbeddingProcessProbing) -> EmbeddingStateVerdict {
+                         modelSHA256: String, program: EmbeddingFileStamp?) -> EmbeddingStateVerdict {
         guard let state else { return .none }
-        guard probe.isAlive(state.supervisor) else { return .stale }
+        guard EmbeddingProcesses.isAlive(state.supervisor) else { return .stale }
         switch state.phase {
         case .starting:
             let age = now.timeIntervalSince(state.startedAt)
@@ -43,7 +42,8 @@ enum EmbeddingStateVerdict: Equatable {
                 return .stale
             }
             guard state.modelSHA256 == modelSHA256, let program, state.program == program else { return .incompatible }
-            guard probe.isAlive(server), probe.isListening(pid: server.pid, port: port) else { return .wait }
+            guard EmbeddingProcesses.isAlive(server),
+                  EmbeddingProcesses.holdsListeningSocket(pid: server.pid, port: port) else { return .wait }
             return .ready(EmbeddingConnection(port: port, key: key, server: server, supervisor: state.supervisor))
         }
     }
@@ -93,9 +93,6 @@ struct EmbeddingSelfLauncher: EmbeddingSupervisorLaunching {
         if timings.idle != EmbeddingTimings.defaultIdle {
             environment[EmbeddingEnvironment.idleSeconds] = String(timings.idle)
         }
-        if let pin = EmbeddingEnvironment.encodedTestPin(layout.pin) {
-            environment[EmbeddingEnvironment.testModelPin] = pin
-        }
         let pid = try EmbeddingProcesses.spawn(EmbeddingSpawnRequest(
             executable: executable,
             arguments: [EmbeddingSupervisorArguments.supervisor, layout.supportRoot.path],
@@ -118,18 +115,12 @@ final class EmbeddingConnector: @unchecked Sendable {
     let layout: EmbeddingLayout
     let store: EmbeddingStateStore
     let timings: EmbeddingTimings
-    let clock: any EmbeddingClock
-    let probe: any EmbeddingProcessProbing
     let launcher: (any EmbeddingSupervisorLaunching)?
 
-    init(layout: EmbeddingLayout, timings: EmbeddingTimings, launcher: (any EmbeddingSupervisorLaunching)?,
-         clock: any EmbeddingClock = EmbeddingSystemClock(),
-         probe: any EmbeddingProcessProbing = EmbeddingSystemProbe()) {
+    init(layout: EmbeddingLayout, timings: EmbeddingTimings, launcher: (any EmbeddingSupervisorLaunching)?) {
         self.layout = layout
         self.store = EmbeddingStateStore(layout: layout)
         self.timings = timings
-        self.clock = clock
-        self.probe = probe
         self.launcher = launcher
     }
 
@@ -141,22 +132,22 @@ final class EmbeddingConnector: @unchecked Sendable {
     }
 
     /// A live connection, or `stillStarting` once `deadline` (on
-    /// `clock.uptime()`) passes while a server is starting. Nothing here
+    /// `EmbeddingClock.uptime()`) passes while a server is starting. Nothing here
     /// touches `last-used`: only a call that got its vectors does, so a
     /// server that only ever fails idles out.
     func connection(until deadline: TimeInterval) async throws -> EmbeddingConnection {
         var launched = false
         var delay = timings.poll
         while true {
-            let lockWait = min(timings.lockWait, max(0.05, deadline - clock.uptime()))
+            let lockWait = min(timings.lockWait, max(0.05, deadline - EmbeddingClock.uptime()))
             let step: Step = try await store.withLock(timeout: lockWait) {
                 let read = store.readState()
                 // Its supervisor (unnamed here) sees the folder change and
                 // steps aside once a new record does not name it.
                 if read == .invalid { store.removeState() }
                 let verdict = EmbeddingStateVerdict.classify(
-                    read.state, now: clock.now(), timings: timings, modelSHA256: layout.pin.sha256,
-                    program: EmbeddingFileStamp.of(layout.programURL), probe: probe
+                    read.state, now: EmbeddingClock.now(), timings: timings, modelSHA256: layout.pin.sha256,
+                    program: EmbeddingFileStamp.of(layout.programURL)
                 )
                 switch verdict {
                 case .ready(let connection):
@@ -183,12 +174,12 @@ final class EmbeddingConnector: @unchecked Sendable {
             case .incompatible:
                 throw EmbeddingClientError.serverInUse
             case .gaveUp:
-                let availability = EmbeddingAvailabilityCheck.evaluate(layout: layout, store: store, now: clock.now())
+                let availability = EmbeddingAvailabilityCheck.evaluate(layout: layout, store: store, now: EmbeddingClock.now())
                 if availability != .ready { throw EmbeddingClientError.unavailable(availability) }
                 throw EmbeddingClientError.launchFailed
             case .wait:
-                guard clock.uptime() < deadline else { throw EmbeddingClientError.stillStarting }
-                let pause = min(delay, max(0.01, deadline - clock.uptime()))
+                guard EmbeddingClock.uptime() < deadline else { throw EmbeddingClientError.stillStarting }
+                let pause = min(delay, max(0.01, deadline - EmbeddingClock.uptime()))
                 try await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
                 delay = min(delay * 1.5, 0.25)
             }
@@ -202,7 +193,7 @@ final class EmbeddingConnector: @unchecked Sendable {
     private func launch() throws {
         guard let launcher else { throw EmbeddingClientError.noHelperExecutable }
         guard let me = EmbeddingProcesses.stamp(of: getpid()) else { throw EmbeddingClientError.launchFailed }
-        try store.writeState(EmbeddingServerState(phase: .starting, supervisor: me, startedAt: clock.now()))
+        try store.writeState(EmbeddingServerState(phase: .starting, supervisor: me, startedAt: EmbeddingClock.now()))
         let supervisor: EmbeddingProcessStamp
         do {
             supervisor = try launcher.launch(layout: layout, timings: timings)
@@ -211,7 +202,7 @@ final class EmbeddingConnector: @unchecked Sendable {
             throw error
         }
         do {
-            try store.writeState(EmbeddingServerState(phase: .starting, supervisor: supervisor, startedAt: clock.now()))
+            try store.writeState(EmbeddingServerState(phase: .starting, supervisor: supervisor, startedAt: EmbeddingClock.now()))
         } catch {
             // It finds no record naming it and steps aside.
             kill(supervisor.pid, SIGTERM)
@@ -237,7 +228,7 @@ final class EmbeddingConnector: @unchecked Sendable {
                 return false
             }
             store.removeState()
-            if probe.isAlive(connection.supervisor) {
+            if EmbeddingProcesses.isAlive(connection.supervisor) {
                 kill(connection.supervisor.pid, SIGTERM)
                 kill(connection.supervisor.pid, SIGCONT)
             }
@@ -256,7 +247,7 @@ final class EmbeddingConnector: @unchecked Sendable {
     /// server whose supervisor is gone is stopped when it is still that same
     /// process, runs this program file, and launchd has adopted it.
     private func cleanUpStale(_ state: EmbeddingServerState) {
-        if probe.isAlive(state.supervisor) {
+        if EmbeddingProcesses.isAlive(state.supervisor) {
             kill(state.supervisor.pid, SIGTERM)
         }
         if let server = state.server, EmbeddingProcesses.parentPID(of: server.pid) == 1, isOurServer(server) {

@@ -97,10 +97,7 @@ extension MeetingPromptDetector {
             if sawNonCallSite { return .notCall }
             if latest == nil {
                 guard let readStartedAt else { return nil }
-                return BrowserCallEvidence.verdictBeforeTitleReadLands(
-                    pendingFor: now.timeIntervalSince(readStartedAt),
-                    giveUp: titleReadGiveUp
-                )
+                return now.timeIntervalSince(readStartedAt) >= titleReadGiveUp ? .unknown : nil
             }
             return latest
         }
@@ -146,7 +143,7 @@ extension MeetingPromptDetector {
             browserFirstTitleReadPending = true
             if let readStartedAt = browserTitles?.readStartedAt {
                 scheduleBrowserEvidenceRecheck(
-                    at: readStartedAt.addingTimeInterval(browserEvidenceTiming.titleReadGiveUp),
+                    at: readStartedAt.addingTimeInterval(BrowserCallEvidence.titleReadGiveUp),
                     now: now
                 )
             }
@@ -168,8 +165,7 @@ extension MeetingPromptDetector {
             cameraInUse: cameraInUse,
             browserPlayingAudio: playingAudio,
             micSince: since,
-            now: now,
-            timing: browserEvidenceTiming
+            now: now
         )
 
         switch decision {
@@ -203,7 +199,7 @@ extension MeetingPromptDetector {
             // Only a call-only title can still change this, so look again
             // now and then rather than on the fast cadence.
             scheduleBrowserEvidenceRecheck(
-                at: now.addingTimeInterval(browserEvidenceTiming.nonCallSiteRecheckInterval),
+                at: now.addingTimeInterval(BrowserCallEvidence.nonCallSiteRecheckInterval),
                 now: now
             )
             recordSuppression(
@@ -295,7 +291,7 @@ extension MeetingPromptDetector {
             sessionStartedAt: session.startedAt
         )
         browserTitles = session
-        let readIsStale = session.readAt.map { now.timeIntervalSince($0) >= browserEvidenceTiming.titleReadSpacing } ?? true
+        let readIsStale = session.readAt.map { now.timeIntervalSince($0) >= BrowserCallEvidence.titleReadSpacing } ?? true
         let justRead = session.readAt.map { now.timeIntervalSince($0) < 0.05 } ?? false
         if session.readTask == nil {
             if session.namedCall == nil, readIsStale {
@@ -311,7 +307,7 @@ extension MeetingPromptDetector {
            browserTitles?.readTask != nil {
             return nil
         }
-        return (browserTitles ?? session).verdict(now: now, titleReadGiveUp: browserEvidenceTiming.titleReadGiveUp)
+        return (browserTitles ?? session).verdict(now: now, titleReadGiveUp: BrowserCallEvidence.titleReadGiveUp)
     }
 
     private func startBrowserTitleRead(families: Set<String>) {
@@ -349,7 +345,7 @@ extension MeetingPromptDetector {
             // not the thing holding the mic.
             session.sawNonCallSite = false
         case .notCall:
-            if now.timeIntervalSince(session.startedAt) <= browserEvidenceTiming.nonCallSiteStickyWindow {
+            if now.timeIntervalSince(session.startedAt) <= BrowserCallEvidence.nonCallSiteStickyWindow {
                 session.sawNonCallSite = true
             }
         case .unknown:
@@ -398,7 +394,7 @@ extension MeetingPromptDetector {
     /// No browser holds the mic. Keep the session for `micReleaseGrace` in
     /// case it comes straight back (Safari lets go of the mic while muted).
     func scheduleBrowserMicSessionEnd() {
-        let grace = browserEvidenceTiming.micReleaseGrace
+        let grace = BrowserCallEvidence.micReleaseGrace
         guard grace > 0 else {
             endBrowserMicSession()
             return
@@ -410,13 +406,6 @@ extension MeetingPromptDetector {
             guard !self.micActiveBundleIDs.contains(where: MeetingPromptProvider.isBrowserBundleID) else { return }
             self.endBrowserMicSession()
         }
-    }
-
-    /// A browser app came forward or launched. If it is a call shortcut, remember
-    /// it so a calendar-opened Meet PWA is not vetoed by another Helium window.
-    func noteCallShortcutActivation(bundleID: String, provider: MeetingPromptProvider, at: Date) {
-        callShortcutCache.noteActivation(bundleID: bundleID, provider: provider, at: at)
-        scheduleEvaluation()
     }
 
     /// A call shortcut quit: invalidate its classification and any pending read.

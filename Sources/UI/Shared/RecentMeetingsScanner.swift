@@ -39,7 +39,6 @@ enum RecentMeetingsScanner {
         }
         if let cache {
             cache.pruneMissingPathsIfNeeded(
-                fileManager: fm,
                 inDirectory: dir,
                 existingPaths: Set(scanned.map(\.path))
             )
@@ -56,7 +55,7 @@ enum RecentMeetingsScanner {
             if let cached = cache?.lookup(path: entry.path, stamp: stamp) {
                 return cached.makeItem(transcriptURL: entry.url, audio: nil)
             }
-            guard let item = parseItem(at: entry.url, fallbackDate: entry.date, resolveAudio: false) else {
+            guard let item = parseItem(at: entry.url, fallbackDate: entry.date) else {
                 return nil
             }
             pendingCacheRows.append((entry.path, stamp, CachedRecentMeetingMetadata(item: item)))
@@ -137,7 +136,7 @@ enum RecentMeetingsScanner {
         let fm = FileManager.default
 
         guard fm.fileExists(atPath: dir.path) else {
-            cache?.pruneMissingPathsIfNeeded(fileManager: fm)
+            cache?.pruneMissingPathsIfNeeded()
             return []
         }
         var diagnosis = RecentMeetingsScanDiagnosis.ok
@@ -145,7 +144,6 @@ enum RecentMeetingsScanner {
 
         if let cache {
             cache.pruneMissingPathsIfNeeded(
-                fileManager: fm,
                 inDirectory: dir,
                 existingPaths: Set(candidates.map(\.path))
             )
@@ -249,7 +247,6 @@ enum RecentMeetingsScanner {
                             output.buffer[idx] = parseItem(
                                 at: candidate.url,
                                 fallbackDate: candidate.date,
-                                resolveAudio: false,
                                 includeSpeakerDetails: includeSpeakerDetails
                             )
                         }
@@ -275,7 +272,6 @@ enum RecentMeetingsScanner {
                         guard let item = parseItem(
                             at: candidate.url,
                             fallbackDate: candidate.date,
-                            resolveAudio: false,
                             includeSpeakerDetails: includeSpeakerDetails
                         ) else {
                             continue
@@ -534,7 +530,7 @@ enum RecentMeetingsScanner {
 
     /// Full parse of one transcript into a Home row (the cache-miss path).
     private static func parseItem(
-        at url: URL, fallbackDate: Date, resolveAudio: Bool, includeSpeakerDetails: Bool = true
+        at url: URL, fallbackDate: Date, includeSpeakerDetails: Bool = true
     ) -> RecentMeetingItem? {
         let styled: StyledMeetingTranscript
         let frontmatter: TranscriptFrontmatterDocument?
@@ -564,7 +560,7 @@ enum RecentMeetingsScanner {
             startDate: timing.start,
             endDate: timing.end,
             transcriptURL: styled.url,
-            audio: resolveAudio ? MeetingAudioArchiveResolver.attachment(forTranscript: styled.url) : nil,
+            audio: nil,
             speakerStatus: RecentMeetingSpeakerStatus.detect(speakerLabels: speakerLabels),
             audioHealth: RecentMeetingAudioHealth.detect(frontmatter: frontmatter),
             systemAudioSignalVerified: frontmatter?.values["system_audio_signal_verified"].flatMap(Bool.init),

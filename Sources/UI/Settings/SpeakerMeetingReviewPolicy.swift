@@ -57,7 +57,6 @@ enum SpeakerMeetingReviewPolicy {
     /// The main button, the island's word. The next card sliding up says
     /// "next" on its own.
     static let doneTitle = "Done"
-    static let doneHelp = "Save these names."
 
     static let skipTitle = "Skip"
     /// Skip is for good, so its help says so.
@@ -187,18 +186,6 @@ enum SpeakerMeetingReviewPolicy {
                 return SpeakerNameSelectionPolicy.isOwnerLabel(typed) ? .markAsMe(voiceID: voiceID) : .name(voiceID: voiceID, name: typed)
             }
         }
-    }
-
-    /// Voices the steps give a name ("Not a person" doesn't count).
-    static func namedCount(_ steps: [Step]) -> Int {
-        steps.filter { $0.savedName != nil }.count
-    }
-
-    // MARK: Meetings page
-
-    /// The row's pill: "2 to name", or nil.
-    static func rowPill(voicesToName: Int) -> String? {
-        voicesToName > 0 ? "\(voicesToName) to name" : nil
     }
 }
 

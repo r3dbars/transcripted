@@ -1,44 +1,11 @@
 import Foundation
 
-/// Resolves the best on-disk target for an app-owned capture artifact whose
-/// recorded URL may have drifted since it was captured.
+/// Finds the file behind a capture URL that may have drifted since it was
+/// scanned (a restyle rename, a WAV recompressed to M4A).
 ///
-/// Home / meeting rows (and the preview, copy/export, and audio playback paths)
-/// hold the file URLs captured when the dashboard was last
-/// *scanned*. Background work moves those files afterwards: the post-save
-/// restyle renames a meeting transcript (and its `audio/<stem>_audio/` bundle),
-/// a rename from the preview moves the transcript,
-/// retained audio is recompressed from WAV to M4A. By the time the user opens a
-/// row's overflow menu (or hits "Open Markdown" / plays audio), the recorded URL
-/// can be stale, so a raw `NSWorkspace.activateFileViewerSelecting([url])` /
-/// `NSWorkspace.open(url)` / `NSSound(contentsOf: url)` on a missing path
-/// silently no-ops (the "Show … in Finder does nothing / Open does nothing /
-/// works on one machine but not another" reports that were patched one control
-/// at a time in #1126, #1131, #1134).
-///
-/// This is the single resolver every own-file access on the Home/meeting surface
-/// routes through. It fails *loud*: when nothing on disk can satisfy the request
-/// it reports `.unavailable` / `nil` so the caller surfaces an error instead of a
-/// dead click.
-///
-/// Two resolution modes, because the right fallback differs by intent:
-///
-/// - ``resolveForReveal(candidateURLs:fileManager:)`` — for "reveal in Finder".
-///   Revealing an enclosing folder beats a dead click, so it falls back all the
-///   way to the first enclosing directory that still exists.
-///     1. Reveal the candidate files that still exist.
-///     2. Otherwise re-match by stem in the same directory (a WAV that became an
-///        M4A keeps its `system_audio` / `microphone` stem).
-///     3. Otherwise fall back to the first enclosing directory that still exists.
-///     4. Otherwise `.unavailable`.
-///
-/// - ``resolveExistingFile(candidateURLs:fileManager:)`` — for "open / read /
-///   play / re-transcribe". The caller needs a real *file* it can hand to
-///   `NSWorkspace.open`, `String(contentsOf:)`, or `NSSound(contentsOf:)`, so it
-///   must NOT fall back to a directory.
-///     1. Use the candidate that still exists (must be a regular file).
-///     2. Otherwise stem-rematch to a sibling *regular file*.
-///     3. Otherwise `nil`.
+/// Reveal falls back to a same-stem sibling, then the first enclosing folder
+/// that still exists. Open / read / play needs a regular file (direct hit or
+/// same-stem sibling) or returns nil, so the caller shows an error.
 enum OwnFileResolver {
     enum RevealOutcome: Equatable {
         /// Pass these URLs straight to `activateFileViewerSelecting(_:)`.
@@ -50,9 +17,9 @@ enum OwnFileResolver {
     // MARK: - Reveal-in-Finder
 
     static func resolveForReveal(
-        candidateURLs: [URL],
-        fileManager: FileManager = .default
+        candidateURLs: [URL]
     ) -> RevealOutcome {
+        let fileManager = FileManager.default
         let candidates = sanitized(candidateURLs)
         guard !candidates.isEmpty else { return .unavailable }
 
@@ -92,9 +59,9 @@ enum OwnFileResolver {
     /// file backs any candidate, so the caller can surface an error instead of
     /// opening/reading/playing a path that silently does nothing.
     static func resolveExistingFile(
-        candidateURLs: [URL],
-        fileManager: FileManager = .default
+        candidateURLs: [URL]
     ) -> URL? {
+        let fileManager = FileManager.default
         let candidates = sanitized(candidateURLs)
         guard !candidates.isEmpty else { return nil }
 

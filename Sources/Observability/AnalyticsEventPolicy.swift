@@ -1,13 +1,7 @@
 import Foundation
 
-/// Privacy allowlist for anonymous PostHog analytics events.
-///
-/// The event-to-property registry is single-sourced from
-/// `Resources/analytics-events.psv` (one `event_name|prop,prop,...` line per
-/// event). That data file is marked `merge=union` in `.gitattributes`, so two
-/// telemetry PRs that each add a new event append independent lines instead of
-/// colliding on a shared multi-line Swift dictionary anchor. This file compiles
-/// the data into the allowlist the rest of the app consumes.
+/// Privacy allowlist for anonymous PostHog analytics events, loaded from
+/// `Resources/analytics-events.psv`.
 struct AnalyticsEventPolicy: Equatable {
     let name: String
     let allowedProperties: Set<String>

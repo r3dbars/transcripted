@@ -13,26 +13,9 @@ struct SpeakerDuplicateCandidate: Identifiable, Sendable {
         [source.id.uuidString, target.id.uuidString].sorted().joined(separator: "-")
     }
 
-    var summaryLine: String {
-        var parts = [reason.title]
-        if let voiceSimilarity,
-           let percent = Self.percentFormatter.string(from: NSNumber(value: voiceSimilarity)) {
-            parts.append("\(percent) voice match")
-        }
-        parts.append("merging keeps \(Self.displayName(for: target))")
-        return parts.joined(separator: " · ")
-    }
-
     static func displayName(for profile: SpeakerProfile) -> String {
         profile.displayName ?? "Unknown voice"
     }
-
-    private static let percentFormatter: NumberFormatter = {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .percent
-        formatter.maximumFractionDigits = 0
-        return formatter
-    }()
 }
 
 enum SpeakerDuplicateDetection {
@@ -113,9 +96,6 @@ enum SpeakerDuplicateDetection {
 
         return lhs.lastSeen >= rhs.lastSeen ? lhs : rhs
     }
-
-
-
 }
 
 /// Whole-profile equality keeps cached candidates' embedded profiles current,

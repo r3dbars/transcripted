@@ -2,13 +2,6 @@ import Foundation
 import SQLite3
 
 // MARK: - Schema / Migration DDL
-//
-// Table, FTS5 virtual table, trigger, and index definitions for the local
-// TranscriptIndex sqlite database. Split out of TranscriptIndex.swift because
-// this block is pure declarative DDL with no query logic — moving it here
-// keeps the query/reconciliation code in the main file free of ~190 lines of
-// SQL string literals. `exec` is `internal` (not `private`) on TranscriptIndex
-// specifically so this cross-file extension can call it.
 
 extension TranscriptIndex {
     func createTables() {

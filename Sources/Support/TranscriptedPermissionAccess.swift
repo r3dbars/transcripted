@@ -1,12 +1,7 @@
 import AppKit
 import AVFoundation
 import ApplicationServices
-import CoreAudio
-import Combine
 import EventKit
-#if canImport(TranscriptedCore)
-import TranscriptedCore
-#endif
 
 enum TranscriptedPermissionAccess {
     enum SystemAudioPermissionState: Equatable, Sendable {
@@ -171,20 +166,14 @@ enum TranscriptedPermissionAccess {
     }
 
     @MainActor
-    static func requestMicrophoneAccessIfNeeded(
-        statusProvider: () -> AVAuthorizationStatus = { AVCaptureDevice.authorizationStatus(for: .audio) },
-        activateForPrompt: @MainActor () -> Void = { activateForPermissionPrompt() },
-        requester: @escaping (@escaping @Sendable (Bool) -> Void) -> Void = { completion in
-            AVCaptureDevice.requestAccess(for: .audio, completionHandler: completion)
-        }
-    ) async -> Bool {
-        switch statusProvider() {
+    static func requestMicrophoneAccessIfNeeded() async -> Bool {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized:
             return true
         case .notDetermined:
-            activateForPrompt()
+            activateForPermissionPrompt()
             return await withCheckedContinuation { continuation in
-                requester { granted in
+                AVCaptureDevice.requestAccess(for: .audio) { granted in
                     continuation.resume(returning: granted)
                 }
             }
@@ -215,20 +204,11 @@ enum TranscriptedPermissionAccess {
         /// Onboarding only: the first Accessibility Grant shows just the macOS
         /// prompt. Settings rows always open the pane, because a user who lost
         /// trust after an update may get no prompt at all.
-        firstAccessibilityAskShowsPromptOnly: Bool = false,
-        microphoneStatus: () -> AVAuthorizationStatus = { microphoneAuthorizationStatus() },
-        calendarStatus: () -> EKAuthorizationStatus = { EKEventStore.authorizationStatus(for: .event) },
-        requestMicrophone: @MainActor () async -> Bool = { await requestMicrophoneAccessIfNeeded() },
-        requestCalendar: @MainActor () async -> Bool = { await requestCalendarAccessIfNeeded() },
-        activateForPrompt: @MainActor () -> Void = { activateForPermissionPrompt() },
-        isAccessibilityTrusted: () -> Bool = { AXIsProcessTrusted() },
-        hasShownAccessibilityPrompt: () -> Bool = { TranscriptedPermissionAccess.hasShownAccessibilityPrompt() },
-        promptForAccessibility: () -> Void = { TranscriptedPermissionAccess.showAccessibilityPrompt() },
-        openSystemSettings: @MainActor (String) -> Void = { TranscriptedPermissionAccess.openSystemSettings($0) }
+        firstAccessibilityAskShowsPromptOnly: Bool = false
     ) async -> Bool {
         switch kind {
         case .microphone:
-            switch microphoneStatus() {
+            switch microphoneAuthorizationStatus() {
             case .authorized:
                 openSystemSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
                 return true
@@ -236,7 +216,7 @@ enum TranscriptedPermissionAccess {
                 // A fresh Don't Allow stays in Transcripted: the row flips to
                 // "Open Settings" and says macOS won't ask again. Opening
                 // Settings on top of the answer they just gave felt like a trap.
-                let granted = await requestMicrophone()
+                let granted = await requestMicrophoneAccessIfNeeded()
                 notifyPermissionsDidChange(kind: .microphone)
                 return granted
             case .denied, .restricted:
@@ -251,19 +231,19 @@ enum TranscriptedPermissionAccess {
             // has its own Open System Settings button. Opening Settings as well
             // stacked two windows on top of each other. Every other click
             // keeps the old behavior: prompt if untrusted, and open the pane.
-            let trusted = isAccessibilityTrusted()
+            let trusted = AXIsProcessTrusted()
             let firstAsk = firstAccessibilityAskShowsPromptOnly && !trusted && !hasShownAccessibilityPrompt()
             if !trusted {
-                promptForAccessibility()
+                showAccessibilityPrompt()
             }
             if !firstAsk {
                 openSystemSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
             }
             notifyPermissionsDidChange(kind: .accessibility)
-            return isAccessibilityTrusted()
+            return AXIsProcessTrusted()
         case .systemAudioRecording:
             let wasGranted = systemAudioRecordingGranted()
-            let granted = await requestSystemAudioRecordingAccessIfNeeded(forceRefresh: true)
+            let granted = await systemAudioRecordingAccessDecision(forceRefresh: true).canProceed
             notifyPermissionsDidChange(kind: .systemAudioRecording)
             // Review manages an existing grant. A fresh Allow in the macOS
             // box should leave the user in Transcripted.
@@ -276,14 +256,14 @@ enum TranscriptedPermissionAccess {
         case .calendar:
             // Review manages an existing grant. A successful first-time Allow
             // should still leave the user in Transcripted.
-            let status = calendarStatus()
+            let status = EKEventStore.authorizationStatus(for: .event)
             if status == .fullAccess || status == .authorized {
                 openSystemSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars")
                 return true
             }
             let wasUndetermined = status == .notDetermined
-            activateForPrompt()
-            let granted = await requestCalendar()
+            activateForPermissionPrompt()
+            let granted = await requestCalendarAccessIfNeeded()
             notifyPermissionsDidChange(kind: .calendar)
             // Blocked access has no prompt, so Settings is the only way on.
             // A fresh Don't Allow stays in the app, like the microphone.
@@ -294,14 +274,8 @@ enum TranscriptedPermissionAccess {
         }
     }
 
-    static func requestCalendarAccessIfNeeded(
-        statusProvider: () -> EKAuthorizationStatus = { EKEventStore.authorizationStatus(for: .event) },
-        requester: () async throws -> Bool = {
-            let store = EKEventStore()
-            return try await store.requestFullAccessToEvents()
-        }
-    ) async -> Bool {
-        let status = statusProvider()
+    static func requestCalendarAccessIfNeeded() async -> Bool {
+        let status = EKEventStore.authorizationStatus(for: .event)
         switch status {
         case .fullAccess:
             return true
@@ -309,7 +283,8 @@ enum TranscriptedPermissionAccess {
             return true
         case .notDetermined:
             do {
-                return try await requester()
+                let store = EKEventStore()
+                return try await store.requestFullAccessToEvents()
             } catch {
                 return false
             }
@@ -421,14 +396,6 @@ enum TranscriptedPermissionAccess {
         cache.recordGrant(granted)
         notifyChanged()
         return granted
-    }
-
-    @MainActor
-    static func requestSystemAudioRecordingAccessIfNeeded(
-        forceRefresh: Bool = false,
-        dependencies: SystemAudioPermissionDependencies? = nil
-    ) async -> Bool {
-        await systemAudioRecordingAccessDecision(forceRefresh: forceRefresh, dependencies: dependencies).canProceed
     }
 
     @MainActor

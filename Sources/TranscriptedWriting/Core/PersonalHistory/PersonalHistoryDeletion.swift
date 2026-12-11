@@ -1,15 +1,7 @@
 import Foundation
 
-// Transcripted phase 3 (docs/writing-plan.md, decision 10): Backspace
-// tracking for Save my writing. Not part of Tilde.
-//
-// Tilde breaks the writing segment on every Backspace, so its learning never
-// sees a deletion. The keyboard still breaks the segment there, so the
-// personal predictor and the encrypted log get exactly Tilde's segments. What
-// is new: when the Backspace removes a character the keyboard itself just sent,
-// it also reports a text-free count, and the next segment's identifier stays
-// in the same chain (`PersonalHistorySegmentChain`), so the app can drop the
-// character from the entry it is composing.
+// Text-free Backspace reports, so the app can drop a character the keyboard
+// itself just sent from the entry it is composing.
 
 extension PersonalHistoryEvent {
     /// A text-free deletion of `deletedCharacters` UTF-16 units from the end
@@ -94,10 +86,6 @@ public enum PersonalHistorySegmentChain {
         let root = root(of: segment)
         let generation = segment.dropFirst(root.count + 1)
         return "\(root)\(separator)\((Int(generation) ?? 0) + 1)"
-    }
-
-    public static func sameChain(_ first: String, _ second: String) -> Bool {
-        root(of: first) == root(of: second)
     }
 }
 

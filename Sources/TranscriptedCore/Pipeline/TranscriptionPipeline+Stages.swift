@@ -44,34 +44,6 @@ extension Transcription {
         return Double(file.length) / file.processingFormat.sampleRate
     }
 
-    /// The diarizer's backend and voiceprint model for the call about to run.
-    nonisolated static func diarizationRunDescriptor(of diarization: any DiarizationEngine) async -> DiarizationRunDescriptor {
-        await MainActor.run { diarization.activeRunDescriptor }
-    }
-
-    /// A silent system-audio channel is valid when the meeting still has a mic
-    /// track. Treat only the diarizer's explicit no-speech result as an empty
-    /// remote channel; model, format, cancellation, and other failures must
-    /// continue to propagate.
-    nonisolated static func diarizeSystemAudio(
-        samples: [Float],
-        diarization: any DiarizationEngine,
-        hasMicTrack: Bool,
-        clusteringThreshold: Double? = nil
-    ) async throws -> [SpeakerSegment] {
-        do {
-            return try await diarization.diarizeOffline(
-                samples: samples,
-                sampleRate: 16000,
-                clusteringThreshold: clusteringThreshold
-            )
-        } catch {
-            guard hasMicTrack, isExplicitNoSpeechError(error) else { throw error }
-            AppLogger.transcription.info("System audio contained no speech; continuing with mic track")
-            return []
-        }
-    }
-
     /// Transcribes one batch from `SpeechSegmentBatcher`: several segments in
     /// one packed call when the engine supports it, else one call each.
     /// Returns one text per segment, in order. A packed call that fails for

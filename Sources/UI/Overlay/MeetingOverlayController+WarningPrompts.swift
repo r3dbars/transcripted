@@ -10,7 +10,7 @@ extension MeetingOverlayController {
     /// acknowledgement, so the meeting stays marked degraded. Re-applying
     /// the same notice (another signal changed) keeps the running timer.
     func updateSystemAudioAutoHide(
-        kind: PromptKind,
+        kind: MeetingWarningPromptKind,
         warning: MeetingSystemAudioDegradationWarning?,
         wait: @escaping @MainActor (Double) async throws -> Void = { seconds in
             try await Task.sleep(for: .seconds(seconds))
@@ -47,7 +47,7 @@ extension MeetingOverlayController {
     /// countdown can auto-stop the recording; the others never expire on
     /// their own).
     func promptDisplay(
-        for kind: PromptKind,
+        for kind: MeetingWarningPromptKind,
         inactivity: MeetingAudioInactivityWarning?,
         systemAudio: MeetingSystemAudioDegradationWarning?,
         route: MeetingRouteWarning?
@@ -76,15 +76,6 @@ extension MeetingOverlayController {
             return (meetingSplitPromptDisplay(offer: meetingSplitOffer), 0, false)
         case .missedCall:
             return nil
-        }
-    }
-
-    func isWarningDrivenPromptKind(_ kind: PromptKind?) -> Bool {
-        switch kind {
-        case .systemAudio, .audioInactivity, .audioRoute, .micBoost, .meetingSplit:
-            return true
-        case .missedCall, .none:
-            return false
         }
     }
 
@@ -165,13 +156,8 @@ extension MeetingOverlayController {
 
     private func handlePromptCountdownExpired(identity: MeetingIslandPromptIdentity, coveredSeconds: Int = 0) {
         switch promptKind {
-        case .systemAudio:
-            return
-        case .micBoost:
-            // Defensive no-op: a countdown is never scheduled for this kind,
-            // and expiry must never auto-enable VPIO.
-            return
-        case .audioRoute, .meetingSplit:
+        case .systemAudio, .micBoost, .audioRoute, .meetingSplit:
+            // No-op on expiry; for micBoost, expiry must never auto-enable VPIO.
             return
         case .audioInactivity:
             guard case .inactivity(_, let warning) = identity else { return }

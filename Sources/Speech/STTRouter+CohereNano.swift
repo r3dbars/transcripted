@@ -8,12 +8,6 @@ import TranscriptedCore
 /// caller has already taken a foreground lease on `.cohere`; a Cohere failure
 /// is reported as that model's, never retried on another model under its name.
 extension STTRouter {
-    /// Whether a Cohere variant's weights are on disk (Settings offers to
-    /// remove unused downloads while another model is selected).
-    func isCohereDownloaded(for variant: CohereModelVariant) -> Bool {
-        cohereNano.isDownloaded(for: variant)
-    }
-
     func cohereBytesOnDisk(for variant: CohereModelVariant) -> Int64 {
         cohereNano.bytesOnDisk(for: variant)
     }

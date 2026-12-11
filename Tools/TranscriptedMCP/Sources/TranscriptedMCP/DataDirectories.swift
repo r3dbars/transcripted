@@ -20,17 +20,7 @@ struct TranscriptedDataDirectories {
     }
 
     var watchedDirectories: [URL] {
-        var seen: Set<String> = []
-        var directories: [URL] = []
-
-        for url in meetingDirs + dictationDirs + writingDirs {
-            let path = url.standardizedFileURL.path
-            guard !seen.contains(path) else { continue }
-            seen.insert(path)
-            directories.append(url)
-        }
-
-        return directories
+        Self.unique(meetingDirs + dictationDirs + writingDirs)
     }
 
     /// Directories the server creates when missing: meetings, dictations, and
@@ -39,17 +29,13 @@ struct TranscriptedDataDirectories {
     /// gets an empty `writing/` folder. A missing writing folder is still
     /// watched by the watcher's periodic rescan.
     var directoriesToCreate: [URL] {
+        Self.unique(meetingDirs + dictationDirs + [indexDir])
+    }
+
+    /// Drops repeats by standardized path, keeping the first of each.
+    private static func unique(_ urls: [URL]) -> [URL] {
         var seen: Set<String> = []
-        var directories: [URL] = []
-
-        for url in meetingDirs + dictationDirs + [indexDir] {
-            let path = url.standardizedFileURL.path
-            guard !seen.contains(path) else { continue }
-            seen.insert(path)
-            directories.append(url)
-        }
-
-        return directories
+        return urls.filter { seen.insert($0.standardizedFileURL.path).inserted }
     }
 
     init(

@@ -2,9 +2,8 @@
 
 Status: shipped in 1.1.67 (the Writing tab, off until turned on). Written
 2026-09-25 with Justin. This is now the design record; code comments cite its
-sections. For what the code does today, read `Sources/Writing/AGENTS.md`,
-`Sources/TranscriptedWriting/AGENTS.md`, `Sources/TranscriptedKeyboard/AGENTS.md`
-and `docs/storage-paths.md` (the state folder names below changed during the
+sections. For what the code does today, read `Sources/TranscriptedWriting/AGENTS.md`,
+`Sources/TranscriptedKeyboard/AGENTS.md` and `docs/storage-paths.md` (the state folder names below changed during the
 port).
 
 ## Summary
@@ -271,9 +270,9 @@ Source: Tilde `f36f6562`. "Same" means a straight port, with only identities and
 
 | Behavior | In Transcripted |
 | --- | --- |
-| Captures typed and accepted text with app, time and segment. Segments break on caret or app change, deletion, modifiers and secure input | Same, gated by **Save my writing** and the app scope; a stale or frozen host caret isn't a caret change (port ledger, "Stale host carets") |
+| Captures typed and accepted text with app, time and segment. Segments break on caret or app change, deletion, modifiers and secure input | Same, gated by **Save my writing** and the app scope; a stale or frozen host caret isn't a caret change |
 | Built-in password-manager exclusions plus the user's list | Same. **New:** an allowlist mode for "Only apps I pick" |
-| Secrets typed where secure input is off (sudo prompts, codes, cards) reach the log and the predictor | **Changed:** Personal History takes an entry only after Save my writing's scrubber finds nothing in it (`docs/writing-port-ledger.md`, "Secrets in Personal History") |
+| Secrets typed where secure input is off (sudo prompts, codes, cards) reach the log and the predictor | **Changed:** Personal History takes an entry only after Save my writing's scrubber finds nothing in it |
 | Encrypted log and model with the key in Keychain | **Changed** per decision 6. See [Storage](#storage) |
 | Delete all | Same, and it also deletes the writing Markdown files |
 | Personal n-gram predictor, and its rules for replacing the model's ghost | Same logic. Its default is an open question |
@@ -366,7 +365,7 @@ Rules:
   - Fetch and hash-check it in `build-deps.sh` into `deps-tools/`, the way Sparkle and Sentry are pinned. CI already caches that folder.
   - Copy it to `Contents/Helpers/llama-server`. The existing Helpers signing loop (`build.sh:376`) covers it.
   - Any dylibs it needs must sit next to it. Tilde's is a static build with system-only dependencies.
-- **Fast tests.** `run-tests.sh` compiles a hand-picked list (`APP_SOURCES`). Keep Writing presentation logic in Foundation-only files, like `TodayPresentation.swift`, and add each file a fast test needs to that list.
+- **Fast tests.** `scripts/entrypoints/run-tests.sh` compiles a hand-picked list (`APP_SOURCES`). Keep Writing presentation logic in Foundation-only files, like `TodayPresentation.swift`, and add each file a fast test needs to that list.
 
 ## Release
 
@@ -376,10 +375,9 @@ Rules:
   - `PackagedAppSmoke`
 
   The keyboard gets hardened runtime, a timestamp, and its own `config/entitlements/keyboard.plist`.
-- **Pinned text.** `Tests/BuildDependencies/CLIPackagingTests.sh:82-88` pins the signing-call lines. Update it with the change.
 - **Smoke checks.** Add checks for `Contents/Helpers/llama-server` and the keyboard bundle to `PackagedAppSmokeRunner.swift` (the helper checks are `validateBundledLlamaServer` and `validateBundledKeyboard`).
 - **Size.** The installed app is about 547 MB against a 650 MB budget. The helper fits; models are never bundled.
-- **Licenses.** Add llama.cpp (MIT) to `THIRD_PARTY_LICENSES.md`. Show the Gemma Terms of Use and Qwen's Apache 2.0 license at model download.
+- **Licenses.** Add llama.cpp (MIT) to `Resources/THIRD_PARTY_LICENSES.md`. Show the Gemma Terms of Use and Qwen's Apache 2.0 license at model download.
 - **Sparkle.** Sparkle replaces the whole app, and the keyboard runs from its copy in `~/Library/Input Methods`, not from inside the app. On launch the installer compares `CFBundleVersion`, re-copies, and kills the running keyboard, as Tilde does. Moving the app doesn't break the keyboard for the same reason.
 - **Dev builds.** Ad hoc signing can't pass the socket's Team ID check, so autocomplete only works in builds signed with a real identity, same as Tilde. Keep Tilde's DEBUG-only unsigned-peer flag for local work.
 
@@ -410,7 +408,6 @@ Rules:
 - `CaptureLibraryMigrationPlanner.swift`: without it, Move and Copy silently leave writing behind.
 - `RecentCaptureScanners.swift`.
 - the first-run report in `TranscriptedAppDelegate+LaunchReports.swift`.
-- `ExistingInstallModelPrefetchPolicy.swift` (`captureLibraryHasContent`).
 - `docs/storage-paths.md`.
 
 ## Agent tools
@@ -431,14 +428,9 @@ Writing isn't useful to agents until the tools read it:
   - The row view has no badge slot; add one for `New`.
   - The page id comes out as `writing`, so page views show up in analytics for free.
 - **Shell.** `TranscriptedSettingsView.swift` is a hotspot pinned by literal-text tests. Only add routing cases there (`pageBody`, the discovery-area switch, `onChange`, Today's open-item switch, refresh). All Writing UI lives in `Pages/` and `Settings/Writing/`.
-- **Other exhaustive switches:** `SettingsRecentCaptureRefreshPolicy.swift`, the Go menu in `TranscriptedMenuCommands.swift`, `FocusOrderContract.swift`.
-- **Pinned tests to update in the same change:**
-  - `UIAutomationSurfaceContractTests.swift` (shortcuts and page cases)
-  - `FocusOrderContractTests.swift` (asserts 5 pages)
-  - `SettingsRecentCaptureRefreshPolicyTests.swift` (pins Agent on ⌘5)
-  - `Tools/TranscriptedQA/.../UISmoke.swift`
-  - `Sources/UI/AGENTS.md` and `Sources/UI/Settings/AGENTS.md`
-- **Screen-share privacy coverage.** `scripts/dev/check-window-inventory.py` scans `Sources/` for windows against `.agents/window-inventory.json`. `OverlayScreenSharePrivacyTests` builds real windows and checks sharing behavior, so the intro and setup views need inventory entries and behavioral coverage.
+- **Other exhaustive switches:** `SettingsRecentCaptureRefreshPolicy.swift`, the Go menu in `TranscriptedMenuCommands.swift`.
+- **Update in the same change:** `Tools/TranscriptedQA/.../UISmoke.swift` and `Sources/UI/AGENTS.md`.
+- **Screen-share privacy coverage.** `OverlayScreenSharePrivacyTests` builds real windows and checks sharing behavior, so the intro and setup views need behavioral coverage.
 
 ## Permissions changes
 
@@ -447,7 +439,7 @@ Writing isn't useful to agents until the tools read it:
   - `TranscriptedPermissionKind.swift`, which told users to turn the broader permission off
   - `Sources/Support/AGENTS.md`
 
-  The new rule: meetings don't need screen access; Writing's autocomplete does. Update the two tests that pin the old copy, `TranscriptedPermissionAccessTests.swift` and `MeetingRecordingStartGateTests.swift`.
+  The new rule: meetings don't need screen access; Writing's autocomplete does.
 - **The main app holds Screen Recording**, not the keyboard, because Screen Memory runs in the app, as in Tilde.
 
 ## Analytics
@@ -465,12 +457,11 @@ Counts only, under the existing analytics toggle. The keyboard process sends not
   - `Resources/analytics-reviewed-properties.psv`
   - the allowlist in `docs/privacy-first-observability.md`, which `AnalyticsEventPolicyTests` checks against the psv
 - **Emitting:** a literal `AnalyticsReporter.track(...)` in `Sources/Writing/`.
-- **Checks:** `check-analytics-emitters.py`, `normalize-analytics-taxonomy.py --check`, `check-telemetry-keys.py`.
 - **Sentry** covers the app side only. Keyboard failures go to the local diagnostics log.
 
 ## Phases
 
-Each phase lands as its own PR (or a small stack) with the checks `.agents/test-matrix.yml` asks for.
+Each phase lands as its own PR (or a small stack) with `bash check.sh` passing.
 
 **Phase 1: it builds and signs.**
 - Scope:
@@ -480,7 +471,7 @@ Each phase lands as its own PR (or a small stack) with the checks `.agents/test-
   - Signing in `build.sh` and `build-beta.sh`; smoke and packaging checks; licenses.
   - No UI, and nothing runs.
 - Exit:
-  - `bash build.sh --no-open` and `SKIP_NOTARIZATION=1 bash build-beta.sh '' <user>` produce an app with a signed keyboard and helper.
+  - `bash build.sh --no-open` and `bash build-beta.sh '' <user>` produce an app with a signed keyboard and helper.
   - `codesign --verify --deep --strict` passes.
   - `swift test --filter '^TranscriptedWritingTests\.'` passes.
 
@@ -500,7 +491,7 @@ Each phase lands as its own PR (or a small stack) with the checks `.agents/test-
   - Writing day files show clean entries for a scripted typing session.
   - MCP list, read and search return writing.
   - Library Move and Copy carry writing.
-  - `bash run-e2e-smoke.sh` passes.
+  - `bash check.sh fast` (which runs the end-to-end smoke) passes.
 
 **Phase 4: the Writing tab.**
 - Scope:

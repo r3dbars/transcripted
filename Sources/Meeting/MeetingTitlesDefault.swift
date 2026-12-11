@@ -45,9 +45,7 @@ enum MeetingTitlesDefault {
     /// like a real one. They still must not download a model or label the
     /// lab's meetings unasked.
     ///
-    /// The lab key is joined at runtime on purpose: `build-beta.sh` fails a
-    /// release whose binary holds the full lab key as text, since that text
-    /// should only come from the `#if TRANSCRIPTED_LAB_CONTROL` channel.
+    /// The lab key is joined at runtime so the binary never holds it as text.
     static let labEnvironmentKeys = [
         ["TRANSCRIPTED", "LAB", "CONTROL", "DIR"].joined(separator: "_"),
         "TRANSCRIPTED_CONTAINER_DIR",
@@ -92,31 +90,10 @@ enum MeetingTitlesDownloadWait: Equatable, Sendable {
     case offline
 }
 
+/// Pacing and safety gates for historical meeting backfill (`waitsForPower`).
 /// The rescan of saved meetings can be hundreds of jobs on a first run, so
 /// it waits while the Mac runs on battery, in Low Power Mode, under thermal
-/// load, or while the person is actively using the Mac. A just-saved meeting
-/// doesn't wait for any of those.
-enum MeetingTitlesPower {
-    /// False on a desktop Mac and whenever the system won't say.
-    static func isOnBattery() -> Bool {
-        guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
-              let source = IOPSGetProvidingPowerSourceType(snapshot)?.takeUnretainedValue() else { return false }
-        return (source as String) == kIOPMBatteryPowerKey
-    }
-}
-
-enum MeetingTitlesSystemIdle {
-    /// Seconds since the last mouse, keyboard, or trackpad event across the
-    /// user's session. Uses CoreGraphics' combined session state (no extra
-    /// permissions required).
-    static func secondsSinceLastInput() -> TimeInterval {
-        guard let anyEvent = CGEventType(rawValue: ~0) else { return 0 }
-        let seconds = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyEvent)
-        return seconds.isFinite && seconds >= 0 ? seconds : 0
-    }
-}
-
-/// Pacing and safety gates for historical meeting backfill (`waitsForPower`).
+/// load, or while the person is actively using the Mac.
 /// Newly saved meetings bypass this policy and label immediately.
 enum MeetingTitlesCatchUpPolicy {
     static let highMemoryThresholdBytes: UInt64 = 32 * 1_073_741_824
@@ -149,12 +126,28 @@ enum MeetingTitlesCatchUpPolicy {
         physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
     ) -> Bool {
         shouldHold(
-            isOnBattery: MeetingTitlesPower.isOnBattery(),
+            isOnBattery: isOnBattery(),
             isLowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
             thermalState: ProcessInfo.processInfo.thermalState,
-            idleSeconds: MeetingTitlesSystemIdle.secondsSinceLastInput(),
+            idleSeconds: secondsSinceLastInput(),
             physicalMemoryBytes: physicalMemoryBytes
         )
+    }
+
+    /// False on a desktop Mac and whenever the system won't say.
+    private static func isOnBattery() -> Bool {
+        guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let source = IOPSGetProvidingPowerSourceType(snapshot)?.takeUnretainedValue() else { return false }
+        return (source as String) == kIOPMBatteryPowerKey
+    }
+
+    /// Seconds since the last mouse, keyboard, or trackpad event across the
+    /// user's session. Uses CoreGraphics' combined session state (no extra
+    /// permissions required).
+    private static func secondsSinceLastInput() -> TimeInterval {
+        guard let anyEvent = CGEventType(rawValue: ~0) else { return 0 }
+        let seconds = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyEvent)
+        return seconds.isFinite && seconds >= 0 ? seconds : 0
     }
 }
 
@@ -190,16 +183,6 @@ enum MeetingTitlesFailureBackoff {
         guard let entry = entries[key] else { return false }
         guard entry.size == fileSize, abs(entry.modifiedAt - modifiedAt) < 0.01 else { return false }
         return entry.failures >= failuresBeforeBackoff && now.timeIntervalSince1970 < entry.retryAfter
-    }
-
-    static func isBackedOff(
-        url: URL,
-        fileSize: Int64,
-        modifiedAt: TimeInterval,
-        defaults: UserDefaults = .standard,
-        now: Date = Date()
-    ) -> Bool {
-        isBackedOff(url: url, fileSize: fileSize, modifiedAt: modifiedAt, entries: load(defaults: defaults), now: now)
     }
 
     static func recordFailure(

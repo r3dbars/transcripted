@@ -77,10 +77,6 @@ enum MeetingRecordingStartGate {
             || explicitMicrophonePermissionDenialObserved
     }
 
-    static var systemAudioRecordingSummary: String {
-        TranscriptedPermissionKind.systemAudioRecordingSummary
-    }
-
     static func evaluate(
         microphoneGranted: Bool,
         systemAudioRecordingGranted: Bool
@@ -149,17 +145,6 @@ enum MeetingRecordingStartGate {
         mayRaiseSystemAudioPermissionPrompt: true
     )
 
-    /// "Turn It On" after a denial can only open System Settings; macOS won't
-    /// show its allow box twice. Don't record yet, say what to do next.
-    static func systemAudioSettingsOpened() -> MeetingRecordingStartDecision {
-        MeetingRecordingStartDecision(
-            canStart: false,
-            errorMessage: "Turn on Transcripted under System Audio Recording in System Settings, then start the meeting again.",
-            failureReason: "system_audio_recording_settings_opened",
-            missingPermissions: ["system_audio_recording"]
-        )
-    }
-
     /// A ScreenCaptureKit probe can be inconclusive even when the user has not
     /// denied access. Keep that distinct from the missing-permission copy so a
     /// transient macOS audio-service failure never tells the user to toggle a
@@ -201,121 +186,48 @@ enum MeetingRecordingStartGate {
     }
 }
 
-/// The question asked before a meeting starts when macOS says Transcripted
-/// can't record system audio (never asked yet, or denied). No hard block:
-/// mic-only is a real choice for in-person meetings.
-struct MeetingSystemAudioAccessPromptCopy: Equatable {
-    let title: String
-    let message: String
-    let turnOnTitle: String
-    let micOnlyTitle: String
-
-    static let turnOnTitleText = "Turn It On"
-    static let micOnlyTitleText = "Record Just My Mic"
-
-    static let notYetAllowed = MeetingSystemAudioAccessPromptCopy(
-        title: "Transcripted can't hear the other side of the call",
-        message: "Turn on System Audio Recording so your transcript includes everyone on Zoom, Meet, and other calls. For an in-person meeting, your mic is enough.",
-        turnOnTitle: turnOnTitleText,
-        micOnlyTitle: micOnlyTitleText
-    )
-
-    static let denied = MeetingSystemAudioAccessPromptCopy(
-        title: "Transcripted can't hear the other side of the call",
-        message: "System Audio Recording is off for Transcripted. Turn it on in System Settings, then start the meeting again. For an in-person meeting, your mic is enough.",
-        // macOS won't ask twice, so this button can only open Settings. Say
-        // so, and keep it visibly different from the first question.
-        turnOnTitle: "Open System Settings",
-        micOnlyTitle: micOnlyTitleText
-    )
-}
-
-enum MeetingSystemAudioAccessChoice: String, Equatable {
-    case turnOn = "turn_on"
-    case recordMicOnly = "mic_only"
-    /// Not a choice by the user: the Notch island starts the meeting on the
-    /// mic and asks about call audio while it records, every meeting.
-    case askWhileRecording = "ask_while_recording"
-}
-
-/// Decides what "Turn It On" does. macOS shows its own allow box only while
-/// the decision is still open; after Don't Allow it never shows it again,
-/// so the only way back is the System Settings pane.
+/// Decides what a start does when macOS says Transcripted can't record
+/// system audio. macOS shows its own allow box only while the decision is
+/// still open; after Don't Allow the meeting starts on the mic and the Notch
+/// island asks about call audio while it records, every meeting.
 enum MeetingSystemAudioAccessFlow {
     enum Outcome: String, Equatable {
         case recordBothSides = "both_sides"
-        /// Picked after macOS said no. Remembered, so later meetings skip
-        /// the question until system audio is turned on.
-        case recordMicOnly = "mic_only"
-        /// Picked before macOS had an answer. Not remembered: the next
-        /// meeting asks again, and "Turn It On" there brings up the macOS box.
-        case recordMicOnlyBeforeMacOSAnswer = "mic_only_before_macos_answer"
         /// "Turn It On", then no answer from macOS. Records with the tap on.
         case turnOnWithoutMacOSAnswer = "turn_on_without_macos_answer"
-        /// Mic only because the user already chose it after a denial.
-        case recordMicOnlyRemembered = "mic_only_remembered"
         /// Mic only for now while the island asks about call audio. Never
         /// remembered: the next meeting asks again, since recording both
         /// sides is the point of the app.
         case recordMicOnlyAskingWhileRecording = "mic_only_asking_while_recording"
-        case openedSettings = "opened_settings"
 
         var startDecision: MeetingRecordingStartDecision {
             switch self {
             case .recordBothSides: return .allowed
-            case .recordMicOnly, .recordMicOnlyRemembered, .recordMicOnlyBeforeMacOSAnswer,
-                 .recordMicOnlyAskingWhileRecording:
-                return MeetingRecordingStartGate.micOnlyByChoice
+            case .recordMicOnlyAskingWhileRecording: return MeetingRecordingStartGate.micOnlyByChoice
             case .turnOnWithoutMacOSAnswer: return MeetingRecordingStartGate.turnOnWithoutMacOSAnswer
-            case .openedSettings: return MeetingRecordingStartGate.systemAudioSettingsOpened()
             }
         }
     }
 
     /// `isUndetermined` true = macOS hasn't asked yet. `requestAccess` shows
     /// the macOS box and returns the answer (nil = no answer).
-    /// `remembersMicOnly` false (the Notch island) never skips the question
-    /// for a remembered mic-only pick and never stores a new one.
     @MainActor
     static func resolve(
         isUndetermined: Bool,
-        rememberedMicOnly: Bool = false,
-        remembersMicOnly: Bool = true,
-        ask: @MainActor (MeetingSystemAudioAccessPromptCopy) async -> MeetingSystemAudioAccessChoice,
-        requestAccess: @MainActor () async -> Bool?,
-        openSettings: @MainActor () -> Void
+        requestAccess: @MainActor () async -> Bool?
     ) async -> Outcome {
-        if isUndetermined {
-            switch await ask(.notYetAllowed) {
-            case .turnOn: break
-            case .recordMicOnly: return .recordMicOnlyBeforeMacOSAnswer
-            case .askWhileRecording: return .recordMicOnlyAskingWhileRecording
-            }
-            switch await requestAccess() {
-            case .some(true):
-                return .recordBothSides
-            case .some(false):
-                // Don't Allow in the macOS box is the answer. Asking our own
-                // question again right after it reads as a loop (found on
-                // hardware), so record the mic and remember the choice.
-                return remembersMicOnly ? .recordMicOnly : .recordMicOnlyAskingWhileRecording
-            case .none:
-                // No answer yet; the tap may still bring the box back.
-                return .turnOnWithoutMacOSAnswer
-            }
-        } else if rememberedMicOnly && remembersMicOnly {
-            // Don't pop a modal over the call on every meeting. Settings
-            // says it's off and has the button to turn it on.
-            return .recordMicOnlyRemembered
-        }
-        switch await ask(.denied) {
-        case .turnOn:
-            openSettings()
-            return .openedSettings
-        case .recordMicOnly:
-            return remembersMicOnly ? .recordMicOnly : .recordMicOnlyAskingWhileRecording
-        case .askWhileRecording:
+        guard isUndetermined else { return .recordMicOnlyAskingWhileRecording }
+        switch await requestAccess() {
+        case .some(true):
+            return .recordBothSides
+        case .some(false):
+            // Don't Allow in the macOS box is the answer. Asking our own
+            // question again right after it reads as a loop (found on
+            // hardware), so record the mic and let the island ask.
             return .recordMicOnlyAskingWhileRecording
+        case .none:
+            // No answer yet; the tap may still bring the box back.
+            return .turnOnWithoutMacOSAnswer
         }
     }
 }
@@ -330,16 +242,13 @@ enum MeetingMicOnlyChoicePreference {
     }
 
     /// Call with every fresh macOS answer. Only a still-denied answer keeps
-    /// the choice; the chooser writes it after a denied-copy mic-only pick.
+    /// a choice remembered by an earlier build.
     static func reconcile(
         isDenied: Bool,
-        outcome: MeetingSystemAudioAccessFlow.Outcome?,
         defaults: UserDefaults = .standard
     ) {
-        if !isDenied && outcome != .recordMicOnly {
+        if !isDenied {
             defaults.removeObject(forKey: key)
-        } else if outcome == .recordMicOnly {
-            defaults.set(true, forKey: key)
         }
     }
 }

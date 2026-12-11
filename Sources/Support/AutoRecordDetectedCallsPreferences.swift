@@ -78,10 +78,6 @@ enum AutoRecordDetectedCallsConsentPolicy {
     static let title = "Record other people without asking?"
     static let message = "When Transcripted is sure you're in a Zoom, Teams, or Meet call, it will start recording on its own. The other people on the call are not asked. Check that recording is allowed where you are, and tell people when you record."
     static let confirmTitle = "Record automatically"
-
-    static func shouldConfirm(acknowledged: Bool) -> Bool {
-        !acknowledged
-    }
 }
 
 extension Notification.Name {

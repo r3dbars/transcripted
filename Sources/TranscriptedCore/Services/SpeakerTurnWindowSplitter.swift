@@ -108,8 +108,7 @@ enum SpeakerTurnWindowSplitter {
         _ segment: SpeakerSegment,
         windows: [(start: Double, end: Double, embedding: [Float])],
         nextSpeakerId: Int,
-        maxBetween: Float,
-        minSeparation: Float = SpeakerEmbeddingBimodality.defaultMinSeparation
+        maxBetween: Float
     ) -> [SpeakerSegment] {
         let ordered = windows
             .filter { !$0.embedding.isEmpty && $0.end > $0.start }
@@ -120,7 +119,6 @@ enum SpeakerTurnWindowSplitter {
         guard let part = SpeakerEmbeddingBimodality.partition(
             embeddings: embeddings,
             maxBetween: maxBetween,
-            minSeparation: minSeparation,
             minCount: minWindowsPerGroup
         ) else { return [segment] }
 

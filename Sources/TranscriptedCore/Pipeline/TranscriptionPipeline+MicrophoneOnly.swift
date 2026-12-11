@@ -77,7 +77,7 @@ extension Transcription {
                 let existingProfiles = speakerDB.allSpeakers()
                 let negativeExemplarsByProfile = speakerDB.negativeExemplarsByProfile()
                 var pendingMicPlan: MicChannelPlan?
-                let diarizationRun = await Self.diarizationRunDescriptor(of: diarization)
+                let diarizationRun = await MainActor.run { diarization.activeRunDescriptor }
                 do {
                     let plan = try await Self.planMicChannelWithDiarization(
                         samples: micSamples,

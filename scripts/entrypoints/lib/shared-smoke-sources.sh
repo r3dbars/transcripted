@@ -45,7 +45,7 @@
 SHARED_TEST_STORAGE_SOURCES=(
     "Sources/TranscriptedCore/Protocols/ImportedTranscriptionRecoverySession.swift"
     "Sources/Support/TranscriptedStoragePaths.swift"
-    "Sources/Support/CaptureLibraryPathSafety.swift"
+    "Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/CaptureLibraryPathSafety.swift"
     "Sources/Dictation/DictationStoragePaths.swift"
     "Sources/Dictation/DictationTranscriptWriter.swift"
     "Sources/Dictation/DictationTranscriptStore.swift"

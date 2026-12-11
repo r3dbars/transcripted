@@ -7,7 +7,6 @@ import Combine
 import Foundation
 import TranscriptedCore
 
-@available(macOS 14.0, *)
 @MainActor
 extension MeetingSessionController {
     /// `continuingImportBatch` is true for every file after the first that
@@ -140,8 +139,8 @@ extension MeetingSessionController {
             if drivesActivityDisplay, case .gettingReady = displayStatus {
                 updateDisplayStatus(.idle, source: .controllerPhase)
             }
-            let failureKind = importPreparationFailureKind(for: error)
-            let displayMessage = importPreparationFailureMessage(for: error)
+            let failureKind = MeetingImportPreparationFailureCopy.kind(for: error)
+            let displayMessage = MeetingImportPreparationFailureCopy.message(for: error)
             DiagnosticsTrail.record(
                 level: .error,
                 engine: "meeting",
@@ -244,14 +243,6 @@ extension MeetingSessionController {
         )
         Self.runtimeDiagnosticsRecorder?.recordSession(kind: "meeting", stage: "transcribing")
         return true
-    }
-
-    private func importPreparationFailureKind(for error: Error) -> String {
-        MeetingImportPreparationFailureCopy.kind(for: error)
-    }
-
-    private func importPreparationFailureMessage(for error: Error) -> String {
-        MeetingImportPreparationFailureCopy.message(for: error)
     }
 
     /// Cancel any in-progress pipeline. Does not cancel an active recording —

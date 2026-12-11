@@ -110,11 +110,8 @@ final class SearchSettingsViewModel: ObservableObject {
 
     // MARK: - Derived UI state
 
-    var isFeatureAvailable: Bool { modelController.isFeatureAvailable }
-
     var isSmarterSearchReady: Bool {
-        guard modelController.isFeatureAvailable,
-              modelController.isEnabled,
+        guard modelController.isEnabled,
               modelController.modelStatus == .ready else { return false }
         if let snapshot, snapshot.meaningState == "unavailable" {
             return false
@@ -126,17 +123,15 @@ final class SearchSettingsViewModel: ObservableObject {
         writingCaptureEnabled || writingDayCount > 0
     }
 
-    var sourcesSummary: String {
-        SearchSettingsCopy.sourcesSummary(for: sources, writingAvailable: writingAvailableForSearch)
-    }
-
     /// Only shown when the user has turned off one or more available sources,
     /// avoiding a redundant "All 3 sources" badge at rest.
     var filteredSourcesBadge: String? {
         let allAvailableEnabled = sources.meetings
             && sources.dictations
             && (!writingAvailableForSearch || sources.writing)
-        return allAvailableEnabled ? nil : sourcesSummary
+        return allAvailableEnabled
+            ? nil
+            : SearchSettingsCopy.sourcesSummary(for: sources, writingAvailable: writingAvailableForSearch)
     }
 
     var visibleSearchableFiles: [SearchIndexFile] {
@@ -163,7 +158,6 @@ final class SearchSettingsViewModel: ObservableObject {
     }
 
     var smarterSearchPhase: SmarterSearchPhase {
-        guard modelController.isFeatureAvailable else { return .unavailable }
         guard modelController.isEnabled else { return .off }
 
         switch modelController.modelStatus {
@@ -192,10 +186,7 @@ final class SearchSettingsViewModel: ObservableObject {
             }
             let summary = SearchSettingsCopy.readySummary(
                 searchableCount: totalSearchableFileCount,
-                embeddedFiles: embeddedFileCount,
-                isIndexing: false,
-                indexDone: nil,
-                indexTotal: nil
+                embeddedFiles: embeddedFileCount
             )
             return .ready(summary: summary)
         }

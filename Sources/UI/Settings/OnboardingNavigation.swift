@@ -96,7 +96,7 @@ struct OnboardingNavigation: Equatable {
     }
 
     var hasRequiredPermissions: Bool {
-        FirstRunExperience.hasRequiredMeetingSetup(microphoneGranted: microphoneGranted)
+        microphoneGranted
     }
 
     var canFinishSetup: Bool {
@@ -115,9 +115,7 @@ struct OnboardingNavigation: Equatable {
     /// and only when the key does both hold and tap.
     func isShown(_ candidate: OnboardingStepKind) -> Bool {
         switch candidate {
-        case .welcome, .promise, .done:
-            return true
-        case .microphone:
+        case .welcome, .microphone, .promise, .done:
             return true
         case .accessibility, .systemAudio:
             return !microphoneSkipApplies
@@ -146,9 +144,7 @@ struct OnboardingNavigation: Equatable {
             return .advance
         case .microphone:
             return microphoneGranted ? .advance : .requestMicrophone
-        case .accessibility:
-            return accessibilityGranted ? .advance : .requestAccessibility
-        case .tryIt, .tryHandsFree:
+        case .accessibility, .tryIt, .tryHandsFree:
             return accessibilityGranted ? .advance : .requestAccessibility
         case .systemAudio:
             return systemAudioVerified ? .advance : .requestSystemAudio
@@ -164,9 +160,7 @@ struct OnboardingNavigation: Equatable {
         case .microphone:
             if microphoneGranted { return "Continue" }
             return microphoneBlocked ? "Open System Settings" : "Allow microphone"
-        case .accessibility:
-            return accessibilityGranted ? "Continue" : "Allow paste access"
-        case .tryIt, .tryHandsFree:
+        case .accessibility, .tryIt, .tryHandsFree:
             return accessibilityGranted ? "Continue" : "Allow paste access"
         case .systemAudio:
             if systemAudioVerified { return "Continue" }

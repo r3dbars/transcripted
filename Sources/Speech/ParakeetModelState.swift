@@ -1,7 +1,4 @@
 // ParakeetModelState.swift
-// Deps-free so the fast-test runner can compile it alongside the warmup and
-// first-run policy files, which take this type directly instead of keeping
-// per-surface mirror enums in sync by hand.
 
 import Foundation
 

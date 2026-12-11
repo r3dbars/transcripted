@@ -208,12 +208,8 @@ enum RecentMeetingSpeakerStatus: Equatable, Sendable {
         return false
     }
 
-    static func detect(in markdown: String) -> RecentMeetingSpeakerStatus {
-        detect(speakerLabels: transcriptSpeakerLabels(in: markdown))
-    }
-
-    /// Same as `detect(in:)`, for callers that already pulled the labels out
-    /// with `transcriptSpeakerLabels(in:)` (the scanner reuses them for names).
+    /// Counts generic speakers among labels from
+    /// `transcriptSpeakerLabels(in:frontmatter:)` (the scanner reuses them for names).
     static func detect(speakerLabels: [String]) -> RecentMeetingSpeakerStatus {
         let genericSpeakers = genericSpeakerLabels(in: speakerLabels)
         guard !genericSpeakers.isEmpty else { return .ready }
@@ -221,7 +217,7 @@ enum RecentMeetingSpeakerStatus: Equatable, Sendable {
     }
 
     /// Distinct named speakers, in first-seen order, from labels returned by
-    /// `transcriptSpeakerLabels(in:)`. Drops the "Mic/" / "System/" channel
+    /// `transcriptSpeakerLabels(in:frontmatter:)`. Drops the "Mic/" / "System/" channel
     /// prefix and every generic label, so searching "system" or "speaker"
     /// doesn't match every meeting. Capped so one odd transcript can't bloat
     /// the Home cache.
@@ -342,13 +338,6 @@ enum RecentMeetingSpeakerStatus: Equatable, Sendable {
         return labels
     }
 
-    static func transcriptSpeakerLabels(in markdown: String) -> [String] {
-        // v2 rows get their `Mic/` / `System/` channel from the frontmatter.
-        TranscriptFrontmatterDialogue.bracketedLines(in: markdown)
-            .split(whereSeparator: \.isNewline)
-            .compactMap { speakerLabel(fromTranscriptLine: String($0)) }
-    }
-
     static func transcriptSpeakerLabels(
         in markdown: String, frontmatter: TranscriptFrontmatterDocument?
     ) -> [String] {
@@ -422,10 +411,6 @@ enum RecentMeetingSpeakerStatus: Equatable, Sendable {
 }
 
 enum RecentMeetingRetranscriptionMenuActionPolicy {
-    static func isEnabled(globalUnavailableReason: String?) -> Bool {
-        globalUnavailableReason == nil
-    }
-
     /// A greyed-out menu item can't show a tooltip, so a disabled item says
     /// in its own title when it will work again.
     static func title(globalUnavailableReason: String?) -> String {

@@ -208,27 +208,25 @@ final class ShortcutRecorderModel: ObservableObject {
     }
 
     private func updateLiveShortcutPause(window: NSWindow?) {
-        ShortcutRecorderActivity.setCapturingKeys(ShortcutRecordingEventPolicy.pausesLiveShortcuts(
-            isRecording: recordingTarget != nil,
-            ownerIsKey: window?.isKeyWindow == true
-        ))
+        // The live shortcuts step aside only while a row records and its
+        // Settings window is the key window, so the pressed keys reach the
+        // recorder. Anywhere else they keep working.
+        ShortcutRecorderActivity.setCapturingKeys(recordingTarget != nil && window?.isKeyWindow == true)
     }
 
+    /// Local event monitors see every app window. Recording belongs only to the
+    /// window that opened the recorder, including its modifier press/release pair.
     private func accepts(_ event: NSEvent, from window: NSWindow?) -> Bool {
-        switch ShortcutRecordingEventPolicy.action(
-            owner: window.map(ObjectIdentifier.init),
-            eventWindow: event.window.map(ObjectIdentifier.init),
-            ownerVisible: window?.isVisible == true
-        ) {
-        case .record:
-            return true
-        case .passAndClearPending:
+        guard let window, window.isVisible else {
+            stopRecording()
+            return false
+        }
+        guard event.window === window else {
             pendingModifier = nil
             pendingModifierKeyCode = nil
-        case .stopAndPass:
-            stopRecording()
+            return false
         }
-        return false
+        return true
     }
 
     /// Saves unless another shortcut already uses it. Then it beeps, says
@@ -262,7 +260,6 @@ struct ShortcutKeyRow<Footer: View>: View {
     let target: ShortcutRecordingTarget
     var info: GeneralInfo? = nil
     let automationIdentifier: String
-    var showsDivider = true
     @ObservedObject var recorder: ShortcutRecorderModel
     @ViewBuilder var footer: Footer
 
@@ -318,28 +315,8 @@ struct ShortcutKeyRow<Footer: View>: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .frame(minHeight: 44)
-        .overlay(alignment: .bottom) {
-            if showsDivider { Divider() }
-        }
+        .overlay(alignment: .bottom) { Divider() }
         .accessibilityElement(children: .contain)
-    }
-}
-
-extension ShortcutKeyRow where Footer == EmptyView {
-    init(
-        target: ShortcutRecordingTarget,
-        info: GeneralInfo? = nil,
-        automationIdentifier: String,
-        showsDivider: Bool = true,
-        recorder: ShortcutRecorderModel
-    ) {
-        self.init(
-            target: target,
-            info: info,
-            automationIdentifier: automationIdentifier,
-            showsDivider: showsDivider,
-            recorder: recorder
-        ) { EmptyView() }
     }
 }
 

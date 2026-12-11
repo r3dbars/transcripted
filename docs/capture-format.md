@@ -120,7 +120,7 @@ later picker selection. Current identifiers are additive within format version 1
 | Identifier | Model | Raw transcript footer name |
 | --- | --- | --- |
 | `parakeet_local` | Parakeet TDT v3 (default) | `Parakeet` (preserved for compatibility) |
-| `parakeet_ultra_local` | Parakeet Ultra (experimental, installed by `scripts/models/parakeet-ultra`) | `Parakeet Ultra` |
+| `parakeet_ultra_local` | Parakeet Ultra (experimental, installed by hand) | `Parakeet Ultra` |
 | `whisper_large_v3_turbo_local` | Whisper Large v3 Turbo | `Whisper Large V3 Turbo` |
 | `parakeet_v2_local` | Parakeet TDT v2 (retired, read-only legacy) | `Parakeet V2` |
 | `whisper_large_v3_local` | Whisper Large v3 (retired, read-only legacy) | `Whisper Large V3` |
@@ -149,8 +149,7 @@ The raw footer names the diarizer too (`Parakeet + Nemotron (local)`, or just
 for model identity.
 
 The selected language survives saved-audio retranscription and failed-job retry.
-"Transcribe again in…" replaces it for one saved meeting
-(`docs/transcription-language.md`).
+"Transcribe again in…" replaces it for one saved meeting.
 Automatic detection is resolved once per pipeline invocation from at most three
 non-overlapping, speech-candidate windows of up to ten seconds spread across
 the recording. Its result is shared by both channels and all speaker segments.

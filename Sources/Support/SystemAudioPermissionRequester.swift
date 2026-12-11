@@ -1,12 +1,5 @@
-import AppKit
-import AVFoundation
-import ApplicationServices
-import CoreAudio
+import Foundation
 import Combine
-import EventKit
-#if canImport(TranscriptedCore)
-import TranscriptedCore
-#endif
 
 /// Bounds one callback-driven System Audio Recording permission request.
 ///
@@ -18,27 +11,15 @@ import TranscriptedCore
 final class SystemAudioPermissionRequestAttempt {
     typealias ProbeResult = TranscriptedPermissionAccess.SystemAudioPermissionProbeResult
     typealias Completion = (ProbeResult) -> Void
-    typealias TimeoutScheduler = @MainActor (@escaping @MainActor () -> Void) -> @MainActor () -> Void
 
-    private let scheduleTimeout: TimeoutScheduler
-    private let onTimeout: () -> Void
-    private let onResolved: (ProbeResult) -> Void
+    private let timeoutNanoseconds: UInt64
     private var continuation: CheckedContinuation<ProbeResult, Never>?
     private var cancelTimeout: (() -> Void)?
     private var cleanup: (() -> Void)?
     private var result: ProbeResult?
 
-    init(
-        timeoutNanoseconds: UInt64 = TranscriptedConstants.systemAudioPermissionRequestTimeout,
-        scheduleTimeout: TimeoutScheduler? = nil,
-        onTimeout: @escaping () -> Void = {},
-        onResolved: @escaping (ProbeResult) -> Void = { _ in }
-    ) {
-        self.scheduleTimeout = scheduleTimeout ?? { action in
-            Self.liveTimeoutScheduler(action, timeoutNanoseconds: timeoutNanoseconds)
-        }
-        self.onTimeout = onTimeout
-        self.onResolved = onResolved
+    init(timeoutNanoseconds: UInt64 = TranscriptedConstants.systemAudioPermissionRequestTimeout) {
+        self.timeoutNanoseconds = timeoutNanoseconds
     }
 
     func awaitResult(
@@ -58,9 +39,9 @@ final class SystemAudioPermissionRequestAttempt {
 
                 self.continuation = continuation
                 self.cleanup = cleanup
-                self.cancelTimeout = scheduleTimeout { [weak self] in
+                self.cancelTimeout = Self.liveTimeoutScheduler({ [weak self] in
                     self?.timeout()
-                }
+                }, timeoutNanoseconds: timeoutNanoseconds)
                 start { [weak self] granted in
                     Task { @MainActor [weak self] in
                         self?.finish(granted)
@@ -76,7 +57,6 @@ final class SystemAudioPermissionRequestAttempt {
 
     private func timeout() {
         guard result == nil else { return }
-        onTimeout()
         finish(.indeterminate(.timedOut))
     }
 
@@ -93,7 +73,6 @@ final class SystemAudioPermissionRequestAttempt {
 
         cancelTimeout?()
         cleanup?()
-        onResolved(result)
         continuation?.resume(returning: result)
     }
 
@@ -115,7 +94,6 @@ final class SystemAudioPermissionRequestAttempt {
     }
 }
 
-@available(macOS 26.0, *)
 @MainActor
 final class SystemAudioPermissionRequester {
     typealias ProbeResult = TranscriptedPermissionAccess.SystemAudioPermissionProbeResult
@@ -128,10 +106,9 @@ final class SystemAudioPermissionRequester {
     init(
         prepare: @escaping () throws -> Void,
         start: @escaping (@escaping (SystemAudioPermissionSampleEvidence) -> Void) throws -> Void,
-        stop: @escaping () -> Void,
-        silenceObservationDelay: TimeInterval = 2
+        stop: @escaping () -> Void
     ) {
-        worker = SystemAudioPermissionProbeWorker(prepare: prepare, start: start, stop: stop, silenceObservationDelay: silenceObservationDelay)
+        worker = SystemAudioPermissionProbeWorker(prepare: prepare, start: start, stop: stop)
     }
 
 #if !canImport(TranscriptedCore)
@@ -191,17 +168,14 @@ private final class SystemAudioPermissionProbeWorker: @unchecked Sendable {
     private let prepare: () throws -> Void
     private let start: (@escaping (SystemAudioPermissionSampleEvidence) -> Void) throws -> Void
     private let stop: () -> Void
-    private let silenceObservationDelay: TimeInterval
     private var silenceTimerScheduled = false // queue-owned
 
     init(prepare: @escaping () throws -> Void,
          start: @escaping (@escaping (SystemAudioPermissionSampleEvidence) -> Void) throws -> Void,
-         stop: @escaping () -> Void,
-         silenceObservationDelay: TimeInterval) {
+         stop: @escaping () -> Void) {
         self.prepare = prepare
         self.start = start
         self.stop = stop
-        self.silenceObservationDelay = silenceObservationDelay
     }
 
     private var isCancelled: Bool {
@@ -233,7 +207,7 @@ private final class SystemAudioPermissionProbeWorker: @unchecked Sendable {
                         case .silentFrames:
                             guard !self.silenceTimerScheduled else { return }
                             self.silenceTimerScheduled = true
-                            self.queue.asyncAfter(deadline: .now() + self.silenceObservationDelay) { [weak self] in
+                            self.queue.asyncAfter(deadline: .now() + 2) { [weak self] in
                                 self?.resolve(.indeterminate(.silentAudio), completion)
                             }
                         case .noValidFrames:

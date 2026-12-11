@@ -6,8 +6,6 @@ import Accelerate
 extension Transcription {
 
     /// Result of matching against an in-memory snapshot of profiles.
-    /// Public so the offline speaker-eval harness replays the exact matcher
-    /// the app ships instead of a simplified mirror.
     public struct SnapshotMatchResult {
         public let profileId: UUID
         public let similarity: Double
@@ -22,22 +20,8 @@ extension Transcription {
         /// Highest average-only cosine among the OTHER candidate profiles (the runner-up on the
         /// average representation), or -1 if there was none. Bottom of the average-based margin.
         /// Decoupling the margin from the best exemplar keeps a lucky-exemplar impostor from
-        /// clearing the auto-accept gate — see docs/speaker-eval-exemplar-delta-2026-07.md.
+        /// clearing the auto-accept gate.
         public let secondBestAverageSimilarity: Double
-
-        public init(
-            profileId: UUID,
-            similarity: Double,
-            secondBestSimilarity: Double,
-            averageSimilarity: Double,
-            secondBestAverageSimilarity: Double
-        ) {
-            self.profileId = profileId
-            self.similarity = similarity
-            self.secondBestSimilarity = secondBestSimilarity
-            self.averageSimilarity = averageSimilarity
-            self.secondBestAverageSimilarity = secondBestAverageSimilarity
-        }
     }
 
     // MARK: - Embedding Utilities
@@ -45,23 +29,9 @@ extension Transcription {
     /// Compute the L2-normalized mean of multiple embeddings.
     /// Averaging reduces per-segment noise, producing a more stable speaker fingerprint.
     nonisolated public static func computeMeanEmbedding(_ embeddings: [[Float]]) -> [Float] {
-        guard let first = embeddings.first else { return [] }
-        let dim = first.count
-        guard dim > 0 else { return [] }
-
+        guard let first = embeddings.first, !first.isEmpty else { return [] }
         if embeddings.count == 1 { return first }
-
-        var sum = [Float](repeating: 0, count: dim)
-        for emb in embeddings {
-            for i in 0..<min(dim, emb.count) {
-                sum[i] += emb[i]
-            }
-        }
-
-        var mean = sum
-        var scale = Float(embeddings.count)
-        vDSP_vsdiv(mean, 1, &scale, &mean, 1, vDSP_Length(mean.count))
-        return SpeakerVectorMath.l2Normalize(mean)
+        return computeWeightedMeanEmbedding(embeddings, weights: Array(repeating: 1, count: embeddings.count))
     }
 
     /// The NAMED profile this embedding scores highest against, and that score, with none of
@@ -89,10 +59,8 @@ extension Transcription {
     }
 
     /// Match an embedding against a frozen snapshot of speaker profiles.
-    /// The single matching algorithm — `SpeakerDatabase.matchSpeaker` delegates here too, so a
-    /// persistent-store lookup and an in-memory snapshot lookup (used mid-recording, so the
-    /// matching loop can't see profiles created during the same recording) always score
-    /// identically.
+    /// Used mid-recording, so the matching loop can't see profiles created during the same
+    /// recording.
     ///
     /// Includes three safeguards against false positives, with bars from `thresholds` (the active
     /// voiceprint model's set; the WeSpeaker values are shown):
@@ -217,7 +185,7 @@ extension Transcription {
                                    secondBestAverageSimilarity: secondBestAverageSimilarity)
     }
 
-    // MARK: - Cross-Cluster Link/Merge (#8)
+    // MARK: - Cross-Cluster Link/Merge
 
     /// Plan for resolving multiple diarizer clusters that matched the same DB profile.
     public struct CrossClusterLinkPlan: Equatable {
@@ -235,7 +203,7 @@ extension Transcription {
     /// Decide, for clusters that matched the same DB profile, which are genuine over-segmentation of
     /// one voice (fuse) and which are distinct voices that merely resemble the profile (spin off).
     ///
-    /// Decouples the link/merge decision from the per-utterance attach floor (#8): a cluster
+    /// Decouples the link/merge decision from the per-utterance attach floor: a cluster
     /// attaches to a profile at the loose adaptive floor (0.70), but two clusters only FUSE when
     /// they are directly similar *to each other* (cross-cluster cosine ≥ the active model's
     /// `SpeakerEmbeddingThresholds.crossClusterLink`, 0.78 for WeSpeaker).
@@ -246,9 +214,6 @@ extension Transcription {
     /// is a distinct voice and is spun off to its own profile. Within each group the representative
     /// is the highest-similarity-to-profile cluster (ties: more segments, then lower id), so the
     /// real returning speaker keeps the name even when a longer distinct voice also matched.
-    ///
-    /// Pure and deterministic so the eval harness and unit tests exercise the two-people-one-profile
-    /// (and N-people / 3-fragment) cases directly without the full audio pipeline.
     nonisolated public static func planCrossClusterLinks(
         matchedProfileBySpeaker: [Int: UUID],
         matchSimilarityBySpeaker: [Int: Double],
@@ -285,7 +250,7 @@ extension Transcription {
             for i in 0..<clusters.count {
                 for j in (i + 1)..<clusters.count {
                     guard let embA = meanBySpeaker[clusters[i]], let embB = meanBySpeaker[clusters[j]] else { continue }
-                    let s = cosineSimilarityStatic(embA, embB)
+                    let s = SpeakerVectorMath.cosineSimilarity(embA, embB)
                     if SpeakerWritePathPolicy.shouldFuseMatchedClusters(crossClusterSimilarity: s, thresholds: thresholds) {
                         union(clusters[i], clusters[j])
                     }
@@ -337,10 +302,5 @@ extension Transcription {
         var scale = totalWeight
         vDSP_vsdiv(mean, 1, &scale, &mean, 1, vDSP_Length(mean.count))
         return SpeakerVectorMath.l2Normalize(mean)
-    }
-
-    /// Static cosine similarity (no instance needed — used in nonisolated static context)
-    nonisolated static func cosineSimilarityStatic(_ a: [Float], _ b: [Float]) -> Double {
-        SpeakerVectorMath.cosineSimilarity(a, b)
     }
 }

@@ -72,12 +72,6 @@ enum CallSpeakerReadPlan {
     static func isSlackBundleID(_ bundleID: String) -> Bool {
         CallSpeakerApp.slackBundleIDs.contains { id in bundleID == id || bundleID.hasPrefix(id + ".") }
     }
-
-    /// Whether Slack (or one of its helper processes, which is what takes
-    /// the mic in Electron) is among the processes holding the mic input.
-    static func isSlackHoldingMicrophone(micInputBundleIDs: Set<String>) -> Bool {
-        micInputBundleIDs.contains(where: isSlackBundleID)
-    }
 }
 
 // MARK: - Bounded scan orchestration
@@ -234,11 +228,6 @@ extension CallSpeakerReadPlan {
             }
         }
         return WindowScan(windows: reads, completeness: .complete, diagnostics: diagnostics)
-    }
-
-    /// Whether the app's parser finds any call tile in this window.
-    static func showsTiles(_ window: CallSpeakerWindowRead) -> Bool {
-        CallSpeakerSelectorTable.parser(for: window.match.app).parse(window.tree).hasTiles
     }
 }
 

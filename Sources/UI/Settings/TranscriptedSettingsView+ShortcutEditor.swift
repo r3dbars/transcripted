@@ -1,7 +1,3 @@
-// TranscriptedSettingsView+ShortcutEditor.swift
-// Settings: the dictation key and its behavior (Dictation), the Meetings key
-// (Meetings), and the keyboard shortcuts switch (Advanced while on).
-
 import SwiftUI
 
 extension TranscriptedSettingsView {
@@ -74,7 +70,7 @@ extension TranscriptedSettingsView {
             ),
             automationIdentifier: "transcripted.settings.general.meeting-shortcut",
             recorder: shortcutRecorder
-        )
+        ) {}
     }
 
     /// Advanced › Dictation keeps the switch while shortcuts are on.
@@ -92,7 +88,6 @@ extension TranscriptedSettingsView {
             Text(DictationShortcutUpgrade.movedToRightOptionNotice)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier(DictationShortcutUpgrade.movedToRightOptionNoticeIdentifier)
             Spacer(minLength: 0)
             Button("Dismiss") {
                 DictationShortcutUpgrade.dismissMovedToRightOptionNotice()
@@ -100,7 +95,6 @@ extension TranscriptedSettingsView {
             }
             .buttonStyle(.transcriptedQuiet)
             .controlSize(.small)
-            .accessibilityIdentifier(DictationShortcutUpgrade.movedToRightOptionNoticeDismissIdentifier)
         }
         .font(.caption)
         .padding(.bottom, 6)

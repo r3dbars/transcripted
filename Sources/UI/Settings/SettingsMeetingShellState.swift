@@ -20,7 +20,7 @@ struct SettingsMeetingShellState: Equatable {
     let lastSavedTitle: String?
     let lastSavedTranscriptURL: URL?
     let savedMeetingReplacementCommitCount: Int
-    let failedMeetings: [MeetingSessionController.FailedMeetingItem]
+    let failedMeetings: [FailedMeetingItem]
     let hasRuntimeDiagnosticsWork: Bool
     let isSpeakerReviewPending: Bool
 
@@ -74,8 +74,7 @@ extension SettingsMeetingRenderGate where Key == SettingsMeetingRenderKey<Settin
     /// shell shows changed.
     convenience init(
         session: MeetingSessionController,
-        navigation: TranscriptedSettingsNavigationModel,
-        now: @escaping @MainActor () -> Date = { Date() }
+        navigation: TranscriptedSettingsNavigationModel
     ) {
         self.init(
             changes: session.objectWillChange,
@@ -85,7 +84,7 @@ extension SettingsMeetingRenderGate where Key == SettingsMeetingRenderKey<Settin
                     coarse: SettingsMeetingShellState(session: session, activity: activity),
                     activityProgress: activity?.progress,
                     showsActivityPercent: navigation.selectedPage == .home || navigation.selectedPage == .files,
-                    now: now()
+                    now: Date()
                 )
             }
         )

@@ -7,15 +7,8 @@ import Combine
 
 @MainActor
 class DictationSessionController: ObservableObject {
-    /// Issue #1743: the App Nap suppression assertion is balanced on this
-    /// property's transitions rather than on individual start/stop paths.
-    /// A dictation session ends in a dozen different places (success, cancel,
-    /// early release, interruption, permission failure, start timeout) and
-    /// every one of them already flips this flag, so keying the assertion
-    /// here is what makes "the microphone is opening" and "the process is not
-    /// nappable" the same fact. Take it before any audio work begins, in
-    /// `startDictation`, so a background hotkey start prepares the process the
-    /// way a menu start already has by being frontmost.
+    /// The App Nap suppression assertion is balanced on this property's
+    /// transitions, not on individual start/stop paths.
     @Published var isDictating = false {
         didSet {
             guard oldValue != isDictating else { return }
@@ -71,13 +64,6 @@ class DictationSessionController: ObservableObject {
     private var processActivityLabel = DictationProcessActivityLabel()
 
     /// What the pending start is waiting on right now, and since when.
-    ///
-    /// Issue #1743: `pending_for_ms` on the cancel event says how long a start
-    /// had been running when the user's hotkey ended it, but not what it was
-    /// doing with that time. A start can sit in a microphone-permission
-    /// prompt, a model warmup, an audio-route recovery wait, or the CoreAudio
-    /// open itself, and those point at four different bugs. This names which,
-    /// so a reporter's log line is readable without a debugger attached.
     var pendingStartStage = DictationPendingStartStageClock(now: CFAbsoluteTimeGetCurrent())
 
     func enterPendingStartStage(_ stage: DictationPendingStartStage) {
@@ -119,9 +105,9 @@ class DictationSessionController: ObservableObject {
                 self?.textPaster.discardPasteRetry()
             }
             // Any Esc, including the first of "press again to discard",
-            // takes back a start that is waiting on this take.
-            overlayController?.onEscapeKeyDuringSession = DictationQueuedStartPolicy.escapeKeyAction { [weak self] showMessage in
-                self?.dropQueuedDictationStart(showMessage: showMessage)
+            // quietly takes back a start that is waiting on this take.
+            overlayController?.onEscapeKeyDuringSession = { [weak self] in
+                self?.dropQueuedDictationStart(showMessage: false)
             }
         }
     }
@@ -222,32 +208,14 @@ class DictationSessionController: ObservableObject {
     ) {
         let requestStartedAt = CFAbsoluteTimeGetCurrent()
         guard let (appState, overlayController) = readyState() else { return }
-        // DictationStartAdmission (run by `admitDictationStart` in
-        // DictationSessionPipeline.swift) decides whether this press becomes
-        // a take and counts it: a press while already dictating or queued
-        // behind a finishing take isn't counted yet; every other press is
-        // counted (`dictation_start_requested`, the attempt denominator)
-        // before any guard can refuse it and before the session id is
-        // minted. A refused press shows why and changes nothing below.
         guard admitDictationStart(
             sourceApp: sourceApp,
             trigger: trigger,
             shortcutMode: shortcutMode,
             isRetry: isRetry
         ) else { return }
-        // Issue #1743: decide the readiness plan BEFORE `isDictating` flips,
-        // because that flip takes the App Nap suppression assertion and its
-        // reason string names the plan.
-        //
-        // `NSApp.isActive` here is a synchronous sample of "was Transcripted
-        // frontmost the instant the start was requested". It is deliberately
-        // not a prediction about the rest of the start: the menu path calls
-        // `sourceApp?.activate` on the line before `startDictation`, and
-        // AppKit activation is asynchronous, so a menu start still samples as
-        // foreground and then hands focus away while the microphone opens.
-        // What the sample stands in for is "the process was in use a moment
-        // ago", which is what decides whether App Nap has had the chance to
-        // demote it.
+        // Decide the readiness plan before `isDictating` flips: that flip
+        // takes the App Nap assertion, whose reason names the plan.
         let startedInForeground = NSApp.isActive
         currentStartReadinessProfile = DictationStartReadinessPolicy.profile(
             triggerRawValue: trigger.rawValue,
@@ -329,15 +297,7 @@ class DictationSessionController: ObservableObject {
         }
     }
 
-    /// One line per start saying how the process was prepared, so a report
-    /// like issue #1743 can be answered from Console instead of guesswork.
-    ///
-    /// Deliberately carries no "app nap suppressed" flag. This runs after
-    /// `isDictating = true`, and that flip is what takes the assertion, so
-    /// such a flag would read `true` on every line ever logged and tell a
-    /// reporter nothing. `app_nap_holders` is the refcount, which does vary —
-    /// greater than one means another session was still holding the
-    /// assertion when this start began.
+    /// One line per start saying how the process was prepared.
     private func recordStartReadinessPrepared(
         appState: TranscriptedAppState,
         trigger: DictationTrigger,
@@ -432,7 +392,7 @@ class DictationSessionController: ObservableObject {
             // a quit that keeps the audio stays silent.
             AppSoundPlayer.shared.play(.dictationCancelled)
         }
-        overlayController.hideWithCancelAnimation()
+        overlayController.hide()
         isDictating = false
         appState.runtimeDiagnostics.clearSession(kind: "dictation", outcome: "cancelled")
         appState.logger.log("DICTATION | cancelled")
@@ -501,7 +461,7 @@ class DictationSessionController: ObservableObject {
 
         guard cancellationPlan.cancelSpeechEngine,
               let appState else { return }
-        dictationSession.cancelEngine(appState: appState)
+        appState.sttRouter.cancel()
     }
 }
 
@@ -546,7 +506,3 @@ extension DictationSessionController: DictationSessionPipelineHost {
         overlayController?.showError(message)
     }
 }
-
-// DictationReadinessRefreshRunner and DictationReadinessRefreshTimeout moved
-// to Sources/Speech/DictationSession.swift along with the recovery wait loop
-// that owns them.

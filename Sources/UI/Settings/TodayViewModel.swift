@@ -48,7 +48,7 @@ final class TodayViewModel: ObservableObject {
     static let minimumRefreshInterval = SettingsDashboardRefreshPolicy.passiveRefreshMinimumInterval
 
     init() {
-        captureRefreshObserver = HomeCaptureRefreshObserver { _ in
+        captureRefreshObserver = HomeCaptureRefreshObserver {
             Task { @MainActor [weak self] in
                 guard let self, self.isShown else { return }
                 self.refresh()

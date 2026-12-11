@@ -53,8 +53,7 @@ public enum SpeakerClipExtractor {
         utterances: [TranscriptionUtterance],
         channel: UtteranceChannel,
         speakerDB: any SpeakerStore,
-        clipsDirectory: URL = defaultClipsDirectory,
-        readClipFrames: ((AVAudioFile, AVAudioPCMBuffer, AVAudioFrameCount) throws -> Void)? = nil
+        clipsDirectory: URL = defaultClipsDirectory
     ) throws -> [ClipResult] {
 
         let audioFile = try AVAudioFile(forReading: sourceAudioURL)
@@ -103,8 +102,7 @@ public enum SpeakerClipExtractor {
                         sampleRate: sampleRate,
                         speakerId: speakerId,
                         channel: channel,
-                        clipsDirectory: clipsDirectory,
-                        readClipFrames: readClipFrames
+                        clipsDirectory: clipsDirectory
                     )
                     guard !actuallyWritten.isEmpty else {
                         removeClipAndSidecar(at: clipURL, label: "empty speaker clip")
@@ -195,20 +193,6 @@ public enum SpeakerClipExtractor {
     public static func transferOnMerge(
         from sourceId: UUID,
         to targetId: UUID,
-        clipsDirectory: URL
-    ) -> SpeakerClipMergeTransfer {
-        transferOnMerge(
-            from: sourceId,
-            to: targetId,
-            preferredClipsDirectory: clipsDirectory,
-            legacyClipsDirectory: clipsDirectory
-        )
-    }
-
-    @discardableResult
-    public static func transferOnMerge(
-        from sourceId: UUID,
-        to targetId: UUID,
         preferredClipsDirectory: URL,
         legacyClipsDirectory: URL
     ) -> SpeakerClipMergeTransfer {
@@ -260,15 +244,6 @@ public enum SpeakerClipExtractor {
             }
             removeClipAndSidecar(at: dest, label: "rolled-back merge copy")
         }
-    }
-
-    public static var persistLockWillAcquire: ((UUID) -> Void)? {
-        get { persistLocks.willAcquire }
-        set { persistLocks.willAcquire = newValue }
-    }
-
-    public static func withPersistLock(for speakerId: UUID, _ body: () -> Void) {
-        persistLocks.withLock(for: speakerId, body)
     }
 
     private static func withOrderedPersistLocks<T>(
@@ -383,13 +358,8 @@ public enum SpeakerClipExtractor {
         sampleRate: Double,
         speakerId: Int,
         channel: UtteranceChannel,
-        clipsDirectory: URL,
-        readClipFrames: ((AVAudioFile, AVAudioPCMBuffer, AVAudioFrameCount) throws -> Void)? = nil
+        clipsDirectory: URL
     ) throws -> (url: URL, written: [SpeakerClipSamplePolicy.WrittenSegment]) {
-        guard AudioRecordingFormatPolicy.isUsableSampleRate(sampleRate) else {
-            throw ClipError.invalidAudioFormat
-        }
-
         let tempDir = clipsDirectory
         // Security: keep temporary speaker clips inside Transcripted's owner-only
         // app tmp directory instead of the process-wide temp folder, so sensitive
@@ -415,8 +385,7 @@ public enum SpeakerClipExtractor {
                 to: clipURL,
                 outputFormat: outputFormat,
                 segments: segments,
-                sampleRate: sampleRate,
-                readClipFrames: readClipFrames
+                sampleRate: sampleRate
             )
         } catch {
             // Don't leave a half-written voice sample behind.
@@ -430,8 +399,7 @@ public enum SpeakerClipExtractor {
         to clipURL: URL,
         outputFormat: AVAudioFormat,
         segments: [SpeakerClipSamplePolicy.WrittenSegment],
-        sampleRate: Double,
-        readClipFrames: ((AVAudioFile, AVAudioPCMBuffer, AVAudioFrameCount) throws -> Void)?
+        sampleRate: Double
     ) throws -> (url: URL, written: [SpeakerClipSamplePolicy.WrittenSegment]) {
         let outputFile = try AVAudioFile(forWriting: clipURL, settings: outputFormat.settings)
         FileManager.default.restrictToOwnerOnly(atPath: clipURL.path)
@@ -478,22 +446,12 @@ public enum SpeakerClipExtractor {
             guard let buffer = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: framesToRead) else {
                 continue
             }
-            if let readClipFrames {
-                try readClipFrames(audioFile, buffer, framesToRead)
-            } else {
-                try audioFile.read(into: buffer, frameCount: framesToRead)
-            }
+            try audioFile.read(into: buffer, frameCount: framesToRead)
 
             // Convert to mono if needed
-            let monoBuffer: AVAudioPCMBuffer
-            if inputFormat.channelCount > 1 {
-                monoBuffer = try mixToMono(buffer: buffer, outputFormat: outputFormat)
-            } else if inputFormat.sampleRate != sampleRate {
-                // Shouldn't happen for system audio, but be safe
-                monoBuffer = buffer
-            } else {
-                monoBuffer = buffer
-            }
+            let monoBuffer = try inputFormat.channelCount > 1
+                ? mixToMono(buffer: buffer, outputFormat: outputFormat)
+                : buffer
 
             try outputFile.write(from: monoBuffer)
             totalFramesWritten += monoBuffer.frameLength
@@ -579,7 +537,6 @@ public enum SpeakerClipExtractor {
 private final class PersistLockTable: @unchecked Sendable {
     private let tableLock = NSLock()
     private var locks: [UUID: NSLock] = [:]
-    var willAcquire: ((UUID) -> Void)?
 
     func withLock<T>(for speakerId: UUID, _ body: () -> T) -> T {
         let lock: NSLock = {
@@ -590,7 +547,6 @@ private final class PersistLockTable: @unchecked Sendable {
             locks[speakerId] = created
             return created
         }()
-        willAcquire?(speakerId)
         lock.lock()
         defer { lock.unlock() }
         return body()

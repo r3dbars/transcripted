@@ -1,20 +1,11 @@
 import SwiftUI
 
-struct SettingsSidebarSection {
-    let pages: [TranscriptedSettingsPage]
-
+enum SettingsSidebarSection {
     /// The five places, on ⌘1 to ⌘5: Meetings first, then Dictations, Speakers,
     /// Agent, and Stats. File import is an action on Meetings, not a place;
-    /// opt-in writing capture lives on Agent.
-    static let primarySection = SettingsSidebarSection(
-        pages: [.home, .dictations, .people, .connectAgent, .today]
-    )
-
-    /// Configuration lives on one combined scrolling page (.general),
-    /// reached from the sidebar's Settings row. No tab strip.
-    static func isSettingsPage(_ page: TranscriptedSettingsPage) -> Bool {
-        page == .general
-    }
+    /// opt-in writing capture lives on Agent. Configuration lives on one
+    /// combined scrolling page (.general), reached from the sidebar's Settings row.
+    static let primaryPages: [TranscriptedSettingsPage] = [.home, .dictations, .people, .connectAgent, .today]
 }
 
 /// Quiet hover treatment for the sidebar's version line: the same rounded
@@ -40,7 +31,7 @@ struct SidebarQuietButtonStyle: ButtonStyle {
     }
 }
 
-/// One sidebar destination: a button around `SettingsSidebarRow`.
+/// One sidebar destination: a button around a `SettingsSidebarRowLabel`.
 /// The automation identifier sits on the button, the single element AX
 /// exposes for the row. Put on the row's HStack instead, SwiftUI copies it
 /// onto each child and the button joins them, so a row with the "New" badge
@@ -54,30 +45,20 @@ struct SettingsSidebarButton: View {
 
     var body: some View {
         Button(action: action) {
-            SettingsSidebarRow(page: page, isSelected: isSelected, isRecordingMeeting: isRecordingMeeting)
+            SettingsSidebarRowLabel(
+                title: page.title,
+                systemImage: page.systemImage,
+                isSelected: isSelected,
+                help: page.navigationHelp
+            ) {
+                if page == .home && isRecordingMeeting {
+                    SidebarRecordingTimer()
+                }
+            }
         }
         .buttonStyle(SettingsSidebarRowButtonStyle())
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier(page.automationIdentifier)
-    }
-}
-
-struct SettingsSidebarRow: View {
-    let page: TranscriptedSettingsPage
-    let isSelected: Bool
-    var isRecordingMeeting = false
-
-    var body: some View {
-        SettingsSidebarRowLabel(
-            title: page.title,
-            systemImage: page.systemImage,
-            isSelected: isSelected,
-            help: page.navigationHelp
-        ) {
-            if page == .home && isRecordingMeeting {
-                SidebarRecordingTimer()
-            }
-        }
     }
 }
 

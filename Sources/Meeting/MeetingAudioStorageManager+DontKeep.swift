@@ -145,10 +145,6 @@ extension MeetingAudioStorageManager {
         return delete()
     }
 
-    static var isAudioDeletionHeld: Bool {
-        deletionHoldLock.withLock { deletionHolds > 0 } || pauseLock.withLock { !pausedReasons.isEmpty }
-    }
-
     /// Pauses every retention deletion until the same `reason` is cleared,
     /// without waiting on a deletion already under way (safe on the main actor).
     static func setAudioDeletionPaused(_ paused: Bool, reason: String) {

@@ -21,7 +21,7 @@ extension TranscriptionTaskManager {
             }
         }
         for request in requests {
-            cleanupSpeakerNamingRequest(request)
+            cleanupSpeakerNamingRequestWork(SpeakerNamingRequestCleanupWork(request: request))
         }
         speakerNamingRequest = nil
         pendingSpeakerNamingRequests.removeAll()
@@ -147,26 +147,14 @@ extension TranscriptionTaskManager {
         let shouldRemoveSystemAudio: Bool
         let importedRecoverySession: (any ImportedTranscriptionRecoverySession)?
 
-        init(request: SpeakerNamingRequest, preservingSourceAudio: Bool) {
+        init(request: SpeakerNamingRequest) {
             self.clips = request.speakers + request.recognizedSpeakers
             self.micAudioURL = request.micAudioURL
             self.systemAudioURL = request.systemAudioURL
-            self.shouldRemoveMicAudio = !preservingSourceAudio && request.shouldRemoveMicAudioOnCleanup
-            self.shouldRemoveSystemAudio = !preservingSourceAudio && request.shouldRemoveSystemAudioOnCleanup
+            self.shouldRemoveMicAudio = request.shouldRemoveMicAudioOnCleanup
+            self.shouldRemoveSystemAudio = request.shouldRemoveSystemAudioOnCleanup
             self.importedRecoverySession = request.importedRecoverySession
         }
-    }
-
-    private func cleanupSpeakerNamingRequest(
-        _ request: SpeakerNamingRequest,
-        preservingSourceAudio: Bool = false
-    ) {
-        cleanupSpeakerNamingRequestWork(
-            SpeakerNamingRequestCleanupWork(
-                request: request,
-                preservingSourceAudio: preservingSourceAudio
-            )
-        )
     }
 
     nonisolated private func cleanupSpeakerNamingRequestWork(_ work: SpeakerNamingRequestCleanupWork) {
@@ -186,7 +174,7 @@ extension TranscriptionTaskManager {
 
     func clearCompletedSpeakerNamingRequest(
         transcriptId: UUID,
-        requestId: UUID? = nil
+        requestId: UUID
     ) {
         TranscriptSaver.serializeTranscriptFileUpdate {
             speakerNamingRequestOwnership.invalidate(
@@ -194,25 +182,15 @@ extension TranscriptionTaskManager {
                 requestId: requestId
             )
         }
-        if let requestId {
-            speakerReviewProfileProtection.release(requestId: requestId)
-        } else {
-            speakerReviewProfileProtection.release(transcriptId: transcriptId)
-        }
+        speakerReviewProfileProtection.release(requestId: requestId)
         if speakerNamingRequest?.transcriptId == transcriptId
-            && (requestId == nil || speakerNamingRequest?.id == requestId) {
+            && speakerNamingRequest?.id == requestId {
             speakerNamingRequest = nil
         }
         pendingSpeakerNamingRequests.removeAll {
-            $0.transcriptId == transcriptId && (requestId == nil || $0.id == requestId)
+            $0.transcriptId == transcriptId && $0.id == requestId
         }
-        if let requestId {
-            deferredSpeakerNamingRequests.removeValue(forKey: requestId)
-        } else {
-            deferredSpeakerNamingRequests = deferredSpeakerNamingRequests.filter {
-                $0.value.transcriptId != transcriptId
-            }
-        }
+        deferredSpeakerNamingRequests.removeValue(forKey: requestId)
         promoteNextSpeakerNamingRequestIfNeeded()
     }
 
@@ -251,7 +229,7 @@ extension TranscriptionTaskManager {
             ownershipAlreadyInvalidated: true
         )
         let cleanupWork = cancelledRequests.map {
-            SpeakerNamingRequestCleanupWork(request: $0, preservingSourceAudio: false)
+            SpeakerNamingRequestCleanupWork(request: $0)
         }
         if !cleanupWork.isEmpty {
             await Task.detached(priority: .utility) {
@@ -266,16 +244,14 @@ extension TranscriptionTaskManager {
     func cancelSpeakerNamingRequest(transcriptId: UUID) {
         removeSpeakerNamingRequests(
             transcriptId: transcriptId,
-            requestIds: nil,
-            preservingSourceAudio: false
+            requestIds: nil
         )
     }
 
     func cancelSpeakerNamingRequest(transcriptId: UUID, requestId: UUID) {
         removeSpeakerNamingRequests(
             transcriptId: transcriptId,
-            requestIds: [requestId],
-            preservingSourceAudio: false
+            requestIds: [requestId]
         )
     }
 
@@ -310,15 +286,13 @@ extension TranscriptionTaskManager {
         guard !requestIds.isEmpty else { return }
         removeSpeakerNamingRequests(
             transcriptId: transcriptId,
-            requestIds: requestIds,
-            preservingSourceAudio: false
+            requestIds: requestIds
         )
     }
 
     private func removeSpeakerNamingRequests(
         transcriptId: UUID,
         requestIds: Set<UUID>?,
-        preservingSourceAudio: Bool,
         ownershipAlreadyInvalidated: Bool = false
     ) {
         let cancelledRequests = dequeueSpeakerNamingRequests(
@@ -327,10 +301,7 @@ extension TranscriptionTaskManager {
             ownershipAlreadyInvalidated: ownershipAlreadyInvalidated
         )
         for request in cancelledRequests {
-            cleanupSpeakerNamingRequest(
-                request,
-                preservingSourceAudio: preservingSourceAudio
-            )
+            cleanupSpeakerNamingRequestWork(SpeakerNamingRequestCleanupWork(request: request))
         }
     }
 

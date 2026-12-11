@@ -11,7 +11,6 @@
 import AppKit
 import TranscriptedCore
 
-@available(macOS 14.0, *)
 extension NotchIslandSpeakerReviewView {
     var isPage: Bool { pageCard != nil }
 

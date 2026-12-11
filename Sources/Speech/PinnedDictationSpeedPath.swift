@@ -3,13 +3,7 @@ import Foundation
 /// Moves one mic back to the engine path after the pinned recorder, used on
 /// it only for speed, keeps recording takes that come out empty.
 ///
-/// 1.1.66 put plain built-in and wired mics on the pinned recorder because it
-/// delivers the first audio 2-3x sooner (`PinnedDictationInputPolicy
-/// .recorderIsFasterPath`). On one M1 MacBook Air every held dictation it
-/// recorded came back with no words (six "no speech", one kept for
-/// recovery), while the same Mac dictated fine through the engine a few
-/// minutes earlier on 1.1.64. The recorder reported no restart, fallback or
-/// silent input, so it can't catch this on its own.
+/// The recorder is faster but can return empty takes that it cannot detect itself.
 ///
 /// So each take the recorder made only for speed is scored once its
 /// transcript is known: words reset the count, an empty take adds one. After

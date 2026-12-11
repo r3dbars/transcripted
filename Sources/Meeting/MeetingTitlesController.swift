@@ -22,7 +22,7 @@ final class MeetingTitlesController: ObservableObject {
         /// A download nobody asked for is holding off.
         case waiting(MeetingTitlesDownloadWait)
         case ready
-        case failed(MeetingTitlesModelFailure)
+        case failed(PinnedModelFailure)
     }
 
     /// Where a save came from, as the meeting session knows it at the save.
@@ -61,7 +61,7 @@ final class MeetingTitlesController: ObservableObject {
     /// Runs before removing the shared Gemma model files from disk.
     var beforeModelRemoval: (@Sendable () async -> Void)?
 
-    let store: MeetingTitlesModelStore
+    let store: PinnedModelStore
     private(set) var queue: MeetingTitlesQueue!
     private let host: any MeetingTitlesEngineHost
     private let defaults: UserDefaults
@@ -78,12 +78,13 @@ final class MeetingTitlesController: ObservableObject {
     /// A download that was cancelled but may still be writing its last bytes.
     private var unwindingDownload: Task<Void, Never>?
     private var modelRemoval: Task<ModelCacheCleanupResult, Error>?
-    private let removeModelFiles: @Sendable () throws -> ModelCacheCleanupResult
+    private let removeModelFiles: @Sendable () throws -> ModelCacheCleanupResult = {
+        try ModelCacheInventory.removeMeetingTitlesModels()
+    }
     private var backfillTask: Task<Void, Never>?
     private let onMeetingChanged: @MainActor (URL) -> Void
     private var retranscribeRules: [String: MeetingTitlesJob.TitleRule] = [:]
     private var launched = false
-    private let notificationCenter: NotificationCenter
     private var libraryObserver: NSObjectProtocol?
     var memoryPressureSource: DispatchSourceMemoryPressure?
     /// Memory-pressure hysteresis: `.warning` holds historical catch-up without
@@ -138,7 +139,7 @@ final class MeetingTitlesController: ObservableObject {
     private var recentlyWrittenStamps: [String: (stamp: WrittenFileStamp, recordedAt: Date)] = [:]
 
     static let shared: MeetingTitlesController = {
-        let store = MeetingTitlesModelStore.sharedMeetingTitles
+        let store = PinnedModelStore.sharedMeetingTitles
         let server = MeetingTitlesLlamaServer(configuration: .bundled, openModel: { try store.openVerifiedModel() })
         // The person's own local endpoint when set (off by default), else this helper.
         let host = MeetingTitlesEndpointRoutingHost(bundled: server)
@@ -165,7 +166,7 @@ final class MeetingTitlesController: ObservableObject {
     }()
 
     init(
-        store: MeetingTitlesModelStore,
+        store: PinnedModelStore,
         host: any MeetingTitlesEngineHost,
         defaults: UserDefaults,
         meetingsDirectory: @escaping @Sendable () -> URL?,
@@ -175,23 +176,18 @@ final class MeetingTitlesController: ObservableObject {
         catchUpBurstLimit: Int? = nil,
         catchUpBurstCooldown: Duration = .seconds(120),
         memorySample: @escaping @MainActor () -> MeetingTitlesMemoryAdmission.Sample? = { nil },
-        pressureLevel: @escaping @MainActor () -> MeetingTitlesMemoryAdmission.PressureLevel? = { nil },
-        notificationCenter: NotificationCenter = .default,
-        removeModelFiles: (@Sendable () throws -> ModelCacheCleanupResult)? = nil,
-        queueEnvironment: ((MeetingTitlesController) -> MeetingTitlesQueue.Environment)? = nil
+        pressureLevel: @escaping @MainActor () -> MeetingTitlesMemoryAdmission.PressureLevel? = { nil }
     ) {
         self.onMeetingChanged = onMeetingChanged
         self.memorySample = memorySample
         self.pressureLevel = pressureLevel
-        self.notificationCenter = notificationCenter
-        self.removeModelFiles = removeModelFiles ?? { try ModelCacheInventory.removeMeetingTitlesModels() }
         self.store = store
         self.host = host
         self.defaults = defaults
         self.meetingsDirectory = meetingsDirectory
         self.isEnabled = MeetingTitlesPreferences.isEnabled(userDefaults: defaults, onByDefault: onByDefault)
         self.modelStatus = store.isInstalled ? .ready : .notDownloaded
-        var environment = queueEnvironment?(self) ?? MeetingTitlesQueue.Environment(
+        var environment = MeetingTitlesQueue.Environment(
             isEnabled: { [weak self] in self?.canRunJobs ?? false },
             isBusy: { [weak self] in
                 guard let self else { return true }
@@ -207,7 +203,6 @@ final class MeetingTitlesController: ObservableObject {
             catchUpBurstLimit: catchUpBurstLimit,
             catchUpBurstCooldown: catchUpBurstCooldown,
         )
-        // Always the controller's own gate, also when a test supplies the rest.
         environment.beforeEngineStart = { [weak self] in
             await self?.prepareHelperStart() ?? false
         }
@@ -400,8 +395,6 @@ final class MeetingTitlesController: ObservableObject {
         return try await removal.value
     }
 
-    var isRemovingModel: Bool { modelRemoval != nil }
-
     // MARK: - Busy
 
     /// A dictation, recording or transcription just started. Stops a running
@@ -512,7 +505,7 @@ final class MeetingTitlesController: ObservableObject {
     /// labeled meeting stale; its job notices and labels it once more.
     private func observeLibraryChanges() {
         guard libraryObserver == nil else { return }
-        libraryObserver = notificationCenter.addObserver(
+        libraryObserver = NotificationCenter.default.addObserver(
             forName: .meetingCaptureArtifactsDidChange, object: nil, queue: .main
         ) { [weak self] note in
             let ids = note.userInfo?[CaptureLibraryChange.affectedTranscriptIDsKey] as? [String] ?? []
@@ -595,7 +588,7 @@ final class MeetingTitlesController: ObservableObject {
                     return .ready
                 } catch is PinnedModelWaitingForNetwork {
                     return .waiting(.costlyNetwork)
-                } catch let failure as MeetingTitlesModelFailure {
+                } catch let failure as PinnedModelFailure {
                     if !askedFor, failure == .offline { return .waiting(.offline) }
                     if !askedFor, failure == .insufficientDiskSpace { return .waiting(.diskSpace) }
                     return .failed(failure)
@@ -692,17 +685,6 @@ final class MeetingTitlesController: ObservableObject {
             guard !Task.isCancelled, self.canRunJobs else { return }
             self.queue.enqueueBackfill(jobs, waitsForPower: true)
         }
-    }
-
-    /// Waits for a running download to settle (tests).
-    func waitForDownload() async {
-        while let task = downloadTask { await task.value }
-    }
-
-    /// Waits for a running rescan and the queue (tests).
-    func waitUntilIdle() async {
-        while let task = backfillTask { await task.value }
-        await queue.waitUntilIdle()
     }
 
     /// Meetings in `directory` that need a label, newest first: no keys at

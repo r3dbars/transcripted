@@ -118,7 +118,6 @@ enum DictationSmartCleanupAdmission {
         let admitted: Bool
         let skipReason: SkipReason?
         let estimatedMs: Int
-        let budgetMs: Int
         let hardTimeoutSeconds: TimeInterval
     }
 
@@ -162,41 +161,12 @@ enum DictationSmartCleanupAdmission {
         let budgetMs = latencyBudgetMs(tokensPerSecond: estimator.tokensPerSecond)
         let hardTimeoutSeconds = Double(budgetMs) * 1.2 / 1000.0
 
-        if let prewarmSkip = canPrewarm(snapshot: snapshot) {
-            return Decision(
-                admitted: false,
-                skipReason: prewarmSkip,
-                estimatedMs: estimatedMs,
-                budgetMs: budgetMs,
-                hardTimeoutSeconds: hardTimeoutSeconds
-            )
-        }
-
-        guard snapshot.isServerWarm else {
-            return Decision(
-                admitted: false,
-                skipReason: .serverNotWarm,
-                estimatedMs: estimatedMs,
-                budgetMs: budgetMs,
-                hardTimeoutSeconds: hardTimeoutSeconds
-            )
-        }
-
-        guard estimatedMs <= budgetMs else {
-            return Decision(
-                admitted: false,
-                skipReason: .predictedLatencyExceeded,
-                estimatedMs: estimatedMs,
-                budgetMs: budgetMs,
-                hardTimeoutSeconds: hardTimeoutSeconds
-            )
-        }
-
+        let skip: SkipReason? = canPrewarm(snapshot: snapshot)
+            ?? (!snapshot.isServerWarm ? .serverNotWarm : (estimatedMs > budgetMs ? .predictedLatencyExceeded : nil))
         return Decision(
-            admitted: true,
-            skipReason: nil,
+            admitted: skip == nil,
+            skipReason: skip,
             estimatedMs: estimatedMs,
-            budgetMs: budgetMs,
             hardTimeoutSeconds: hardTimeoutSeconds
         )
     }

@@ -146,12 +146,6 @@ bash build.sh --no-open
 swift run --package-path Tools/TranscriptedQA transcripted-qa sparkle-update-smoke --app build/Transcripted.app --output /tmp/transcripted-sparkle-update-smoke
 ```
 
-Or through the QA bench:
-
-```bash
-bash scripts/ops/transcripted-qa-bench.sh --mode sparkle-update
-```
-
 This launches the built app in the existing launch-smoke harness with a fake
 Sparkle `updateAvailable` state and a fake `downloading` state. It verifies the
 menu update-available callout and the download-progress row from the app's own
@@ -174,8 +168,7 @@ hop is proven for Sparkle's download path; the feed fetch and the extra
 `latest` hop are the new part.
 `verify-sparkle-release.sh` fetches the feed with `curl -L`, which follows it the
 same way. Published builds from 1.1.75 configure this release-asset feed in
-`SUFeedURL`. Installed-app upgrade behavior is verified separately with the
-staged-upgrade workflow (`docs/staged-sparkle-update-test.md`).
+`SUFeedURL`. Installed-app upgrade behavior needs a separate staged upgrade test.
 
 Why not main: a feed on main is edited by a normal commit, so anyone who can
 land a commit there can redirect every install to a different archive. A release
@@ -260,10 +253,9 @@ normal conditions, a missing or invalid feed signature fails the update check.
   before requesting an archive.
 - Serve signed feed bytes unchanged in the positive case. If staging needs
   different asset URLs, set them in a separate feed before signing it through
-  the approved release signing path. The
-  [1.1.75 → 1.1.76 harness](staged-sparkle-update-test.md) rewrites its feed
-  for loopback and uses a client without enforcement. Its receipts cannot
-  establish signed-feed enforcement.
+  the approved release signing path. A harness that rewrites its feed for loopback
+  and uses a client without enforcement cannot establish signed-feed
+  enforcement.
 
 [sparkle-feed-source]: https://github.com/sparkle-project/Sparkle/blob/066e75a8b3e99962685d6a90cdd5293ebffd9261/Sparkle/SUAppcastDriver.m
 [sparkle-notes-source]: https://github.com/sparkle-project/Sparkle/blob/066e75a8b3e99962685d6a90cdd5293ebffd9261/Sparkle/SPUUIBasedUpdateDriver.m
@@ -282,30 +274,19 @@ shipped on 2026-11-03 as the first release with the new `SUFeedURL`;
 2026-11-05. The following steps document the completed one-time transition:
 
 1. publish it as above, with its signed `appcast.xml`
-2. run, once, from a checkout whose `Info.plist` is that release's:
-
-```bash
-python3 scripts/release/freeze-legacy-appcast.py \
-    --new-appcast build/appcast.xml --info-plist Info.plist [--mark-critical]
-```
-
-   It copies the release's feed item to the top of `docs/appcast.xml`, optionally
-   marks it critical for 1.1.22-1.1.62 (same owner decision as "Reaching people
-   on old versions"), and writes `config/release/legacy-appcast-freeze.*`
-   with the file's sha256. It refuses unless the item is the version in that
-   `Info.plist`, that `Info.plist` has the new `SUFeedURL`, the item is signed,
-   and the freeze file does not exist yet. `--dry-run` shows the plan.
+2. copy the release's feed item, once, to the top of `docs/appcast.xml`, optionally
+   marked critical for 1.1.22-1.1.62 (same owner decision as "Reaching people
+   on old versions"), and write `config/release/legacy-appcast-freeze.json`
+   with the file's sha256. The item had to be the version in that release's
+   `Info.plist`, with the new `SUFeedURL`, and signed.
 3. commit both files and land them on main in the same change as that release's
    `Info.plist` version bump and cask (release step 4 in
-   `docs/release-packaging.md`); `ReleaseMetadataContractTests` expect the
-   legacy feed's newest item to match `Info.plist` until the freeze record
-   exists. That push is publishing and needs the owner's explicit go. Old installs see the new item on their next check,
+   `docs/release-packaging.md`). That push is publishing and needs the owner's explicit go. Old installs see the new item on their next check,
    update to the build that reads the new feed, and never read the legacy file
    again.
 
-After that nothing may edit `docs/appcast.xml`. `scripts/dev/check-known-traps.py`
-(`legacy-appcast`) fails if its hash no longer matches the freeze file or if the
-freeze file differs from `origin/main`. `generate-sparkle-appcast.sh` and
+After that nothing may edit `docs/appcast.xml`. Swift CI's `Legacy appcast stays
+frozen` step fails if its hash no longer matches the freeze file. `generate-sparkle-appcast.sh` and
 `sign-appcast.sh` refuse to write to it. Deleting the file would strand every
 install that has not updated yet, so it stays.
 
@@ -314,23 +295,8 @@ install that has not updated yet, so it stays.
 As checked on 2026-11-10, both the GitHub release-asset feed and
 `https://transcripted.app/appcast.xml` serve 1.1.76 as their newest item. The
 website route belongs to the separate `r3dbars/transcripted-webapp` repository.
-Use the staged-upgrade receipts to establish installed-app bridge behavior;
-publication and feed metadata alone do not establish that result.
-
-`nightly-security-check.py` selects the active feed from `SUFeedURL` with
-`--live-release-surfaces`. Offline checks after the freeze require an explicit
-`--appcast` snapshot or an integrity-bound same-version GitHub release fixture.
-The legacy hash guard runs separately; the frozen entry is not treated as the
-active release.
-
-`release-health-card.py` and `release-watch.py` read the same active feed: they
-fetch `SUFeedURL` from `Info.plist`, or read a local `--appcast` snapshot. The
-health card's `appcast` line shows the active feed's newest version, and prints
-an `unavailable` line naming the frozen legacy version when the feed can't be
-read. release-watch takes its default window start from the new version's
-pubDate in the active feed. It falls back to the frozen `docs/appcast.xml` only
-for versions in it (1.1.75 and older). Offline, or for a version in neither,
-it exits with a usage error that asks for `--appcast`, `--since` or `--hours`.
+Publication and feed metadata alone do not establish installed-app bridge
+behavior; that takes a staged upgrade test.
 
 ## Release flow
 
@@ -346,27 +312,16 @@ swift run --package-path Tools/TranscriptedQA transcripted-qa packaged-app-smoke
 This checks the built app's Sparkle feed URL, public key, automatic update
 flags, dSYM, DMG, optional menu bar launch, and local log privacy without
 uploading an appcast.
-3. Run the read-only post-DMG audit so the expected GitHub asset URL, appcast,
-   Homebrew cask, website/download routes, and release-health follow-ups are
-   visible before anything is published:
-
-```bash
-python3 scripts/release/post-dmg-release-audit.py --version <version> --artifact build/Transcripted-<version>.dmg --appcast build/appcast.xml
-```
-
-Pre-publish GitHub, appcast, Homebrew, Sentry, and website rows may be
-`PENDING`. That is the point: they stay explicit until the release surface is
-actually live.
-4. The workflow's signing job puts the release archive and the DMGs of the
+3. The workflow's signing job puts the release archive and the DMGs of the
    last few releases (see "Delta updates" below) in an updates folder.
-5. It runs, against a scratch copy of the current feed:
+4. It runs, against a scratch copy of the current feed:
 
 ```bash
 REPO_APPCAST_PATH=/path/to/feed-copy/appcast.xml INFO_PLIST_PATH=<shipped Info.plist> \
     bash scripts/release/generate-sparkle-appcast.sh /path/to/updates-folder
 ```
 
-6. The script keeps the current feed history, takes the newest generated item,
+5. The script keeps the current feed history, takes the newest generated item,
    checks it is the version in `Info.plist`, rewrites its enclosure and delta
    URLs to the matching GitHub release assets, aligns the minimum macOS version
    with `Info.plist`, points the feed's self link at the release-asset URL, and
@@ -380,7 +335,7 @@ REPO_APPCAST_PATH=/path/to/feed-copy/appcast.xml INFO_PLIST_PATH=<shipped Info.p
      Either way it runs `--check` and warns if the previous release was marked
      and this one is not.
    - `scripts/release/sign-appcast.sh <feed>` signs the feed last.
-7. Upload the release archive, every delta file and the signed feed to the same
+6. Upload the release archive, every delta file and the signed feed to the same
    GitHub release. The Release Candidate workflow artifact holds the deltas under
    `build/sparkle-deltas/` and the feed at `build/appcast.xml`. From the
    downloaded artifact folder, create the release as a draft, then publish it:
@@ -389,7 +344,7 @@ REPO_APPCAST_PATH=/path/to/feed-copy/appcast.xml INFO_PLIST_PATH=<shipped Info.p
    command working in bash and zsh when there are no deltas). Any publish helper
    script must upload the deltas and the feed too; a DMG-only upload leaves
    every delta URL a 404 and the feed on the previous release.
-8. Verify the published update path. It follows the feed redirect, checks its
+7. Verify the published update path. It follows the feed redirect, checks its
    signature with `SUPublicEDKey`, and checks that the release assets are live.
 
 ```bash
@@ -404,17 +359,6 @@ VERIFY_APPCAST_FILE=build/appcast.xml \
 VERIFY_INFO_PLIST=build/Transcripted.app/Contents/Info.plist \
   bash scripts/release/verify-sparkle-release.sh <version>
 ```
-
-9. After the release is published and any expected Homebrew/Sentry release
-   surfaces are live, run the strict live-surface gate:
-
-```bash
-python3 scripts/release/post-dmg-release-audit.py --version <version>
-python3 scripts/ops/nightly-security-check.py --strict --live-release-surfaces
-```
-
-That live gate also checks the GitHub release asset size/digest against the
-feed and Homebrew cask.
 
 If the release is not the latest one, or has no `appcast.xml` asset, Sparkle
 clients keep seeing the previous version.
@@ -476,7 +420,7 @@ without a reason: those builds still hand critical updates to Sparkle's no-Skip
 window.
 
 Only the newest item counts, and `generate-sparkle-appcast.sh` adds each new item
-unmarked. So it is part of release step 6 above, repeated each release
+unmarked. So it is part of release step 5 above, repeated each release
 while builds older than 1.1.63 are still active. Markers left on older items are
 inert (the feed still has bare ones on 1.1.22 and 1.1.23 from April). Pushing the
 marked appcast is publishing and needs the owner's explicit go, like the rest of

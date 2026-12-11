@@ -434,7 +434,6 @@ struct SearchFilesSection: View {
                 ) {
                     ActivationTelemetry.trackAgentPromptAction(
                         promptKind: .folderPaths,
-                        actionKind: .copied,
                         agentTarget: .fallbackFolder,
                         surface: .agentSettings
                     )

@@ -52,11 +52,6 @@ struct TermMask: Equatable, Hashable, ExpressibleByArrayLiteral {
         bits |= other.bits
     }
 
-    @inline(__always)
-    func subtracting(_ other: TermMask) -> TermMask {
-        TermMask(bits: bits & ~other.bits)
-    }
-
     /// Set bit indexes in ascending order (`0, 1, ...`).
     func sorted() -> [Int] {
         var result: [Int] = []

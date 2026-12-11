@@ -49,7 +49,7 @@ func handleReadDictation(params: CallTool.Parameters, dictationDirs: [URL], meet
     }
 
     let markdownURL: URL
-    switch PathSecurity.resolveReadableFile(named: filename, appendingExtension: "md", in: dictationDirs) {
+    switch CapturePathSecurity.resolveReadableFile(named: filename, appendingExtension: "md", in: dictationDirs) {
     case .valid(let url):
         markdownURL = url
     case .missing:

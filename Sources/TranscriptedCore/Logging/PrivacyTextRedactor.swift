@@ -75,31 +75,14 @@ public enum PrivacyTextRedactor {
         return redactChain(
             text,
             pathDiagnosticMetadataKeys: pathDiagnosticMetadataKeys,
-            redactEmbeddedAbsolutePaths: redactEmbeddedAbsolutePaths,
-            useByteGates: true
-        )
-    }
-
-    /// Reference path for differential tests: the full regex chain with no
-    /// fast paths or byte gates. Output must always equal `redact`.
-    static func redactWithoutFastPaths(
-        _ text: String,
-        pathDiagnosticMetadataKeys: Set<String>,
-        redactEmbeddedAbsolutePaths: Bool = false
-    ) -> String {
-        redactChain(
-            text,
-            pathDiagnosticMetadataKeys: pathDiagnosticMetadataKeys,
-            redactEmbeddedAbsolutePaths: redactEmbeddedAbsolutePaths,
-            useByteGates: false
+            redactEmbeddedAbsolutePaths: redactEmbeddedAbsolutePaths
         )
     }
 
     private static func redactChain(
         _ text: String,
         pathDiagnosticMetadataKeys: Set<String>,
-        redactEmbeddedAbsolutePaths: Bool,
-        useByteGates: Bool
+        redactEmbeddedAbsolutePaths: Bool
     ) -> String {
         var result = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !result.isEmpty else { return "" }
@@ -126,10 +109,10 @@ public enum PrivacyTextRedactor {
         // Both patterns need a literal byte sequence to match: emailRegex an
         // '@', localHostnameRegex (case-sensitive) ".local". Check the current
         // intermediate result at the UTF-8 byte level, never Character-level.
-        if !useByteGates || utf8Contains(result, byte: 0x40) {
+        if utf8Contains(result, byte: 0x40) {
             result = replace(emailRegex, in: result, with: redactedEmail)
         }
-        if !useByteGates || utf8Contains(result, needle: localNeedle) {
+        if utf8Contains(result, needle: localNeedle) {
             result = replace(localHostnameRegex, in: result, with: "[redacted-host]")
         }
         return result

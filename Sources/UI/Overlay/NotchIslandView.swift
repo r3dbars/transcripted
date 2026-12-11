@@ -465,7 +465,6 @@ final class NotchIslandView: NSView {
             Self.blur(itemsView, from: 0, to: NotchIslandMotion.blurRadius, duration: NotchIslandMotion.contentFadeOut)
         }
     }
-    func prewarmBlur() { Self.prewarmBlur(on: itemsView) } // NotchIslandView+Blur.swift
     /// Drops any blur left from the last hide, and the Core Image rendering
     /// the filter needed, so a hidden or sharp island holds neither.
     func resetBlur() {

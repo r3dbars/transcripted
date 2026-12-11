@@ -18,12 +18,6 @@ enum DictationCardFormatting {
         let kind: MetadataKind
         let text: String
         var id: String { "\(kind)" }
-
-        /// Length and app step aside while the player is open; the time,
-        /// words, and any problem stay.
-        var collapsesWhilePlaying: Bool {
-            kind == .length || kind == .app
-        }
     }
 
     /// The bar's metadata, in order: length, time, words, app, problem
@@ -52,11 +46,6 @@ enum DictationCardFormatting {
         return items
     }
 
-    /// VoiceOver reads the bar as one sentence.
-    static func accessibilitySummary(_ items: [MetadataItem]) -> String {
-        items.map(\.text).joined(separator: ", ")
-    }
-
     /// "16 sec", "1 min 24 sec", "32 min", "1 hr 5 min". Minutes and seconds
     /// both show under five minutes; past that, whole minutes.
     static func lengthText(seconds: TimeInterval) -> String {
@@ -80,14 +69,7 @@ enum DictationCardFormatting {
 
     /// Player clock: "0:07", "1:24", "1:02:03".
     static func clockText(seconds: TimeInterval) -> String {
-        let total = max(0, Int(seconds.isFinite ? seconds.rounded(.down) : 0))
-        let hours = total / 3_600
-        let minutes = (total % 3_600) / 60
-        let rest = total % 60
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, rest)
-        }
-        return String(format: "%d:%02d", minutes, rest)
+        MeetingAudioPlayback.clockText(seconds)
     }
 
     static func wordsText(_ count: Int) -> String {
@@ -159,10 +141,6 @@ enum DictationTranscribeAgainPolicy {
                 : SavedMeetingRetranscriptionAvailabilityPolicy.menuHint(for: reason)
             return "Transcribe again (\(hint))"
         }
-    }
-
-    static func isEnabled(_ availability: Availability) -> Bool {
-        availability == .available
     }
 
     /// A Transcribe again failure in plain words. `canRetry` is false when

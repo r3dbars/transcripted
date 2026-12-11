@@ -92,7 +92,7 @@ extension TranscriptionTaskManager {
         waitDeadline: ContinuousClock.Instant,
         clock: OrphanedRecordingRecoveryClock
     ) async -> Int {
-        let canonicalScratchDirectory = Self.canonicalDirectoryURL(scratchDirectory)
+        let canonicalScratchDirectory = Self.canonicalURL(scratchDirectory)
         guard cleanupDirectories.contains(where: { root in
             canonicalScratchDirectory == root
                 || Self.isFile(canonicalScratchDirectory, containedIn: root)
@@ -295,7 +295,7 @@ extension TranscriptionTaskManager {
         livenessWindow: TimeInterval,
         ownedAudioPaths: Set<String>
     ) -> [OrphanedRecordingCandidate] {
-        let canonicalDirectory = canonicalDirectoryURL(directory)
+        let canonicalDirectory = canonicalURL(directory)
         return MeetingRecordingJournalStore.journalURLs(in: canonicalDirectory).compactMap {
             guard !isSymbolicLink($0),
                   isFile($0, containedIn: canonicalDirectory) else { return nil }

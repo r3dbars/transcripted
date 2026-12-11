@@ -10,9 +10,7 @@ extension Audio {
     public var isSystemAudioNotHearingPlayback: Bool {
         (recordingSystemAudioCapture as? CoreAudioSystemAudioCapture)?.isNotHearingPlayback ?? false
     }
-}
 
-extension Audio {
     /// True for the rest of the recording once call audio came back only
     /// after a new tap or a new output. The silence the host warned about was
     /// a real loss. When signal returns on the same tap instead, the call was
@@ -20,9 +18,7 @@ extension Audio {
     public var systemAudioDidLosePlayback: Bool {
         (recordingSystemAudioCapture as? CoreAudioSystemAudioCapture)?.didLosePlayback ?? false
     }
-}
 
-extension Audio {
     /// How long the tap hears silence while another app plays, after its
     /// reconnects, before `isSystemAudioNotHearingPlayback` turns on.
     public static var systemAudioUnheardReportSeconds: TimeInterval {

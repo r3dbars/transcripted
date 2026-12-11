@@ -37,16 +37,6 @@ enum StorageConfirmationPolicy {
         return nil
     }
 
-    /// True when picking `window` on the meeting row should ask first.
-    /// Any finite window can delete audio already on disk; Never cannot.
-    static func meetingChoiceNeedsConfirmation(
-        from current: AudioRetentionWindow,
-        to window: AudioRetentionWindow
-    ) -> Bool {
-        guard window != current else { return false }
-        return window.days != nil
-    }
-
     static func title(for slot: StorageConfirmationSlot, states: StorageConfirmationStates) -> String {
         switch slot {
         case .captureLibrary:
@@ -73,15 +63,12 @@ enum StorageConfirmationPolicy {
         return "Your transcripts and saved voices stay, and starred meetings keep their audio. Meeting audio older than \(window.title) is deleted now, and again automatically from then on."
     }
 
-    /// The agent search model can go only while no agent uses it
-    /// (`agentSearchIsAvailable`), or as a leftover in a build without the
-    /// feature. There's no switch to name either way.
+    /// The agent search model can go only while no agent uses it.
     static func freeUpSpaceMessage(
         whisperIsSelected: Bool,
         removesMeetingTitlesModel: Bool,
         removesWritingModels: Bool = false,
         removesAgentSearchModel: Bool = false,
-        agentSearchIsAvailable: Bool = true,
         removedCohereModelTitles: [String] = []
     ) -> String {
         var message = whisperIsSelected
@@ -100,9 +87,7 @@ enum StorageConfirmationPolicy {
             message += " Leftover writing autocomplete models go too; your saved writing Markdown files stay."
         }
         if removesAgentSearchModel {
-            message += agentSearchIsAvailable
-                ? " Smart search is off, so its download goes too. You can turn it back on anytime in Agent."
-                : " A leftover Smart search download goes too. This version of Transcripted doesn't use it."
+            message += " Smart search is off, so its download goes too. You can turn it back on anytime in Agent."
         }
         return message
     }
@@ -145,16 +130,11 @@ struct StorageRetentionPrompts: Equatable {
     private(set) var pendingMeeting: AudioRetentionWindow?
     private(set) var pendingDictation: DictationAudioKeepWindow?
 
-    init(pendingMeeting: AudioRetentionWindow? = nil, pendingDictation: DictationAudioKeepWindow? = nil) {
-        self.pendingMeeting = pendingMeeting
-        self.pendingDictation = pendingDictation
-    }
-
     /// A pick on the meeting row. A window that can delete audio waits for the
     /// prompt; any other change applies right away.
     mutating func pickMeeting(_ window: AudioRetentionWindow, current: AudioRetentionWindow) -> StorageRetentionEffect {
         guard window != current else { return .none }
-        if StorageConfirmationPolicy.meetingChoiceNeedsConfirmation(from: current, to: window) {
+        if window.days != nil {
             pendingMeeting = window
             return .none
         }

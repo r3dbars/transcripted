@@ -133,44 +133,6 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
         return NotchIslandGeometry.containsPointer(NSEvent.mouseLocation, in: frame)
     }
 
-    /// Builds the panel and draws a sample island off-screen so the next
-    /// show does not pay for window creation, fonts and symbols.
-    ///
-    /// Launch must not call this (`AppLaunchWindowPolicy.prewarmsIslandPanel`).
-    /// `orderFront` here registers AppKit's Sidecar device cache, which then
-    /// hangs the main thread on Sidecar XPC (Sentry APPLE-MACOS-3K).
-    func prewarm() {
-        let (panel, islandView) = ensurePanel()
-        guard !isShown, !panel.isVisible else { return }
-        let screen = currentScreen()
-        islandView.apply(
-            NotchIslandPresentation.layout(
-                dictation: NotchIslandDictationContent(phase: .listening),
-                meeting: nil,
-                callPrompt: nil,
-                recentInsert: nil,
-                expanded: false
-            ),
-            live: live
-        )
-        islandView.setGeometry(screen: screen, hasDrop: false, edgeProgress: nil)
-        panel.alphaValue = 0
-        panel.setFrame(
-            NotchIslandGeometry.envelope(screen: screen, containing: [], margin: NotchIslandMotion.springMargin),
-            display: true
-        )
-        panel.orderFrontRegardless()
-        // Compile the show-time blur at alpha 0 too, then drop it so the
-        // island rests with no filter.
-        islandView.prewarmBlur()
-        panel.display()
-        CATransaction.flush() // commit the filter so Core Image actually builds it
-        panel.orderOut(nil)
-        islandView.resetBlur()
-        panel.alphaValue = 1
-        self.screen = nil
-    }
-
     // MARK: - Dictation
 
     func updateDictation(_ content: NotchIslandDictationContent?, targetApp: NSRunningApplication?) {
@@ -648,7 +610,19 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
               let axRect = AccessibilityBridge.focusedTextFieldRect(for: app),
               let primaryFrame = NSScreen.screens.first?.frame else { return nil }
-        return DictationOverlayPlacementPolicy.cocoaRect(fromAccessibilityRect: axRect, primaryScreenFrame: primaryFrame)
+        return Self.cocoaRect(fromAccessibilityRect: axRect, primaryScreenFrame: primaryFrame)
+    }
+
+    /// Turns an Accessibility rect (top-left origin) into Cocoa screen
+    /// coordinates.
+    private static func cocoaRect(fromAccessibilityRect rect: CGRect, primaryScreenFrame: NSRect) -> NSRect? {
+        guard rect.width > 0, rect.height > 0 else { return nil }
+        return NSRect(
+            x: rect.origin.x,
+            y: primaryScreenFrame.maxY - rect.maxY,
+            width: rect.width,
+            height: rect.height
+        )
     }
 
     private func updateTicker() {
@@ -768,15 +742,11 @@ final class NotchIslandController: NotchIslandCallPromptPresenting {
             render()
             scheduleRecentInsertExpiry()
         case .pasteLastDictation:
-            RecentDictationPasteAction.request(
-                visibleText: { self.recentInsert?.text },
-                dismiss: {
-                    self.clearRecentInsert()
-                    self.expanded = false
-                    self.render()
-                },
-                deliver: { self.onPasteLastDictation?($0) }
-            )
+            guard let text = recentInsert?.text, !text.isEmpty else { return }
+            clearRecentInsert()
+            expanded = false
+            render()
+            onPasteLastDictation?(text)
         default:
             break
         }

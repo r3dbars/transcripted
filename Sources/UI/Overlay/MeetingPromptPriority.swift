@@ -1,22 +1,6 @@
-// MeetingPromptPriority.swift
-// Pure precedence lattice for the meeting overlay's four warning-driven
-// prompts (audio inactivity, system-audio degradation, audio route
-// instability, mic boost). Extracted from MeetingOverlayController so the
-// rule is encoded once instead of being re-derived by hand across four
-// apply*/clear* method pairs.
-//
-// Deliberately Foundation-pure and independent of both
-// MeetingOverlayController and MeetingSessionController: those pull in
-// AppKit/TranscriptedCore-heavy dependencies that the root fast-test runner
-// (run-tests.sh) does not compile. Callers translate their own richer types
-// (CaptureRouteStabilizationOutcome, MeetingSessionController.State, ...)
-// down to the primitives this file needs.
-
 import Foundation
 
 /// Which of the meeting overlay's prompt kinds is currently in play.
-/// Shared between the pure resolver below and `MeetingOverlayController`
-/// (which typealiases its own `PromptKind` to this).
 enum MeetingWarningPromptKind: Equatable {
     case systemAudio
     case audioInactivity
@@ -24,11 +8,7 @@ enum MeetingWarningPromptKind: Equatable {
     case audioRoute
     // A different meeting looks like it is starting: Split / Keep recording.
     case meetingSplit
-    // Post-call "that call wasn't recorded" awareness nudge. Not one of the
-    // four warning-driven kinds below — MeetingOverlayController presents it
-    // outside this resolver (it can only appear while not recording, so it
-    // never competes with the warning lattice) — see
-    // `MeetingPromptPresentationGate.allowsDetectedMeetingPrompt`.
+    // Post-call "that call wasn't recorded" nudge; shown outside the resolver below.
     case missedCall
 }
 
@@ -54,9 +34,7 @@ enum MeetingPromptPriority {
     ///   other's condition also becomes true, so (say) a route hiccup can't
     ///   get silently swapped out from under the user by a mic-boost offer,
     ///   or vice versa. When neither is currently active, `audioRoute` wins
-    ///   the tie — this matches every clear*-fallback chain in the
-    ///   pre-resolver code, which always re-checked `audioRoute` before
-    ///   `micBoost` once a higher-priority prompt cleared.
+    ///   the tie.
     static func resolve(
         inactivity: MeetingAudioInactivityWarning?,
         systemAudio: MeetingSystemAudioDegradationWarning?,
@@ -113,8 +91,7 @@ enum MeetingPromptPriority {
 /// it may stop: the call can rejoin in the gap between the last poll and zero.
 /// So at zero the session takes that reading itself and stops right then, or
 /// leaves Continue / Stop up without a countdown. Waveform silence keeps its
-/// existing deadline behavior. Pure so the user-visible branch is testable without the
-/// AppKit controller.
+/// existing deadline behavior.
 enum MeetingInactivityCountdownExpiry: Equatable {
     case stop
     /// A call-end stop needs a fresh read of the call app's audio first.
@@ -179,9 +156,7 @@ enum MeetingInactivityCountdownVisibility: Equatable {
     }
 }
 
-/// One running inactivity / call-end countdown. The overlay Task and the
-/// tests share this so a cover-cap tick or a call-end → silence hand-off
-/// cannot drift from the loop.
+/// One running inactivity / call-end countdown.
 struct MeetingInactivityCountdownRun: Equatable {
     var remaining: Int
     var wasVisible: Bool

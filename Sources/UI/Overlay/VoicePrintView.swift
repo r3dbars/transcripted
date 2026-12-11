@@ -13,7 +13,7 @@
 //
 // Overflow: the cascade draws outside the bounds and the view doesn't clip
 // it (masksToBounds is off all the way down). Hosts must leave
-// `cascadeOutset(diameter:kind:)` unclipped on every side of the print: for a
+// the cascade's outset unclipped on every side of the print: for a
 // 42-point print that's 45 points for the full version's burst and 9 points
 // for the small one (the hover scale and glow fit inside the small one). Any
 // superview or layer in between that clips (a scroll view's clip view, a
@@ -41,13 +41,6 @@ final class VoicePrintView: NSView {
         /// 0...5, innermost first.
         var litRings: Int
         var surface: Surface
-
-        init(style: VoicePrintStyle, colorIndex: Int, litRings: Int, surface: Surface) {
-            self.style = style
-            self.colorIndex = colorIndex
-            self.litRings = litRings
-            self.surface = surface
-        }
     }
 
     let diameter: CGFloat
@@ -143,12 +136,6 @@ final class VoicePrintView: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    /// How far past its bounds the print may draw while celebrating, on every
-    /// side. Leave this much unclipped around it (`.full` covers both).
-    static func cascadeOutset(diameter: CGFloat, kind: VoicePrintCascadePlan.Kind = .full) -> CGFloat {
-        ceil(CGFloat(VoicePrintCascadePlan.outset(kind)) * diameter / CGFloat(VoicePrintGeometry.designSize))
-    }
 
     override var intrinsicContentSize: NSSize {
         NSSize(width: diameter, height: diameter)

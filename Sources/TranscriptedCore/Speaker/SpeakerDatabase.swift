@@ -39,7 +39,7 @@ public final class SpeakerDatabase: @unchecked Sendable {
     let dbPath: URL
     /// Cosine bars of the voiceprint model this database holds (one database file per model).
     /// Used by the decisions made inside the store: the multi-exemplar same-condition bar on
-    /// write-back, the duplicate-profile merge bar, and `matchSpeaker`'s guards.
+    /// write-back and the duplicate-profile merge bar.
     public let thresholds: SpeakerEmbeddingThresholds
     let queue: DispatchQueue
     private let queueSpecificKey = DispatchSpecificKey<UInt8>()
@@ -242,7 +242,7 @@ public final class SpeakerDatabase: @unchecked Sendable {
     /// Add columns that may be missing from older databases.
     /// Uses column existence check to avoid false error logs from repeated ALTER TABLE.
     private func migrateSchema() {
-        let existingColumns = getColumnNames(table: "speakers")
+        let existingColumns = getColumnNames()
         if !existingColumns.contains("name_source") {
             executeSQL("ALTER TABLE speakers ADD COLUMN name_source TEXT DEFAULT NULL;")
         }
@@ -251,20 +251,10 @@ public final class SpeakerDatabase: @unchecked Sendable {
         }
     }
 
-    /// Query SQLite for existing column names in a table.
-    /// Security: PRAGMA table_info does not support parameter binding, so the table name is
-    /// validated against a compile-time allowlist before interpolation to prevent SQL injection.
-    private func getColumnNames(table: String) -> Set<String> {
-        // Allowlist of known table names — reject anything not in this set
-        let allowedTables: Set<String> = ["speakers"]
-        guard allowedTables.contains(table) else {
-            AppLogger.speakers.error("getColumnNames called with unexpected table name — rejecting", ["table": table])
-            return []
-        }
-
+    private func getColumnNames() -> Set<String> {
         var columns: Set<String> = []
         var statement: OpaquePointer?
-        let sql = "PRAGMA table_info(\(table));"
+        let sql = "PRAGMA table_info(speakers);"
         if sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK {
             while sqlite3_step(statement) == SQLITE_ROW {
                 if let namePtr = sqlite3_column_text(statement, 1) {
@@ -793,6 +783,6 @@ public final class SpeakerDatabase: @unchecked Sendable {
 
 // MARK: - SpeakerStore conformance
 // Empty extension — protocol signatures match SpeakerDatabase's existing methods exactly
-// (including methods supplied by extensions in SpeakerEmbeddingMatcher and SpeakerProfileMerger).
+// (including methods supplied by extensions such as SpeakerProfileMerger).
 
 extension SpeakerDatabase: SpeakerStore {}

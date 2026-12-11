@@ -33,8 +33,6 @@ struct CallPromptTimeoutClock: Equatable {
     private var offScreenAllowance = CallPromptTimeoutClock.offScreenHoldLimit
     private var offScreenSince: Date?
 
-    var isHeld: Bool { heldRemaining != nil }
-
     /// A new prompt gets the full timeout and a fresh off-screen allowance,
     /// but stays held if it is already waiting off screen (a newer prompt
     /// replacing one behind a dictation).

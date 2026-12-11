@@ -1,15 +1,9 @@
 // EmbeddingClusterer.swift
-// Post-processes diarization speaker segments to fix three failure modes:
+// Post-processes diarization speaker segments to fix two failure modes:
 //
 // Operates on model-agnostic diarization segments.
 //
-// 1. Fragmentation: Same speaker split across multiple diarizer IDs.
-//    Fixed by pairwise merge — compare mean embeddings of every speaker pair
-//    and merge those above a high cosine similarity threshold.
-//    Note: Skipped for PyAnnote offline output, where VBx clustering already
-//    handles speaker merging/fragmentation.
-//
-// 2. Over-segmentation: One real voice split across several clusters that each
+// 1. Over-segmentation: One real voice split across several clusters that each
 //    accumulate enough speech to survive small-cluster absorption. This is why
 //    a one-on-one call can surface 4-7 "speakers" to name for a single person.
 //    Fixed by same-voice consolidation — agglomeratively merge clusters whose
@@ -17,7 +11,7 @@
 //    recomputing centroids after each merge so genuinely distinct speakers in a
 //    crowded meeting do not chain-collapse.
 //
-// 3. Merging: Different speakers collapsed into one diarizer ID.
+// 2. Merging: Different speakers collapsed into one diarizer ID.
 //    Fixed first by an unsupervised 2-means split when one ID's per-segment
 //    embeddings are bimodal below the consolidation bar (no speaker DB
 //    required — import and `--no-speaker-identification` still recover the
@@ -29,50 +23,22 @@ import Accelerate
 
 public enum EmbeddingClusterer {
 
-    /// Default same-voice consolidation bar for standalone callers at WeSpeaker scale.
-    /// Pipeline callers pass the active model's `SpeakerEmbeddingThresholds.consolidation`.
-    /// This default (0.88) is below WeSpeaker's cross-meeting auto-accept bar (0.92);
-    /// `EmbeddingClustererTests.testConsolidationThresholdNotAboveAutoAcceptBar` guards
-    /// that ordering. Consolidation and silent naming remain separate decisions.
-    public static let sameVoiceConsolidationThreshold: Float = 0.88
-
-    /// Lower bar used only to detect "these centroids may belong to different
-    /// known speakers" before consolidation. This mirrors the lowest adaptive
-    /// profile-match threshold used by `TranscriptionPipeline`, so we preserve
-    /// plausible known-speaker conflicts for the later naming/review path.
-    private static let knownProfileConflictThreshold: Float = 0.70
-
-    /// Post-process diarization segments: merge fragmented speakers,
-    /// absorb tiny orphan clusters, split a collapsed ID whose embeddings
+    /// Post-process diarization segments: absorb tiny orphan clusters, split a collapsed ID whose embeddings
     /// are bimodal, consolidate over-segmented same-voice clusters, then
     /// split clusters that contain multiple known DB voices.
     ///
-    /// - Parameter pairwiseMergeThreshold: Cosine similarity threshold for merging
-    ///   fragmented speaker clusters. Pass `nil` to skip only the pairwise merge
-    ///   phase; small-cluster absorption, same-voice consolidation, and
-    ///   DB-informed split still run.
-    ///   The default is 0.85 (conservative). Offline PyAnnote callers pass
-    ///   `nil` because VBx already handles the base merge/fragmentation case.
     /// - Parameter consolidationThreshold: Cosine similarity threshold for the
     ///   same-voice consolidation pass that collapses over-segmented large
-    ///   clusters of one speaker. Pass `nil` to skip it. The pipeline passes the
-    ///   active model's `SpeakerEmbeddingThresholds.consolidation`. The default,
-    ///   `sameVoiceConsolidationThreshold`, is the WeSpeaker value (0.88), which
-    ///   sits at or below the auto-accept bar (see its doc).
+    ///   clusters of one speaker. The pipeline passes the active model's
+    ///   `SpeakerEmbeddingThresholds.consolidation`.
     public static func postProcess(
         segments: [SpeakerSegment],
         existingProfiles: [SpeakerProfile],
-        pairwiseMergeThreshold: Float? = 0.85,
-        consolidationThreshold: Float? = sameVoiceConsolidationThreshold,
-        thresholds: SpeakerEmbeddingThresholds = .weSpeaker
+        consolidationThreshold: Float,
+        thresholds: SpeakerEmbeddingThresholds
     ) -> [SpeakerSegment] {
         guard segments.count >= 2 else { return segments }
-        var result: [SpeakerSegment]
-        if let threshold = pairwiseMergeThreshold {
-            result = pairwiseMerge(segments: segments, threshold: threshold)
-        } else {
-            result = segments
-        }
+        var result = segments
         result = absorbSmallClusters(
             segments: result,
             absorptionThreshold: thresholds.absorb,
@@ -84,105 +50,20 @@ public enum EmbeddingClusterer {
         // the consolidation bar by construction).
         result = splitCollapsedSpeakers(
             segments: result,
-            maxBetween: consolidationThreshold ?? sameVoiceConsolidationThreshold
+            maxBetween: consolidationThreshold
         )
-        if let consolidationThreshold {
-            result = consolidateSameVoiceClusters(
-                segments: result,
-                threshold: consolidationThreshold,
-                existingProfiles: existingProfiles,
-                knownProfileConflictThreshold: thresholds.knownProfileConflict
-            )
-        }
+        result = consolidateSameVoiceClusters(
+            segments: result,
+            threshold: consolidationThreshold,
+            existingProfiles: existingProfiles,
+            knownProfileConflictThreshold: thresholds.knownProfileConflict
+        )
         result = dbInformedSplit(
             segments: result,
             profiles: existingProfiles,
             perSegmentThreshold: thresholds.perSegmentSplit
         )
         return result
-    }
-
-    // MARK: - Pairwise Merge
-
-    /// Merge speaker clusters whose mean embeddings are highly similar (>= threshold).
-    /// Fixes diarization fragmentation where one person gets 2+ speaker IDs.
-    ///
-    /// Uses union-find for transitive merges: if A≈B and B≈C, all three merge.
-    static func pairwiseMerge(
-        segments: [SpeakerSegment],
-        threshold: Float = 0.85
-    ) -> [SpeakerSegment] {
-        // Compute quality-filtered mean embedding per speaker
-        let meanEmbeddings = computeMeanEmbeddingsPerSpeaker(segments: segments)
-        let speakerIds = Array(meanEmbeddings.keys).sorted()
-        guard speakerIds.count >= 2 else { return segments }
-
-        // Union-find: parent[id] = id initially
-        var parent = Dictionary(uniqueKeysWithValues: speakerIds.map { ($0, $0) })
-
-        func find(_ x: Int) -> Int {
-            var root = x
-            // A missing key can only mean `root` was never inserted (e.g. an id
-            // outside `speakerIds`); treat it as its own root rather than trapping.
-            while let next = parent[root], next != root { root = next }
-            // Path compression
-            var node = x
-            while node != root {
-                guard let next = parent[node] else { break }
-                parent[node] = root
-                node = next
-            }
-            return root
-        }
-
-        func union(_ a: Int, _ b: Int) {
-            let ra = find(a), rb = find(b)
-            if ra != rb { parent[rb] = ra }
-        }
-
-        // Compare every pair of speakers
-        for i in 0..<speakerIds.count {
-            for j in (i + 1)..<speakerIds.count {
-                let idA = speakerIds[i], idB = speakerIds[j]
-                guard let embA = meanEmbeddings[idA], let embB = meanEmbeddings[idB] else { continue }
-                let sim = Transcription.cosineSimilarityStatic(embA, embB)
-                if Float(sim) >= threshold {
-                    union(idA, idB)
-                }
-            }
-        }
-
-        // Build merge map: old speaker ID → canonical speaker ID
-        var mergeMap: [Int: Int] = [:]
-        for id in speakerIds {
-            mergeMap[id] = find(id)
-        }
-
-        // Check if any merges happened
-        let mergedGroups = Dictionary(grouping: speakerIds, by: { find($0) }).filter { $0.value.count > 1 }
-        guard !mergedGroups.isEmpty else { return segments }
-
-        // Log merges
-        for (canonical, members) in mergedGroups {
-            let memberStr = members.map { "spk\($0)" }.joined(separator: "+")
-            AppLogger.transcription.info("Pairwise merged speakers", [
-                "merged": memberStr,
-                "canonical": "spk\(canonical)"
-            ])
-        }
-
-        // Reassign speaker IDs
-        return segments.map { segment in
-            let newId = mergeMap[segment.speakerId] ?? segment.speakerId
-            guard newId != segment.speakerId else { return segment }
-            return SpeakerSegment(
-                speakerId: newId,
-                startTime: segment.startTime,
-                endTime: segment.endTime,
-                embedding: segment.embedding,
-                qualityScore: segment.qualityScore
-            )
-        }
     }
 
     // MARK: - Small Cluster Absorption
@@ -264,7 +145,7 @@ public enum EmbeddingClusterer {
 
             for largeId in largeIds {
                 guard let largeEmb = embeddings[largeId] else { continue }
-                let sim = Float(Transcription.cosineSimilarityStatic(smallEmb, largeEmb))
+                let sim = Float(SpeakerVectorMath.cosineSimilarity(smallEmb, largeEmb))
                 if sim > bestSim {
                     bestSim = sim
                     bestId = largeId
@@ -311,16 +192,7 @@ public enum EmbeddingClusterer {
             return segments
         }
 
-        return segments.map { segment in
-            guard let newId = mergeMap[segment.speakerId] else { return segment }
-            return SpeakerSegment(
-                speakerId: newId,
-                startTime: segment.startTime,
-                endTime: segment.endTime,
-                embedding: segment.embedding,
-                qualityScore: segment.qualityScore
-            )
-        }
+        return segments.map { $0.withSpeakerId(mergeMap[$0.speakerId] ?? $0.speakerId) }
     }
 
     // MARK: - Same-Voice Consolidation
@@ -346,9 +218,9 @@ public enum EmbeddingClusterer {
     ///   that made the broad pairwise merge unsafe on VBx output.
     static func consolidateSameVoiceClusters(
         segments: [SpeakerSegment],
-        threshold: Float = sameVoiceConsolidationThreshold,
-        existingProfiles: [SpeakerProfile] = [],
-        knownProfileConflictThreshold conflictThreshold: Float = knownProfileConflictThreshold
+        threshold: Float,
+        existingProfiles: [SpeakerProfile],
+        knownProfileConflictThreshold conflictThreshold: Float
     ) -> [SpeakerSegment] {
         let distinctIds = Set(segments.map { $0.speakerId })
         guard distinctIds.count >= 2 else { return segments }
@@ -411,7 +283,7 @@ public enum EmbeddingClusterer {
                 for j in (i + 1)..<liveIds.count {
                     let b = liveIds[j]
                     guard let eb = centroids[b] else { continue }
-                    let sim = Float(Transcription.cosineSimilarityStatic(ea, eb))
+                    let sim = Float(SpeakerVectorMath.cosineSimilarity(ea, eb))
                     guard sim > bestSim else { continue }
                     if !eligibleProfiles.isEmpty {
                         let lhsMatches = cachedKnownMatches(for: a, embedding: ea)
@@ -446,17 +318,7 @@ public enum EmbeddingClusterer {
 
         guard mergeMap.contains(where: { $0.key != $0.value }) else { return segments }
 
-        return segments.map { segment in
-            let newId = mergeMap[segment.speakerId] ?? segment.speakerId
-            guard newId != segment.speakerId else { return segment }
-            return SpeakerSegment(
-                speakerId: newId,
-                startTime: segment.startTime,
-                endTime: segment.endTime,
-                embedding: segment.embedding,
-                qualityScore: segment.qualityScore
-            )
-        }
+        return segments.map { $0.withSpeakerId(mergeMap[$0.speakerId] ?? $0.speakerId) }
     }
 
     private static func knownProfileMatches(
@@ -471,7 +333,7 @@ public enum EmbeddingClusterer {
                   profile.embedding.count == dim else {
                 continue
             }
-            let similarity = Float(Transcription.cosineSimilarityStatic(embedding, profile.embedding))
+            let similarity = Float(SpeakerVectorMath.cosineSimilarity(embedding, profile.embedding))
             if similarity >= conflictThreshold {
                 matches.insert(profile.id)
             }
@@ -558,16 +420,7 @@ public enum EmbeddingClusterer {
                 }
 
                 for idx in segmentIndices {
-                    let seg = result[idx]
-                    if seg.speakerId != assignedSpkId {
-                        result[idx] = SpeakerSegment(
-                            speakerId: assignedSpkId,
-                            startTime: seg.startTime,
-                            endTime: seg.endTime,
-                            embedding: seg.embedding,
-                            qualityScore: seg.qualityScore
-                        )
-                    }
+                    result[idx] = result[idx].withSpeakerId(assignedSpkId)
                 }
 
                 let profileName = profiles.first(where: { $0.id == profileId })?.displayName ?? profileId.uuidString.prefix(8).description

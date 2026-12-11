@@ -5,18 +5,13 @@ import Foundation
 /// downloads it once an agent is in use, with no switch. The app's part is
 /// the download, its repair, the program copy, a status row on Settings >
 /// Agent and a Storage line; the helper runs the model (`Tools/TranscriptedMCP`).
-enum AgentSearchFeature {
-    /// True since the bundled llama-server is the build that loads this
-    /// model (llama.cpp b11452, `docs/llama-server-provenance.md`). The one
-    /// place to turn the whole feature off again.
-    static let bundledServerCanLoadSearchModel = true
-}
+/// The bundled llama-server is the build that loads this model (llama.cpp
+/// b11452, `docs/llama-server-provenance.md`).
 
 extension PinnedModelAsset {
     /// EmbeddingGemma 2, Q8_0 (Apache-2.0, not gated). The helper checks the
     /// same size and sha256 before it starts the model; its copy is
-    /// `EmbeddingModelPin.embeddingGemma2`, and
-    /// `scripts/dev/check-synced-copies.py` fails when the two drift.
+    /// `EmbeddingModelPin.embeddingGemma2`; keep the two in step.
     static let agentSearch = PinnedModelAsset(
         identifier: "embeddinggemma-2-q8_0",
         repository: "ggml-org/embeddinggemma-2-GGUF",
@@ -30,8 +25,7 @@ extension PinnedModelAsset {
 /// Agent search's files under one support root (the real Application
 /// Support folder in use, a temp folder in tests). The MCP helper reads the
 /// same paths (`EmbeddingLayout` in `Tools/TranscriptedMCP`), so they change
-/// in lockstep with it; `scripts/dev/check-synced-copies.py` compares these
-/// four literals with the helper's.
+/// in lockstep with it: these four literals must match the helper's.
 struct AgentSearchPaths: Equatable, Sendable {
     /// Relative to the support root.
     static let modelsFolderPath = "models/agent-search"
@@ -84,22 +78,12 @@ struct AgentSearchPaths: Equatable, Sendable {
     /// The store for the pinned model, laid out as the helper expects:
     /// the file sits directly in `models/agent-search/`. Its partial file
     /// carries the pin (`PinnedModelStore.pinnedPartialFileName`).
-    func modelStore(
-        asset: PinnedModelAsset,
-        fetcher: any PinnedModelFetching = URLSessionPinnedModelFetcher(),
-        availableDiskSpace: @escaping @Sendable (URL) -> Int64? = PinnedModelStore.defaultDiskSpace,
-        retryDelays: [Duration] = [.seconds(2), .seconds(8), .seconds(30)],
-        waitForOtherDownload: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1)) }
-    ) -> PinnedModelStore {
+    func modelStore(asset: PinnedModelAsset) -> PinnedModelStore {
         PinnedModelStore(
             asset: asset,
             rootDirectory: modelsDirectory,
             modelDirectory: modelsDirectory,
-            modelFileName: asset.fileName,
-            fetcher: fetcher,
-            availableDiskSpace: availableDiskSpace,
-            retryDelays: retryDelays,
-            waitForOtherDownload: waitForOtherDownload
+            modelFileName: asset.fileName
         )
     }
 }
@@ -130,34 +114,5 @@ enum AgentSearchPreferences {
 
     static func setEnabled(_ enabled: Bool, userDefaults: UserDefaults = .standard) {
         userDefaults.set(enabled, forKey: enabledKey)
-    }
-}
-
-/// When the model is worth downloading: only for someone who uses an agent,
-/// and only once the helper will be able to run it.
-enum AgentSearchUsePolicy {
-    /// True when the app installed the helper for an agent client (the
-    /// install and refresh paths copy the program), or a helper left the
-    /// marker saying a search ran without the model. The marker alone can
-    /// come from a helper the app never installed (an agent pointed by hand
-    /// at the app bundle's helper or a development build), so then the
-    /// program is copied to `mcp/llama-server` first, with the same checked
-    /// copy the install makes, and the agent counts only if that copy is in
-    /// place. Otherwise the model would download and never be used.
-    static func agentIsInUse(
-        paths: AgentSearchPaths,
-        bundledHelperURL: URL?,
-        featureAvailable: Bool = AgentSearchFeature.bundledServerCanLoadSearchModel,
-        fileManager: FileManager = .default
-    ) -> Bool {
-        if fileManager.fileExists(atPath: paths.installedHelperURL.path) { return true }
-        guard fileManager.fileExists(atPath: paths.wantedMarkerURL.path) else { return false }
-        let outcome = AgentSearchProgramSync.sync(
-            bundledHelperURL: bundledHelperURL,
-            programURL: paths.programURL,
-            featureAvailable: featureAvailable,
-            fileManager: fileManager
-        )
-        return outcome == .installed || outcome == .unchanged
     }
 }

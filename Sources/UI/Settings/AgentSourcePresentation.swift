@@ -128,12 +128,6 @@ enum AgentSourcePresentation {
         return from == to ? from : "\(from) – \(to)"
     }
 
-    /// "Nov 30" for a `yyyy-MM-dd` day.
-    static func shortDay(_ day: String, calendar: Calendar = .current, locale: Locale = .current) -> String? {
-        guard isDay(day), let date = date(fromDay: day, calendar: calendar) else { return nil }
-        return AgentDateFormatters.string(from: date, style: .template("MMMd"), calendar: calendar, locale: locale)
-    }
-
     private static func date(fromDay day: String, calendar: Calendar) -> Date? {
         let parts = day.split(separator: "-").compactMap { Int($0) }
         guard parts.count == 3 else { return nil }

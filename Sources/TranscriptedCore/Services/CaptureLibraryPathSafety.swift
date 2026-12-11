@@ -1,35 +1,6 @@
-// CaptureLibraryPathSafety.swift
-//
-// SYNCED COPY — this exact file exists byte-identically in three places:
-//
-//   - Sources/Support/CaptureLibraryPathSafety.swift (this file, the app target)
-//   - Sources/TranscriptedCore/Services/CaptureLibraryPathSafety.swift (TranscriptedCore)
-//   - Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/CaptureLibraryPathSafety.swift
-//     (TranscriptedCaptureKit)
-//
-// These are three independent build units that compile in total isolation
-// with no shared module boundary between them (app target via raw `swiftc`,
-// TranscriptedCore via SPM, TranscriptedCaptureKit via SPM), so this file
-// cannot be a single physical file shared three ways. A git symlink was
-// tried first and reverted: on a checkout with `core.symlinks=false`, git
-// materializes a symlink as a plain text file containing the literal link
-// target, which fails to compile under plain `swift test`, Xcode/SPM, and
-// the CaptureKit package build. Real duplicated files are the portable
-// option.
-//
-// The single, dependency-free (pure Foundation) definition of "is this
-// filesystem path safe to use as a Transcripted capture-library / meeting
-// save-path root?" lives here.
-//
-// EDIT ALL THREE FILES TOGETHER. `scripts/dev/check-synced-copies.py`
-// compares all three on disk and fails if any one of them diverges by even a
-// byte — that check is the enforcement mechanism for this rule, replacing the
-// three old hand-written "keep this rule in lockstep" comments this file's
-// history removed.
-//
-// Must remain pure Foundation with no other imports: it compiles directly
-// into build units with different linker/framework setups and must not
-// require any framework beyond what all three already link.
+// Byte-identical in Sources/TranscriptedCore/Services and TranscriptedCaptureKit
+// (Core is its own module; the app, MCP helper and CLI compile the CaptureKit
+// file). Pure Foundation. Edit both together.
 
 import Foundation
 

@@ -138,9 +138,6 @@ struct TranscriptedSettingsView: View {
     @AppStorage(PermissionsOnboardingPreferences.finishedWithTodayChecklistKey) var todaySetupOffered = false
     /// Nil until the off-main check of the agents' configs answers.
     @State var todayAgentConnected: Bool?
-    @State var dictationRevealConsumedToken = 0
-    /// A dictation a Today click asked Dictations to scroll to.
-    @State var dictationPendingReveal: DictationPendingReveal?
 
     init(
         appState: TranscriptedAppState,
@@ -169,7 +166,66 @@ struct TranscriptedSettingsView: View {
         _sparkleUpdater = ObservedObject(wrappedValue: appState.sparkleUpdater)
     }
 
+    // Split in two so CI's compiler can type-check each modifier chain in time.
     var body: some View {
+        settingsRoot
+        .onReceive(meetingSession.$artifactRecoveryAlert) { alert in
+            guard let alert else { return }
+            handleMeetingArtifactRecoveryAlert(alert)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .dictationTranscriptDidSave).receive(on: DispatchQueue.main)) { _ in
+            refreshRecentCaptures(isLibraryChange: true, recountTotals: false)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .transcriptionModelPreferenceDidChange)) { _ in
+            preferredTranscriptionModel = TranscriptionModelPreferences.preferredModel()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .dockVisibilityPreferencesDidChange)) { _ in
+            refreshDockVisibility()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .hotkeysDidChange)) { _ in
+            refreshShortcutState()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .localSpeakerPrefsDidChange)) { _ in
+            splitLocalSpeakersEnabled = LocalSpeakerPreferences.isEnabled()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .autoCallDetectionPrefsDidChange)) { _ in
+            autoDetectCallsEnabled = AutoCallDetectionPreferences.isEnabled()
+            autoRecordDetectedCallsEnabled = AutoRecordDetectedCallsPreferences.isStoredOn()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .autoRecordDetectedCallsPrefsDidChange)) { _ in
+            autoRecordDetectedCallsEnabled = AutoRecordDetectedCallsPreferences.isStoredOn()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .microphoneProcessingPrefsDidChange)) { _ in
+            // The Home row's "Boost mic next meeting" action and the launch
+            // migration change these outside Settings; keep an open window in sync.
+            meetingMicProcessingMode = MicrophoneProcessingPreferences.mode()
+            showsMicBoostMigrationNote = MicrophoneProcessingPreferences.showsBoostMigrationNote()
+            micBoostHintsHiddenThrough = MicrophoneProcessingPreferences.micBoostHintsHiddenThrough()
+        }
+        .onReceive(UserDefaults.standard.publisher(for: \.customDictionaryRawText).receive(on: DispatchQueue.main)) { _ in
+            reloadCustomDictionaryIfChangedElsewhere()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .meetingMicrophonePreferenceChanged)) { _ in
+            useSystemMeetingMicrophone = MeetingMicrophonePreferences.usesSystemInput()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .transcriptedPermissionsDidChange)) { _ in
+            // Reopening refreshes permissions; a closed window reads nothing.
+            guard navigation.isWindowOpen else { return }
+            refreshPermissions()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshAfterAppActivation()
+        }
+        // NSWorkspace posts wake on its own center, not the default one.
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
+            .receive(on: DispatchQueue.main)) { _ in
+            refreshAfterAppActivation()
+        }
+        .task(id: captureLibraryURL) { await watchLibraryFolderForOutsideChanges() }
+        .onDisappear { handleSettingsRootDisappear() }
+    }
+
+    private var settingsRoot: some View {
         // Things-style two-tone split: solid darker sidebar, solid lighter
         // content, no toolbar chrome. The sidebar is permanent and narrow —
         // six places, Settings, Feedback and the version need no more.
@@ -235,7 +291,7 @@ struct TranscriptedSettingsView: View {
         }
         .onChange(of: meetingSession.lastSavedTranscriptURL) { _, newURL in
             refreshRecentCaptures(isLibraryChange: true)
-            if SettingsSpeakerQueueRefreshPolicy.shouldRefreshAfterMeetingTranscriptSave(newURL) {
+            if case .some = newURL {
                 speakerPeopleModel.refresh()
             }
         }
@@ -243,70 +299,18 @@ struct TranscriptedSettingsView: View {
             refreshRecentCaptures(isLibraryChange: true)
             speakerPeopleModel.refresh()
         }
-        .onReceive(meetingSession.$artifactRecoveryAlert) { alert in
-            guard let alert else { return }
-            handleMeetingArtifactRecoveryAlert(alert)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .dictationTranscriptDidSave).receive(on: DispatchQueue.main)) { _ in
-            refreshRecentCaptures(isLibraryChange: true, recountTotals: false)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .transcriptionModelPreferenceDidChange)) { _ in
-            preferredTranscriptionModel = TranscriptionModelPreferences.preferredModel()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .dockVisibilityPreferencesDidChange)) { _ in
-            refreshDockVisibility()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .hotkeysDidChange)) { _ in
-            refreshShortcutState()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .localSpeakerPrefsDidChange)) { _ in
-            splitLocalSpeakersEnabled = LocalSpeakerPreferences.isEnabled()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .autoCallDetectionPrefsDidChange)) { _ in
-            autoDetectCallsEnabled = AutoCallDetectionPreferences.isEnabled()
-            autoRecordDetectedCallsEnabled = AutoRecordDetectedCallsPreferences.isStoredOn()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .autoRecordDetectedCallsPrefsDidChange)) { _ in
-            autoRecordDetectedCallsEnabled = AutoRecordDetectedCallsPreferences.isStoredOn()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .microphoneProcessingPrefsDidChange)) { _ in
-            // The Home row's "Boost mic next meeting" action and the launch
-            // migration change these outside Settings; keep an open window in sync.
-            meetingMicProcessingMode = MicrophoneProcessingPreferences.mode()
-            showsMicBoostMigrationNote = MicrophoneProcessingPreferences.showsBoostMigrationNote()
-            micBoostHintsHiddenThrough = MicrophoneProcessingPreferences.micBoostHintsHiddenThrough()
-        }
-        .onReceive(UserDefaults.standard.publisher(for: \.customDictionaryRawText).receive(on: DispatchQueue.main)) { _ in
-            reloadCustomDictionaryIfChangedElsewhere()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .meetingMicrophonePreferenceChanged)) { _ in
-            useSystemMeetingMicrophone = MeetingMicrophonePreferences.usesSystemInput()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .transcriptedPermissionsDidChange)) { _ in
-            // Reopening refreshes permissions; a closed window reads nothing.
-            guard navigation.isWindowOpen else { return }
-            refreshPermissions()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            refreshAfterAppActivation()
-        }
-        // NSWorkspace posts wake on its own center, not the default one.
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
-            .receive(on: DispatchQueue.main)) { _ in
-            refreshAfterAppActivation()
-        }
-        .task(id: captureLibraryURL) { await watchLibraryFolderForOutsideChanges() }
-        .onDisappear {
-            // Closing the window takes this root out of it; that keeps
-            // Home's state for the reopen (`SettingsWindowContentHost`).
-            guard navigation.isWindowOpen else { return }
-            homeDashboardRefreshTask?.cancel()
-            homeDashboardRefreshTask = nil
-            homeDashboardRefreshInFlight = false
-            homeMeetingPreviewLoadTask?.cancel()
-            homeMeetingPreviewLoadTask = nil
-            homeViewModel.cancel()
-        }
+    }
+
+    private func handleSettingsRootDisappear() {
+        // Closing the window takes this root out of it; that keeps
+        // Home's state for the reopen (`SettingsWindowContentHost`).
+        guard navigation.isWindowOpen else { return }
+        homeDashboardRefreshTask?.cancel()
+        homeDashboardRefreshTask = nil
+        homeDashboardRefreshInFlight = false
+        homeMeetingPreviewLoadTask?.cancel()
+        homeMeetingPreviewLoadTask = nil
+        homeViewModel.cancel()
     }
 
     func scrollToSpeakerInbox(using proxy: ScrollViewProxy) {
@@ -530,11 +534,6 @@ struct TranscriptedSettingsView: View {
         }.value
     }
 
-    private func submitHomeFeedback() {
-        feedbackComposer.open(area: "meetings")
-        feedbackIsPresented = true
-    }
-
     private func flashCopied(rowID: String) {
         homeCopiedRowID = rowID
         Task { @MainActor in
@@ -589,14 +588,14 @@ struct TranscriptedSettingsView: View {
                         result: didReveal ? .success : .failed
                     )
                 }
-            case .renameMeeting, .starMeeting, .unstarMeeting, .reportIssue, .showTranscript, .reviewSpeakers, .boostMic, .retranscribe, .retranscribeInLanguage, .showAudio, .deleteMeeting:
+            case .renameMeeting, .starMeeting, .unstarMeeting, .showTranscript, .reviewSpeakers, .boostMic, .retranscribe, .retranscribeInLanguage, .showAudio, .deleteMeeting:
                 return nil
             }
         }
     }
 
     func meetingRowMenuItems(for item: RecentMeetingItem) -> [HomeRowMenuItem] {
-        let audioRevealURLs = HomeMeetingRowActionTargets.audioRevealURLs(for: item)
+        let audioRevealURLs = Array((item.audio?.urls ?? []).prefix(1))
         // The opened card always lists Who spoke? (greyed until it has a
         // card to open); closed rows keep it for voices still to name.
         let whoSpoke = homeWhoSpokeAvailability(for: item)
@@ -631,16 +630,11 @@ struct TranscriptedSettingsView: View {
                 ) {
                     toggleMeetingStar(item)
                 }
-            case .reportIssue:
-                return HomeRowMenuItem(title: title, symbolName: symbolName) {
-                    trackSettingsAction("flag_meeting", page: .home)
-                    submitHomeFeedback()
-                }
             case .showTranscript:
                 return HomeRowMenuItem(title: title, symbolName: symbolName) {
                     trackSettingsAction("reveal_meeting_in_finder", page: .home)
                     let didReveal = revealOwnFile(
-                        candidateURLs: HomeMeetingRowActionTargets.transcriptRevealURLs(for: item),
+                        candidateURLs: [item.transcriptURL],
                         failureTitle: "Couldn't show transcript",
                         failureMessage: SettingsArtifactMessage.meetingTranscriptNotFound
                     )
@@ -684,9 +678,7 @@ struct TranscriptedSettingsView: View {
                         globalUnavailableReason: savedMeetingRetranscriptionUnavailableReason
                     ),
                     symbolName: symbolName,
-                    isEnabled: RecentMeetingRetranscriptionMenuActionPolicy.isEnabled(
-                        globalUnavailableReason: savedMeetingRetranscriptionUnavailableReason
-                    )
+                    isEnabled: savedMeetingRetranscriptionUnavailableReason == nil
                 ) {
                     handleRetranscribeMeeting(item)
                 }
@@ -786,9 +778,6 @@ struct TranscriptedSettingsView: View {
     }
 }
 
-// User-facing copy for the "we can't find this artifact on disk" failures that
-// several Settings actions surface. Centralized so the identical strings are
-// not re-typed at each call site and can't drift apart.
 enum SettingsArtifactMessage {
     static let meetingTranscriptNotFound =
         "Transcripted couldn't find this meeting's transcript on disk. It may have been moved, renamed, or deleted outside the app."

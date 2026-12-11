@@ -19,7 +19,6 @@ struct PageScaffold<Search: View, Actions: View, Content: View>: View {
     var status: PageStatus?
     /// Makes the status' attention clause a link. Nil leaves it plain text.
     var onAttention: (() -> Void)?
-    var attentionAutomationIdentifier: String?
     private let search: Search
     private let actions: Actions
     private let content: Content
@@ -28,7 +27,6 @@ struct PageScaffold<Search: View, Actions: View, Content: View>: View {
         title: String,
         status: PageStatus? = nil,
         onAttention: (() -> Void)? = nil,
-        attentionAutomationIdentifier: String? = nil,
         @ViewBuilder search: () -> Search,
         @ViewBuilder actions: () -> Actions,
         @ViewBuilder content: () -> Content
@@ -36,7 +34,6 @@ struct PageScaffold<Search: View, Actions: View, Content: View>: View {
         self.title = title
         self.status = status
         self.onAttention = onAttention
-        self.attentionAutomationIdentifier = attentionAutomationIdentifier
         self.search = search()
         self.actions = actions()
         self.content = content()
@@ -87,7 +84,7 @@ struct PageScaffold<Search: View, Actions: View, Content: View>: View {
         if clause.needsAttention, let onAttention {
             Button(action: onAttention) { text }
                 .buttonStyle(.plain)
-                .accessibilityIdentifier(attentionAutomationIdentifier ?? "transcripted.page.attention.link")
+                .accessibilityIdentifier("transcripted.home.attention.link")
         } else {
             text
         }
@@ -98,17 +95,11 @@ extension PageScaffold where Search == EmptyView {
     /// A page with actions but no search (Stats).
     init(
         title: String,
-        status: PageStatus? = nil,
-        onAttention: (() -> Void)? = nil,
-        attentionAutomationIdentifier: String? = nil,
         @ViewBuilder actions: () -> Actions,
         @ViewBuilder content: () -> Content
     ) {
         self.init(
             title: title,
-            status: status,
-            onAttention: onAttention,
-            attentionAutomationIdentifier: attentionAutomationIdentifier,
             search: { EmptyView() },
             actions: actions,
             content: content
@@ -121,16 +112,12 @@ extension PageScaffold where Actions == EmptyView {
     init(
         title: String,
         status: PageStatus? = nil,
-        onAttention: (() -> Void)? = nil,
-        attentionAutomationIdentifier: String? = nil,
         @ViewBuilder search: () -> Search,
         @ViewBuilder content: () -> Content
     ) {
         self.init(
             title: title,
             status: status,
-            onAttention: onAttention,
-            attentionAutomationIdentifier: attentionAutomationIdentifier,
             search: search,
             actions: { EmptyView() },
             content: content

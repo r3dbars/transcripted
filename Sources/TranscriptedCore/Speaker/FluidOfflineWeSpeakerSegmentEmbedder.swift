@@ -5,8 +5,8 @@
 // WeSpeaker model: `FBank.mlmodelc` (log-mel fbank) feeding `Embedding.mlmodelc`
 // with a per-frame weight mask. Every person saved in `speakers.sqlite` was learned
 // from vectors made by those two files. Nemotron emits no embeddings, so its turns
-// need one each; embedding them with the online WeSpeaker conversion
-// (`FluidWeSpeakerSegmentEmbedder`) lands in a nearby but different space (measured
+// need one each; embedding them with FluidAudio's online WeSpeaker conversion
+// lands in a nearby but different space (measured
 // in the YODAS3 speaker lab: per-clip cosine 0.61-0.81 against the offline vectors,
 // one of 29 clusters matching the wrong person).
 //
@@ -95,7 +95,6 @@ public final class FluidOfflineWeSpeakerSegmentEmbedder: ContextualSpeakerSegmen
             let slack = window - pieceLength
             var windowStart = pieceStart - slack / 2
             windowStart = max(0, min(windowStart, audio.count - window))
-            windowStart = max(0, windowStart)
             let windowLength = min(window, audio.count - windowStart)
             if let vector = embedWindow(
                 audio, start: windowStart, length: windowLength,

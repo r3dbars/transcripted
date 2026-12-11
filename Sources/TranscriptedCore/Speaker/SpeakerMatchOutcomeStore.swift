@@ -1,9 +1,3 @@
-// SpeakerMatchOutcomeStore.swift
-// Append-only lifeline table inside speakers.sqlite: one row per auto-accept
-// or review verdict, keyed by profile. Powers the local `speaker-stats`
-// report, profile-health demotion, and the bucketed analytics events.
-// Contains no names, embeddings, transcript text, or audio references.
-
 import Foundation
 import SQLite3
 
@@ -93,12 +87,6 @@ extension SpeakerDatabase {
         executeSQL("CREATE INDEX IF NOT EXISTS idx_match_outcomes_recorded ON speaker_match_outcomes(recorded_at);")
     }
 
-    /// Append one outcome to the lifeline. Outcomes intentionally survive
-    /// profile deletion/merges — they are history, not profile state.
-    public func recordMatchOutcome(_ outcome: SpeakerMatchOutcome) {
-        queue.sync { recordMatchOutcomeImpl(outcome) }
-    }
-
     /// Append a batch of outcomes in one queue hop and one transaction —
     /// used by the pipeline (all auto-accepts of a meeting) and the naming
     /// coordinator (all verdicts of one review submit).
@@ -186,12 +174,12 @@ extension SpeakerDatabase {
         }
     }
 
-    /// Most-recent-first outcome kinds for profiles that have recorded outcomes,
-    /// capped at `limit` rows per profile in a single queue hop. When `profileIds`
-    /// is provided, queries only those profiles via one reused prepared statement.
+    /// Most-recent-first outcome kinds for `profileIds` that have recorded outcomes,
+    /// capped at `limit` rows per profile in a single queue hop via one reused
+    /// prepared statement.
     public func recentMatchOutcomeKindsByProfile(
         limit: Int,
-        profileIds: [UUID]? = nil
+        profileIds: [UUID]
     ) -> [UUID: [SpeakerMatchOutcomeKind]] {
         guard limit > 0 else { return [:] }
         if isExecutingOnQueue {
@@ -204,56 +192,15 @@ extension SpeakerDatabase {
 
     private func recentMatchOutcomeKindsByProfileImpl(
         limit: Int,
-        profileIds: [UUID]?
+        profileIds: [UUID]
     ) -> [UUID: [SpeakerMatchOutcomeKind]] {
         guard isDatabaseOpen else { return [:] }
-        if let profileIds {
-            guard !profileIds.isEmpty else { return [:] }
-            let sql = """
-            SELECT kind FROM speaker_match_outcomes
-            WHERE profile_id = ?
-            ORDER BY recorded_at DESC, rowid DESC
-            LIMIT ?;
-            """
-            var statement: OpaquePointer?
-            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-                AppLogger.speakers.error("Failed to prepare batched match outcome query", ["sqlite_error": dbErrorMessage()])
-                return [:]
-            }
-            defer { sqlite3_finalize(statement) }
-
-            var result: [UUID: [SpeakerMatchOutcomeKind]] = [:]
-            result.reserveCapacity(profileIds.count)
-            for profileId in profileIds {
-                sqlite3_reset(statement)
-                sqlite3_clear_bindings(statement)
-                sqlite3_bind_text(statement, 1, (profileId.uuidString as NSString).utf8String, -1, SQLITE_TRANSIENT)
-                sqlite3_bind_int64(statement, 2, Int64(limit))
-                var kinds: [SpeakerMatchOutcomeKind] = []
-                while sqlite3_step(statement) == SQLITE_ROW {
-                    let kindStr = sqlite3_column_text(statement, 0).map(String.init(cString:)) ?? ""
-                    guard let kind = SpeakerMatchOutcomeKind(rawValue: kindStr) else {
-                        AppLogger.speakers.warning("Skipping corrupt match outcome row", ["raw_kind": kindStr])
-                        continue
-                    }
-                    kinds.append(kind)
-                }
-                if !kinds.isEmpty {
-                    result[profileId] = kinds
-                }
-            }
-            return result
-        }
-
+        guard !profileIds.isEmpty else { return [:] }
         let sql = """
-        SELECT profile_id, kind
-        FROM (
-            SELECT profile_id, kind,
-                   ROW_NUMBER() OVER (PARTITION BY profile_id ORDER BY recorded_at DESC, rowid DESC) AS rn
-            FROM speaker_match_outcomes
-        )
-        WHERE rn <= ?
-        ORDER BY profile_id, rn;
+        SELECT kind FROM speaker_match_outcomes
+        WHERE profile_id = ?
+        ORDER BY recorded_at DESC, rowid DESC
+        LIMIT ?;
         """
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
@@ -261,18 +208,26 @@ extension SpeakerDatabase {
             return [:]
         }
         defer { sqlite3_finalize(statement) }
-        sqlite3_bind_int64(statement, 1, Int64(limit))
 
         var result: [UUID: [SpeakerMatchOutcomeKind]] = [:]
-        while sqlite3_step(statement) == SQLITE_ROW {
-            let profileIdStr = sqlite3_column_text(statement, 0).map(String.init(cString:)) ?? ""
-            let kindStr = sqlite3_column_text(statement, 1).map(String.init(cString:)) ?? ""
-            guard let profileId = UUID(uuidString: profileIdStr),
-                  let kind = SpeakerMatchOutcomeKind(rawValue: kindStr) else {
-                AppLogger.speakers.warning("Skipping corrupt match outcome row", ["raw_kind": kindStr])
-                continue
+        result.reserveCapacity(profileIds.count)
+        for profileId in profileIds {
+            sqlite3_reset(statement)
+            sqlite3_clear_bindings(statement)
+            sqlite3_bind_text(statement, 1, (profileId.uuidString as NSString).utf8String, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_int64(statement, 2, Int64(limit))
+            var kinds: [SpeakerMatchOutcomeKind] = []
+            while sqlite3_step(statement) == SQLITE_ROW {
+                let kindStr = sqlite3_column_text(statement, 0).map(String.init(cString:)) ?? ""
+                guard let kind = SpeakerMatchOutcomeKind(rawValue: kindStr) else {
+                    AppLogger.speakers.warning("Skipping corrupt match outcome row", ["raw_kind": kindStr])
+                    continue
+                }
+                kinds.append(kind)
             }
-            result[profileId, default: []].append(kind)
+            if !kinds.isEmpty {
+                result[profileId] = kinds
+            }
         }
         return result
     }

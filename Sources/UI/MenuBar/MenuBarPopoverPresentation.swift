@@ -1,11 +1,5 @@
 import AppKit
 
-enum MenuBarPopoverWindowVisibility {
-    case onActiveSpace
-    case otherSpace
-    case unknown
-}
-
 /// Keeps focus local to the menu and lets it open over another app's full-screen
 /// Space, including when AppKit refuses its status-item anchor or reports the
 /// popover shown while its window is on another Space.
@@ -13,11 +7,12 @@ enum MenuBarPopoverWindowVisibility {
 /// retry a popover that was shown and then dismissed.
 @MainActor
 final class MenuBarPopoverPresentation: NSObject {
-    private let makeAnchorWindow: @MainActor () -> NSPanel
-    private let screenFrames: @MainActor () -> [NSRect]
-    private let spaceNotifications: NotificationCenter
-    private let currentEvent: @MainActor () -> NSEvent?
-    private let windowVisibility: @MainActor (NSWindow) -> MenuBarPopoverWindowVisibility
+    private enum WindowVisibility {
+        case onActiveSpace
+        case otherSpace
+        case unknown
+    }
+
     private var anchorWindow: NSPanel?
     private weak var presentedPopover: NSPopover?
     private weak var sourceButton: NSView?
@@ -30,30 +25,6 @@ final class MenuBarPopoverPresentation: NSObject {
         let button: NSView
         let number: Int64
         let mouseUpType: NSEvent.EventType
-    }
-
-    init(
-        makeAnchorWindow: @escaping @MainActor () -> NSPanel = { MenuBarPopoverAnchorPanel() },
-        screenFrames: @escaping @MainActor () -> [NSRect] = { NSScreen.screens.map(\.frame) },
-        spaceNotifications: NotificationCenter = NSWorkspace.shared.notificationCenter,
-        currentEvent: @escaping @MainActor () -> NSEvent? = { NSApp.currentEvent },
-        windowVisibility: @escaping @MainActor (NSWindow) -> MenuBarPopoverWindowVisibility = { window in
-            MenuBarPopoverPresentation.visibility(of: window)
-        }
-    ) {
-        self.makeAnchorWindow = makeAnchorWindow
-        self.screenFrames = screenFrames
-        self.spaceNotifications = spaceNotifications
-        self.currentEvent = currentEvent
-        self.windowVisibility = windowVisibility
-        super.init()
-    }
-
-    /// Whether a view inside the popover is on screen. A closed `NSPopover`
-    /// keeps its content view in its hidden window, so `view.window != nil`
-    /// stays true after the first open; only a visible window counts.
-    static func isOnScreen(window: NSWindow?) -> Bool {
-        window?.isVisible == true
     }
 
     /// Returns true only when this call left the popover presented. A click that
@@ -80,13 +51,13 @@ final class MenuBarPopoverPresentation: NSObject {
         // isShown stays true when a regular app's popover window is committed
         // on another Space. That is not a visible menu, so close it and retry once.
         let shownOnAnotherSpace = popover.isShown
-            && popover.contentViewController?.view.window.map { windowVisibility($0) == .otherSpace } == true
+            && popover.contentViewController?.view.window.map { Self.visibility(of: $0) == .otherSpace } == true
         if shownOnAnotherSpace {
             closeShownOnAnotherSpace(popover)
         }
 
         if let screenRect, shownOnAnotherSpace || (!popover.isShown && !dismissedDuringPresentation) {
-            let panel = makeAnchorWindow()
+            let panel = MenuBarPopoverAnchorPanel()
             panel.styleMask = [.borderless, .nonactivatingPanel]
             panel.isReleasedWhenClosed = false
             panel.backgroundColor = .clear
@@ -104,13 +75,12 @@ final class MenuBarPopoverPresentation: NSObject {
             let anchor = NSView(frame: NSRect(origin: .zero, size: screenRect.size))
             panel.contentView = anchor
             anchorWindow = panel
-            presentedPopover = popover
             sourceButton = button
             sourceRect = screenRect
             NotificationCenter.default.addObserver(
                 self, selector: #selector(popoverDidClose(_:)), name: NSPopover.didCloseNotification, object: popover
             )
-            spaceNotifications.addObserver(
+            NSWorkspace.shared.notificationCenter.addObserver(
                 self, selector: #selector(activeSpaceDidChange), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil
             )
             panel.orderFrontRegardless()
@@ -135,19 +105,14 @@ final class MenuBarPopoverPresentation: NSObject {
         dismissalClick = nil
     }
 
-    static func visibility(
-        of window: NSWindow,
-        windowInfo: (CFArray) -> [[String: Any]]? = { numbers in
-            CGWindowListCreateDescriptionFromArray(numbers) as? [[String: Any]]
-        }
-    ) -> MenuBarPopoverWindowVisibility {
+    private static func visibility(of window: NSWindow) -> WindowVisibility {
         let number = window.windowNumber
         guard number > 0, UInt64(number) <= UInt64(CGWindowID.max) else { return .unknown }
         // Quartz's window-ID arrays contain integer values encoded as pointers,
         // not CFNumber objects. Nil callbacks keep CFArray from retaining them.
         var value = UnsafeRawPointer(bitPattern: UInt(number))
         guard let numbers = CFArrayCreate(kCFAllocatorDefault, &value, 1, nil),
-              let info = windowInfo(numbers) else {
+              let info = CGWindowListCreateDescriptionFromArray(numbers) as? [[String: Any]] else {
             return .unknown
         }
         for entry in info {
@@ -170,7 +135,7 @@ final class MenuBarPopoverPresentation: NSObject {
         guard rect.origin.x.isFinite, rect.origin.y.isFinite,
               rect.width.isFinite, rect.height.isFinite,
               rect.size.width > 0, rect.size.height > 0,
-              screenFrames().contains(where: { $0.contains(rect) }) else { return nil }
+              NSScreen.screens.map(\.frame).contains(where: { $0.contains(rect) }) else { return nil }
         return rect
     }
 
@@ -178,16 +143,10 @@ final class MenuBarPopoverPresentation: NSObject {
     /// app (Show in Dock, or any capture) then has it placed on its own Space,
     /// so over another app's full-screen Space it is "shown" but never visible.
     /// The window exists by willShow and is ordered in after it.
-    static func popoverWindowCollectionBehavior(
-        _ behavior: NSWindow.CollectionBehavior
-    ) -> NSWindow.CollectionBehavior {
-        behavior.union(.fullScreenAuxiliary)
-    }
-
     @objc private func popoverWillShow(_ notification: Notification) {
         guard let popover = notification.object as? NSPopover, popover === presentedPopover,
               let window = popover.contentViewController?.view.window else { return }
-        window.collectionBehavior = Self.popoverWindowCollectionBehavior(window.collectionBehavior)
+        window.collectionBehavior.insert(.fullScreenAuxiliary)
     }
 
     @objc private func popoverDidClose(_ notification: Notification) {
@@ -200,7 +159,7 @@ final class MenuBarPopoverPresentation: NSObject {
         guard notification.object as? NSPopover === presentedPopover else { return }
         dismissedDuringPresentation = true
         guard !explicitlyClosing, let button = sourceButton, let rect = sourceRect,
-              let event = currentEvent(),
+              let event = NSApp.currentEvent,
               [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp].contains(event.type),
               let number = event.cgEvent?.getIntegerValueField(.mouseEventNumber) else { return }
         let point = event.window?.convertPoint(toScreen: event.locationInWindow) ?? event.locationInWindow
@@ -216,7 +175,7 @@ final class MenuBarPopoverPresentation: NSObject {
     private func consumeDismissalClick(for button: NSView) -> Bool {
         defer { dismissalClick = nil }
         guard let click = dismissalClick, click.button === button,
-              let event = currentEvent(), [.leftMouseUp, .rightMouseUp].contains(event.type) else { return false }
+              let event = NSApp.currentEvent, [.leftMouseUp, .rightMouseUp].contains(event.type) else { return false }
         return event.type == click.mouseUpType
             && event.cgEvent?.getIntegerValueField(.mouseEventNumber) == click.number
     }
@@ -242,7 +201,7 @@ final class MenuBarPopoverPresentation: NSObject {
         NotificationCenter.default.removeObserver(self, name: NSPopover.willShowNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: NSPopover.didCloseNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: NSPopover.willCloseNotification, object: nil)
-        spaceNotifications.removeObserver(self, name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.removeObserver(self, name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         presentedPopover = nil
         sourceButton = nil
         sourceRect = nil

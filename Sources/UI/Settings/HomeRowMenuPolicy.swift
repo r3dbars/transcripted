@@ -23,8 +23,6 @@ enum HomeRowMenuEntry: Equatable, CaseIterable {
     case starMeeting
     /// "Keep audio", on (checked). Turning it off clears the same flag.
     case unstarMeeting
-    /// Not offered on meetings any more: Feedback lives in the sidebar.
-    case reportIssue
     case showTranscript
     case reviewSpeakers
     case boostMic
@@ -42,7 +40,6 @@ enum HomeRowMenuEntry: Equatable, CaseIterable {
         case .openMarkdown: return "Open Markdown"
         case .revealDictation: return "Reveal in Finder"
         case .starMeeting, .unstarMeeting: return "Keep audio"
-        case .reportIssue: return "Report issue"
         case .showTranscript: return "Show in Finder"
         case .reviewSpeakers: return "Who spoke?"
         case .boostMic: return "Boost mic next meeting"
@@ -60,7 +57,6 @@ enum HomeRowMenuEntry: Equatable, CaseIterable {
         case .revealDictation, .showTranscript: return "folder"
         case .renameMeeting: return HomeMeetingRenameAffordance.symbolName
         case .starMeeting, .unstarMeeting: return "pin"
-        case .reportIssue: return "flag"
         case .reviewSpeakers: return "person.crop.circle.badge.questionmark"
         case .boostMic: return "mic.badge.plus"
         case .retranscribe: return "arrow.clockwise"

@@ -11,21 +11,17 @@
 //
 // The model runs through `CoreMLSpeakerSegmentEmbedder` (the generic fused-model
 // embedder); this type pins ERes2Net's id, size, thresholds and length policy.
-//
-// Parity with the PyTorch reference was verified at conversion time
-// (min cosine 0.99974 on real AMI segments). See scripts/convert_eres2net_fused.py.
 
 import Foundation
 import CoreML
 
-@available(macOS 14.0, *)
 public final class ERes2NetEmbedder: SpeakerSegmentEmbedder, @unchecked Sendable {
 
     public let dimension = 192
     public let identifier = "eres2net"
     public let thresholds = SpeakerEmbeddingThresholds.eRes2Net
 
-    // Matches the CoreML model's RangeDim bounds (scripts/convert_eres2net_fused.py).
+    // Matches the CoreML model's RangeDim bounds.
     static let minSamples = 8000        // 0.5 s — model lower bound
     static let maxSamples = 480_000     // 30 s  — model upper bound
 
@@ -61,31 +57,5 @@ public final class ERes2NetEmbedder: SpeakerSegmentEmbedder, @unchecked Sendable
 
     public func embed(samples: [Float], sampleRate: Int) -> [Float]? {
         embedder.embed(samples: samples, sampleRate: sampleRate)
-    }
-
-    // MARK: - Pure helpers (unit-tested without the model; shared with the generic embedder)
-
-    /// Window boundaries for an arbitrary sample count. Short audio yields a single
-    /// window (the caller tiles it up to the model minimum); audio longer than
-    /// `maxSamples` is split into consecutive `maxSamples` windows so each fits the
-    /// model's flexible-length bound. Returns [] for empty input.
-    static func windowBounds(sampleCount: Int, minSamples: Int, maxSamples: Int) -> [(start: Int, end: Int)] {
-        CoreMLSpeakerSegmentEmbedder.windowBounds(sampleCount: sampleCount, window: maxSamples, hop: maxSamples)
-    }
-
-    /// Repeat `samples` until it reaches `target` length (keeps frames speech-like
-    /// for very short clips instead of padding with silence).
-    static func tile(_ samples: [Float], to target: Int) -> [Float] {
-        CoreMLSpeakerSegmentEmbedder.tile(samples, to: target)
-    }
-
-    /// Mean-pool a set of (already L2-normalized) embeddings, then L2-normalize the
-    /// mean. Combines per-window embeddings for long segments.
-    static func meanPoolNormalized(_ vectors: [[Float]]) -> [Float] {
-        CoreMLSpeakerSegmentEmbedder.meanPoolNormalized(vectors)
-    }
-
-    static func l2Normalize(_ v: [Float]) -> [Float] {
-        CoreMLSpeakerSegmentEmbedder.l2Normalize(v)
     }
 }

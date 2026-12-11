@@ -73,9 +73,7 @@ class ParakeetEngine: ObservableObject {
     /// its transcript scores it (`PinnedDictationSpeedPath`).
     var pendingPinnedSpeedPathTake: PinnedDictationSpeedPathTake?
     /// The meeting-minted claim on its live mic stream, or `nil` when
-    /// dictation owns its own mic path. Replaces the former bare
-    /// `sharedMeetingMicRecording: Bool` — see SharedMeetingMicClaim.swift's
-    /// header for why a same-process flag with no expiry was unsafe.
+    /// dictation owns its own mic path.
     /// Presence-only reads (is dictation in borrowed-mic bookkeeping mode at
     /// all?) test this directly with `!= nil`; the two device-recovery
     /// guards that must treat a claim from a dead meeting session as absent

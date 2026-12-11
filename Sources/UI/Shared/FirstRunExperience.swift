@@ -45,23 +45,6 @@ struct MenuBarPrimaryActionState: Equatable {
     let symbolName: String
     let isEnabled: Bool
     let subtitle: String
-
-    init(
-        title: String,
-        symbolName: String,
-        isEnabled: Bool,
-        subtitle: String
-    ) {
-        self.title = title
-        self.symbolName = symbolName
-        self.isEnabled = isEnabled
-        self.subtitle = subtitle
-    }
-}
-
-enum FirstRunCompletionPath: String, Equatable {
-    case meetings
-    case dictation
 }
 
 enum FirstRunExperience {
@@ -73,19 +56,11 @@ enum FirstRunExperience {
 
     private static let downloadSourceDetail = "Downloading from huggingface.co."
 
-    static func hasRequiredMeetingSetup(
-        microphoneGranted: Bool
-    ) -> Bool {
-        microphoneGranted
-    }
-
     static func onboardingCompletionAnalyticsProperties(
-        completionPath: FirstRunCompletionPath,
         microphoneGranted: Bool = false,
         microphoneSkipped: Bool = false,
         systemAudioGranted: Bool,
         calendarGranted: Bool,
-        meetingPromptsEnabled: Bool,
         firstDictationSaved: Bool,
         anonymousUsageEnabled: Bool,
         crashReportingEnabled: Bool,
@@ -95,11 +70,8 @@ enum FirstRunExperience {
             "microphone_skipped": booleanString(microphoneSkipped),
             "dictation_ready": booleanString(microphoneGranted),
             "anonymous_usage_enabled": booleanString(anonymousUsageEnabled),
-            "calendar_status": calendarStatus(
-                calendarGranted: calendarGranted,
-                meetingPromptsEnabled: meetingPromptsEnabled
-            ),
-            "completion_flow": completionPath.rawValue,
+            "calendar_status": calendarGranted ? "granted" : "not_granted",
+            "completion_flow": "meetings",
             "crash_reporting_enabled": booleanString(crashReportingEnabled),
             "first_dictation_saved": booleanString(firstDictationSaved),
             "meeting_recording_ready": booleanString(systemAudioGranted),
@@ -115,14 +87,6 @@ enum FirstRunExperience {
 
     private static func booleanString(_ value: Bool) -> String {
         value ? "true" : "false"
-    }
-
-    private static func calendarStatus(
-        calendarGranted: Bool,
-        meetingPromptsEnabled: Bool
-    ) -> String {
-        guard meetingPromptsEnabled else { return "disabled" }
-        return calendarGranted ? "granted" : "not_granted"
     }
 
     /// Whether the voice model needs the person now, so Settings shows it

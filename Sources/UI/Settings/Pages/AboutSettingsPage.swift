@@ -1,11 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The Settings > About page. Extracted from `TranscriptedSettingsView`
-/// (codebase audit 2026-07-08 wave 2, spec W2-A). `updateActionEnabled`
-/// bundles the update-safety policy (capture-in-progress guard) that the
-/// parent's sidebar footer also consumes, so it stays owned by the parent
-/// and is passed in as a closure.
+/// The Settings > About page; the parent owns `updateActionEnabled`.
 ///
 /// It renders inside Settings › Advanced: the version and update check,
 /// automatic updates, feedback, and diagnostics and email support.

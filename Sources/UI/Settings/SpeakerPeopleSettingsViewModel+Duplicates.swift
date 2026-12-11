@@ -28,18 +28,6 @@ extension SpeakerPeopleSettingsViewModel {
         }
     }
 
-    func playSample(for item: SpeakerPendingReviewItem) {
-        if let url = item.clipURL {
-            SpeakerClipPlayback.play(url)
-        } else if let sample = item.retainedAudioSample {
-            SpeakerClipPlayback.shared.play(sample)
-        }
-    }
-
-    func openTranscript(for item: SpeakerPendingReviewItem) {
-        NSWorkspace.shared.open(item.transcriptURL)
-    }
-
     static func transcriptPaths(of items: [SpeakerPendingReviewItem]) -> Set<String> {
         Set(items.map { $0.transcriptURL.standardizedFileURL.path })
     }

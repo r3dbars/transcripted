@@ -17,9 +17,7 @@ extension TranscriptedSettingsView {
         languageModel: TranscriptionModelChoice,
         onPick: @escaping (TranscriptionLanguageSelection) -> Void
     ) -> HomeRowMenuItem {
-        let isEnabled = RecentMeetingRetranscriptionMenuActionPolicy.isEnabled(
-            globalUnavailableReason: savedMeetingRetranscriptionUnavailableReason
-        )
+        let isEnabled = savedMeetingRetranscriptionUnavailableReason == nil
         // A menu drawn before a model switch can still offer a language the
         // new model can't use; say why it can't run instead of the generic
         // "files in use" alert.
@@ -80,22 +78,12 @@ extension TranscriptedSettingsView {
         }
     }
 
-    /// Snapshot of which Home alert states are currently set, fed to
-    /// `HomeRootAlertPolicy` so presentation priority and dismissal stay in sync.
-    private var rootAlertStates: HomeRootAlertStates {
-        HomeRootAlertStates(
-            hasDeleteConfirmation: homeDeleteConfirmation != nil,
-            hasDeleteFailure: homeDeleteFailure != nil
-        )
-    }
-
-    /// Whichever Home alert should present, in `HomeRootAlertPolicy` priority order.
+    /// Whichever Home alert should present: the confirmation outranks the
+    /// failure, so dismissing a confirmation clears only it and a failure its
+    /// confirm action just raised survives to present next.
     private var activeRootAlert: RootAlert? {
-        switch HomeRootAlertPolicy.activeSlot(rootAlertStates) {
-        case .deleteConfirmation: return homeDeleteConfirmation.map(RootAlert.deleteConfirmation)
-        case .deleteFailure: return homeDeleteFailure.map(RootAlert.deleteFailure)
-        case .none: return nil
-        }
+        homeDeleteConfirmation.map(RootAlert.deleteConfirmation)
+            ?? homeDeleteFailure.map(RootAlert.deleteFailure)
     }
 
     /// Binds the single alert presenter to the two underlying states. On
@@ -187,7 +175,7 @@ extension TranscriptedSettingsView {
                     )
                     // The expansion is keyed by the row id (transcript path),
                     // which the rename just changed. Follow it as the same
-                    // card: open, with its transcript reveal and Show all,
+                    // card: open, with its transcript reveal,
                     // and the old row stays open until the list refreshes.
                     let renamedID = result.transcriptURL.path
                     if let openID = homeExpandedMeetingID {
@@ -280,7 +268,7 @@ extension TranscriptedSettingsView {
     /// Opens a failed meeting in place, or closes it when it is the open
     /// one. It shares the saved rows' open slot, so opening it closes a saved
     /// card the same way opening another saved row does (playback goes on).
-    func toggleHomeFailedMeetingExpansion(_ item: MeetingSessionController.FailedMeetingItem) {
+    func toggleHomeFailedMeetingExpansion(_ item: FailedMeetingItem) {
         let key = MeetingsPageOpenState.failedMeetingKey(item.id)
         guard MeetingsPageOpenState.nextOpenID(current: homeExpandedMeetingID, tapped: key) != nil else {
             collapseHomeMeetingExpansion(stopsPlayback: false)
@@ -295,39 +283,38 @@ extension TranscriptedSettingsView {
     }
 
     func failedMeetingAudioAttachment(
-        for item: MeetingSessionController.FailedMeetingItem
+        for item: FailedMeetingItem
     ) -> MeetingAudioAttachment? {
         MeetingAudioAttachment.retainedAudio(urls: item.audioURLs)
     }
 
-    func revealFailedMeetingAudio(_ item: MeetingSessionController.FailedMeetingItem) {
+    func revealFailedMeetingAudio(_ item: FailedMeetingItem) {
         revealOwnFile(
-            candidateURLs: HomeMeetingRowActionTargets.audioRevealURLs(audioURLs: item.audioURLs),
+            candidateURLs: Array(item.audioURLs.prefix(1)),
             failureTitle: "Couldn't show audio",
             failureMessage: "Transcripted couldn't find this meeting's audio on disk. It may have been moved or already deleted."
         )
     }
 
-    func requestClearFailedMeeting(_ item: MeetingSessionController.FailedMeetingItem) {
+    func requestClearFailedMeeting(_ item: FailedMeetingItem) {
         trackSettingsAction("home_delete_failed_meeting_request", page: .home)
-        let presentation = HomeDeleteConfirmationPolicy.failedMeeting
         homeDeleteConfirmation = HomeDeleteConfirmation(
-            title: presentation.title,
-            message: presentation.message,
-            confirmTitle: presentation.confirmTitle
+            title: "Delete this failed meeting?",
+            message: "This deletes the saved audio for this meeting. This can't be undone.",
+            confirmTitle: "Delete"
         ) {
             trackSettingsAction("home_delete_failed_meeting_confirm", page: .home)
             clearFailedMeeting(item)
         }
     }
 
-    private func clearFailedMeeting(_ item: MeetingSessionController.FailedMeetingItem) {
+    private func clearFailedMeeting(_ item: FailedMeetingItem) {
         if let audio = failedMeetingAudioAttachment(for: item),
            MeetingAudioPlayback.shared.isActive(audio) {
             MeetingAudioPlayback.shared.stop()
         }
 
-        let didClear = meetingSession.deleteFailedMeeting(id: item.id)
+        let didClear = meetingSession.failedMeetingStore.deleteFailedMeeting(id: item.id)
 
         if !didClear {
             presentHomeActionFailure(
@@ -343,11 +330,11 @@ extension TranscriptedSettingsView {
                 collapseHomeMeetingExpansion(stopsPlayback: false)
             }
             ActivationTelemetry.trackWorkflowAbandoned(
-                workflowKind: HomeFailedMeetingCleanupTelemetry.workflowKind,
-                stage: HomeFailedMeetingCleanupTelemetry.stage,
-                reasonKind: HomeFailedMeetingCleanupTelemetry.reasonKind,
+                workflowKind: .failedMeetingRetry,
+                stage: "retry_available",
+                reasonKind: .deleted,
                 surface: .home,
-                priorReadyState: HomeFailedMeetingCleanupTelemetry.priorReadyState(canRetry: canRetryFailedMeetings)
+                priorReadyState: canRetryFailedMeetings ? "retry_ready" : "retry_blocked"
             )
         }
     }
@@ -531,8 +518,8 @@ extension TranscriptedSettingsView {
         }
     }
 
-    func retryFailedMeeting(_ item: MeetingSessionController.FailedMeetingItem) {
-        let didStart = meetingSession.retryFailedMeeting(id: item.id)
+    func retryFailedMeeting(_ item: FailedMeetingItem) {
+        let didStart = meetingSession.failedMeetingStore.retryFailedMeeting(id: item.id)
         if !didStart {
             presentHomeActionFailure(
                 title: "Couldn't retry meeting",
@@ -639,7 +626,7 @@ extension TranscriptedSettingsView {
         return HomeViewModel.groupByDay(items, dateForItem: \.date)
     }
 
-    private static func searchFields(for meeting: MeetingSessionController.FailedMeetingItem) -> [String] {
+    private static func searchFields(for meeting: FailedMeetingItem) -> [String] {
         [
             meeting.title,
             meeting.detail,

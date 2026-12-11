@@ -51,7 +51,7 @@ func handleReadWriting(params: CallTool.Parameters, writingDirs: [URL], meetingD
         )
     }
     let markdownURL: URL
-    switch PathSecurity.resolveReadableFile(named: filename, appendingExtension: "md", in: writingDirs) {
+    switch CapturePathSecurity.resolveReadableFile(named: filename, appendingExtension: "md", in: writingDirs) {
     case .valid(let url):
         markdownURL = url
     case .missing:

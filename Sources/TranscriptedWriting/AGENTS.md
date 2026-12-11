@@ -1,39 +1,16 @@
-# TranscriptedWriting library
+# Writing
 
-## What this owns
-
-Core and runtime logic for opt-in **"Save my writing"** (capture-only local Markdown day files). Two layers:
-
-- `Core/` — policy and value types: the capture-only message format (`GhostBrainRequest` and `GhostBrainResponse` in `GhostBrainWire.swift`), `PersonalHistoryEvent`, `PersonalHistoryCapturePolicy`, `PersonalHistoryDeletionTracker`, `PersonalHistoryCaretContinuity`, `WritingAppScope`, `DefaultExcludedApps`, `SecretRules`, `WritingSecretScrubber`, `WritingKeyboardSetupState`, `WritingKeyboardActivationFlow`, `TildeProductProfile`, and `DiagnosticsMetadataRedactor`. The shared Mach transport (`GhostBrainMachTransport.swift`) is the OS-facing exception. Keep the rest of Core independent of AppKit, IMKit, processes and IPC.
-- `Runtime/` — the local Mach service and peer auth (`GhostBrainServerHost`), Save my writing (`SaveMyWriting/`: `WritingEntryComposer`, `WritingDayFileFormatter`, `WritingDayFileStore`, `WritingDayFileRecorder`, `WritingDayFileRescrubber`, `WritingHistoryIngest`, `WritingPendingEntryJournal`), keyboard installer and Input Sources (`KeyboardInstaller`, `GhostKeyboardInstallerHost`, `WritingKeyboardInputSource`), settings (`TildeSettings`, `WritingPreferences`), and `DiagnosticsLog`.
-
-## Modules
-
-Two modules in `.agents/modules.json`, both covered by this page:
-
-- **WritingCore** (`Core/`): may depend on nothing. Compiles as its own Swift module (`TranscriptedWritingCore`) in the app build, so anything the app or Runtime uses must be `public`.
-- **WritingRuntime** (`Runtime/`): may depend on WritingCore. Only WritingBridge, UISettings, and AppShell may name it.
-
-## How it's built
-
-- `scripts/entrypoints/lib/swiftc-app-args.sh` compiles `Core/` first as a static module (`build/modules/libTranscriptedWritingCore.a` plus its `.swiftmodule`) and links it in; `Runtime/` compiles straight into the app module. Runtime files and app files import Core under `#if canImport(TranscriptedWritingCore)`.
-- `scripts/entrypoints/lib/bundle-input-method.sh` compiles `Core/` again, together with `Sources/TranscriptedKeyboard/`, into the keyboard bundle. A Core change ships in two binaries.
-- `Package.swift` declares `TranscriptedWritingCore` and `TranscriptedWritingRuntime` so tests run under `swift test`.
+This folder is the library behind opt-in "Save my writing"; `Sources/Writing/` is the app bridge to it and `Sources/TranscriptedKeyboard/` is the keyboard that feeds it. This doc covers all three.
 
 ## Rules
 
-- **Library boundary.** The app reaches the runtime only through `Sources/Writing/`. Paths, preferences, and analytics are injected by that bridge; nothing here reads app types or Transcripted's storage helpers.
-- **Text stays local and scrubbed.** Password managers are always excluded (`DefaultExcludedApps`), and `WritingAppScope` gates capture on both the keyboard and app sides. Saved writing reaches disk only after `WritingSecretScrubber`: closed entries first get an owner-only recovery journal (`SecureLocalStorage`: 0700 folders, 0600 files), then their day file. `DiagnosticsMetadataRedactor` keeps text out of `writing-diagnostics.log`.
-- **Peer auth.** Each side verifies the other process's signing identifier and team using the kernel's audit token on each message in release builds. The app hands the keyboard a fresh in-memory secret when it opens a connection. Each batch requires the current secret. `TRANSCRIPTED_WRITING_ALLOW_UNSIGNED_LOCAL_PEER=1` relaxes signing only in DEBUG builds.
-- **Tests never touch real Input Sources or user state.** `WritingKeyboardInputSource` takes a fake in tests; `DiagnosticsLog` honors `TRANSCRIPTED_DISABLE_FILE_LOGGER=1`.
-
-`Core/Text/WritingScrubberTokenIdentity.swift` marks pre-existing redaction tokens while the scrubber runs and restores them before returning, keeping `Result.kinds` limited to new redactions in text order.
-
-## Tests
-
-`Tests/TranscriptedWritingTests/` (Swift Testing), split into `Core/` and `Runtime/`. Keyboard tests live in `Runtime/` and `@testable import TranscriptedKeyboard`.
-
-```bash
-TRANSCRIPTED_DISABLE_FILE_LOGGER=1 swift test --filter '^TranscriptedWritingTests\.'
-bash build.sh --no-open && bash run-tests.sh
-```
+- **Writing never sends text.** Analytics are setup booleans and scope only. No writing text, app names or bundle IDs leave the device, and `DiagnosticsMetadataRedactor` keeps text out of `writing-diagnostics.log`.
+- **Text stays local and scrubbed.** Password managers are always excluded (`DefaultExcludedApps`), and `WritingAppScope` gates capture on both the keyboard and the app side. Every closed entry goes through `WritingSecretScrubber` before it reaches disk.
+- **The app owns every disk write.** The keyboard only sends events. Day-file folders are 0700 and files 0600. The recovery journal holds closed, scrubbed entries only, never raw or open events. "Delete all saved writing" erases the recovery journal too, even when the runtime is stopped.
+- **Quit doesn't drop typing.** `finishWritingForTermination()` stops taking new batches only after the last closed entry is durable on disk.
+- **Legacy cleanup deletes carefully.** `LegacyWritingDataCleanup` refuses symlinks and paths outside its root, and at launch it never touches `captures/writing/` day files.
+- **The library doesn't reach into the app.** Paths, preferences and analytics are injected from `Sources/Writing/`. Nothing in `Sources/TranscriptedWriting/` reads app types or app storage paths.
+- **Peer auth on every message.** In release builds each side checks the other process's signing identifier and team from the kernel audit token, and each batch must carry the current in-memory secret the app handed out for that connection. `TRANSCRIPTED_WRITING_ALLOW_UNSIGNED_LOCAL_PEER=1` relaxes signing in DEBUG builds only; never let it work in release.
+- **Keyboard install stays off the main thread.** The copy and signature checks run detached; only Text Input Sources calls come back to main, and `TISRegisterInputSource` runs only for a fresh copy or an unlisted keyboard.
+- **Tests never touch real Input Sources or user state.** `WritingKeyboardInputSource` takes a fake in tests, and `DiagnosticsLog` honors `TRANSCRIPTED_DISABLE_FILE_LOGGER=1`.
+- **`Core/` ships in two binaries.** It's compiled into the app and again into the keyboard bundle, so keep it free of AppKit, IMKit, processes and IPC (the Mach transport is the one exception), and make anything the app uses `public`.

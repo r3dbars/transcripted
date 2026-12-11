@@ -16,7 +16,6 @@ enum DictationSmartCleanupRouter {
         let shouldUseAI: Bool
         let reason: Reason
         let wordCount: Int
-        let maxUnpunctuatedRun: Int
     }
 
     private static let minimumWordCount = 8
@@ -41,56 +40,26 @@ enum DictationSmartCleanupRouter {
         let maxRun = analyzed.maxUnpunctuatedRun
 
         guard DictationSpokenCleanupRules.looksEnglish(text) else {
-            return Decision(
-                shouldUseAI: false,
-                reason: .nonEnglish,
-                wordCount: wordCount,
-                maxUnpunctuatedRun: maxRun
-            )
+            return Decision(shouldUseAI: false, reason: .nonEnglish, wordCount: wordCount)
         }
 
         guard wordCount >= minimumWordCount else {
-            return Decision(
-                shouldUseAI: false,
-                reason: .tooShort,
-                wordCount: wordCount,
-                maxUnpunctuatedRun: maxRun
-            )
+            return Decision(shouldUseAI: false, reason: .tooShort, wordCount: wordCount)
         }
 
         if wordCount >= longTakeWordThreshold {
-            return Decision(
-                shouldUseAI: true,
-                reason: .longTake,
-                wordCount: wordCount,
-                maxUnpunctuatedRun: maxRun
-            )
+            return Decision(shouldUseAI: true, reason: .longTake, wordCount: wordCount)
         }
 
         if hasNearRepeat(in: words) {
-            return Decision(
-                shouldUseAI: true,
-                reason: .nearRepeat,
-                wordCount: wordCount,
-                maxUnpunctuatedRun: maxRun
-            )
+            return Decision(shouldUseAI: true, reason: .nearRepeat, wordCount: wordCount)
         }
 
         if maxRun >= unpunctuatedRunThreshold {
-            return Decision(
-                shouldUseAI: true,
-                reason: .unpunctuatedRun,
-                wordCount: wordCount,
-                maxUnpunctuatedRun: maxRun
-            )
+            return Decision(shouldUseAI: true, reason: .unpunctuatedRun, wordCount: wordCount)
         }
 
-        return Decision(
-            shouldUseAI: false,
-            reason: .cleanShortTake,
-            wordCount: wordCount,
-            maxUnpunctuatedRun: maxRun
-        )
+        return Decision(shouldUseAI: false, reason: .cleanShortTake, wordCount: wordCount)
     }
 
     private static func analyzeTokens(in text: String) -> (words: [String], maxUnpunctuatedRun: Int) {

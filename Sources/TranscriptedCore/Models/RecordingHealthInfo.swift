@@ -20,10 +20,7 @@ public struct RecordingHealthInfo: Sendable {
         }
     }
 
-    /// Why `captureQuality` is what it is, as one categorical token. The
-    /// inputs (buffer rate, gaps, switches, status flags) were already in
-    /// the telemetry; the grade's cause was not, which made 505 `degraded`
-    /// events on one release impossible to split without guessing.
+    /// Why `captureQuality` is what it is, as one categorical token.
     public enum QualityReason: String, Codable, Sendable {
         /// No downgrade applied.
         case none
@@ -48,10 +45,7 @@ public struct RecordingHealthInfo: Sendable {
     public let audioGaps: Int
     public let deviceSwitches: Int
     public let gapDescriptions: [String]
-    /// Issue #500: the host classified this recording as quiet-mic attenuation
-    /// from a foreign call app holding the device in voice mode. Optional and
-    /// defaulted so existing call sites stay source-compatible; classification
-    /// stays app-side and only facts cross the library boundary.
+    /// The host classified this recording as quiet-mic attenuation from a call app holding the device in voice mode.
     public let micAttenuatedByCallApp: Bool?
     /// MeetingMicBoostPromptOutcome rawValue from the host's in-meeting prompt.
     public let micBoostPrompt: String?
@@ -164,7 +158,6 @@ public struct RecordingHealthInfo: Sendable {
         with(captureQuality: .degraded, microphoneAudioUnusable: true, qualityReason: .microphoneUnusable)
     }
 
-    /// Create health info from Audio instance.
     /// Build a health snapshot from the live `Audio` object.
     ///
     /// `overrideSystemAudioStatus` lets the caller pass a status value that

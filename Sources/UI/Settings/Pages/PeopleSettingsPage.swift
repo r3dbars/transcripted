@@ -2,8 +2,7 @@ import SwiftUI
 
 /// The Settings > Speakers page: the shared page header (title, local-only
 /// status line, inline folding search), then the "Who spoke?" card and the
-/// people Transcripted knows. Extracted from `TranscriptedSettingsView`
-/// (codebase audit 2026-07-08 wave 2, spec W2-A).
+/// people Transcripted knows.
 struct PeopleSettingsPage: View {
     @ObservedObject var speakerPeopleModel: SpeakerPeopleSettingsViewModel
     let onStartMeeting: () -> Void

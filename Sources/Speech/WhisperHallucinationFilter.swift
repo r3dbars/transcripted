@@ -96,12 +96,6 @@ enum WhisperHallucinationFilter {
         return contextStart..<contextEnd
     }
 
-    /// The texts to keep, one per Whisper decoding window, in order.
-    static func keptWindowTexts(_ windowTexts: [String], audioIsVoiced: Bool) -> [String] {
-        guard !audioIsVoiced else { return windowTexts }
-        return windowTexts.filter { !isSilenceHallucination($0) }
-    }
-
     private static let tagRegex = try! NSRegularExpression(
         pattern: #"\*[^*]*\*?|\[[^\]]*\]?|\([^)]*\)?|♪[^♪]*♪?"#
     )

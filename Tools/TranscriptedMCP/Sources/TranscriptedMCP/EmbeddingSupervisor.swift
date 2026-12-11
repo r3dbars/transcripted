@@ -22,43 +22,15 @@ enum EmbeddingSupervisorArguments {
 /// or SIGTERM / SIGINT / SIGHUP. On any of them it withdraws `state.json`
 /// (if still its own) and stops the server.
 final class EmbeddingSupervisor {
-    enum StartFailure: Error, Equatable {
-        case programUnusable
-        case remembered
-        case signatureRejected
-        /// This helper could not read its own signature (release build), or
-        /// its Team ID looked malformed.
-        case helperSignatureUnreadable
-        case model(EmbeddingModelCheckFailure)
-        case noPortOrKey
-        case launchFailed
-        /// Positive: the server said it does not know the model's architecture.
-        case cannotLoadModel
-        /// It exited before answering, with no sign it was too old.
-        case serverExited
-        case healthTimedOut
-        case signalled
-        /// The model or program file changed while starting.
-        case inputsChanged
-        case superseded
-        case guardFailed
-
-        /// Failures that may clear by themselves: remembered with a count
-        /// and a time limit (`EmbeddingRememberedFailure.startFailed`).
-        var isTransient: Bool {
-            switch self {
-            case .helperSignatureUnreadable, .noPortOrKey, .launchFailed, .serverExited, .healthTimedOut, .guardFailed:
-                return true
-            default:
-                return false
-            }
-        }
+    /// Transient failures may clear by themselves: remembered with a count
+    /// and a time limit (`EmbeddingRememberedFailure.startFailed`).
+    enum StartFailure: Error {
+        case transient, permanent
     }
 
     let layout: EmbeddingLayout
     let store: EmbeddingStateStore
     let timings: EmbeddingTimings
-    let clock: any EmbeddingClock
     let selfExecutable: String
     let me: EmbeddingProcessStamp
 
@@ -80,12 +52,11 @@ final class EmbeddingSupervisor {
     private var pressurePipeWrite: Int32 = -1
     private var memoryPressureSource: DispatchSourceMemoryPressure?
 
-    init(layout: EmbeddingLayout, timings: EmbeddingTimings, clock: any EmbeddingClock,
+    init(layout: EmbeddingLayout, timings: EmbeddingTimings,
          selfExecutable: String, me: EmbeddingProcessStamp) {
         self.layout = layout
         self.store = EmbeddingStateStore(layout: layout)
         self.timings = timings
-        self.clock = clock
         self.selfExecutable = selfExecutable
         self.me = me
     }
@@ -98,16 +69,12 @@ final class EmbeddingSupervisor {
         _ = chdir("/")
         signal(SIGPIPE, SIG_IGN)
         let environment = ProcessInfo.processInfo.environment
-        let layout = EmbeddingLayout(
-            supportRoot: URL(fileURLWithPath: arguments[2], isDirectory: true),
-            pin: EmbeddingEnvironment.modelPin(from: environment)
-        )
+        let layout = EmbeddingLayout(supportRoot: URL(fileURLWithPath: arguments[2], isDirectory: true))
         guard let executable = EmbeddingProcesses.currentExecutablePath(),
               let me = EmbeddingProcesses.stamp(of: getpid()) else { return 70 }
         let supervisor = EmbeddingSupervisor(
             layout: layout,
             timings: .fromEnvironment(environment),
-            clock: EmbeddingSystemClock(),
             selfExecutable: executable,
             me: me
         )
@@ -120,7 +87,7 @@ final class EmbeddingSupervisor {
         do {
             try start(events: events)
         } catch let failure as StartFailure {
-            if failure.isTransient, let programStamp { rememberStartFailure(program: programStamp) }
+            if failure == .transient, let programStamp { rememberStartFailure(program: programStamp) }
             return finish(code: 1)
         } catch {
             return finish(code: 1)
@@ -208,7 +175,7 @@ final class EmbeddingSupervisor {
         }
         if highest >= 2 { return true }
         guard highest == 1 else { return false }
-        if let lastQuery = store.lastQueryUsed(), clock.now().timeIntervalSince(lastQuery) < 30 {
+        if let lastQuery = store.lastQueryUsed(), EmbeddingClock.now().timeIntervalSince(lastQuery) < 30 {
             return false
         }
         return true
@@ -218,36 +185,36 @@ final class EmbeddingSupervisor {
 
     private func start(events: EmbeddingEventQueue) throws {
         // `serverStart` covers everything from here: signature, hash, load.
-        let deadline = clock.uptime() + timings.serverStart
+        let deadline = EmbeddingClock.uptime() + timings.serverStart
         let program = layout.programURL
         guard let stamp = EmbeddingFileStamp.of(program),
               EmbeddingCodeSignature.programFileIsPrivate(program),
               let programPath = EmbeddingProcesses.realPath(program.path) else {
-            throw StartFailure.programUnusable
+            throw StartFailure.permanent
         }
         programStamp = stamp
-        if let failure = store.readFailure(), failure.blocks(program: stamp, now: clock.now()) {
-            throw StartFailure.remembered
+        if let failure = store.readFailure(), failure.blocks(program: stamp, now: EmbeddingClock.now()) {
+            throw StartFailure.permanent
         }
         try watchProgram(events, expected: stamp)
         let rule = EmbeddingCodeSignature.ruleForThisHelper()
-        guard rule != .rejectAll else { throw StartFailure.helperSignatureUnreadable }
+        guard rule != .rejectAll else { throw StartFailure.transient }
         guard EmbeddingCodeSignature.fileSatisfies(program, rule: rule) else {
             store.rememberFailure(.init(program: stamp, reason: .signatureRejected))
-            throw StartFailure.signatureRejected
+            throw StartFailure.permanent
         }
         let model = try openAndVerifyModel(events: events)
         self.model = model
 
         for attempt in 0..<3 {
             guard let port = EmbeddingProcesses.freeLoopbackPort(),
-                  let key = EmbeddingProcesses.generateKey() else { throw StartFailure.noPortOrKey }
-            guard lseek(model.descriptor, 0, SEEK_SET) == 0 else { throw StartFailure.launchFailed }
+                  let key = EmbeddingProcesses.generateKey() else { throw StartFailure.transient }
+            guard lseek(model.descriptor, 0, SEEK_SET) == 0 else { throw StartFailure.transient }
             let pid = try spawnServer(programPath: programPath, port: port, key: key, model: model)
             guard let serverStamp = EmbeddingProcesses.stamp(of: pid) else {
                 kill(pid, SIGKILL)
                 EmbeddingProcesses.reapIfChild(pid)
-                throw StartFailure.launchFailed
+                throw StartFailure.transient
             }
             server = serverStamp
             // Checked while suspended: nothing in it has run yet.
@@ -256,7 +223,7 @@ final class EmbeddingSupervisor {
                 EmbeddingProcesses.stop(serverStamp, grace: 0)
                 server = nil
                 store.rememberFailure(.init(program: stamp, reason: .signatureRejected))
-                throw StartFailure.signatureRejected
+                throw StartFailure.permanent
             }
             try record(phase: .starting, server: serverStamp, port: nil, key: nil, program: stamp)
             guardian = try spawnGuard(server: serverStamp)
@@ -270,7 +237,7 @@ final class EmbeddingSupervisor {
                 store.touchLastUsed()
                 seenLastUsed = store.lastUsed()
                 seenLastQueryUsed = store.lastQueryUsed()
-                seenLastUsedAtUptime = clock.uptime()
+                seenLastUsedAtUptime = EmbeddingClock.uptime()
                 return
             case .exited:
                 stopGuard()
@@ -279,20 +246,20 @@ final class EmbeddingSupervisor {
                 closeServerOutput()
                 if scanner.found {
                     store.rememberFailure(.init(program: stamp, reason: .cannotLoadModel))
-                    throw StartFailure.cannotLoadModel
+                    throw StartFailure.permanent
                 }
                 // Another process took the port between the pick and the bind.
                 if attempt < 2, EmbeddingProcesses.portIsHeldByAnyone(port) { continue }
-                throw StartFailure.serverExited
+                throw StartFailure.transient
             case .timedOut:
-                throw StartFailure.healthTimedOut
+                throw StartFailure.transient
             case .signalled:
-                throw StartFailure.signalled
+                throw StartFailure.permanent
             case .inputsChanged:
-                throw StartFailure.inputsChanged
+                throw StartFailure.permanent
             }
         }
-        throw StartFailure.serverExited
+        throw StartFailure.transient
     }
 
     /// Opens the model, starts watching it, then hashes it, so a change made
@@ -302,45 +269,45 @@ final class EmbeddingSupervisor {
         let opened: EmbeddingOpenedModel
         do {
             opened = try EmbeddingModelCheck.open(layout: layout)
-        } catch let failure as EmbeddingModelCheckFailure {
+        } catch is EmbeddingModelCheckFailure {
             store.touchWanted()
-            throw StartFailure.model(failure)
+            throw StartFailure.permanent
         }
         if let known = store.readModelFailure(), known.model == opened.stamp {
             close(opened.descriptor)
-            throw StartFailure.model(.checksumMismatch(opened.stamp))
+            throw StartFailure.permanent
         }
         guard events.watchFile(opened.descriptor, as: .model) else {
             close(opened.descriptor)
-            throw StartFailure.launchFailed
+            throw StartFailure.transient
         }
         let verified: EmbeddingVerifiedModel
         do {
             verified = try EmbeddingModelCheck.verify(opened, layout: layout)
         } catch let failure as EmbeddingModelCheckFailure {
             if case .checksumMismatch(let bad) = failure { store.rememberModelFailure(.init(model: bad)) }
-            throw StartFailure.model(failure)
+            throw StartFailure.permanent
         }
         model = verified
         if FileManager.default.fileExists(atPath: layout.modelFailureURL.path) { store.clearModelFailure() }
-        guard modelPathStillNamesVerifiedFile() else { throw StartFailure.inputsChanged }
+        guard modelPathStillNamesVerifiedFile() else { throw StartFailure.permanent }
         return verified
     }
 
     private func watchProgram(_ events: EmbeddingEventQueue, expected: EmbeddingFileStamp) throws {
         let descriptor = open(layout.programURL.path, O_EVTONLY | O_NOFOLLOW | O_CLOEXEC)
-        guard descriptor >= 0 else { throw StartFailure.programUnusable }
+        guard descriptor >= 0 else { throw StartFailure.permanent }
         programWatch = descriptor
         var info = stat()
         guard events.watchFile(descriptor, as: .program), fstat(descriptor, &info) == 0,
-              EmbeddingFileStamp(info) == expected else { throw StartFailure.inputsChanged }
+              EmbeddingFileStamp(info) == expected else { throw StartFailure.permanent }
     }
 
     /// Spawns the server suspended, its stderr on a fresh non-blocking pipe.
     private func spawnServer(programPath: String, port: Int, key: String, model: EmbeddingVerifiedModel) throws -> Int32 {
         closeServerOutput()
         var pipeEnds: [Int32] = [-1, -1]
-        guard pipe(&pipeEnds) == 0 else { throw StartFailure.launchFailed }
+        guard pipe(&pipeEnds) == 0 else { throw StartFailure.transient }
         for end in pipeEnds { _ = fcntl(end, F_SETFD, FD_CLOEXEC) }
         _ = fcntl(pipeEnds[0], F_SETFL, O_NONBLOCK)
         var environment: [String: String] = [
@@ -367,7 +334,7 @@ final class EmbeddingSupervisor {
             return pid
         } catch {
             close(pipeEnds[0])
-            throw StartFailure.launchFailed
+            throw StartFailure.transient
         }
     }
 
@@ -391,7 +358,7 @@ final class EmbeddingSupervisor {
                EmbeddingHealthProbe.isHealthy(port: port, key: key, timeout: 2) {
                 return .healthy
             }
-            if clock.uptime() >= deadline { return .timedOut }
+            if EmbeddingClock.uptime() >= deadline { return .timedOut }
             for event in events.wait(timeout: delay) {
                 switch event {
                 case .signal: return .signalled
@@ -430,7 +397,7 @@ final class EmbeddingSupervisor {
     /// cannot lose an increment).
     private func rememberStartFailure(program: EmbeddingFileStamp) {
         _ = try? store.withLock(timeout: 2) {
-            store.rememberFailure(.startFailed(after: store.readFailure(), program: program, now: clock.now()))
+            store.rememberFailure(.startFailed(after: store.readFailure(), program: program, now: EmbeddingClock.now()))
         }
     }
 
@@ -441,7 +408,7 @@ final class EmbeddingSupervisor {
                         program: EmbeddingFileStamp) throws {
         try store.withLock(timeout: timings.lockWait) {
             guard let current = store.readState().state, current.supervisor == me else {
-                throw StartFailure.superseded
+                throw StartFailure.permanent
             }
             try store.writeState(EmbeddingServerState(
                 phase: phase,
@@ -462,7 +429,7 @@ final class EmbeddingSupervisor {
     /// watching both processes; only then is the server let run.
     private func spawnGuard(server: EmbeddingProcessStamp) throws -> EmbeddingProcessStamp {
         var pipeEnds: [Int32] = [-1, -1]
-        guard pipe(&pipeEnds) == 0 else { throw StartFailure.guardFailed }
+        guard pipe(&pipeEnds) == 0 else { throw StartFailure.transient }
         _ = fcntl(pipeEnds[0], F_SETFD, FD_CLOEXEC)
         _ = fcntl(pipeEnds[1], F_SETFD, FD_CLOEXEC)
         defer { close(pipeEnds[0]) }
@@ -477,7 +444,7 @@ final class EmbeddingSupervisor {
             ))
         } catch {
             close(pipeEnds[1])
-            throw StartFailure.guardFailed
+            throw StartFailure.transient
         }
         close(pipeEnds[1])
         var ready = pollfd(fd: pipeEnds[0], events: Int16(POLLIN), revents: 0)
@@ -486,7 +453,7 @@ final class EmbeddingSupervisor {
               let stamp = EmbeddingProcesses.stamp(of: pid) else {
             kill(pid, SIGKILL)
             EmbeddingProcesses.reapIfChild(pid)
-            throw StartFailure.guardFailed
+            throw StartFailure.transient
         }
         return stamp
     }
@@ -543,14 +510,14 @@ final class EmbeddingSupervisor {
         guard store.readState().state?.supervisor == me else { return .stop }
         let lastUsed = store.lastUsed()
         let lastQueryUsed = store.lastQueryUsed()
-        let uptime = clock.uptime()
+        let uptime = EmbeddingClock.uptime()
         if lastUsed != seenLastUsed || lastQueryUsed != seenLastQueryUsed {
             seenLastUsed = lastUsed
             seenLastQueryUsed = lastQueryUsed
             seenLastUsedAtUptime = uptime
         }
         let decision = EmbeddingIdlePolicy.decide(
-            now: clock.now(),
+            now: EmbeddingClock.now(),
             lastUsed: lastUsed,
             lastQueryUsed: lastQueryUsed,
             unchangedFor: uptime - seenLastUsedAtUptime,

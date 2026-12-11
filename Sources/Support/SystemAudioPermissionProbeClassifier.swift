@@ -1,12 +1,5 @@
-import AppKit
 import AVFoundation
-import ApplicationServices
 import CoreAudio
-import Combine
-import EventKit
-#if canImport(TranscriptedCore)
-import TranscriptedCore
-#endif
 
 enum SystemAudioPermissionSampleEvidence: Sendable {
     case noValidFrames
@@ -17,11 +10,6 @@ enum SystemAudioPermissionSampleEvidence: Sendable {
 enum SystemAudioPermissionProbeClassifier {
     typealias ProbeResult = TranscriptedPermissionAccess.SystemAudioPermissionProbeResult
     typealias ProbeStage = TranscriptedPermissionAccess.SystemAudioPermissionProbeStage
-
-    static func containsAudioSignal(_ buffer: AVAudioPCMBuffer) -> Bool {
-        if case .signal = sampleEvidence(buffer) { return true }
-        return false
-    }
 
     static func sampleEvidence(_ buffer: AVAudioPCMBuffer) -> SystemAudioPermissionSampleEvidence {
         guard buffer.frameLength > 0, buffer.format.commonFormat == .pcmFormatFloat32 else { return .noValidFrames }

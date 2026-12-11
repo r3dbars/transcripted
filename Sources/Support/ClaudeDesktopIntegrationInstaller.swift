@@ -15,36 +15,10 @@ struct ClaudeDesktopIntegrationStatus: Equatable {
     let installedBinaryExists: Bool
     let bundledBinaryExists: Bool
     let installedBinaryMatchesBundled: Bool
-    let configExists: Bool
     let configIsReadable: Bool
-    let claudeDesktopLikelyInstalled: Bool
 
     var isInstalled: Bool {
         state == .installed
-    }
-
-    var attentionMessage: String? {
-        if !bundledBinaryExists {
-            return "This app build does not include Transcripted direct tools yet."
-        }
-
-        if !configIsReadable {
-            return "Claude Desktop config is not readable JSON. Install will back it up and write a clean config."
-        }
-
-        guard state == .needsRepair else {
-            return nil
-        }
-
-        if !installedBinaryExists {
-            return "Claude Desktop direct tools are missing. Install will copy a fresh helper."
-        }
-
-        if !installedBinaryMatchesBundled {
-            return "Claude Desktop is using an older Transcripted helper. Update now to replace it."
-        }
-
-        return "Claude Desktop points at another Transcripted helper. Repair will update the config."
     }
 }
 
@@ -185,19 +159,16 @@ enum ClaudeDesktopIntegrationInstaller {
             installedBinaryExists: installedBinaryExists,
             bundledBinaryExists: bundledBinaryExists,
             installedBinaryMatchesBundled: installedBinaryMatchesBundled,
-            configExists: configExists,
-            configIsReadable: configIsReadable,
-            claudeDesktopLikelyInstalled: claudeDesktopLikelyInstalled(fileManager: fileManager)
+            configIsReadable: configIsReadable
         )
     }
 
     static func installForClaudeDesktop(
-        bundledBinaryURL: URL? = bundledMCPBinaryURL(),
-        installedBinaryURL: URL = installedMCPBinaryURL,
-        configURL: URL = claudeDesktopConfigURL,
-        agentSearchProgramEnabled: Bool = AgentSearchFeature.bundledServerCanLoadSearchModel,
         fileManager: FileManager = .default
     ) throws -> ClaudeDesktopIntegrationInstallResult {
+        let bundledBinaryURL = bundledMCPBinaryURL()
+        let installedBinaryURL = installedMCPBinaryURL
+        let configURL = claudeDesktopConfigURL
         guard let bundledBinaryURL,
               fileManager.isExecutableFile(atPath: bundledBinaryURL.path) else {
             throw ClaudeDesktopIntegrationError.bundledBinaryMissing(bundledBinaryURL)
@@ -224,11 +195,10 @@ enum ClaudeDesktopIntegrationInstaller {
         AgentSearchProgramSync.sync(
             bundledHelperURL: bundledBinaryURL,
             installedHelperURL: installedBinaryURL,
-            featureAvailable: agentSearchProgramEnabled,
             fileManager: fileManager
         )
 
-        let backupURL = try writeClaudeDesktopConfig(
+        let backupURL = try writeMCPServersConfig(
             commandPath: installedBinaryURL.path,
             configURL: configURL,
             fileManager: fileManager
@@ -247,15 +217,13 @@ enum ClaudeDesktopIntegrationInstaller {
     /// user already opted into agent setup. Without either signal this never
     /// installs fresh.
     @discardableResult
-    static func refreshInstalledHelperIfNeeded(
-        bundledBinaryURL: URL? = bundledMCPBinaryURL(),
-        installedBinaryURL: URL = installedMCPBinaryURL,
-        configURL: URL = claudeDesktopConfigURL,
-        observabilityConfigURL: URL = mcpObservabilityConfigURL,
-        infoDictionary: [String: Any]? = Bundle.main.infoDictionary,
-        agentSearchProgramEnabled: Bool = AgentSearchFeature.bundledServerCanLoadSearchModel,
-        fileManager: FileManager = .default
-    ) throws -> Bool {
+    static func refreshInstalledHelperIfNeeded() throws -> Bool {
+        let bundledBinaryURL = bundledMCPBinaryURL()
+        let installedBinaryURL = installedMCPBinaryURL
+        let configURL = claudeDesktopConfigURL
+        let observabilityConfigURL = mcpObservabilityConfigURL
+        let infoDictionary = Bundle.main.infoDictionary
+        let fileManager = FileManager.default
         let installedBinaryExists = fileManager.fileExists(atPath: installedBinaryURL.path)
         let configuredCommandPath = readClaudeDesktopConfig(at: configURL, fileManager: fileManager)
             .config
@@ -282,7 +250,6 @@ enum ClaudeDesktopIntegrationInstaller {
             _ = AgentSearchProgramSync.sync(
                 bundledHelperURL: bundledBinaryURL,
                 installedHelperURL: installedBinaryURL,
-                featureAvailable: agentSearchProgramEnabled,
                 fileManager: fileManager
             )
         }
@@ -329,26 +296,6 @@ enum ClaudeDesktopIntegrationInstaller {
             fileManager: fileManager
         )
         return true
-    }
-
-    static func configSnippet(commandPath: String = installedMCPBinaryURL.path) -> String {
-        let root: [String: Any] = [
-            "mcpServers": [
-                serverName: [
-                    "command": commandPath
-                ]
-            ]
-        ]
-
-        guard let data = try? JSONSerialization.data(
-            withJSONObject: root,
-            options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        ),
-              let snippet = String(data: data, encoding: .utf8) else {
-            return #"{"mcpServers":{"\#(serverName)":{"command":""}}}"#
-        }
-
-        return snippet
     }
 
     static func installBundledBinary(
@@ -507,19 +454,6 @@ enum ClaudeDesktopIntegrationInstaller {
             || character == "-"
     }
 
-    @discardableResult
-    static func writeClaudeDesktopConfig(
-        commandPath: String,
-        configURL: URL,
-        fileManager: FileManager = .default
-    ) throws -> URL? {
-        try writeMCPServersConfig(
-            commandPath: commandPath,
-            configURL: configURL,
-            fileManager: fileManager
-        )
-    }
-
     /// Merges the Transcripted server entry into any `mcpServers`-style JSON
     /// config (Claude Desktop, Cursor). Preserves other servers and top-level
     /// keys; backs up unreadable configs instead of overwriting them blindly.
@@ -559,9 +493,7 @@ enum ClaudeDesktopIntegrationInstaller {
 
     static func runSelfTest(
         binaryURL: URL,
-        fileManager: FileManager = .default,
-        timeout: TimeInterval = selfTestTimeout,
-        pipeDrainTimeout: TimeInterval = BoundedProcessRunner.defaultPipeDrainTimeout
+        fileManager: FileManager = .default
     ) throws -> TranscriptedMCPSelfTest {
         guard fileManager.isExecutableFile(atPath: binaryURL.path) else {
             throw ClaudeDesktopIntegrationError.installedBinaryNotExecutable(binaryURL)
@@ -572,8 +504,7 @@ enum ClaudeDesktopIntegrationInstaller {
             result = try BoundedProcessRunner.run(
                 executable: binaryURL,
                 arguments: ["--self-test"],
-                timeout: timeout,
-                pipeDrainTimeout: pipeDrainTimeout
+                timeout: selfTestTimeout
             )
         } catch is BoundedProcessRunner.RunError {
             throw ClaudeDesktopIntegrationError.selfTestTimedOut
@@ -599,15 +530,6 @@ enum ClaudeDesktopIntegrationInstaller {
         } catch {
             throw ClaudeDesktopIntegrationError.selfTestOutputUnreadable(output)
         }
-    }
-
-    static func claudeDesktopLikelyInstalled(fileManager: FileManager = .default) -> Bool {
-        let homeApplications = fileManager.homeDirectoryForCurrentUser
-            .appendingPathComponent("Applications", isDirectory: true)
-            .appendingPathComponent("Claude.app", isDirectory: true)
-
-        return fileManager.fileExists(atPath: "/Applications/Claude.app")
-            || fileManager.fileExists(atPath: homeApplications.path)
     }
 
     private static func readClaudeDesktopConfig(

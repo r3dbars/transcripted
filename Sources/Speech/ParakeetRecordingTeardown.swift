@@ -1,13 +1,6 @@
-// ParakeetRecordingTeardown.swift
 // Dictation recording teardown for ParakeetEngine: stop, system-wake
 // interruption, cancel, failed-start reset, blocked-start abandonment, and
-// idle hardware release. Split out of ParakeetEngine.swift. The stop's order
-// lives in `ParakeetStopRecordingSequence` and the graph work in
-// `ParakeetAudioGraph`; this file supplies the engine's side of both.
-//
-// These are internal collaborator methods on ParakeetEngine. ParakeetEngine
-// (ParakeetEngine.swift) stays the public-API owner and @MainActor home for
-// the state; this file only groups one slice of its implementation.
+// idle hardware release.
 
 import Foundation
 import TranscriptedCore

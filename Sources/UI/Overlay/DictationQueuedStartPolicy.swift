@@ -1,12 +1,8 @@
 import Foundation
 
 /// A dictation press that lands while the previous take is still being
-/// transcribed or pasted.
-///
-/// That press used to be refused with "Still finishing the last dictation.
-/// Try again in a moment." Now the press is remembered and the new take starts
-/// the moment the last one finishes, as long as that happens within a short
-/// wait. Past the wait it falls back to the old message.
+/// transcribed or pasted is remembered and starts once that take finishes,
+/// within a short wait; past the wait it shows "Still finishing".
 enum DictationQueuedStartPolicy {
     /// How long a remembered press waits for the last take to finish.
     static let waitSeconds: Double = 2
@@ -142,21 +138,10 @@ extension DictationQueuedStartPolicy {
             steps.showStillFinishing()
         }
     }
-
-    /// What any Esc during a take does to a start waiting on it, including
-    /// the first Esc of "press again to discard": it takes the start back,
-    /// quietly, so no "still finishing" message lands over the confirm.
-    static func escapeKeyAction(
-        dropQueuedStart: @escaping (_ showMessage: Bool) -> Void
-    ) -> () -> Void {
-        { dropQueuedStart(false) }
-    }
 }
 
-/// The wait behind a remembered press. It used to check every 50 ms; now it
-/// checks when the last take's state changes (the controller's `isDictating`
-/// or the router's `isTranscribing`), plus once when the wait's budget runs
-/// out. Decisions and the 2 s budget are unchanged.
+/// The wait behind a remembered press: checks when the last take's state
+/// changes (`isDictating` or `isTranscribing`) and once when the budget runs out.
 @MainActor
 enum DictationQueuedStartWait {
     struct Steps {

@@ -36,16 +36,10 @@ struct AudioSignalAnalysis: Equatable {
 
 struct AudioNormalizationResult: Equatable {
     let samples: [Float]
-    let analysis: AudioSignalAnalysis
     let gain: Float
-
-    var wasNormalized: Bool {
-        gain > 1.0001
-    }
 }
 
 enum AudioSignalRecovery {
-    static let parakeetSampleRate: Double = 16_000
     static let parakeetMinimumInferenceSamples = 16_000
     static let legacySpeechDetectionThreshold: Float = 0.010
     // This is a capture-health floor, not a speech detector. It is deliberately
@@ -189,9 +183,7 @@ enum AudioSignalRecovery {
         samples: [Float],
         sampleRate: Double,
         analysis: AudioSignalAnalysis? = nil,
-        targetPeak: Float = 0.45,
         maxGain: Float = 12.0,
-        minPeak: Float = 0.0008,
         ignoringSpikes: Bool = false
     ) -> AudioNormalizationResult {
         let resolvedAnalysis = analysis ?? analyze(samples: samples, sampleRate: sampleRate)
@@ -200,8 +192,8 @@ enum AudioSignalRecovery {
         // short-circuit returned gain=1.0 for exactly the case we needed to
         // recover. Now we only bail when the buffer is essentially silence,
         // and otherwise let normalizationGain (clamped by maxGain) do its job.
-        guard resolvedAnalysis.peak >= minPeak else {
-            return AudioNormalizationResult(samples: samples, analysis: resolvedAnalysis, gain: 1.0)
+        guard resolvedAnalysis.peak >= normalizationMinPeak else {
+            return AudioNormalizationResult(samples: samples, gain: 1.0)
         }
 
         // With `ignoringSpikes`, aim the gain at the spike-tolerant peak, not
@@ -213,39 +205,17 @@ enum AudioSignalRecovery {
         let effectivePeak = ignoringSpikes
             ? spikeTolerantPeak(samples: samples, sampleRate: sampleRate)
             : resolvedAnalysis.peak
-        guard effectivePeak >= minPeak else {
-            return AudioNormalizationResult(samples: samples, analysis: resolvedAnalysis, gain: 1.0)
+        guard effectivePeak >= normalizationMinPeak else {
+            return AudioNormalizationResult(samples: samples, gain: 1.0)
         }
-        let gain = max(1.0, min(maxGain, targetPeak / effectivePeak))
+        let gain = max(1.0, min(maxGain, normalizationTargetPeak / effectivePeak))
         guard gain > 1.0 else {
-            return AudioNormalizationResult(samples: samples, analysis: resolvedAnalysis, gain: 1.0)
+            return AudioNormalizationResult(samples: samples, gain: 1.0)
         }
 
-        let count = samples.count
-        let normalized = [Float](unsafeUninitializedCapacity: count) { dst, initializedCount in
-            guard let dstBase = dst.baseAddress, count > 0 else {
-                initializedCount = 0
-                return
-            }
-            var scale = gain
-            var low: Float = -1.0
-            var high: Float = 1.0
-            let chunkSize = 16_384
-            samples.withUnsafeBufferPointer { src in
-                guard let srcBase = src.baseAddress else { return }
-                var offset = 0
-                while offset < count {
-                    let n = vDSP_Length(min(chunkSize, count - offset))
-                    let d = dstBase + offset
-                    vDSP_vsmul(srcBase + offset, 1, &scale, d, 1, n)
-                    vDSP_vclip(d, 1, &low, &high, d, 1, n)
-                    offset += chunkSize
-                }
-            }
-            initializedCount = count
-        }
-
-        return AudioNormalizationResult(samples: normalized, analysis: resolvedAnalysis, gain: gain)
+        var normalized = samples
+        applyGain(gain, to: &normalized)
+        return AudioNormalizationResult(samples: normalized, gain: gain)
     }
 
     static func normalizeForSpeechInPlace(
@@ -254,6 +224,11 @@ enum AudioSignalRecovery {
         let resolvedAnalysis = analysis ?? analyze(samples: samples, sampleRate: sampleRate)
         let gain = normalizationGain(for: resolvedAnalysis)
         guard gain > 1.0 else { return }
+        applyGain(gain, to: &samples)
+    }
+
+    /// Scales by `gain` and clips to +/-1, in 16k-sample chunks.
+    private static func applyGain(_ gain: Float, to samples: inout [Float]) {
         var scale = gain
         var low: Float = -1.0
         var high: Float = 1.0
@@ -385,14 +360,13 @@ enum AudioSignalRecovery {
         return samples + [Float](repeating: 0, count: parakeetMinimumInferenceSamples - samples.count)
     }
 
-    static func normalizationGain(
-        for analysis: AudioSignalAnalysis,
-        targetPeak: Float = 0.45,
-        maxGain: Float = 12.0,
-        minPeak: Float = 0.0008
-    ) -> Float {
-        guard analysis.peak >= minPeak else { return 1.0 }
-        return max(1.0, min(maxGain, targetPeak / analysis.peak))
+    private static let normalizationTargetPeak: Float = 0.45
+    private static let normalizationMaxGain: Float = 12.0
+    private static let normalizationMinPeak: Float = 0.0008
+
+    static func normalizationGain(for analysis: AudioSignalAnalysis) -> Float {
+        guard analysis.peak >= normalizationMinPeak else { return 1.0 }
+        return max(1.0, min(normalizationMaxGain, normalizationTargetPeak / analysis.peak))
     }
 
     static func speechDetectionThreshold(for analysis: AudioSignalAnalysis) -> Float {

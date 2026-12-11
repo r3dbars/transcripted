@@ -1,12 +1,11 @@
 import Foundation
 
-@available(macOS 14.0, *)
 enum MeetingPromptCalendarScoring {
     static func calendarCandidates(
         from events: [MeetingPromptCalendarEventSnapshot],
         now: Date,
         runtimeSnapshot: MeetingPromptRuntimeSnapshot
-    ) -> [MeetingPromptScoredCandidate] {
+    ) -> [MeetingPromptDetector.ScoredCandidate] {
         events.compactMap { event in
             scoredCalendarCandidate(
                 from: event,
@@ -20,7 +19,7 @@ enum MeetingPromptCalendarScoring {
         from event: MeetingPromptCalendarEventSnapshot,
         now: Date,
         runtimeSnapshot: MeetingPromptRuntimeSnapshot
-    ) -> MeetingPromptScoredCandidate? {
+    ) -> MeetingPromptDetector.ScoredCandidate? {
         guard !event.isAllDay else { return nil }
         guard let provider = event.provider else { return nil }
 
@@ -37,7 +36,7 @@ enum MeetingPromptCalendarScoring {
         let detail = buildDetail(eventTitle: eventTitle, startsIn: startsIn, runtimeReason: runtimeReason)
         let score = scoreForCandidate(startsIn: startsIn, runtimeReason: runtimeReason)
 
-        return MeetingPromptScoredCandidate(
+        return MeetingPromptDetector.ScoredCandidate(
             candidate: MeetingPromptDetector.Candidate(
                 id: "calendar:\(event.id)",
                 title: "Meeting detected",

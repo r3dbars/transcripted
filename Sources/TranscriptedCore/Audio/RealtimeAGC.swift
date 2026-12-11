@@ -50,7 +50,7 @@ public final class RealtimeAGC {
     public let noiseGatePeak: Float
 
     /// Number of peak slots in the window. Each slot covers about
-    /// `bufferTimeMs` of audio whatever the buffer size, so 16 × 85 ms ≈
+    /// 85 ms of audio whatever the buffer size, so 16 × 85 ms ≈
     /// 1.4 s of history — long enough to ride past a single transient,
     /// short enough to track when WebRTC contention starts and stops
     /// mid-recording.
@@ -73,43 +73,16 @@ public final class RealtimeAGC {
 
     // MARK: - Init
 
-    /// - Parameters:
-    ///   - targetPeak: Desired peak after gain. 0.45 leaves headroom under 1.0.
-    ///   - maxGain: Upper bound on applied gain. 25.0 lets a very quiet
-    ///     but real shared-device mic stream reach the usable diagnostic bar
-    ///     without opting into Apple's system-wide voice-processing ducking.
-    ///   - minPeak: Silence threshold for hold behavior. 0.0008 matches
-    ///     AudioSignalRecovery's lower bound for WebRTC-attenuated input.
-    ///   - noiseGatePeak: Raw idle-noise threshold. 0.002 matches the
-    ///     activity floor used by `QuietMicAttenuationDetector`; values below
-    ///     this are not treated as voice-like input.
-    ///   - windowSize: Slots of peak history, each `bufferTimeMs` long.
-    ///   - attackTimeMs: Time constant for *reducing* gain when input
-    ///     suddenly grows. Fast attack avoids clipping. 20ms.
-    ///   - releaseTimeMs: Time constant for *raising* gain when input
-    ///     stays quiet. Slow release avoids audible pumping. 300ms.
-    ///   - bufferTimeMs: Duration of one peak-window slot in milliseconds.
-    ///     85ms matches one 4096-frame engine tap buffer at 48 kHz; smaller
-    ///     buffers share a slot until it holds this much audio.
-    public init(
-        targetPeak: Float = 0.45,
-        maxGain: Float = 25.0,
-        minPeak: Float = 0.0008,
-        noiseGatePeak: Float = 0.002,
-        windowSize: Int = 16,
-        attackTimeMs: Float = 20,
-        releaseTimeMs: Float = 300,
-        bufferTimeMs: Float = 85
-    ) {
-        self.targetPeak = max(0.0001, min(1.0, targetPeak))
-        self.maxGain = max(1.0, maxGain)
-        self.minPeak = max(0.000001, minPeak)
-        self.noiseGatePeak = max(self.minPeak, noiseGatePeak)
-        self.windowSize = max(1, windowSize)
-        self.recentPeaks = [Float](repeating: 0, count: max(1, windowSize))
-        self.attackTime = max(0.1, attackTimeMs) / 1000
-        self.releaseTime = max(0.1, releaseTimeMs) / 1000
-        self.slotDuration = max(0.001, bufferTimeMs) / 1000
+    public init() {
+        self.targetPeak = 0.45
+        self.maxGain = 25.0
+        self.minPeak = 0.0008
+        self.noiseGatePeak = 0.002
+        self.windowSize = 16
+        self.recentPeaks = [Float](repeating: 0, count: 16)
+        self.attackTime = Float(20) / 1000
+        self.releaseTime = Float(300) / 1000
+        self.slotDuration = Float(85) / 1000
     }
 
     // MARK: - Public API

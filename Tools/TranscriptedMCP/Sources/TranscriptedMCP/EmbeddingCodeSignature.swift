@@ -36,11 +36,11 @@ enum EmbeddingSignatureRule: Equatable {
     /// the team rule.
     static let programIdentifier = "llama-server"
 
-    /// `isDebugBuild` is true in DEBUG builds. A release helper that cannot
-    /// read its own signature refuses rather than falling back to "any
-    /// valid signature"; one that is genuinely ad-hoc (its signature reads
-    /// fine and its flags say ad-hoc) keeps the permissive rule.
-    static func forHelper(_ signing: EmbeddingHelperSigning, isDebugBuild: Bool) -> EmbeddingSignatureRule {
+    /// A helper that cannot read its own signature refuses rather than
+    /// falling back to "any valid signature"; one that is genuinely ad-hoc
+    /// (its signature reads fine and its flags say ad-hoc) keeps the
+    /// permissive rule.
+    static func forHelper(_ signing: EmbeddingHelperSigning) -> EmbeddingSignatureRule {
         switch signing {
         case .team(let team):
             guard team.count == 10, team.allSatisfy({ $0.isASCII && ($0.isUppercase || $0.isNumber) }) else {
@@ -50,7 +50,7 @@ enum EmbeddingSignatureRule: Equatable {
         case .adHoc:
             return .anyValidSignature
         case .unreadable:
-            return isDebugBuild ? .anyValidSignature : .rejectAll
+            return .rejectAll
         }
     }
 
@@ -67,17 +67,9 @@ enum EmbeddingSignatureRule: Equatable {
 }
 
 enum EmbeddingCodeSignature {
-    static var isDebugBuild: Bool {
-        #if DEBUG
-        return true
-        #else
-        return false
-        #endif
-    }
-
     /// The rule for this helper process, from its own running signature.
     static func ruleForThisHelper() -> EmbeddingSignatureRule {
-        .forHelper(ownSigning(), isDebugBuild: isDebugBuild)
+        .forHelper(ownSigning())
     }
 
     /// How the running helper is signed (`SecCodeCopySelf`, no file

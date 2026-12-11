@@ -1,7 +1,7 @@
 // SecureKeyboardEntryWarningPolicy.swift
 // Pure decisions for the Secure Keyboard Entry warning: when to show, clear,
-// and locally log. IOKit / Carbon / AppKit stay behind the protocols in
-// SecureEventInputSource.swift so this file can be fast-tested with fakes.
+// and locally log. IOKit / Carbon / AppKit reads live in
+// SecureEventInputSource.swift.
 
 import Foundation
 
@@ -77,35 +77,6 @@ enum SecureKeyboardEntryWarningPolicy {
         (dictationShortcutsEnabled && !dictationUsesModifierKey) || meetingShortcutBlocked
     }
 
-    /// App-activation and flagsChanged hops already queued at stop must not
-    /// revive the 2.5 s poll. The live watch still polls for F-key bindings.
-    static func shouldStartPoll(
-        isWatching: Bool,
-        dictationUsesModifierKey: Bool,
-        dictationShortcutsEnabled: Bool,
-        meetingShortcutBlocked: Bool = false
-    ) -> Bool {
-        isWatching && shouldPoll(
-            dictationUsesModifierKey: dictationUsesModifierKey,
-            dictationShortcutsEnabled: dictationShortcutsEnabled,
-            meetingShortcutBlocked: meetingShortcutBlocked
-        )
-    }
-
-    /// The shortcut-status refresh runs from the menu bar's 1 Hz meeting tick
-    /// and closed-popover updates. Re-check secure input there only when the
-    /// binding snapshot actually changed; binding writes already re-check
-    /// through `.hotkeysDidChange`, and an unconditional check would reset the
-    /// idle poll backoff on every tick.
-    static func shouldReevaluateAfterShortcutStatusRefresh(isWatching: Bool, bindingsChanged: Bool) -> Bool {
-        isWatching && bindingsChanged
-    }
-
-    /// A deferred flagsChanged or activation is a no-op once the watch stopped.
-    static func shouldAcceptWatchCallback(isWatching: Bool) -> Bool {
-        isWatching
-    }
-
     static func meetingKeyDisplay(in registeredBindings: [PhysicalShortcutBinding]) -> String? {
         guard let meeting = registeredBindings.first(where: { $0.action == .meeting }),
               !PhysicalDictationTriggerPreferences.isModifierKey(meeting.binding.keyCode) else { return nil }
@@ -131,12 +102,10 @@ enum SecureKeyboardEntryWarningPolicy {
     }
 
     static func resolveOwnerDisplayName(
-        processID: Int32,
         runningApplicationName: String?,
         processName: String?
     ) -> String? {
-        _ = processID
-        return cleaned(runningApplicationName) ?? cleaned(processName)
+        cleaned(runningApplicationName) ?? cleaned(processName)
     }
 
     static func ownerProcessID(fromConsoleUsers users: [[String: Any]]) -> Int32? {
@@ -169,8 +138,7 @@ enum SecureKeyboardEntryWarningPolicy {
         dictationKeyDisplay: String,
         meetingKeyDisplay: String? = nil,
         selfProcessID: Int32,
-        now: TimeInterval,
-        logInterval: TimeInterval = logInterval
+        now: TimeInterval
     ) -> (SecureEventInputWatchState, SecureKeyboardEntryDecision) {
         let dictationBlocked = dictationShortcutsEnabled && !dictationUsesModifierKey
         if !dictationBlocked && meetingKeyDisplay == nil {
@@ -183,7 +151,7 @@ enum SecureKeyboardEntryWarningPolicy {
         let blocking = snapshot.isEnabled && !heldBySelf
 
         if !blocking {
-            return clearNotice(from: previous, logRelease: previous.visibleNotice != nil, now: now, logInterval: logInterval)
+            return clearNotice(from: previous, logRelease: previous.visibleNotice != nil, now: now)
         }
 
         let key = ownerKey(processID: snapshot.ownerProcessID, displayName: snapshot.ownerDisplayName)
@@ -210,7 +178,7 @@ enum SecureKeyboardEntryWarningPolicy {
             ownerDisplayName: snapshot.ownerDisplayName,
             ownerProcessID: snapshot.ownerProcessID
         )
-        let log = rateLimitedLog(from: previous, event: logEvent, now: now, logInterval: logInterval)
+        let log = rateLimitedLog(from: previous, event: logEvent, now: now)
         var next = previous
         next.visibleNotice = text
         next.noticedOwnerKey = key
@@ -226,8 +194,7 @@ enum SecureKeyboardEntryWarningPolicy {
     private static func clearNotice(
         from previous: SecureEventInputWatchState,
         logRelease: Bool,
-        now: TimeInterval = 0,
-        logInterval: TimeInterval = logInterval
+        now: TimeInterval = 0
     ) -> (SecureEventInputWatchState, SecureKeyboardEntryDecision) {
         guard previous.visibleNotice != nil else {
             return (previous, SecureKeyboardEntryDecision(notice: .unchanged, log: nil))
@@ -242,7 +209,7 @@ enum SecureKeyboardEntryWarningPolicy {
                 ownerDisplayName: previous.lastOwnerDisplayName,
                 ownerProcessID: previous.lastOwnerProcessID
             )
-            log = rateLimitedLog(from: previous, event: event, now: now, logInterval: logInterval)
+            log = rateLimitedLog(from: previous, event: event, now: now)
             if log != nil {
                 next.lastLogKey = logKey(for: event)
                 next.lastLogUptime = now
@@ -254,11 +221,10 @@ enum SecureKeyboardEntryWarningPolicy {
     private static func rateLimitedLog(
         from previous: SecureEventInputWatchState,
         event: SecureKeyboardEntryLogEvent,
-        now: TimeInterval,
-        logInterval: TimeInterval
+        now: TimeInterval
     ) -> SecureKeyboardEntryLogEvent? {
         let key = logKey(for: event)
-        if previous.lastLogKey == key, now - previous.lastLogUptime < logInterval {
+        if previous.lastLogKey == key, now - previous.lastLogUptime < Self.logInterval {
             return nil
         }
         return event

@@ -200,24 +200,9 @@ enum TodayCopy {
         return "\(number) \(value == 1 ? "word" : "words")"
     }
 
-    /// "Thursday, September 24".
-    static func dateLine(for date: Date, locale: Locale = .current, calendar: Calendar = .current) -> String {
-        TodayFormatterCache.string(from: date, template: "EEEEMMMMd", locale: locale, calendar: calendar)
-    }
-
     /// "Thu".
     static func weekdayShort(for date: Date, locale: Locale = .current, calendar: Calendar = .current) -> String {
         TodayFormatterCache.string(from: date, template: "EEE", locale: locale, calendar: calendar)
-    }
-
-    /// "24".
-    static func dayNumber(for date: Date, calendar: Calendar = .current) -> String {
-        "\(calendar.component(.day, from: date))"
-    }
-
-    /// "Sep 24".
-    static func shortDate(for date: Date, locale: Locale = .current, calendar: Calendar = .current) -> String {
-        TodayFormatterCache.string(from: date, template: "MMMd", locale: locale, calendar: calendar)
     }
 
 }

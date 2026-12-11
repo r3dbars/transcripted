@@ -1,6 +1,5 @@
 import Combine
 
-@available(macOS 14.0, *)
 extension TranscriptedAppDelegate {
     func configureCallActivityMonitors() {
         appState.meetingSession.recordingSourceAppProvider = { [weak self] candidate in

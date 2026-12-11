@@ -58,7 +58,7 @@ class ContextCaptureEngine: ObservableObject {
     /// has nothing left to do.
     var pushToTalkPressStoppedTake = false
     private let physicalShortcutDetector = PhysicalShortcutDetector()
-    private var physicalTriggerError: String?
+    private(set) var hotkeyRegistrationError: String?
     struct SecureKeyboardEntryBindingSnapshot: Equatable {
         let dictationUsesModifierKey: Bool
         let dictationShortcutsEnabled: Bool
@@ -98,11 +98,7 @@ class ContextCaptureEngine: ObservableObject {
 
     /// The exact `hotkeyError` text when the shortcut event tap needs
     /// Accessibility, so the menu bar can offer to open that pane.
-    static let accessibilityPermissionErrorMessage = PhysicalShortcutDetector.accessibilityPermissionErrorMessage
-
-    var hotkeyRegistrationError: String? {
-        physicalTriggerError
-    }
+    static let accessibilityPermissionErrorMessage = PhysicalShortcutTriggerStatus.accessibilityPermissionErrorMessage
 
     /// Set by TranscriptedAppDelegate to wire the hotkey to the session controller
     var sessionController: DictationSessionController? {
@@ -134,7 +130,7 @@ class ContextCaptureEngine: ObservableObject {
         tapReinstallRetry.reset()
 
         PhysicalDictationTriggerPreferences.migrateToOneDictationKeyIfNeeded()
-        refreshShortcutDisplays(updateError: false)
+        refreshShortcutDisplays()
         configurePhysicalShortcutDetector()
 
         // Listen for preference changes (from the Settings shortcut rows)
@@ -165,18 +161,15 @@ class ContextCaptureEngine: ObservableObject {
     /// Unregisters the current meeting hotkey and re-registers with latest preferences.
     /// Preserves the event handler — only the key+modifier binding changes.
     private func reRegisterHotkeys() {
-        refreshShortcutDisplays(updateError: false)
+        refreshShortcutDisplays()
         physicalShortcutDetector.remove()
         configurePhysicalShortcutDetector()
         evaluateSecureKeyboardEntry()
     }
 
-    private func refreshShortcutDisplays(updateError: Bool = true) {
+    private func refreshShortcutDisplays() {
         dictationShortcutDisplay = Self.currentDictationShortcutDisplay()
         meetingShortcutDisplay = PhysicalShortcutMatcher.registeredMeetingShortcutDisplay()
-        if updateError {
-            updateHotkeyError()
-        }
     }
 
     private static func currentDictationShortcutDisplay() -> String {
@@ -203,10 +196,9 @@ class ContextCaptureEngine: ObservableObject {
         updateHotkeyError()
         let previousSnapshot = secureKeyboardEntryBindingSnapshot
         let nextSnapshot = refreshSecureKeyboardEntryBindingSnapshot()
-        if SecureKeyboardEntryWarningPolicy.shouldReevaluateAfterShortcutStatusRefresh(
-            isWatching: secureKeyboardEntryMonitor != nil,
-            bindingsChanged: previousSnapshot != nextSnapshot
-        ) {
+        // Only on a binding change: this runs on the 1 Hz meeting tick, and an
+        // unconditional check would reset the idle poll backoff every tick.
+        if secureKeyboardEntryMonitor != nil && previousSnapshot != nextSnapshot {
             evaluateSecureKeyboardEntry()
         }
     }
@@ -217,7 +209,7 @@ class ContextCaptureEngine: ObservableObject {
         // here through reRegisterHotkeys(), so the detector's cache never goes
         // stale — and the per-keystroke tap callback stays free of
         // UserDefaults reads and migration-fallback work.
-        let bindings = Self.currentShortcutBindings()
+        let bindings = PhysicalShortcutMatcher.configuredBindings()
         physicalShortcutDetector.updateShortcutBindings(bindings)
         physicalShortcutDetector.updatePressesPaused(ShortcutRecorderActivity.isCapturingKeys)
         refreshSecureKeyboardEntryBindingSnapshot(bindings: bindings)
@@ -244,13 +236,13 @@ class ContextCaptureEngine: ObservableObject {
             }
         }
 
-        physicalTriggerError = physicalShortcutDetector.install()
-        if let physicalTriggerError {
+        hotkeyRegistrationError = physicalShortcutDetector.install()
+        if let hotkeyRegistrationError {
             EventReporter.shared.capture(
                 level: .warning,
                 engine: "capture",
                 event: "physical_shortcut_trigger_failed",
-                message: physicalTriggerError,
+                message: hotkeyRegistrationError,
                 context: [
                     "dictation_shortcuts_enabled": HotkeyPreferences.dictationShortcutsEnabled() ? "true" : "false",
                     "meeting": PhysicalDictationTriggerPreferences.displayString(for: PhysicalDictationTriggerPreferences.meetingBinding())
@@ -269,17 +261,13 @@ class ContextCaptureEngine: ObservableObject {
         updateAccessibilityRetryMonitor()
     }
 
-    private static func currentShortcutBindings() -> [PhysicalShortcutBinding] {
-        PhysicalShortcutMatcher.configuredBindings()
-    }
-
     private func updateHotkeyError() {
         // One warning at a time: two joined sentences got clipped in the
         // menu bar header. The tap failure comes first; the Fn conflict
         // only matters once shortcuts work at all.
         let dictationShortcutsEnabled = HotkeyPreferences.dictationShortcutsEnabled()
         let functionKeyConflictWarning: String?
-        if physicalTriggerError == nil && dictationShortcutsEnabled {
+        if hotkeyRegistrationError == nil && dictationShortcutsEnabled {
             let pushToTalkBinding = PhysicalDictationTriggerPreferences.pushToTalkBinding()
             // Guard before calling functionKeyConflictWarning(for:), whose
             // default `systemAction` parameter eagerly runs a synchronous
@@ -295,7 +283,7 @@ class ContextCaptureEngine: ObservableObject {
             functionKeyConflictWarning = nil
         }
         let nextError = PhysicalShortcutTriggerStatus.bannerMessage(
-            registrationError: physicalTriggerError,
+            registrationError: hotkeyRegistrationError,
             dictationShortcutsEnabled: dictationShortcutsEnabled,
             functionKeyConflictWarning: functionKeyConflictWarning
         )
@@ -305,7 +293,7 @@ class ContextCaptureEngine: ObservableObject {
     }
 
     private func updateAccessibilityRetryMonitor() {
-        guard PhysicalShortcutTriggerStatus.retriesAfterAccessibilityGrant(registrationError: physicalTriggerError) else {
+        guard PhysicalShortcutTriggerStatus.retriesAfterAccessibilityGrant(registrationError: hotkeyRegistrationError) else {
             accessibilityRetryTask?.cancel()
             accessibilityRetryTask = nil
             return
@@ -346,7 +334,7 @@ class ContextCaptureEngine: ObservableObject {
 
     private func handlePhysicalShortcut(_ action: PhysicalShortcutAction, phase: PhysicalShortcutPhase) {
         // Releases and combo drops still run, so a take already started can end.
-        guard PhysicalShortcutMatcher.shouldRoute(action, phase: phase, isHotkeyRoutingActive: isHotkeyRoutingActive) else {
+        guard phase != .press || isHotkeyRoutingActive else {
             return
         }
         switch (action, phase) {
@@ -386,7 +374,6 @@ class ContextCaptureEngine: ObservableObject {
     }
 
     private func handlePhysicalMeetingPress() {
-        guard isHotkeyRoutingActive else { return }
         guard shouldAcceptHotkeyAction(.meeting) else {
             EventReporter.shared.capture(
                 level: .info,

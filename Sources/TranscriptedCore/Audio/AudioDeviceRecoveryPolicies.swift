@@ -5,20 +5,7 @@ import QuartzCore
 
 // MARK: - Recovery Tuning
 
-/// Single named surface for the mic-path and system-audio-path bounded
-/// recovery tuning constants. Before this type existed the two paths carried
-/// separate, unlinked numbers — `Audio.maxRecoveryAttempts` /
-/// `Audio.recoveryCooldown` here, `SCKAudioCapture.maxRecoveryAttempts` /
-/// `SCKAudioCapture.bufferStallTimeoutSeconds` in `SCKAudioCapture.swift` —
-/// with nothing showing they tune the same kind of problem. Consolidating
-/// them here makes the relationship (and the current asymmetry) visible.
-///
-/// Every value below is unchanged from before this type existed — this is a
-/// mechanism unification, not a tuning change. `SystemAudio.maxRecoveryAttempts`
-/// staying at 1 instead of matching `Mic.maxRecoveryAttempts` is a deliberate
-/// gap: SCK's bounded recovery restarts an entire ScreenCaptureKit stream
-/// (heavier than reinstalling a mic tap), so raising it is a follow-up
-/// decision, not part of this parity pass.
+/// Mic-path bounded recovery tuning constants.
 enum AudioRecoveryTuning {
     /// Tuning for `Audio`'s mic-path watchdog + `recoverFromDeviceChange`.
     enum Mic {
@@ -28,16 +15,6 @@ enum AudioRecoveryTuning {
         static let stallTimeoutSeconds: TimeInterval = 3.0
         /// Matches `Audio.recoveryCooldown` — minimum seconds between recovery attempts.
         static let recoveryCooldownSeconds: TimeInterval = 5.0
-    }
-
-    /// Tuning for `SCKAudioCapture`'s bounded mid-recording stream recovery.
-    enum SystemAudio {
-        /// Matches `SCKAudioCapture.maxRecoveryAttempts`.
-        static let maxRecoveryAttempts = 1
-        /// Matches `SCKAudioCapture.bufferStallTimeoutSeconds` — how long the
-        /// buffer watchdog waits with no buffers before treating the stream
-        /// as stalled.
-        static let stallTimeoutSeconds: CFTimeInterval = 5
     }
 }
 
@@ -49,12 +26,6 @@ enum AudioRecoveryTuning {
 enum MicCaptureRestartReason {
     case deviceChange
     case processingChange
-}
-
-enum MicRecoveryReadinessPolicy {
-    static func deliveredNewBuffer(before: Int, after: Int) -> Bool {
-        after > before
-    }
 }
 
 /// When a device-change recovery should try the built-in mic before the
@@ -121,9 +92,7 @@ enum MicInPlaceRestartPolicy {
 
 /// What to do after the meeting mic engine posts
 /// `AVAudioEngineConfigurationChange`. Switching the Mac's output or default
-/// device stops the engine. Before this observer existed only the watchdog
-/// noticed, after its 3s stall check on a 2s timer, so each switch lost up to
-/// ~5s of the user's voice.
+/// device stops the engine.
 enum MicEngineConfigurationChangePolicy {
     enum Decision: Equatable {
         /// Not the live meeting graph, or the recording is over or asleep.
@@ -239,8 +208,7 @@ enum MicWriteFormatPolicy {
 
 /// What the mic writer does once `maxConsecutiveWriteErrors` writes in a row
 /// failed for a reason other than a format mismatch (that one recovers via
-/// `MicWriteFormatPolicy`). Before this every such cap ended the whole
-/// meeting (`mic_write_failed`, APPLE-MACOS-2D), system audio included.
+/// `MicWriteFormatPolicy`).
 ///
 /// A dead writer is usually tied to its file (a handle that went bad, a
 /// per-file limit), so a fresh recovery segment is the first answer. Only a
@@ -289,25 +257,6 @@ enum MicRecoveryGapAnchorPolicy {
     }
 }
 
-enum MicRecoveryRetryPolicy {
-    static func shouldResetMeetingSelectionBeforeRetry(
-        for reason: MicCaptureRestartReason
-    ) -> Bool {
-        switch reason {
-        case .deviceChange:
-            return true
-        case .processingChange:
-            return false
-        }
-    }
-}
-
-enum MicDeviceSwitchCountingPolicy {
-    static func counts(reason: MicCaptureRestartReason, afterSystemWake: Bool) -> Bool {
-        reason == .deviceChange && !afterSystemWake
-    }
-}
-
 /// `installTap` raises an Objective-C exception, which Swift cannot catch,
 /// when its format no longer matches the input node. AirPods can switch from
 /// 48 kHz to their 24 kHz call profile between graph validation and the tap
@@ -316,16 +265,6 @@ enum MicTapFormatPolicy {
     static func stillMatches(expected: AVAudioFormat, current: AVAudioFormat) -> Bool {
         expected.sampleRate == current.sampleRate
             && expected.channelCount == current.channelCount
-    }
-}
-
-enum MicWatchdogArmingPolicy {
-    static func shouldArm(afterNonemptyBufferCount bufferCount: Int) -> Bool {
-        bufferCount == 1
-    }
-
-    static func shouldArmAfterSuccessfulStart(watchdogIsArmed: Bool) -> Bool {
-        !watchdogIsArmed
     }
 }
 
@@ -364,13 +303,9 @@ enum MicWatchdogSessionPolicy {
 }
 
 /// What the mic watchdog does once `maxRecoveryAttempts` recoveries in a row
-/// have failed. Before this policy it always stopped the whole recording,
-/// which ended a meeting whose system audio (the other people on the call)
-/// was still recording fine: the main cause of
-/// `meeting_capture_stopped_under_controller` with `quality_reason`
-/// `device_switches` and a `recovery_attempt_bucket` of `4_9`.
+/// have failed.
 ///
-/// Now a lost mic only ends the recording when there is no healthy system
+/// A lost mic only ends the recording when there is no healthy system
 /// audio left to keep. Otherwise the meeting carries on with system audio
 /// and the watchdog keeps trying to bring the mic back on a slower cooldown,
 /// so a headset that reconnects (or the built-in mic, which recovery tries

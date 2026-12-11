@@ -1,13 +1,8 @@
 // ReDimNet2Embedder.swift
 // The default voiceprint: ReDimNet2 b4 by Palabra.ai (MIT; builds on ID R&D's ReDimNet),
-// weights trained on VoxCeleb2 (CC BY 4.0; credits in THIRD_PARTY_LICENSES.md),
-// converted to a fused Core ML model (raw 16 kHz audio -> 192-dim vector) by
-// scripts/voiceprint/convert/redimnet_slim.py.
-//
-// The voiceprint bake-off picked it over WeSpeaker ResNet34 (the diarizer's own
-// embedding, used before): on call audio it recognizes 83.0% vs 74.6% of same-person
-// pairs at 1 false accept in 1,000, and names 85.8% vs 70.2% of people in a
-// 334-person lineup with zero wrong names (Tools/SpeakerEvalHarness/VOICEPRINT_RESULTS.md).
+// weights trained on VoxCeleb2 (CC BY 4.0; credits in
+// Resources/THIRD_PARTY_LICENSES.md), converted to a fused Core ML model
+// (raw 16 kHz audio -> 192-dim vector).
 //
 // The model is a multifunction package, one fixed-length function per input length
 // (1, 2, 4 and 8 s, fp16): a single flexible-length graph re-plans on every length

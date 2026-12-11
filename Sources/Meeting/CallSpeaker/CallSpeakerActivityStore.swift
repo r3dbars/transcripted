@@ -56,14 +56,6 @@ struct CallSpeakerActivityStore: Sendable {
     var count: Int { entries.count }
     var storedTimelineSegmentCount: Int { entries.reduce(0) { $0 + ($1.timeline?.segmentCount ?? 0) } }
 
-    mutating func put(_ activity: CallSpeakerActivity, recordingStartedAt: Date) {
-        drop(recordingStartedAt: recordingStartedAt)
-        entries.append(Entry(recordingStartedAt: recordingStartedAt, activity: activity, observation: nil))
-        if entries.count > capacity {
-            entries.removeFirst(entries.count - capacity)
-        }
-    }
-
     mutating func put(_ observation: CallSpeakerObservedActivity, recordingStartedAt: Date) {
         drop(recordingStartedAt: recordingStartedAt)
         entries.append(Entry(recordingStartedAt: recordingStartedAt, activity: nil, observation: observation))

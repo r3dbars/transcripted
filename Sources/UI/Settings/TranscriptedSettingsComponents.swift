@@ -11,13 +11,6 @@ import SwiftUI
 /// analytics toggle's own transition event needs `persist` before `track` on
 /// enable (and the reverse on disable) — that site is intentionally left as a
 /// hand-written `Binding(get:set:)` rather than routed through this helper.
-///
-/// Centralizes the "read local mirror -> track telemetry -> persist to
-/// preferences" triple that `TranscriptedSettingsView` otherwise hand-writes
-/// at each settings toggle/picker site. Sites with branching, multi-step, or
-/// order-dependent side effects beyond a single trailing closure are left as
-/// hand-written `Binding(get:set:)` blocks rather than forced through this
-/// helper.
 @MainActor
 func persistedSettingsBinding<Value>(
     _ state: Binding<Value>,
@@ -98,70 +91,29 @@ enum SettingsInteractionPalette {
 }
 
 struct SettingsHoverButtonStyle: ButtonStyle {
-    let tone: SettingsInteractionTone
-    let cornerRadius: CGFloat
-    let normalFill: Color
-    let normalStroke: Color
-    let hoverFill: Color?
-    let pressedFill: Color?
-    let hoverStroke: Color?
-    let lineWidth: CGFloat
-
-    init(
-        tone: SettingsInteractionTone = .neutral,
-        cornerRadius: CGFloat = DesignTokens.Radius.control,
-        normalFill: Color = .clear,
-        normalStroke: Color = .clear,
-        hoverFill: Color? = nil,
-        pressedFill: Color? = nil,
-        hoverStroke: Color? = nil,
-        lineWidth: CGFloat = 1
-    ) {
-        self.tone = tone
-        self.cornerRadius = cornerRadius
-        self.normalFill = normalFill
-        self.normalStroke = normalStroke
-        self.hoverFill = hoverFill
-        self.pressedFill = pressedFill
-        self.hoverStroke = hoverStroke
-        self.lineWidth = lineWidth
-    }
+    var tone: SettingsInteractionTone = .neutral
+    var normalFill: Color = .clear
+    var normalStroke: Color = .clear
+    var hoverFill: Color? = nil
 
     func makeBody(configuration: Configuration) -> Body {
-        Body(
-            configuration: configuration,
-            tone: tone,
-            cornerRadius: cornerRadius,
-            normalFill: normalFill,
-            normalStroke: normalStroke,
-            hoverFill: hoverFill,
-            pressedFill: pressedFill,
-            hoverStroke: hoverStroke,
-            lineWidth: lineWidth
-        )
+        Body(configuration: configuration, style: self)
     }
 
     struct Body: View {
         let configuration: Configuration
-        let tone: SettingsInteractionTone
-        let cornerRadius: CGFloat
-        let normalFill: Color
-        let normalStroke: Color
-        let hoverFill: Color?
-        let pressedFill: Color?
-        let hoverStroke: Color?
-        let lineWidth: CGFloat
+        let style: SettingsHoverButtonStyle
 
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @State private var isHovering = false
 
         var body: some View {
-            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
             configuration.label
                 .frame(minHeight: LibraryTokens.minimumHitTarget)
                 .background(shape.fill(fillColor))
-                .overlay(shape.strokeBorder(strokeColor, lineWidth: lineWidth))
+                .overlay(shape.strokeBorder(strokeColor, lineWidth: 1))
                 .contentShape(shape)
                 .opacity(isEnabled ? 1 : 0.55)
                 .onHover { isHovering = $0 }
@@ -170,27 +122,25 @@ struct SettingsHoverButtonStyle: ButtonStyle {
         }
 
         private var fillColor: Color {
-            guard isEnabled else { return normalFill.opacity(0.65) }
+            guard isEnabled else { return style.normalFill.opacity(0.65) }
             if configuration.isPressed {
-                return pressedFill ?? SettingsInteractionPalette.pressedFill(for: tone)
+                return SettingsInteractionPalette.pressedFill(for: style.tone)
             }
             if isHovering {
-                return hoverFill ?? SettingsInteractionPalette.hoverFill(for: tone)
+                return style.hoverFill ?? SettingsInteractionPalette.hoverFill(for: style.tone)
             }
-            return normalFill
+            return style.normalFill
         }
 
         private var strokeColor: Color {
-            guard isEnabled else { return normalStroke.opacity(0.5) }
+            guard isEnabled else { return style.normalStroke.opacity(0.5) }
             if configuration.isPressed || isHovering {
-                return hoverStroke ?? SettingsInteractionPalette.hoverStroke(for: tone)
+                return SettingsInteractionPalette.hoverStroke(for: style.tone)
             }
-            return normalStroke
+            return style.normalStroke
         }
     }
 }
-
-
 
 struct SettingsInlineActionButton: View {
     let title: String
@@ -225,18 +175,7 @@ struct SettingsInlineActionButton: View {
             minimumHeight: LibraryTokens.minimumHitTarget
         ))
         .controlSize(.small)
-        .settingsAutomationIdentifier(automationIdentifier)
-    }
-}
-
-private extension View {
-    @ViewBuilder
-    func settingsAutomationIdentifier(_ identifier: String?) -> some View {
-        if let identifier {
-            accessibilityIdentifier(identifier)
-        } else {
-            self
-        }
+        .homeAutomationIdentifier(automationIdentifier)
     }
 }
 

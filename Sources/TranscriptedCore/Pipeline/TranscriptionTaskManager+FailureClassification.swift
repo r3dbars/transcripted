@@ -22,14 +22,6 @@ extension TranscriptionTaskManager {
     /// through the per-flow `PipelineFailureDisplayCopy` table, instead of
     /// re-deriving the failure bucket by string-matching the diagnostic
     /// message it just produced.
-    ///
-    /// One deliberate behavior change from the old string-matching chains:
-    /// a typed `PipelineError.modelInferenceFailed` produces the diagnostic
-    /// "<model> inference failed", which the old chains failed to match
-    /// (they only looked for "transcription inference failed"), silently
-    /// dropping typed inference failures to the generic fallback copy. The
-    /// kind-routed table now shows the inference-specific copy for both the
-    /// typed and text-classified paths.
     static func failurePresentation(for error: Error, flow: PipelineFailureDisplayCopy.Flow) -> FailurePresentation {
         let classification = failureClassification(for: error)
         return FailurePresentation(
@@ -41,27 +33,8 @@ extension TranscriptionTaskManager {
 
     /// Typed classification to PERSIST as `FailedTranscription.errorKind` —
     /// deliberately narrower than `safeFailureDiagnosticMessage(for:)`.
-    ///
-    /// This only returns non-nil when `error` is a genuine `PipelineError`
-    /// case with the typed error actually in hand (excluding `.unknown`,
-    /// which just wraps free text). Every other error — including any
-    /// `PipelineError.unknown` — returns nil here, even though
-    /// `safeFailureDiagnosticMessage` classifies a much broader set of
-    /// free-form `NSError`/`localizedDescription` text for the *display*
-    /// message. That broad text net must never leak into what gets
-    /// persisted as `errorKind`: `FailedTranscription.isRetryable` and
-    /// `MeetingFailureKind` trust `errorKind` over the legacy string
-    /// fallback, and the legacy fallback's keyword net (in
-    /// `FailedTranscription.legacyPipelineError` / `MeetingFailureKind
-    /// .classify(message:)`) is intentionally much narrower than the
-    /// display-message net — e.g. a raw CoreAudio `-50` NSError's
-    /// description contains "avfaudio"/"coreaudio", which the display-message
-    /// fallback recognizes as invalid-audio-format, but which the legacy
-    /// retry-classification net does not, so on `main` that failure stayed
-    /// retryable and bucketed as unexpected rather than becoming permanently
-    /// non-retryable. Returning nil here for text-routed errors preserves
-    /// that behavior: the caller keeps using the (unchanged) legacy fallback
-    /// for anything that didn't arrive as a typed `PipelineError`.
+    /// Non-nil only for a genuine typed `PipelineError` (not `.unknown`): the broad
+    /// display text net must never leak into persisted `errorKind`, which retry logic trusts.
     public static func failureKind(for error: Error) -> PipelineErrorKind? {
         guard let pipelineError = error as? PipelineError else { return nil }
         switch pipelineError {
@@ -80,15 +53,7 @@ extension TranscriptionTaskManager {
         case .modelNotLoaded:
             return .modelNotLoaded
         case .modelInferenceFailed:
-            // NOTE: legacy text classification would bucket an underlying
-            // message naming a diarization model (e.g. "PyAnnote") as
-            // `.diarizationFailed` instead. No current throw site passes a
-            // diarization model name through `.modelInferenceFailed` — every
-            // call site here is a transcription-model failure — so this is a
-            // latent divergence, not an active one. If a diarization engine
-            // ever starts throwing `.modelInferenceFailed`, this should
-            // switch on the model name the same way the legacy text path
-            // does, rather than assuming transcription.
+            // Every current throw site is a transcription-model failure.
             return .transcriptionInferenceFailed
         case .saveFailed:
             return .saveFailed
@@ -122,9 +87,6 @@ extension TranscriptionTaskManager {
             case .modelNotLoaded(let model):
                 return (.modelNotLoaded, "\(model) model not loaded")
             case .modelInferenceFailed(let model, _):
-                // Assumes transcription, like failureKind(for:) — see the NOTE
-                // there about the latent diarization-model-name divergence from
-                // the legacy text net. Display copy inherits the same assumption.
                 return (.transcriptionInferenceFailed, "\(model) inference failed")
             case .saveFailed:
                 return (.saveFailed, "Failed to save transcript")
@@ -136,20 +98,12 @@ extension TranscriptionTaskManager {
         return failureClassification(forText: error.localizedDescription)
     }
 
-    /// A saved language needs a compatible engine. Keep this legacy internal
-    /// name while persisted Whisper-era diagnostics continue to classify.
-    static let languageNeedsWhisperModelMessage = PipelineFailureDisplayCopy.languageModelGuidance
-
-    private static func isLanguageNeedsWhisperModelText(_ normalized: String) -> Bool {
-        PipelineFailureDisplayCopy.isLanguageModelGuidance(normalized)
-    }
-
     private static func displayMessage(
         for classification: (kind: PipelineErrorKind, message: String),
         flow: PipelineFailureDisplayCopy.Flow
     ) -> String {
-        if classification.message == languageNeedsWhisperModelMessage {
-            return languageNeedsWhisperModelMessage
+        if classification.message == PipelineFailureDisplayCopy.languageModelGuidance {
+            return PipelineFailureDisplayCopy.languageModelGuidance
         }
         return PipelineFailureDisplayCopy.message(for: classification.kind, flow: flow)
     }
@@ -163,8 +117,8 @@ extension TranscriptionTaskManager {
 
         // Checked before the inference bucket below, which would otherwise
         // file this under "whisper" and show a vague model failure.
-        if isLanguageNeedsWhisperModelText(normalized) {
-            return (.pipelineFailed, languageNeedsWhisperModelMessage)
+        if PipelineFailureDisplayCopy.isLanguageModelGuidance(normalized) {
+            return (.pipelineFailed, PipelineFailureDisplayCopy.languageModelGuidance)
         }
 
         if normalized.contains(anyOf: [

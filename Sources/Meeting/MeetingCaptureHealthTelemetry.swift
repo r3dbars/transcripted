@@ -49,22 +49,6 @@ enum MeetingCaptureHealthTelemetry {
         return live ?? atCaptureStop
     }
 
-    /// Capture stopped. Stopping resets capture's system-audio status and
-    /// clears the controller's warnings, so when the controller was still
-    /// recording (the stop came from underneath it) the evidence is read and
-    /// stashed first, then the live warnings are torn down.
-    static func captureStopped<Evidence, TearDown>(
-        whileRecording: Bool,
-        readEvidence: () -> Evidence,
-        stashEvidence: (Evidence) -> Void,
-        tearDown: () -> TearDown
-    ) -> TearDown {
-        if whileRecording {
-            stashEvidence(readEvidence())
-        }
-        return tearDown()
-    }
-
     /// The evidence a stop snapshot uses: the live values, falling back to
     /// what was stashed when capture stopped underneath the controller.
     static func stopSnapshotEvidence<Status: Equatable>(
@@ -95,9 +79,7 @@ enum MeetingCaptureHealthTelemetry {
         let captureQuality: String
         let audioGaps: Int
         let deviceSwitches: Int
-        /// `RecordingHealthInfo.QualityReason` raw value: why the grade is
-        /// what it is. Defaulted so fixtures that only care about the grade
-        /// keep compiling.
+        /// `RecordingHealthInfo.QualityReason` raw value.
         var qualityReason: String = "none"
     }
 

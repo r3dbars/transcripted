@@ -86,7 +86,6 @@ enum HomeMeetingActionTelemetry {
             case let .agentPrompt(promptKind, result):
                 ActivationTelemetry.trackAgentPromptAction(
                     promptKind: promptKind,
-                    actionKind: .copied,
                     agentTarget: .localAgent,
                     surface: .homeRow,
                     result: result,
@@ -94,18 +93,5 @@ enum HomeMeetingActionTelemetry {
                 )
             }
         }
-    }
-}
-
-/// What Home reports after a failed meeting row is cleaned up. Clearing a
-/// failed row deletes its saved audio, so it's reported as a deletion, never
-/// as a dismissal.
-enum HomeFailedMeetingCleanupTelemetry {
-    static let workflowKind: ActivationTelemetry.WorkflowKind = .failedMeetingRetry
-    static let stage = "retry_available"
-    static let reasonKind: ActivationTelemetry.WorkflowAbandonmentReasonKind = .deleted
-
-    static func priorReadyState(canRetry: Bool) -> String {
-        canRetry ? "retry_ready" : "retry_blocked"
     }
 }

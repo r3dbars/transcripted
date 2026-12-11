@@ -3,8 +3,7 @@
 # scripts/release/sign-release.sh. Source this file; it only defines constants
 # and functions.
 #
-# The caller sets APP_NAME, APP_BUNDLE, BUILD_DIR, DMG_NAME and, for
-# create_release_dmg, TRANSCRIPTED_HEADLESS_PACKAGE_SMOKE (0 or 1).
+# The caller sets APP_NAME, APP_BUNDLE, BUILD_DIR and DMG_NAME.
 #
 # build-beta.sh signs inline (local and un-notarized test builds). The Release
 # Candidate workflow builds an unsigned app in a job with no secrets and calls
@@ -248,16 +247,7 @@ create_release_dmg() {
     echo "Creating DMG..."
     rm -f "$BUILD_DIR/$DMG_NAME"
 
-    if [ "$TRANSCRIPTED_HEADLESS_PACKAGE_SMOKE" = "1" ]; then
-        # Exercise the real signed payload and disk-image assembly without driving
-        # Finder. Keep the staging folder as local evidence. This intentionally does
-        # not prove the distribution install-window layout or notarization.
-        HEADLESS_DMG_STAGE="$(mktemp -d "$BUILD_DIR/dmg-headless.XXXXXX")"
-        ditto "$APP_BUNDLE" "$HEADLESS_DMG_STAGE/$APP_NAME.app"
-        ln -s /Applications "$HEADLESS_DMG_STAGE/Applications"
-        hdiutil create -volname "$DMG_VOLUME_NAME" -srcfolder "$HEADLESS_DMG_STAGE" \
-            -format UDZO "$BUILD_DIR/$DMG_NAME"
-    elif command -v create-dmg >/dev/null 2>&1; then
+    if command -v create-dmg >/dev/null 2>&1; then
         DMG_BG_FLAGS=()
         if [ -f "$DMG_BACKGROUND_PATH" ]; then
             DMG_BG_FLAGS+=(--background "$DMG_BACKGROUND_PATH")

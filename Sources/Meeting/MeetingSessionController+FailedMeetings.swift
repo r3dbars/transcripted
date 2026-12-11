@@ -1,13 +1,11 @@
 // MeetingSessionController+FailedMeetings.swift
-// Failed-meeting forwarders kept on the controller for UI callers, and the
-// FailedMeetingStore factory.
+// Unexpected-stop archiving and the FailedMeetingStore factory.
 
 import AppKit
 import Combine
 import Foundation
 import TranscriptedCore
 
-@available(macOS 14.0, *)
 @MainActor
 extension MeetingSessionController {
     /// The capture is already closed; archiving must not hold its start gate or
@@ -47,22 +45,6 @@ extension MeetingSessionController {
                 )
             }
         )
-    }
-
-    // Full implementation moved to FailedMeetingStore.swift (audit
-    // 2026-07-08 wave 2, W2-B). This forwarder keeps the public signature
-    // controller callers (Settings/Home UI) already depend on.
-    @discardableResult
-    func retryFailedMeeting(id: UUID) -> Bool {
-        failedMeetingStore.retryFailedMeeting(id: id)
-    }
-
-    // Full implementations moved to FailedMeetingStore.swift (audit
-    // 2026-07-08 wave 2, W2-B). These forwarders keep the public signatures
-    // controller callers (Settings/Home UI) already depend on.
-    @discardableResult
-    func deleteFailedMeeting(id: UUID) -> Bool {
-        failedMeetingStore.deleteFailedMeeting(id: id)
     }
 
     private func prepareStoppedAudioRecoveryForRetry(failedMeetingID: UUID) {
@@ -131,9 +113,4 @@ extension MeetingSessionController {
             }
         )
     }
-
-    // preserveFailedMeetingForRetry, refreshTimedOutFailedMeetingAudio, and
-    // scheduleFailedAudioCompression moved to FailedMeetingStore.swift
-    // (audit 2026-07-08 wave 2, W2-B). Call sites now go through
-    // `failedMeetingStore.`.
 }

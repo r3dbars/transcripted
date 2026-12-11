@@ -1,6 +1,5 @@
 import Foundation
 
-@available(macOS 14.0, *)
 extension MeetingPromptOverlayPromptState {
     init(_ state: MeetingOverlayController.OverlayState) {
         switch state {

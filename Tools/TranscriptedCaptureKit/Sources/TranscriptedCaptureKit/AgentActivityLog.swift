@@ -1,8 +1,8 @@
 // AgentActivityLog.swift
 //
-// SYNCED COPY — byte-identical in Sources/Support/ (the app) and
-// Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/ (the MCP
-// helper). `scripts/dev/check-synced-copies.py` enforces it.
+// Shared source: the app build compiles this same file into its own module
+// (scripts/entrypoints/lib/swiftc-app-args.sh), and the MCP helper and the
+// CLI get it through TranscriptedCaptureKit. There is one copy.
 //
 // The local record of what AI tools asked Transcripted for. The MCP helper
 // appends one line per tool call; the app reads the newest lines for the

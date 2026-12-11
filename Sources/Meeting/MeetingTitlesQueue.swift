@@ -74,9 +74,6 @@ final class MeetingTitlesQueue {
         case engineUnavailable
     }
 
-    typealias JobRunner = @Sendable (MeetingTitlesJob, any MeetingTitlesEngineHost, MeetingTitlesJobRunner.Hooks) async
-        -> MeetingTitlesJobResult
-
     private let host: any MeetingTitlesEngineHost
     private let environment: Environment
     private(set) var pending: [MeetingTitlesJob] = []
@@ -98,7 +95,6 @@ final class MeetingTitlesQueue {
     private var runningJob: Task<MeetingTitlesJobResult, Never>?
     /// The meeting `runningJob` is working on.
     private var running: MeetingTitlesJob?
-    private let jobRunner: JobRunner
     /// When something was last seen busy (`environment.now`).
     private(set) var lastBusyAt: TimeInterval?
     private var wasBusy = false
@@ -109,13 +105,10 @@ final class MeetingTitlesQueue {
     /// is left. Anything newly queued ends it early.
     private var powerWait: Task<Void, Never>?
 
-    init(host: any MeetingTitlesEngineHost, environment: Environment, jobRunner: JobRunner? = nil) {
+    init(host: any MeetingTitlesEngineHost, environment: Environment) {
         self.host = host
         self.environment = environment
-        self.jobRunner = jobRunner ?? { job, host, hooks in await MeetingTitlesJobRunner.run(job, host: host, hooks: hooks) }
     }
-
-    var isDraining: Bool { drainTask != nil }
 
     /// A just-saved meeting goes to the front, replacing any older job for
     /// the same file (held ones included). A later save with no evidence of
@@ -186,11 +179,6 @@ final class MeetingTitlesQueue {
         changedRetries.removeAll()
         runningJob?.cancel()
         powerWait?.cancel()
-    }
-
-    /// Waits for the current drain to end (tests and the lab check).
-    func waitUntilIdle() async {
-        while let task = drainTask { await task.value }
     }
 
     // MARK: - Busy
@@ -479,7 +467,6 @@ final class MeetingTitlesQueue {
     /// `runningPollInterval` is the backstop for busy sources without one.
     private func runWatched(_ job: MeetingTitlesJob) async -> MeetingTitlesJobResult {
         let host = self.host
-        let runner = jobRunner
         let hooks = MeetingTitlesJobRunner.Hooks(
             isAwaitingSpeakerReview: { [weak self] url, captureID in
                 await self?.isAwaitingSpeakerReview(url, captureID) ?? false
@@ -489,7 +476,7 @@ final class MeetingTitlesQueue {
             },
             summaryOptions: environment.summaryOptions()
         )
-        let task = Task.detached(priority: .utility) { await runner(job, host, hooks) }
+        let task = Task.detached(priority: .utility) { await MeetingTitlesJobRunner.run(job, host: host, hooks: hooks) }
         runningJob = task
         running = job
         let watcher = Task { [weak self] in

@@ -31,7 +31,7 @@ enum MeetingSpeakerSeparation {
             // Count people, not names: an invitee with only an email that
             // doesn't read as a name still talks, and a miscount of 1 would
             // fold every remote voice into one speaker.
-            let count = await MeetingInviteeCalendarReader.shared.invitedPeopleCount(recordingStart: recordingStart)
+            let count = await MeetingInviteeCalendarReader.shared.invitees(recordingStart: recordingStart)?.invitedPeople
             invitedPeople = (count ?? 0) > 0 ? count : nil
         }
         let expectedPeople = CallRosterCuePolicy.expectedPeople(invitedPeople: invitedPeople, cue: rosterCue)
@@ -52,7 +52,7 @@ enum MeetingCalendarNaming {
     ) async -> SpeakerNamingPolicy.LineupRequest {
         var names: [String] = []
         if let recordingStart {
-            names = await MeetingInviteeCalendarReader.shared.inviteeNames(recordingStart: recordingStart)
+            names = await MeetingInviteeCalendarReader.shared.invitees(recordingStart: recordingStart)?.names ?? []
         }
         return SpeakerNamingPolicy.LineupRequest(
             invitedNames: names,

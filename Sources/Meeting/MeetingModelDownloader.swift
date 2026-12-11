@@ -1,15 +1,6 @@
-// MeetingModelDownloader.swift
-// Gates the meeting pipeline on the STT + diarization models being loaded.
-// Delegates the actual download work to TranscriptedCore (DiarizationService
-// initializes the offline PyAnnote + WeSpeaker path required by meeting
-// transcripts) and the app's selected speech-to-text router.
-// This file only coordinates the two calls and surfaces a single await point
-// for the session controller.
-
 import Foundation
 import TranscriptedCore
 
-@available(macOS 14.0, *)
 @MainActor
 final class MeetingModelDownloader {
 

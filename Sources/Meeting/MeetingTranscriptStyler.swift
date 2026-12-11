@@ -286,13 +286,6 @@ enum MeetingTranscriptStyler {
             || body.contains("\n## Transcript")
     }
 
-    private static func parseDocument(_ raw: String, fallbackURL: URL) -> ParsedDocument? {
-        guard let frontmatter = TranscriptFrontmatter.document(in: raw) else {
-            return nil
-        }
-        return parseDocument(frontmatter, fallbackURL: fallbackURL)
-    }
-
     private static func parseDocument(
         _ frontmatter: TranscriptFrontmatterDocument,
         fallbackURL: URL

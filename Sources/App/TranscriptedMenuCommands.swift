@@ -56,3 +56,35 @@ struct TranscriptedMenuCommands: Commands {
         TranscriptedMenuCommandCatalog.perform(action, on: appDelegate)
     }
 }
+
+extension TranscriptedMenuCommandCatalog {
+    /// The navigation source the app-menu Settings item (⌘, and the Settings
+    /// scene's fallback button) reports.
+    static let appMenuSource = "app_menu"
+    /// The navigation source every other menu command reports.
+    static let menuCommandSource = "menu_command"
+
+    /// Routes one menu action to the app delegate. ⌘, closes the menu bar
+    /// popover first, then opens the real Settings window on General; it never
+    /// shows SwiftUI's own Settings scene.
+    @MainActor
+    static func perform(_ action: Action, on host: TranscriptedAppDelegate) {
+        switch action {
+        case .openSettings:
+            host.closePopover()
+            host.showSettingsWindow(page: .general, source: appMenuSource)
+        case .startDictation:
+            host.startDictationFromSettings()
+        case .toggleMeetingRecording:
+            host.toggleMeetingRecordingFromMenu()
+        case .importAudio:
+            host.importAudioFileFromSettings()
+        case let .openPage(page):
+            host.showSettingsWindow(page: page, source: menuCommandSource)
+        case .findCaptures:
+            host.focusHomeFindFromMenu(source: menuCommandSource)
+        case .findSpeaker:
+            host.focusSpeakerSearchFromMenu(source: menuCommandSource)
+        }
+    }
+}

@@ -61,64 +61,6 @@ enum MeetingInputDeviceSelectionPolicy {
         case sampleRateMismatch = "sample_rate_mismatch"
     }
 
-    /// Automatic mode isolates the call app's Bluetooth mic. An explicit host
-    /// preference may instead preserve the macOS input for this recording.
-    static func selectionForMeetingStart(
-        defaultInput: MeetingAudioDevice,
-        defaultOutput: MeetingAudioDevice?,
-        availableInputs: [MeetingAudioDevice],
-        mode: MeetingInputDeviceSelectionMode = .automatic,
-        preferredInputID: AudioDeviceID? = nil,
-        lidClosed: Bool = false
-    ) -> MeetingInputDeviceSelection {
-        selection(
-            defaultInput: defaultInput,
-            defaultOutput: defaultOutput,
-            availableInputs: availableInputs,
-            mode: mode,
-            preferredInputID: preferredInputID,
-            lidClosed: lidClosed
-        )
-    }
-
-    static func shouldAttemptBuiltInStabilization(
-        routeWasUnstable: Bool,
-        selectedInput: MeetingAudioDevice,
-        stabilizationAlreadyAttempted: Bool
-    ) -> Bool {
-        routeWasUnstable
-            && (selectedInput.transport == .bluetooth || selectedInput.transport == .bluetoothLE)
-            && !stabilizationAlreadyAttempted
-    }
-
-    static func selectionAfterStabilizationAttempt(
-        pinnedSelection: MeetingInputDeviceSelection,
-        attemptedSelection: MeetingInputDeviceSelection,
-        outcome: CaptureRouteStabilizationOutcome
-    ) -> MeetingInputDeviceSelection {
-        outcome == .switchedToBuiltIn ? attemptedSelection : pinnedSelection
-    }
-
-    static func selectionAfterApplicationAttempt(
-        currentSelection: MeetingInputDeviceSelection?,
-        attemptedSelection: MeetingInputDeviceSelection,
-        didApplySelection: Bool
-    ) -> MeetingInputDeviceSelection? {
-        didApplySelection ? attemptedSelection : currentSelection
-    }
-
-    static func shouldAbortMeetingStart(
-        after outcome: CaptureRouteStabilizationOutcome
-    ) -> Bool {
-        outcome == .switchFailed
-    }
-
-    static func outcomeAfterLookupFailure(
-        mode: MeetingInputDeviceSelectionMode
-    ) -> CaptureRouteStabilizationOutcome {
-        mode == .preserveDefault ? .switchFailed : .notNeeded
-    }
-
     static func outcomeAfterApplicationFailure(
         selectionReason: MeetingInputDeviceSelectionReason,
         requestedOutcome: CaptureRouteStabilizationOutcome
@@ -176,6 +118,8 @@ enum MeetingInputDeviceSelectionPolicy {
             : .sampleRateMismatch
     }
 
+    /// Automatic mode isolates the call app's Bluetooth mic. An explicit host
+    /// preference may instead preserve the macOS input for this recording.
     static func selection(
         defaultInput: MeetingAudioDevice,
         defaultOutput: MeetingAudioDevice?,
@@ -216,9 +160,9 @@ enum MeetingInputDeviceSelectionPolicy {
             )
         }
 
-        guard let builtInInput = preferredBuiltInInput(
+        guard let builtInInput = bestBuiltInInput(
             from: availableInputs,
-            defaultInput: defaultInput,
+            excluding: defaultInput.id,
             lidClosed: lidClosed
         ) else {
             return MeetingInputDeviceSelection(
@@ -267,7 +211,7 @@ enum MeetingInputDeviceSelectionPolicy {
     /// The engine path only hurts when it would open a Bluetooth headset
     /// that is the macOS input while the meeting records a different mic.
     static func pinnedRecorderIsNeeded(for selection: MeetingInputDeviceSelection) -> Bool {
-        selection.didOverrideDefault && isBluetoothHeadsetInput(selection.defaultInput)
+        selection.didOverrideDefault && isBluetoothAudioDevice(selection.defaultInput)
     }
 
     static func preferredBuiltInFallback(
@@ -275,10 +219,10 @@ enum MeetingInputDeviceSelectionPolicy {
         availableInputs: [MeetingAudioDevice],
         lidClosed: Bool = false
     ) -> MeetingAudioDevice? {
-        guard isBluetoothHeadsetInput(selectedInput) else { return nil }
-        return preferredBuiltInInput(
+        guard isBluetoothAudioDevice(selectedInput) else { return nil }
+        return bestBuiltInInput(
             from: availableInputs,
-            defaultInput: selectedInput,
+            excluding: selectedInput.id,
             lidClosed: lidClosed
         )
     }
@@ -297,7 +241,7 @@ enum MeetingInputDeviceSelectionPolicy {
               preferredInputID != defaultInput.id,
               let chosen = availableInputs.first(where: { $0.id == preferredInputID }),
               chosen.inputChannelCount > 0,
-              !isBluetoothHeadsetInput(chosen),
+              !isBluetoothAudioDevice(chosen),
               !(lidClosed && isLidMicrophone(chosen)) else {
             return nil
         }
@@ -308,7 +252,7 @@ enum MeetingInputDeviceSelectionPolicy {
         _ defaultInput: MeetingAudioDevice,
         defaultOutput: MeetingAudioDevice?
     ) -> Bool {
-        guard isBluetoothHeadsetInput(defaultInput) else { return false }
+        guard isBluetoothAudioDevice(defaultInput) else { return false }
 
         guard let defaultOutput else {
             return true
@@ -335,14 +279,6 @@ enum MeetingInputDeviceSelectionPolicy {
         }
         return device.transport == .builtIn
             && (normalized.contains("built-in microphone") || normalized.contains("built in microphone"))
-    }
-
-    private static func preferredBuiltInInput(
-        from availableInputs: [MeetingAudioDevice],
-        defaultInput: MeetingAudioDevice,
-        lidClosed: Bool
-    ) -> MeetingAudioDevice? {
-        bestBuiltInInput(from: availableInputs, excluding: defaultInput.id, lidClosed: lidClosed)
     }
 
     /// The one place the lid filter applies, for every built-in pick.
@@ -405,10 +341,6 @@ enum MeetingInputDeviceSelectionPolicy {
         return Int.max
     }
 
-    private static func isBluetoothHeadsetInput(_ device: MeetingAudioDevice) -> Bool {
-        isBluetoothAudioDevice(device)
-    }
-
     private static func isBluetoothAudioDevice(_ device: MeetingAudioDevice) -> Bool {
         isBluetooth(normalizedName: normalize(device.name), transport: device.transport)
     }
@@ -443,11 +375,6 @@ enum MeetingInputDeviceSelectionPolicy {
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
     }
-}
-
-private struct MeetingInputDeviceApplicationResult {
-    let outcome: CaptureRouteStabilizationOutcome
-    let didApplySelection: Bool
 }
 
 extension Audio {
@@ -509,9 +436,7 @@ extension Audio {
                     "operation": operation,
                     "error": error.localizedDescription
                 ])
-                return MeetingInputDeviceSelectionPolicy.outcomeAfterLookupFailure(
-                    mode: meetingInputDeviceSelectionModeForCurrentRecording
-                )
+                return meetingInputDeviceSelectionModeForCurrentRecording == .preserveDefault ? .switchFailed : .notNeeded
             }
         }
 
@@ -519,19 +444,15 @@ extension Audio {
             AppLogger.audioMic.warning("Meeting input selection unavailable", [
                 "operation": operation
             ])
-            return MeetingInputDeviceSelectionPolicy.outcomeAfterLookupFailure(
-                mode: meetingInputDeviceSelectionModeForCurrentRecording
-            )
+            return meetingInputDeviceSelectionModeForCurrentRecording == .preserveDefault ? .switchFailed : .notNeeded
         }
         recordAttemptedMeetingSelectionReason(selection.reason)
 
         var stabilizationOutcome = CaptureRouteStabilizationOutcome.notNeeded
         let stabilizationAlreadyAttempted = meetingRouteStabilizationOutcomeValue != CaptureRouteStabilizationOutcome.notNeeded.rawValue
-        if MeetingInputDeviceSelectionPolicy.shouldAttemptBuiltInStabilization(
-            routeWasUnstable: routeWasUnstable,
-            selectedInput: selection.selectedInput,
-            stabilizationAlreadyAttempted: stabilizationAlreadyAttempted
-        ) {
+        if routeWasUnstable
+            && (selection.selectedInput.transport == .bluetooth || selection.selectedInput.transport == .bluetoothLE)
+            && !stabilizationAlreadyAttempted {
             do {
                 guard let builtInInput = try MeetingInputDeviceLookup.preferredBuiltInFallback(
                     for: selection.selectedInput
@@ -570,13 +491,7 @@ extension Audio {
                 // Keep the original Bluetooth selection pinned until the
                 // fallback is actually applied. A failed setDeviceID must
                 // not turn the next recovery into another built-in loop.
-                setMeetingInputSelection(
-                    MeetingInputDeviceSelectionPolicy.selectionAfterStabilizationAttempt(
-                        pinnedSelection: selection,
-                        attemptedSelection: fallbackSelection,
-                        outcome: outcome
-                    )
-                )
+                setMeetingInputSelection(outcome == .switchedToBuiltIn ? fallbackSelection : selection)
                 if routeWasUnstable, outcome != .notNeeded {
                     emitMeetingRouteStabilityWarningIfNeeded(outcome: outcome)
                 }
@@ -598,11 +513,7 @@ extension Audio {
             operation: operation,
             stabilizationOutcome: stabilizationOutcome
         )
-        if let persistedSelection = MeetingInputDeviceSelectionPolicy.selectionAfterApplicationAttempt(
-            currentSelection: meetingInputSelectionSnapshot(),
-            attemptedSelection: selection,
-            didApplySelection: application.didApplySelection
-        ) {
+        if let persistedSelection = application.didApplySelection ? selection : meetingInputSelectionSnapshot() {
             setMeetingInputSelection(persistedSelection)
         }
         let outcome = application.outcome
@@ -617,7 +528,7 @@ extension Audio {
         to inputNode: AVAudioInputNode,
         operation: String,
         stabilizationOutcome: CaptureRouteStabilizationOutcome
-    ) -> MeetingInputDeviceApplicationResult {
+    ) -> (outcome: CaptureRouteStabilizationOutcome, didApplySelection: Bool) {
         guard inputNode.auAudioUnit.deviceID != selection.selectedInput.id else {
             if selection.didOverrideDefault {
                 AppLogger.audioMic.info("Meeting input pinned to selected microphone", [
@@ -627,7 +538,7 @@ extension Audio {
                     "stabilizationOutcome": stabilizationOutcome.rawValue
                 ])
             }
-            return MeetingInputDeviceApplicationResult(
+            return (
                 outcome: stabilizationOutcome,
                 didApplySelection: true
             )
@@ -644,7 +555,7 @@ extension Audio {
                 "selectedTransport": selection.selectedInput.transport.rawValue,
                 "stabilizationOutcome": stabilizationOutcome.rawValue
             ])
-            return MeetingInputDeviceApplicationResult(
+            return (
                 outcome: stabilizationOutcome,
                 didApplySelection: true
             )
@@ -669,7 +580,7 @@ extension Audio {
                 "reason": selection.reason.rawValue,
                 "error": error.localizedDescription
             ])
-            return MeetingInputDeviceApplicationResult(
+            return (
                 outcome: outcome,
                 didApplySelection: false
             )

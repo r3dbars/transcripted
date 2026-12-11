@@ -1,9 +1,6 @@
 import Foundation
 
-
-/// Retry availability policy for failed-meeting rows. The old composite
-/// presentation (icon + tone + full struct) retired with the failed-meetings
-/// card; the inline row consumes these two answers directly.
+/// Retry availability for failed-meeting rows.
 enum FailedMeetingRecoveryPresentation {
     static func retryDisabled(
         canRetry: Bool,

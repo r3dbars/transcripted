@@ -1,4 +1,0 @@
----
----
-
-Body only, empty frontmatter.

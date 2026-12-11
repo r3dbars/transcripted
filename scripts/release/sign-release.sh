@@ -48,7 +48,6 @@ BUILD_DIR="build"
 APP_BUNDLE="$BUILD_DIR/$APP_NAME.app"
 DMG_NAME="Transcripted-${VERSION}.dmg"
 DMG_VOLUME_NAME="Transcripted"
-TRANSCRIPTED_HEADLESS_PACKAGE_SMOKE=0
 SIGNING_DISPLAY_NAME=""
 
 source "$ENTRYPOINT_DIR/lib/release-package.sh"

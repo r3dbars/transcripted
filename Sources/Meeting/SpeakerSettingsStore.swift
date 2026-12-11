@@ -23,7 +23,6 @@ final class SpeakerSettingsStore: Sendable {
     private let speakerDatabase: SpeakerDatabase
     private let transcriptDirectory: URL
     private let preferredClipsDirectory: URL
-    static var defaultTranscriptDirectory: URL { TranscriptSaver.defaultSaveDirectory }
     static var defaultLegacyClipsDirectory: URL { CoreStoragePaths.default.speakerClips }
     private let legacyClipsDirectory: URL
     init(

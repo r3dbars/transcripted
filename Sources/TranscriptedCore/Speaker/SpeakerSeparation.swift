@@ -2,7 +2,7 @@
 // "Split generously, then merge smartly" for the call (system audio) channel.
 //
 // The shipped diarizer settings were tuned on 16 two-person calls. In the YODAS3
-// speaker lab (Tools/SpeakerEvalHarness/YODAS_LAB_RESULTS.md) they merge people on
+// speaker lab they merge people on
 // bigger calls: a 7-person call comes back as ~4 voices and about half the words
 // land under the wrong person. A merged voice can never get one right name.
 //
@@ -40,8 +40,8 @@ public struct SpeakerSeparationOptions: Sendable, Equatable {
     public var maxSpeakers: Int?
     /// The cap folds a voice only when its fingerprint is at least this similar
     /// (cosine) to the voice it would join; a voice that clears nobody stays even
-    /// if that leaves more voices than the cap. nil folds regardless (a voice with
-    /// no fingerprint joins the one that talked most).
+    /// if that leaves more voices than the cap. nil folds into the closest
+    /// fingerprint with no floor; a voice with no fingerprint never folds.
     public var capFoldSimilarity: Double?
 
     public init(
@@ -159,8 +159,7 @@ public enum SpeakerSeparation {
                 if let target = closestVoice(
                     to: id,
                     in: voices,
-                    minimumSimilarity: options.foldSimilarity,
-                    unfingerprintedJoinsLoudest: false
+                    minimumSimilarity: options.foldSimilarity
                 ) {
                     fold(id, into: target)
                 }
@@ -175,7 +174,7 @@ public enum SpeakerSeparation {
                 for i in 0..<ids.count {
                     for j in (i + 1)..<ids.count {
                         guard let ea = voices[ids[i]]?.embedding, let eb = voices[ids[j]]?.embedding else { continue }
-                        let similarity = Transcription.cosineSimilarityStatic(ea, eb)
+                        let similarity = SpeakerVectorMath.cosineSimilarity(ea, eb)
                         if best == nil || similarity > best!.similarity {
                             best = (similarity, ids[i], ids[j])
                         }
@@ -195,8 +194,7 @@ public enum SpeakerSeparation {
                     if let target = closestVoice(
                         to: id,
                         in: voices,
-                        minimumSimilarity: options.capFoldSimilarity,
-                        unfingerprintedJoinsLoudest: options.capFoldSimilarity == nil
+                        minimumSimilarity: options.capFoldSimilarity
                     ) {
                         fold(id, into: target)
                         continue capLoop
@@ -280,29 +278,26 @@ public enum SpeakerSeparation {
 
     /// The voice `id` sounds most like, or nil when it clears nobody.
     /// `minimumSimilarity` is the cosine the best match must reach (nil: no floor).
-    /// With `unfingerprintedJoinsLoudest`, a voice that has no fingerprint, or no
-    /// fingerprinted voice to compare with, goes to the voice with the most talk
-    /// time; without it, it clears nobody. Ties break toward the lower id.
+    /// A voice with no fingerprint, or no fingerprinted voice to compare with,
+    /// clears nobody. Ties break toward the lower id.
     static func closestVoice(
         to id: Int,
         in voices: [Int: Voice],
-        minimumSimilarity: Double?,
-        unfingerprintedJoinsLoudest: Bool
+        minimumSimilarity: Double?
     ) -> Int? {
         let others = voices.keys.filter { $0 != id }.sorted()
         guard !others.isEmpty else { return nil }
         if let embedding = voices[id]?.embedding {
             let scored = others.compactMap { other -> (Double, Int)? in
                 guard let e = voices[other]?.embedding else { return nil }
-                return (Transcription.cosineSimilarityStatic(embedding, e), other)
+                return (SpeakerVectorMath.cosineSimilarity(embedding, e), other)
             }
             if let best = scored.max(by: { $0.0 < $1.0 || ($0.0 == $1.0 && $0.1 > $1.1) }) {
                 if let minimumSimilarity, best.0 < minimumSimilarity { return nil }
                 return best.1
             }
         }
-        guard unfingerprintedJoinsLoudest else { return nil }
-        return others.max { (voices[$0]?.seconds ?? 0, -$0) < (voices[$1]?.seconds ?? 0, -$1) }
+        return nil
     }
 
     /// Quieter first; ties break toward the higher id so results are stable.

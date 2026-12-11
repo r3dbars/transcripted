@@ -116,14 +116,6 @@ final class ClipboardLateConfirmationWatch {
         watch = nil
     }
 
-    /// Waits until the current watch, if any, has finished.
-    func waitUntilFinished() async {
-        while let current = task {
-            await current.value
-            if task == current { task = nil }
-        }
-    }
-
     /// One check, in the same order as the wait's: frontmost, confirmed, still
     /// frontmost. Returns whether to keep watching.
     private func checkOnce() -> Bool {

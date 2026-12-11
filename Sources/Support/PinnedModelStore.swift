@@ -3,7 +3,7 @@ import Foundation
 
 /// One downloadable model pinned to an immutable huggingface.co revision, an
 /// exact size and a sha256; the bytes are the trust boundary. Meeting titles
-/// (`Sources/Meeting/MeetingTitlesModelStore.swift`) and agent search
+/// (`Sources/Support/GemmaInstructModelAsset.swift`) and agent search
 /// (`AgentSearchModel.swift`) each pin one.
 struct PinnedModelAsset: Equatable, Sendable {
     let identifier: String
@@ -50,16 +50,6 @@ enum PinnedModelNetworkPolicy {
     }
 }
 
-/// One HTTP GET whose body streams into `onData` in arrival order.
-/// `onResponse` sees the status and headers first and may throw to stop.
-protocol PinnedModelFetching: Sendable {
-    func fetch(
-        _ request: URLRequest,
-        onResponse: @escaping @Sendable (_ statusCode: Int, _ headers: [String: String]) throws -> Void,
-        onData: @escaping @Sendable (Data) throws -> Void
-    ) async throws
-}
-
 /// Owns one downloaded model under Application Support, owner-only and
 /// excluded from backup. A download lands in a resumable partial file named
 /// for the pin (`<model file>.<first 12 of sha256>.partial`, so bytes from an
@@ -82,28 +72,24 @@ final class PinnedModelStore: @unchecked Sendable {
     var partialURL: URL { modelDirectory.appendingPathComponent(partialFileName, isDirectory: false) }
     var downloadLockURL: URL { modelDirectory.appendingPathComponent(modelFileName + ".lock", isDirectory: false) }
 
-    private let fetcher: any PinnedModelFetching
-    private let availableDiskSpace: @Sendable (URL) -> Int64?
-    private let retryDelays: [Duration]
-    private let waitForOtherDownload: @Sendable () async throws -> Void
+    private let fetcher = URLSessionPinnedModelFetcher()
+    private let availableDiskSpace: @Sendable (URL) -> Int64? = PinnedModelStore.defaultDiskSpace
+    private let retryDelays: [Duration] = [.seconds(2), .seconds(8), .seconds(30)]
+    /// Runs between tries for the lock while another process downloads.
+    private let waitForOtherDownload: @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1)) }
     private let lock = NSLock()
     /// The file identity last fully hashed in this process. A matching
     /// identity skips the multi-second rehash before each helper launch.
     private var verifiedFingerprint: FileFingerprint?
 
     /// `partialFileName` nil means the pin-named default
-    /// (`pinnedPartialFileName`). `waitForOtherDownload` runs between tries
-    /// for the lock while another process downloads (tests inject it).
+    /// (`pinnedPartialFileName`).
     init(
         asset: PinnedModelAsset,
         rootDirectory: URL,
         modelDirectory: URL,
         modelFileName: String,
-        partialFileName: String? = nil,
-        fetcher: any PinnedModelFetching = URLSessionPinnedModelFetcher(),
-        availableDiskSpace: @escaping @Sendable (URL) -> Int64? = PinnedModelStore.defaultDiskSpace,
-        retryDelays: [Duration] = [.seconds(2), .seconds(8), .seconds(30)],
-        waitForOtherDownload: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1)) }
+        partialFileName: String? = nil
     ) {
         self.asset = asset
         self.rootDirectory = rootDirectory
@@ -111,10 +97,6 @@ final class PinnedModelStore: @unchecked Sendable {
         self.modelFileName = modelFileName
         self.partialFileName = partialFileName
             ?? Self.pinnedPartialFileName(modelFileName: modelFileName, asset: asset)
-        self.fetcher = fetcher
-        self.availableDiskSpace = availableDiskSpace
-        self.retryDelays = retryDelays
-        self.waitForOtherDownload = waitForOtherDownload
     }
 
     /// `<model file>.<first 12 hex of the pin's sha256>.partial`.
@@ -551,7 +533,7 @@ final class PinnedModelStore: @unchecked Sendable {
 /// (`PinnedModelNetworkAccess.avoidCostly`) goes through a second session
 /// whose configuration refuses them too; every other request uses the
 /// first session, unchanged.
-struct URLSessionPinnedModelFetcher: PinnedModelFetching {
+struct URLSessionPinnedModelFetcher: Sendable {
     private static let session = makeSession(allowsCostlyNetworks: true)
     private static let avoidCostlySession = makeSession(allowsCostlyNetworks: false)
 

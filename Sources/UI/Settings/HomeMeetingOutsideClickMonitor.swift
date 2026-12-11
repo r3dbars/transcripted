@@ -206,8 +206,6 @@ final class OutsideClickAnchorView: NSView {
         syncMonitors()
     }
 
-    /// Exposed internally for geometry tests against real `NSScrollView` /
-    /// `NSWindow` hierarchies.
     func interactiveCardRect(in hostWindow: NSWindow) -> CGRect {
         let boundsInWindow = convert(bounds, to: nil)
         let visibleInWindow = visibleRect.isEmpty ? .null : convert(visibleRect, to: nil)

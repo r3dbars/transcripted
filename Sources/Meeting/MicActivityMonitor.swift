@@ -1,5 +1,5 @@
 // MicActivityMonitor.swift
-// Ad-hoc call detection (docs/auto-call-detection-spec.md, Phase 1).
+// Ad-hoc call detection.
 //
 // Watches which processes are *currently holding the mic input* using the modern
 // Core Audio process-object API (macOS 14.2+) and emits the set of non-self
@@ -14,21 +14,10 @@
 // because mutable runtime state is touched only on `queue`; assign `onChange`
 // before `start()` and do not mutate it while the monitor is running.
 //
-// Why a backstop poll on top of listeners: the Phase 0 spike found that a call
-// starting does NOT change kAudioHardwarePropertyProcessObjectList — the browser
-// helper process already exists; only its IsRunningInput flag flips. So a pure
-// process-list listener would miss the start. We listen on the input device's
-// "is running somewhere" edge for low latency on the common path, and run a
-// periodic process-object scan as a correctness guarantee for any edge a listener
-// doesn't catch. That second case is more common than it sounds: the edge fires
-// only on a 0→1 transition of the *default* input device's aggregate running
-// state, so a call that starts while the device is already running (another app
-// holds the mic, our own warmup touched it) or on a non-default device never
-// trips the listener and falls entirely to the poll. The original 60s poll meant
-// such calls surfaced up to a minute late — or, for a short call, never. The poll
-// is now a few seconds (`pollInterval`); the process-object reads it performs are
-// cheap, so this is the high-value reliability fix for "spontaneous browser calls
-// feel invisible."
+// Why a backstop poll on top of listeners: a call starting only flips a process's
+// IsRunningInput flag, and the "running somewhere" edge fires only on a 0→1
+// transition of the default input. A call on a non-default or already-running
+// device never trips a listener, so a cheap 5 s process-object poll backs it up.
 //
 // Why a sustain gate: with a fast poll the raw signal would also fire on
 // momentary mic access (a voice search, a permission probe). We pass every scan
@@ -66,7 +55,6 @@
 import CoreAudio
 import Foundation
 
-@available(macOS 14.0, *)
 final class MicActivityMonitor: @unchecked Sendable {
     /// Raw source activity for end detection, emitted on every scan. A failed
     /// read is unknown; the start detector's empty/false fallback cannot stop a call.
@@ -86,49 +74,25 @@ final class MicActivityMonitor: @unchecked Sendable {
     /// browser-call evidence rules only; never a prompt by itself. Assign
     /// before calling `start()` and do not mutate while running.
     var onBrowserOutputChange: (@MainActor @Sendable (Set<String>) -> Void)?
-    /// Injected accessor for the shared `DefaultInputDeviceMonitor` facade
-    /// (start/addObserver/removeObserver over the single
-    /// `kAudioHardwarePropertyDefaultInputDevice` registration — see that
-    /// file's header). Assign before calling `start()`, same contract as
-    /// `onChange`/`onOutputChange` above; wired up in TranscriptedApp.swift.
-    /// Kept as an injected protocol dependency rather than a direct
-    /// `DefaultInputDeviceMonitor.shared` reference so this file — compiled
-    /// standalone by the fast-test runner for the pure attribution helpers
-    /// below (`Tests/MicActivityMonitorTests.swift`) — never has to pull in
-    /// `DefaultInputDeviceMonitor.swift`'s EventReporter/CoreAudioInputDeviceLookup
-    /// dependency graph. If left unset, this monitor keeps working — it just
-    /// loses the fast device-reattach path and falls back to catching a mic
-    /// switch on the next backstop poll (`pollInterval`, a few seconds).
+    /// Shared `DefaultInputDeviceMonitor`; assign before `start()`. If unset, a
+    /// mic switch is caught on the next backstop poll instead.
     var defaultInputDeviceMonitor: DefaultInputDeviceSubscribing?
 
-    private let ownBundleID: String
+    private let ownBundleID = Bundle.main.bundleIdentifier ?? ""
     private let queue = DispatchQueue(label: "MicActivityMonitor.process-objects", qos: .utility)
-    private let debounceInterval: TimeInterval
-    private let pollInterval: TimeInterval
-    private let sustainInterval: TimeInterval
-    private let outputSustainInterval: TimeInterval
+    private let debounceInterval: TimeInterval = 1.0
+    private let pollInterval: TimeInterval = 5.0
+    private let sustainInterval: TimeInterval = 3.0
+    private let outputSustainInterval: TimeInterval = 10.0
 
     // All of the following are touched only on `queue`.
     private var started = false
     private var systemListeners: [(address: AudioObjectPropertyAddress, block: AudioObjectPropertyListenerBlock)] = []
     private var deviceListener: (device: AudioObjectID, address: AudioObjectPropertyAddress, block: AudioObjectPropertyListenerBlock)?
-    /// Subscription on the shared `DefaultInputDeviceMonitor` (see that
-    /// file's header) that replaces this monitor's former direct
-    /// `kAudioHardwarePropertyDefaultInputDevice` registration. Set/cleared
-    /// only on `queue`, same as every other listener handle here, even
-    /// though the subscribe/unsubscribe calls themselves have to hop to the
-    /// main actor — see `subscribeToDefaultInputDeviceChanges`.
+    /// Subscription on the shared `DefaultInputDeviceMonitor`; set/cleared only on `queue`.
     private var defaultInputObserverToken: DefaultInputDeviceObserverToken?
-    /// Bumped on every `start()`/`stop()` transition. The cross-actor hop in
-    /// `subscribeToDefaultInputDeviceChanges` captures the generation at the
-    /// moment it's kicked off; if `startGeneration` has moved on by the time
-    /// the hop completes (a `stop()` — or a `stop()` then `start()` — ran in
-    /// between), that subscription belongs to a superseded cycle and must be
-    /// unsubscribed immediately instead of stored (codex review of PR #1640,
-    /// P2: without this, a stale subscription from a superseded `start()`
-    /// could win a race against the current one and get stored over it,
-    /// leaking the current cycle's subscription so it keeps firing after
-    /// `stop()`). See `MicActivityMonitorSubscriptionOutcome`.
+    /// Bumped on every `start()`/`stop()`. A subscription whose hop finishes after
+    /// the generation moved on belongs to a superseded cycle and is dropped.
     private var startGeneration = 0
     private var backstopTimer: DispatchSourceTimer?
     private var debounceWorkItem: DispatchWorkItem?
@@ -142,20 +106,6 @@ final class MicActivityMonitor: @unchecked Sendable {
     /// Bundle IDs read in earlier scans, by process object. See
     /// `processAudioScan`.
     private var processBundleIDs: [AudioObjectID: String] = [:]
-
-    init(
-        ownBundleID: String = Bundle.main.bundleIdentifier ?? "",
-        debounceInterval: TimeInterval = 1.0,
-        pollInterval: TimeInterval = 5.0,
-        sustainInterval: TimeInterval = 3.0,
-        outputSustainInterval: TimeInterval = 10.0
-    ) {
-        self.ownBundleID = ownBundleID
-        self.debounceInterval = debounceInterval
-        self.pollInterval = pollInterval
-        self.sustainInterval = sustainInterval
-        self.outputSustainInterval = outputSustainInterval
-    }
 
     deinit {
         backstopTimer?.cancel()
@@ -218,22 +168,6 @@ final class MicActivityMonitor: @unchecked Sendable {
     }
 
     // MARK: - Pure decision helpers (unit-tested; no CoreAudio)
-
-    /// Whether an in-flight `DefaultInputDeviceMonitor` subscription (kicked
-    /// off from `subscribeToDefaultInputDeviceChanges` during some `start()`
-    /// call) should be stored once its cross-actor hop finishes, or dropped
-    /// as stale. Split out as a pure decision so the start→stop→start race
-    /// fix is unit-testable without touching CoreAudio or `Task` timing —
-    /// see `startGeneration`'s doc comment for the scenario this guards
-    /// against.
-    enum SubscriptionOutcome: Equatable {
-        case store
-        case dropStale
-
-        static func decide(isStarted: Bool, currentGeneration: Int, capturedGeneration: Int) -> SubscriptionOutcome {
-            (isStarted && currentGeneration == capturedGeneration) ? .store : .dropStale
-        }
-    }
 
     /// Bundle IDs of processes that hold the mic input, minus our own. Pulled out
     /// of the CoreAudio path so the attribution + self-exclusion logic is testable
@@ -487,29 +421,9 @@ final class MicActivityMonitor: @unchecked Sendable {
         reattachDeviceListener()
     }
 
-    // Migrated to the shared `DefaultInputDeviceMonitor` (codebase audit
-    // 2026-08 — see that file's header). This class's own former
-    // `kAudioHardwarePropertyDefaultInputDevice` registration ran directly on
-    // `queue`, matching its documented threading contract (CoreAudio
-    // reads/listeners/mutable state confined to one serial queue). The shared
-    // monitor is `@MainActor` and delivers on the main actor instead, so the
-    // subscription closure re-hops onto `queue` before touching anything —
-    // preserving that contract at the cost of one extra dispatch-queue
-    // turnaround (sub-millisecond) ahead of the existing 1s
-    // `scheduleDebouncedScan` debounce, which is not observable.
-    //
-    // isSelfWrite policy: handle unconditionally (ignore the flag). This
-    // consumer never writes kAudioHardwarePropertyDefaultInputDevice, and
-    // pre-migration it saw *every* notification — including
-    // PersistentDictationInputController's self-reassertion writes — and
-    // always ran `reattachDeviceListener()` in reaction (codex review of PR
-    // #1640, P2: an earlier version of this migration had the monitor
-    // globally swallow self-write notifications, which silently starved this
-    // consumer of events it relied on and degraded call detection to the
-    // multi-second backstop poll). Reacting to a self-write here is,
-    // and always was, harmless read-only housekeeping — it just re-points
-    // the "running somewhere" listener at whatever the current default input
-    // is.
+    // The shared monitor delivers on the main actor, so the observer re-hops onto
+    // `queue` before touching state. isSelfWrite: handle unconditionally; re-pointing
+    // the "running somewhere" listener is harmless read-only housekeeping.
     private func subscribeToDefaultInputDeviceChanges() {
         guard let monitor = defaultInputDeviceMonitor else { return }
         let capturedGeneration = startGeneration
@@ -523,19 +437,11 @@ final class MicActivityMonitor: @unchecked Sendable {
                 }
             }
             self.queue.async {
-                switch SubscriptionOutcome.decide(
-                    isStarted: self.started,
-                    currentGeneration: self.startGeneration,
-                    capturedGeneration: capturedGeneration
-                ) {
-                case .store:
+                if self.started && self.startGeneration == capturedGeneration {
                     self.defaultInputObserverToken = token
-                case .dropStale:
-                    // Either stop() ran before this hop finished, or a
-                    // stop()-then-start() cycle did — either way this
-                    // subscription belongs to a superseded `start()` and must
-                    // not be stored (it would either dangle past `stop()` or
-                    // clobber the current cycle's token and leak this one).
+                } else {
+                    // Superseded `start()`: storing it would dangle past `stop()`
+                    // or clobber the current cycle's token.
                     Task { @MainActor in
                         monitor.removeObserver(token)
                     }
@@ -671,25 +577,6 @@ final class MicActivityMonitor: @unchecked Sendable {
         return (snapshot, processes)
     }
 
-    /// Pure filtered mic-input read: reads each process's bundle ID first and
-    /// only queries `isRunningInput` for non-self bundles matching `matching`.
-    /// Unreadable/empty bundle IDs are already ignored by `micUsingBundleIDs`.
-    static func filteredMicUsingBundleIDs<Object>(
-        objects: [Object],
-        ownBundleID: String,
-        bundleID: (Object) -> String?,
-        matching: (String) -> Bool = { _ in true },
-        isRunningInput: (Object) -> Bool
-    ) -> Set<String> {
-        let processes: [(bundleID: String?, isRunningInput: Bool)] = objects.compactMap { object in
-            guard let id = bundleID(object), !id.isEmpty else { return nil }
-            if !ownBundleID.isEmpty, id.matchesBundleFamily(ownBundleID) { return nil }
-            guard matching(id) else { return nil }
-            return (bundleID: id, isRunningInput: isRunningInput(object))
-        }
-        return micUsingBundleIDs(from: processes, ownBundleID: ownBundleID)
-    }
-
     /// One-shot read of which non-self processes hold the mic input right
     /// now, with no sustain gate and no listeners. For a decision the user
     /// just made (Boost Mic), not for call detection. Reads process metadata
@@ -699,18 +586,17 @@ final class MicActivityMonitor: @unchecked Sendable {
         matching: (String) -> Bool = { _ in true }
     ) -> Set<String> {
         autoreleasepool {
-            filteredMicUsingBundleIDs(
-                objects: processObjectIDs(),
-                ownBundleID: ownBundleID,
-                bundleID: bundleIDProperty,
-                matching: matching,
-                isRunningInput: isRunningInputProperty
-            )
+            // Bundle ID first; `isRunningInput` only for non-self bundles matching `matching`.
+            let processes: [(bundleID: String?, isRunningInput: Bool)] =
+                (processObjectIDsIfAvailable() ?? []).compactMap { object in
+                    guard let id = rawBundleIDProperty(object), !id.isEmpty else { return nil }
+                    if !ownBundleID.isEmpty, id.matchesBundleFamily(ownBundleID) { return nil }
+                    guard matching(id) else { return nil }
+                    let input = runningProperty(object, selector: kAudioProcessPropertyIsRunningInput) ?? false
+                    return (bundleID: id, isRunningInput: input)
+                }
+            return micUsingBundleIDs(from: processes, ownBundleID: ownBundleID)
         }
-    }
-
-    private static func processObjectIDs() -> [AudioObjectID] {
-        processObjectIDsIfAvailable() ?? []
     }
 
     private static func processObjectIDsIfAvailable() -> [AudioObjectID]? {
@@ -755,15 +641,6 @@ final class MicActivityMonitor: @unchecked Sendable {
         var size = UInt32(MemoryLayout<UInt32>.size)
         let status = AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value)
         return status == noErr ? value != 0 : nil
-    }
-
-    private static func isRunningInputProperty(_ object: AudioObjectID) -> Bool {
-        runningProperty(object, selector: kAudioProcessPropertyIsRunningInput) ?? false
-    }
-
-    private static func bundleIDProperty(_ object: AudioObjectID) -> String? {
-        guard let bundleID = rawBundleIDProperty(object) else { return nil }
-        return bundleID.isEmpty ? nil : bundleID
     }
 
     /// The process's bundle ID as CoreAudio reports it: `nil` only when the

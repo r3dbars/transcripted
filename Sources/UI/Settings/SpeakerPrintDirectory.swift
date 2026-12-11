@@ -150,18 +150,4 @@ enum SpeakerPrintTextInk {
         let count = lightText.count
         return VoicePrintRGBA(hex: lightText[((colorIndex % count) + count) % count])
     }
-
-    /// WCAG 2 contrast ratio between two opaque colors (1 to 21).
-    static func contrastRatio(_ first: VoicePrintRGBA, _ second: VoicePrintRGBA) -> Double {
-        let a = relativeLuminance(first)
-        let b = relativeLuminance(second)
-        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
-    }
-
-    private static func relativeLuminance(_ color: VoicePrintRGBA) -> Double {
-        func linear(_ channel: Double) -> Double {
-            channel <= 0.03928 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
-        }
-        return 0.2126 * linear(color.red) + 0.7152 * linear(color.green) + 0.0722 * linear(color.blue)
-    }
 }

@@ -11,15 +11,12 @@
 //   2. `Audio`'s public callback surface is `onRecordingComplete: ((URL?, URL?) -> Void)?`,
 //      which is awkward to await. The bridge converts that into an async-friendly
 //      `startRecording()` / `stopAndAwaitFiles()` pair.
-//   3. Keeping the bridge isolated from the pipeline lets Lane C swap in a mock
-//      for preview/testing without touching CoreAudio.
 
 import AppKit
 import Combine
 import Foundation
 import TranscriptedCore
 
-@available(macOS 14.0, *)
 @MainActor
 final class MeetingCaptureBridge: ObservableObject {
 
@@ -134,16 +131,7 @@ final class MeetingCaptureBridge: ObservableObject {
             .store(in: &cancellables)
     }
 
-    // `isolated deinit` (available on this toolchain without any extra
-    // language-mode flag — verified with `swiftc -typecheck` against a
-    // standalone repro) keeps this teardown compiler-checked on MainActor
-    // instead of relying on every release site happening to run there.
-    // `MeetingCaptureAttempt` is itself @MainActor now, so a plain
-    // (nonisolated) deinit could no longer touch `startAttempt`/
-    // `completionAttempt` at all; isolating the whole deinit is simpler than
-    // splitting teardown into an explicit `invalidate()`/`shutdown()` call
-    // for a bridge whose only owner (`MeetingSessionController`) doesn't
-    // need bespoke teardown sequencing before releasing it.
+    // Teardown stays on the main actor.
     isolated deinit {
         timedOutStopCompletionExpiryTasks.values.forEach { $0.cancel() }
         boostMicrophoneSharingWatch?.cancel()
@@ -265,11 +253,13 @@ final class MeetingCaptureBridge: ObservableObject {
                 guard let self else { return }
                 let waiters = self.startAttempt.resetIfCurrent(attemptID)
                 guard !waiters.isEmpty else { return }
-                if MeetingCaptureStartTimeout.shouldKeepRecording(
+                if MeetingStartMicFallbackPolicy.shouldAdmitSystemAudioFirst(
                     isRecording: self.audio.isRecording,
                     micStreaming: self.audio.micAudioStreaming,
                     systemStreaming: self.audio.systemAudioStreaming,
-                    inputDeviceClass: self.audio.createPipelineDiagnosticsSnapshot().inputDeviceClass,
+                    selectedInputIsBluetooth: MeetingStartMicFallbackPolicy.isBluetoothDeviceClass(
+                        self.audio.createPipelineDiagnosticsSnapshot().inputDeviceClass
+                    ),
                     requiresSystemAudio: self.pendingStartRequiresSystemAudio
                 ) {
                     AppLogger.audioMic.warning(
@@ -453,8 +443,6 @@ final class MeetingCaptureBridge: ObservableObject {
         return result
     }
 
-    typealias MicBoostArmResult = MeetingMicBoostArmResult
-
     /// User consented to the mid-meeting mic boost. Arms VPIO for this
     /// recording only by restarting the live engine; the next start reads the
     /// saved mode again, so the boost (and the quieter call audio that comes
@@ -468,12 +456,9 @@ final class MeetingCaptureBridge: ObservableObject {
     /// one, joins a call.
     ///
     /// A mic recovery in progress can't take a processing change, so the
-    /// boost waits for it (up to `micRecoveryRetries` tries) instead of being
+    /// boost waits for it (up to 15 tries) instead of being
     /// dropped.
-    func armVoiceProcessingForActiveRecording(
-        micRecoveryRetries: Int = 15,
-        retryDelayNanoseconds: UInt64 = 1_000_000_000
-    ) async -> MicBoostArmResult {
+    func armVoiceProcessingForActiveRecording() async -> MeetingMicBoostArmResult {
         let audio = self.audio
         let arming = MeetingMicBoostArming(
             isRecordingThroughPinnedMicrophone: { audio.isRecordingThroughPinnedMicrophone },
@@ -487,7 +472,7 @@ final class MeetingCaptureBridge: ObservableObject {
             watchCallAppsWhileBoosted: { self.watchCallAppsWhileBoosted(generation: $0) },
             sleep: { try? await Task.sleep(nanoseconds: $0) }
         )
-        return await arming.arm(micRecoveryRetries: micRecoveryRetries, retryDelayNanoseconds: retryDelayNanoseconds)
+        return await arming.arm(micRecoveryRetries: 15, retryDelayNanoseconds: 1_000_000_000)
     }
 
     private func isStillRecording(_ generation: UInt64) -> Bool {
@@ -793,5 +778,4 @@ final class MeetingCaptureBridge: ObservableObject {
 
 /// The stop paths read the bridge through `MeetingCaptureControlling` so
 /// `MeetingStopSequence` can be tested against a fake capture.
-@available(macOS 14.0, *)
 extension MeetingCaptureBridge: MeetingCaptureControlling {}

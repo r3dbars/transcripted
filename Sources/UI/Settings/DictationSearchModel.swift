@@ -33,25 +33,11 @@ final class DictationSearchModel: ObservableObject {
     /// that finishes in between is used once and not kept.
     private var keepsLibrary = true
     private var idleRelease: Task<Void, Never>?
-    private let idleLibraryRelease: Duration
-    private let typingDebounce: Duration
-    private let readLibrary: @Sendable (Int) async -> [SavedDictationEntry]
-
-    /// `idleLibraryRelease` is how long a cleared search box keeps the
-    /// library read, so quick query edits don't read it again.
-    /// `typingDebounce` is the pause after a keystroke before a search runs.
-    init(
-        idleLibraryRelease: Duration = .seconds(30),
-        typingDebounce: Duration = .milliseconds(180),
-        readLibrary: @escaping @Sendable (Int) async -> [SavedDictationEntry] = readSavedDictationLibrary
-    ) {
-        self.idleLibraryRelease = idleLibraryRelease
-        self.typingDebounce = typingDebounce
-        self.readLibrary = readLibrary
-    }
-
-    /// True while a library read is cached or still tracked (for tests).
-    var holdsLibrary: Bool { library != nil || libraryRead != nil }
+    /// How long a cleared search box keeps the library read, so quick query
+    /// edits don't read it again.
+    private static let idleLibraryRelease: Duration = .seconds(30)
+    /// The pause after a keystroke before a search runs.
+    private static let typingDebounce: Duration = .milliseconds(180)
 
     var isActive: Bool { DictationSearch.isActive(query: query) }
 
@@ -150,7 +136,7 @@ final class DictationSearchModel: ObservableObject {
         idleRelease = nil
         isSearching = true
         let passQuery = query
-        let pause = typingDebounce
+        let pause = Self.typingDebounce
         task = Task { [weak self] in
             if debounce {
                 try? await Task.sleep(for: pause)
@@ -179,7 +165,7 @@ final class DictationSearchModel: ObservableObject {
             idleRelease = nil
             return
         }
-        let delay = idleLibraryRelease
+        let delay = Self.idleLibraryRelease
         idleRelease = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let self, !self.isActive else { return }
@@ -224,10 +210,10 @@ final class DictationSearchModel: ObservableObject {
             read = libraryRead
         } else {
             let readLimit = Self.libraryReadLimit
-            let readLibrary = self.readLibrary
+            // Runs off the main actor.
             read = Task.detached(priority: .userInitiated) {
                 guard !Task.isCancelled else { return [] }
-                return await readLibrary(readLimit)
+                return DictationTranscriptStore.recentSavedDictations(limit: readLimit)
             }
             libraryRead = read
         }
@@ -246,10 +232,4 @@ final class DictationSearchModel: ObservableObject {
         sections = HomeViewModel.groupByDay(visible, dateForItem: \.createdAt)
         canLoadMore = matches.count > limit
     }
-}
-
-/// The real library read. Runs inside the search's detached task, never on
-/// the main actor; tests pass their own reader.
-private let readSavedDictationLibrary: @Sendable (Int) async -> [SavedDictationEntry] = { limit in
-    DictationTranscriptStore.recentSavedDictations(limit: limit)
 }

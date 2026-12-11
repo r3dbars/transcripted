@@ -6,7 +6,6 @@ import Foundation
 public enum WritingKeyboardActivationFlow {
     @discardableResult
     public static func start(
-        prepare: @MainActor () -> Void = {},
         admission: @escaping @MainActor () -> Int?,
         attempt: @escaping @MainActor () async -> Bool,
         refresh: @escaping @MainActor () -> Void,
@@ -14,7 +13,6 @@ public enum WritingKeyboardActivationFlow {
     ) -> Task<Void, Never> {
         // Setup intentionally applies its new runtime state first. Capture
         // synchronously, so a stop before the Task starts also invalidates it.
-        prepare()
         let originalAdmission = admission()
         return Task { @MainActor in
             @MainActor func isCurrent() -> Bool {

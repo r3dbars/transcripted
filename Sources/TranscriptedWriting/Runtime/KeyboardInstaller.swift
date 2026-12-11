@@ -26,8 +26,6 @@ final class GhostKeyboardInstallerHost {
         case selected
     }
 
-    typealias TrustDecision = (URL) -> String?
-
     private static var bundledPathInApp: String {
         "Contents/Library/Input Methods/\(TildeProductProfile.current.inputMethodInstalledBundleName)"
     }
@@ -51,36 +49,20 @@ final class GhostKeyboardInstallerHost {
         case ready(changed: Bool)
     }
 
-    /// What `installOrUpdate(using:)` runs. `prepare` reads, signature-checks
-    /// and copies bundles, so it runs off the main thread. The rest are Text
-    /// Input Sources and NSWorkspace calls, which a UI app must make on the
-    /// main thread (TextInputSources.h, "Mac OS X threading").
-    struct InstallSteps {
-        var prepare: @Sendable () -> InstallPreparation
-        /// Whether Input Sources lists the keyboard now, enabled or not.
-        var isRegistered: @MainActor () -> Bool
-        /// `TISRegisterInputSource` on the installed bundle.
-        var register: @MainActor () -> Bool
-        /// Quits the running keyboard so it relaunches on the new binary.
-        var restartRunningKeyboard: @MainActor () -> Void
-    }
-
     /// Installs or updates the keyboard and makes sure Input Sources lists it.
+    /// The file work runs detached; only the Text Input Sources and
+    /// NSWorkspace calls come back to the main thread, where a UI app must
+    /// make them (TextInputSources.h, "Mac OS X threading").
+    /// `TISRegisterInputSource` forces a rebuild of the shared input-source
+    /// cache under a file lock other processes also take, and once blocked
+    /// the main thread past 5 s at launch. So an unchanged keyboard that
+    /// Input Sources still lists isn't registered again; one it lost
+    /// (TextInputMenuAgent restarted) or a fresh copy is.
     @MainActor
     func installOrUpdateIfNeeded() async -> KeyboardInstallResult {
-        await Self.installOrUpdate(using: Self.systemSteps)
-    }
-
-    /// The file work runs detached; only the Text Input Sources calls come
-    /// back to the main thread. `TISRegisterInputSource` forces a rebuild of
-    /// the shared input-source cache under a file lock other processes also
-    /// take, and once blocked the main thread past 5 s at launch. So an
-    /// unchanged keyboard that Input Sources still lists isn't registered
-    /// again; one it lost (TextInputMenuAgent restarted) or a fresh copy is.
-    @MainActor
-    static func installOrUpdate(using steps: InstallSteps) async -> KeyboardInstallResult {
-        let prepare = steps.prepare
-        let preparation = await Task.detached(priority: .userInitiated) { prepare() }.value
+        let preparation = await Task.detached(priority: .userInitiated) {
+            Self.prepareSystemInstall()
+        }.value
         let changed: Bool
         switch preparation {
         case .unavailableInDevelopment:
@@ -91,33 +73,19 @@ final class GhostKeyboardInstallerHost {
             changed = didChange
         }
         if changed {
-            steps.restartRunningKeyboard()
+            // Quit the running keyboard so it relaunches on the new binary.
+            NSWorkspace.shared.runningApplications
+                .filter { $0.bundleIdentifier == Self.bundleIdentifier }
+                .forEach { $0.terminate() }
         }
-        if changed || !steps.isRegistered() {
-            guard steps.register() else { return .failed }
+        if changed || !Self.registeredSourceIsListed() {
+            let installed = URL(fileURLWithPath: Self.installedPath)
+            guard TISRegisterInputSource(installed as CFURL) == noErr else {
+                DiagnosticsLog.shared.record("ime-register-failed", metadata: [:])
+                return .failed
+            }
         }
         return changed ? .installed : .alreadyInstalled
-    }
-
-    @MainActor
-    private static var systemSteps: InstallSteps {
-        InstallSteps(
-            prepare: { prepareSystemInstall() },
-            isRegistered: { registeredSourceIsListed() },
-            register: {
-                let installed = URL(fileURLWithPath: installedPath)
-                guard TISRegisterInputSource(installed as CFURL) == noErr else {
-                    DiagnosticsLog.shared.record("ime-register-failed", metadata: [:])
-                    return false
-                }
-                return true
-            },
-            restartRunningKeyboard: {
-                NSWorkspace.shared.runningApplications
-                    .filter { $0.bundleIdentifier == bundleIdentifier }
-                    .forEach { $0.terminate() }
-            }
-        )
     }
 
     /// Copies the bundled keyboard into ~/Library/Input Methods when it's
@@ -134,8 +102,7 @@ final class GhostKeyboardInstallerHost {
             let changed = try installIfNeeded(
                 bundled: bundled,
                 installed: URL(fileURLWithPath: installedPath),
-                expectedTeamIdentifier: ownerTeam,
-                trust: { strictSignatureTeamIdentifier(at: $0) }
+                expectedTeamIdentifier: ownerTeam
             )
             if changed {
                 DiagnosticsLog.shared.record("ime-installed", metadata: [:])
@@ -159,38 +126,22 @@ final class GhostKeyboardInstallerHost {
         return sources.contains { stringProperty(kTISPropertyBundleID, of: $0) == bundleIdentifier }
     }
 
-    /// Invocation-local validation crosses the await; native source objects do not.
-    struct LookupSteps<Validation: Sendable, Source> {
-        var prepare: @Sendable () -> Validation?
-        var identityIsCurrent: @MainActor (Validation) -> Bool
-        var isRegistered: @MainActor (Validation) -> Bool
-        var register: @MainActor (Validation) -> Bool
-        var source: @MainActor (Validation) -> Source?
-    }
-
-    @MainActor
-    static func prepareTrustedSource<Validation: Sendable, Source>(
-        using steps: LookupSteps<Validation, Source>,
-        isCurrent: @escaping @MainActor () -> Bool
-    ) async -> Source? {
-        guard !Task.isCancelled, isCurrent() else { return nil }
-        let prepare = steps.prepare
-        let validation = await Task.detached(priority: .userInitiated) { prepare() }.value
-        guard !Task.isCancelled, isCurrent(), let validation,
-              steps.identityIsCurrent(validation) else { return nil }
-        if !steps.isRegistered(validation) {
-            guard !Task.isCancelled, isCurrent(), steps.register(validation) else { return nil }
-        }
-        guard !Task.isCancelled, isCurrent() else { return nil }
-        return steps.source(validation)
-    }
-
+    /// Validation runs detached; only the invocation-local proof crosses the
+    /// await, never native source objects.
     @MainActor
     func prepareInputSource(
         isCurrent: @escaping @MainActor () -> Bool
     ) async -> PreparedWritingInputSources? {
-        let steps = Self.lookupSteps(isCurrent: isCurrent)
-        return await Self.prepareTrustedSource(using: steps, isCurrent: isCurrent)
+        guard !Task.isCancelled, isCurrent() else { return nil }
+        let validation = await Task.detached(priority: .userInitiated) { Self.prepareLookup() }.value
+        guard !Task.isCancelled, isCurrent(), let proof = validation,
+              proof.isCurrent() else { return nil }
+        if !(proof.isCurrent() && Self.registeredSourceIsListed()) {
+            guard !Task.isCancelled, isCurrent(), proof.isCurrent(),
+                  TISRegisterInputSource(proof.identity.installedURL as CFURL) == noErr else { return nil }
+        }
+        guard !Task.isCancelled, isCurrent() else { return nil }
+        return Self.preparedSource(proof: proof, isCurrent: isCurrent)
     }
 
     /// A short-lived proof for this lookup, never a process-wide trust cache.
@@ -239,22 +190,6 @@ final class GhostKeyboardInstallerHost {
               (try? validateInputMethod(at: before.installedURL, fileManager: .default)) != nil,
               InstallationIdentity.capture(at: configured) == before else { return nil }
         return ValidatedInstallation(configuredURL: configured, identity: before)
-    }
-
-    @MainActor
-    private static func lookupSteps(
-        isCurrent: @escaping @MainActor () -> Bool
-    ) -> LookupSteps<ValidatedInstallation, PreparedWritingInputSources> {
-        LookupSteps(
-            prepare: { prepareLookup() },
-            identityIsCurrent: { $0.isCurrent() },
-            isRegistered: { proof in proof.isCurrent() && registeredSourceIsListed() },
-            register: { proof in
-                guard proof.isCurrent() else { return false }
-                return TISRegisterInputSource(proof.identity.installedURL as CFURL) == noErr
-            },
-            source: { proof in preparedSource(proof: proof, isCurrent: isCurrent) }
-        )
     }
 
     @MainActor
@@ -323,23 +258,22 @@ final class GhostKeyboardInstallerHost {
     /// Builds the replacement completely before swapping it into the live path.
     /// `replaceItemAt` keeps the old bundle in place if replacement fails.
     @discardableResult
-    static func installIfNeeded(
+    private static func installIfNeeded(
         bundled: URL,
         installed: URL,
-        expectedTeamIdentifier: String,
-        trust: TrustDecision,
-        fileManager: FileManager = .default
+        expectedTeamIdentifier: String
     ) throws -> Bool {
+        let fileManager = FileManager.default
         try validateInputMethod(at: bundled, fileManager: fileManager)
         guard !expectedTeamIdentifier.isEmpty,
-              trust(bundled) == expectedTeamIdentifier else {
+              strictSignatureTeamIdentifier(at: bundled) == expectedTeamIdentifier else {
             throw CocoaError(.fileReadNoPermission)
         }
 
         let installedExists = fileManager.fileExists(atPath: installed.path)
         if installedExists,
            (try? validateInputMethod(at: installed, fileManager: fileManager)) != nil,
-           trust(installed) == expectedTeamIdentifier,
+           strictSignatureTeamIdentifier(at: installed) == expectedTeamIdentifier,
            !bundledShouldReplace(bundled: bundled, installed: installed) {
             return false
         }
@@ -353,7 +287,7 @@ final class GhostKeyboardInstallerHost {
 
         try fileManager.copyItem(at: bundled, to: staging)
         try validateInputMethod(at: staging, fileManager: fileManager)
-        guard trust(staging) == expectedTeamIdentifier else {
+        guard strictSignatureTeamIdentifier(at: staging) == expectedTeamIdentifier else {
             throw CocoaError(.fileReadNoPermission)
         }
 

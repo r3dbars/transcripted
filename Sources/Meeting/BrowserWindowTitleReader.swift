@@ -84,13 +84,6 @@ enum BrowserWindowTitleReader {
         return ordered
     }
 
-    /// True only for the app the user is looking at. Each browser app has its
-    /// own key window; that is not the focused window unless the app is frontmost.
-    static func isUserFocused(appPID: pid_t, frontmostPID: pid_t?) -> Bool {
-        guard let frontmostPID else { return false }
-        return appPID == frontmostPID
-    }
-
     private static func windowTitles(forPID pid: pid_t, deadline: Date, frontmostPID: pid_t?) -> [BrowserWindowTitle] {
         let appElement = AXUIElementCreateApplication(pid)
 
@@ -112,7 +105,7 @@ enum BrowserWindowTitleReader {
             guard let focusedWindow, let title = title(of: focusedWindow, deadline: deadline) else { return [] }
             return [BrowserWindowTitle(
                 title: title,
-                isFocused: isUserFocused(appPID: pid, frontmostPID: frontmostPID),
+                isFocused: pid == frontmostPID,
                 isSystemFront: BrowserWindowTitle.isSystemFront(
                     appPID: pid, frontmostPID: frontmostPID, windowIsAppFocused: true
                 )
@@ -126,7 +119,7 @@ enum BrowserWindowTitleReader {
             let isKeyWindow = focusedWindow.map { CFEqual($0, window) } ?? false
             titles.append(BrowserWindowTitle(
                 title: title,
-                isFocused: isUserFocused(appPID: pid, frontmostPID: frontmostPID) && isKeyWindow,
+                isFocused: pid == frontmostPID && isKeyWindow,
                 isSystemFront: BrowserWindowTitle.isSystemFront(
                     appPID: pid,
                     frontmostPID: frontmostPID,

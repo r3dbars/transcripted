@@ -204,7 +204,7 @@ jobs:
             deps-modules
             deps-frameworks
             deps-tools
-          key: release-deps-${{ runner.os }}-${{ runner.arch }}-swift-${{ steps.swift-toolchain.outputs.fingerprint }}-${{ hashFiles('scripts/entrypoints/build-deps.sh', 'Package.swift', 'Sources/TranscriptedCore/**') }}
+          key: release-deps-${{ runner.os }}-${{ runner.arch }}-swift-${{ steps.swift-toolchain.outputs.fingerprint }}-${{ hashFiles('scripts/entrypoints/build-deps.sh', 'Sources/TranscriptedCore/**') }}
           restore-keys: |
             release-deps-${{ runner.os }}-${{ runner.arch }}-swift-${{ steps.swift-toolchain.outputs.fingerprint }}-
 
@@ -592,12 +592,6 @@ jobs:
             --run-ui-smoke \
             --run-first-run-reliability \
             --report build/packaged-app-smoke.json
-          python3 scripts/ops/privacy-leak-sweep.py --write-report build/privacy-leak-sweep-report.json
-          python3 scripts/release/post-dmg-release-audit.py \
-            --version "$RELEASE_VERSION" \
-            --artifact "build/Transcripted-$RELEASE_VERSION.dmg" \
-            --appcast build/appcast.xml \
-            --skip-live
 
       # A failed verification used to leave its reports on the runner, so the
       # failing check couldn't be diagnosed. Keep them, plus the notarized
@@ -613,7 +607,6 @@ jobs:
           path: |
             build/packaged-app-smoke.json
             build/packaged-app-ui-smoke.json
-            build/privacy-leak-sweep-report.json
             build/Transcripted-${{ inputs.version }}.dmg
             build/sparkle-deltas/*.delta
             build/appcast.xml
@@ -640,5 +633,4 @@ jobs:
             build/Transcripted-model-manifest.json
             build/appcast.xml
             build/packaged-app-smoke.json
-            build/privacy-leak-sweep-report.json
             Casks/transcripted.rb

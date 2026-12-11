@@ -63,33 +63,20 @@ enum DictationTargetAccessibilityPrimerPolicy {
 
 @MainActor
 final class DictationTargetAccessibilityPrimer {
-    typealias EnableManualAccessibility = @Sendable (pid_t) -> AXError
-
     /// The set runs off the main actor, so this bounds a background wait on a
     /// busy app, not a dictation start.
     nonisolated private static let messagingTimeout: Float = 0.25
 
-    private let enableManualAccessibility: EnableManualAccessibility
-    private let ownProcessIdentifier: pid_t
+    private let ownProcessIdentifier = ProcessInfo.processInfo.processIdentifier
     private var requestedProcessIdentifiers: Set<pid_t> = []
 
-    init(
-        enableManualAccessibility: @escaping EnableManualAccessibility = { DictationTargetAccessibilityPrimer.liveEnableManualAccessibility($0) },
-        ownProcessIdentifier: pid_t = ProcessInfo.processInfo.processIdentifier
-    ) {
-        self.enableManualAccessibility = enableManualAccessibility
-        self.ownProcessIdentifier = ownProcessIdentifier
-    }
-
     /// Asks the target to expose its Accessibility tree, once per process.
-    /// Returns the background request so tests can wait on it, or nil when
-    /// nothing was asked. Never blocks the caller on the target app.
-    @discardableResult
+    /// Never blocks the caller on the target app.
     func prime(
         _ target: DictationPasteTarget?,
         autoEnterEnabled: Bool,
         allowedBundleIDs: Set<String>
-    ) -> Task<Void, Never>? {
+    ) {
         guard let processIdentifier = target?.processIdentifier,
               processIdentifier > 0,
               processIdentifier != ownProcessIdentifier,
@@ -99,12 +86,11 @@ final class DictationTargetAccessibilityPrimer {
                   allowedBundleIDs: allowedBundleIDs
               ),
               requestedProcessIdentifiers.insert(processIdentifier).inserted else {
-            return nil
+            return
         }
 
-        let enable = enableManualAccessibility
-        return Task.detached(priority: .utility) { [weak self] in
-            let result = enable(processIdentifier)
+        Task.detached(priority: .utility) { [weak self] in
+            let result = DictationTargetAccessibilityPrimer.liveEnableManualAccessibility(processIdentifier)
             guard DictationTargetAccessibilityPrimerPolicy.shouldRetryLater(after: result) else { return }
             await self?.forget(processIdentifier)
         }

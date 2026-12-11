@@ -539,32 +539,3 @@ private struct HomeRailSpeedButton: View {
         .accessibilityIdentifier("transcripted.home.meeting.speed")
     }
 }
-
-// MARK: - Shared button style
-
-struct HomeRailHoverFillStyle: ButtonStyle {
-    var cornerRadius: CGFloat = 6
-    var isEnabled = true
-
-    func makeBody(configuration: Configuration) -> some View {
-        HomeRailHoverFillBody(configuration: configuration, cornerRadius: cornerRadius, showsFill: isEnabled)
-    }
-}
-
-private struct HomeRailHoverFillBody: View {
-    let configuration: ButtonStyle.Configuration
-    let cornerRadius: CGFloat
-    let showsFill: Bool
-    @State private var isHovering = false
-
-    var body: some View {
-        configuration.label
-            .foregroundStyle(isHovering ? LibraryTokens.ink : LibraryTokens.ink2)
-            .background(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(showsFill && isHovering ? DesignTokens.fillStrong : Color.clear)
-            )
-            .opacity(configuration.isPressed ? 0.8 : 1)
-            .onHover { isHovering = $0 }
-    }
-}

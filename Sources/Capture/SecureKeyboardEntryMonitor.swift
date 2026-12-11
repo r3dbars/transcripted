@@ -1,6 +1,6 @@
 // SecureKeyboardEntryMonitor.swift
-// Holds watch state and talks to the Secure Event Input probe / process namer
-// through protocols so tests can drive it with fakes. Polling, app-activation,
+// Holds watch state and reads the Secure Event Input probe / process namer.
+// Polling, app-activation,
 // and flagsChanged stay in ContextCaptureEngine so this type stays UI-free.
 
 import Foundation
@@ -24,13 +24,13 @@ final class SecureKeyboardEntryMonitor {
 
     private static let resolvedNameCacheLimit = 32
 
-    private let source: SecureEventInputReading
-    private let namer: SecureEventInputProcessNaming
-    /// Off-main name resolver used in production so `NSRunningApplication.localizedName`
+    private let source = LiveSecureEventInputSource()
+    /// Off-main name resolver so `NSRunningApplication.localizedName`
     /// never blocks the main actor on LaunchServices XPC (Sentry APPLE-MACOS-7F).
-    /// Nil in synchronous unit tests that inject a fake `namer`.
-    private let asyncNameResolver: AsyncOwnerNameResolver?
-    private let selfProcessID: Int32
+    private let asyncNameResolver: AsyncOwnerNameResolver = { pid in
+        await LiveSecureEventInputProcessNamer.resolveDisplayNameOffMain(forProcessID: pid)
+    }
+    private let selfProcessID: Int32 = ProcessInfo.processInfo.processIdentifier
     private var state = SecureEventInputWatchState.idle
     /// Owner pid + display name for the current hold. `flagsChanged` must not
     /// redo IOKit / namer while this is still valid; the 2.5 s poll re-reads
@@ -49,18 +49,6 @@ final class SecureKeyboardEntryMonitor {
 
     var onNoticeChange: ((String?) -> Void)?
     var onLog: ((SecureKeyboardEntryLogEvent) -> Void)?
-
-    init(
-        source: SecureEventInputReading,
-        namer: SecureEventInputProcessNaming,
-        asyncNameResolver: AsyncOwnerNameResolver? = nil,
-        selfProcessID: Int32 = ProcessInfo.processInfo.processIdentifier
-    ) {
-        self.source = source
-        self.namer = namer
-        self.asyncNameResolver = asyncNameResolver
-        self.selfProcessID = selfProcessID
-    }
 
     isolated deinit {
         nameLookupTask?.cancel()
@@ -115,12 +103,6 @@ final class SecureKeyboardEntryMonitor {
         state = .idle
     }
 
-    /// Awaits any in-flight off-main name lookup so tests can synchronize
-    /// deterministically without sleeping a fixed duration.
-    func waitForPendingNameLookup() async {
-        await nameLookupTask?.value
-    }
-
     private func resolveSnapshot(refreshOwner: Bool) -> SecureEventInputSnapshot? {
         guard source.isEnabled() else {
             cancelPendingNameLookup()
@@ -165,7 +147,7 @@ final class SecureKeyboardEntryMonitor {
 
         let identity = SecureEventInputProcessIdentity(
             processID: pid,
-            startTime: namer.processStartTime(forProcessID: pid)
+            startTime: LiveSecureEventInputProcessNamer.readProcessStartTime(forProcessID: pid)
         )
 
         if let cached = cachedHold,
@@ -189,21 +171,11 @@ final class SecureKeyboardEntryMonitor {
             return snapshot
         }
 
-        if let asyncNameResolver {
-            if pendingNameLookup?.identity == identity {
-                return nil
-            }
-            startAsyncNameLookup(for: identity, resolver: asyncNameResolver)
+        if pendingNameLookup?.identity == identity {
             return nil
         }
-
-        cancelPendingNameLookup()
-        let name = SecureKeyboardEntryWarningPolicy.resolveOwnerDisplayName(
-            processID: pid,
-            runningApplicationName: namer.runningApplicationDisplayName(forProcessID: pid),
-            processName: namer.processName(forProcessID: pid)
-        )
-        return recordResolvedSnapshot(identity: identity, name: name)
+        startAsyncNameLookup(for: identity, resolver: asyncNameResolver)
+        return nil
     }
 
     private func startAsyncNameLookup(
@@ -249,7 +221,6 @@ final class SecureKeyboardEntryMonitor {
         guard source.ownerProcessID() == identity.processID else { return }
 
         let normalizedName = SecureKeyboardEntryWarningPolicy.resolveOwnerDisplayName(
-            processID: identity.processID,
             runningApplicationName: resolvedName,
             processName: nil
         )

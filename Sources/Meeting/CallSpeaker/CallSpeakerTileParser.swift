@@ -1,8 +1,7 @@
 // CallSpeakerTileParser.swift
 // Turns the Accessibility trees of a call app's meeting windows into one
 // snapshot: who is on the call, who the app shows as speaking, and whether
-// the read is trustworthy. Pure functions over `CallSpeakerAXNode`, tested
-// with JSON fixtures in Tests/Fixtures/CallSpeaker/.
+// the read is trustworthy. Pure functions over `CallSpeakerAXNode`.
 //
 // Every app-specific string lives in `CallSpeakerSelectorTable`, so a changed
 // class name or label is a data edit. Provenance is marked per selector:

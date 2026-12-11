@@ -74,13 +74,11 @@ enum ModelCacheInventory {
         let fluid = measureDirectoryWithTrackedPaths(
             at: fluidAudioModelsDirectory,
             relativePaths: staleFluidAudioModelDirectories(userDefaults: userDefaults).sorted(),
-            useLastPathComponent: false,
             fileManager: fileManager
         )
         let whisper = measureDirectoryWithTrackedPaths(
             at: whisperModelsDirectory,
             relativePaths: knownStaleWhisperModelRelativePaths,
-            useLastPathComponent: true,
             fileManager: fileManager
         )
         let transcriptedCacheBytes = measureTranscriptedCache(
@@ -99,7 +97,6 @@ enum ModelCacheInventory {
             staleFluidAudioModelBytes: fluid.trackedBytes,
             staleFluidAudioModelNames: fluid.trackedNames,
             staleWhisperModelBytes: whisper.trackedBytes,
-            staleWhisperModelNames: whisper.trackedNames,
             meetingTitlesModelBytes: directorySize(at: meetingTitlesModelsDirectory, fileManager: fileManager),
             writingModelBytes: directorySize(at: writingModelsDirectory, fileManager: fileManager),
             agentSearchModelBytes: directorySize(at: agentSearchModelsDirectory, fileManager: fileManager),
@@ -182,7 +179,6 @@ enum ModelCacheInventory {
     private static func measureDirectoryWithTrackedPaths(
         at url: URL,
         relativePaths: [String],
-        useLastPathComponent: Bool,
         fileManager: FileManager
     ) -> (totalBytes: Int64, trackedBytes: Int64, trackedNames: [String]) {
         var isDirectory: ObjCBool = false
@@ -213,7 +209,7 @@ enum ModelCacheInventory {
         for index in relativePaths.indices where trackedTotals[index] > 0 {
             trackedBytes += trackedTotals[index]
             let rel = relativePaths[index]
-            trackedNames.append(useLastPathComponent ? URL(fileURLWithPath: rel).lastPathComponent : rel)
+            trackedNames.append(rel)
         }
         return (totalBytes, trackedBytes, trackedNames)
     }
@@ -442,7 +438,6 @@ enum ModelCacheInventory {
 
     static func removeReclaimableCaches(
         includeWhisper: Bool,
-        includeMeetingTitles: Bool = false,
         fileManager: FileManager = .default,
         fluidAudioModelsDirectory: URL = defaultFluidAudioModelsDirectory(),
         transcriptedCacheDirectory: URL = defaultTranscriptedCacheDirectory(),
@@ -467,12 +462,6 @@ enum ModelCacheInventory {
                 fileManager: fileManager,
                 transcriptedCacheDirectory: transcriptedCacheDirectory,
                 whisperModelsDirectory: whisperModelsDirectory
-            ))
-        }
-        if includeMeetingTitles {
-            result = result.merging(try removeMeetingTitlesModels(
-                fileManager: fileManager,
-                modelsRootDirectory: modelsRootDirectory
             ))
         }
         result = result.merging(try removeWritingModels(

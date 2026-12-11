@@ -1,20 +1,10 @@
 import Foundation
 
-enum SettingsRecentCaptureRefreshMode {
-    case homeDashboard
-    case none
-}
-
 enum SettingsRecentCaptureRefreshPolicy {
-    static func mode(for page: TranscriptedSettingsPage) -> SettingsRecentCaptureRefreshMode {
-        switch page {
-        case .home, .dictations:
-            return .homeDashboard
-        case .today, .files, .writing, .general, .people, .connectAgent:
-            // Today loads its own snapshot (`TodayViewModel`), and Writing
-            // doesn't list meetings or dictations.
-            return .none
-        }
+    /// Today loads its own snapshot (`TodayViewModel`), and Writing doesn't
+    /// list meetings or dictations.
+    static func loadsHomeDashboard(_ page: TranscriptedSettingsPage) -> Bool {
+        page == .home || page == .dictations
     }
 
     static func shouldStartDashboardRefresh(
@@ -22,10 +12,9 @@ enum SettingsRecentCaptureRefreshPolicy {
         force: Bool,
         isInFlight: Bool,
         lastStartedAt: Date?,
-        now: Date,
-        minimumInterval: TimeInterval = SettingsDashboardRefreshPolicy.passiveRefreshMinimumInterval
+        now: Date
     ) -> Bool {
-        guard mode(for: page) == .homeDashboard else {
+        guard loadsHomeDashboard(page) else {
             return false
         }
 
@@ -33,15 +22,8 @@ enum SettingsRecentCaptureRefreshPolicy {
             force: force,
             isInFlight: isInFlight,
             lastStartedAt: lastStartedAt,
-            now: now,
-            minimumInterval: minimumInterval
+            now: now
         )
-    }
-}
-
-enum SettingsSpeakerQueueRefreshPolicy {
-    static func shouldRefreshAfterMeetingTranscriptSave(_ url: URL?) -> Bool {
-        url != nil
     }
 }
 
@@ -52,8 +34,7 @@ enum SettingsDashboardRefreshPolicy {
         force: Bool,
         isInFlight: Bool,
         lastStartedAt: Date?,
-        now: Date,
-        minimumInterval: TimeInterval = passiveRefreshMinimumInterval
+        now: Date
     ) -> Bool {
         if force {
             return true
@@ -67,6 +48,6 @@ enum SettingsDashboardRefreshPolicy {
             return true
         }
 
-        return now.timeIntervalSince(lastStartedAt) >= minimumInterval
+        return now.timeIntervalSince(lastStartedAt) >= passiveRefreshMinimumInterval
     }
 }

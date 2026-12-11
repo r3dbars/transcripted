@@ -12,7 +12,7 @@ import Foundation
 /// nothing and try again next tick; `runDue` reports it as unsettled so the
 /// reporter keeps retrying on a capped backoff until it settles). Only the last sent day key is stored. Each task sends its own
 /// event through `AnalyticsReporter.track` with a literal name, so the
-/// analytics toggle applies and `check-analytics-emitters.py` sees it.
+/// analytics toggle applies.
 final class AnalyticsDailyTasks: @unchecked Sendable { // mutable state is guarded by `lock`
     enum Outcome: Sendable {
         case send([String: String])

@@ -41,13 +41,11 @@ extension Audio {
         return inputNode.inputFormat(forBus: 1)
     }
 
-    func refreshRealtimeAGCForCurrentProcessingMode(resetExisting: Bool = false) {
+    func refreshRealtimeAGCForCurrentProcessingMode() {
         if voiceProcessingEnabled || !enableSoftwareAGC {
             realtimeAGC = nil
         } else if let existing = realtimeAGC {
-            if resetExisting {
-                existing.reset()
-            }
+            existing.reset()
         } else {
             realtimeAGC = RealtimeAGC()
         }
@@ -65,40 +63,6 @@ extension Audio {
     struct VoiceProcessingBindResult: Equatable, Sendable {
         let boundInputDeviceIDBeforeWrap: AudioDeviceID
         let enabled: Bool
-    }
-
-    /// Pure mirror of what `disarmVoiceProcessing(on:reason:)` leaves in
-    /// `voiceProcessingEnabled` once it returns, as a function of whether the
-    /// engine was running at call time and what the cache held beforehand.
-    /// `disarmVoiceProcessing` itself needs a live `AVAudioInputNode` and so
-    /// is not exercised directly by a unit test (this test target does not
-    /// construct real `AVAudioEngine` instances); `armVoiceProcessing`'s
-    /// preference-off branch instead calls this pure decision to compute the
-    /// `VoiceProcessingBindResult` it returns, so `VoiceProcessingDisarmOutcomeTests`
-    /// pins the real invariant the branch depends on:
-    ///
-    /// - `disarmVoiceProcessing` returns immediately, before touching
-    ///   `voiceProcessingEnabled` at all, whenever the engine is running
-    ///   (VPIO cannot be toggled mid-graph) — the cache is left exactly as
-    ///   it was.
-    /// - In every other path through `disarmVoiceProcessing` (the
-    ///   already-disabled early return, and the full disable attempt on
-    ///   either success or failure), it unconditionally ends with
-    ///   `voiceProcessingEnabled = false`.
-    ///
-    /// A hard-coded `false` here — instead of this decision — previously
-    /// broke this exact scenario: the opt-in preference toggled off
-    /// mid-session while VPIO was still armed and the engine running, which
-    /// on `main` left the ambient `voiceProcessingEnabled` cache at `true`
-    /// (disarm's early return above never clears it) and so fed `true` into
-    /// `recordingFormat`/`routeReadiness` — the exact path the 1.1.52 fix
-    /// hardened. Keep this in sync with `disarmVoiceProcessing` if its
-    /// branching ever changes.
-    static func voiceProcessingEnabledAfterDisarmAttempt(
-        engineIsRunning: Bool,
-        priorVoiceProcessingEnabled: Bool
-    ) -> Bool {
-        engineIsRunning ? priorVoiceProcessingEnabled : false
     }
 
     /// Enable AUVoiceProcessingIO on the meeting input node so Transcripted
@@ -120,16 +84,6 @@ extension Audio {
     /// silently when the device cannot host VPIO (rare, e.g. unusual
     /// aggregate devices) so a VPIO failure never blocks recording.
     ///
-    /// Returns a `VoiceProcessingBindResult` pairing the physical device ID
-    /// this call observed BEFORE any branch below could wrap the node in
-    /// VPIO's private aggregate device, with whether VPIO ended up active.
-    /// Callers that need both facts right after arming (route readiness,
-    /// format selection) should consume this return value directly rather
-    /// than separately reading `inputNode.auAudioUnit.deviceID` beforehand
-    /// and `voiceProcessingEnabled` afterward — those two reads are only
-    /// guaranteed to agree with this call's outcome because nothing runs
-    /// between them, which is exactly the invariant this return value now
-    /// encodes explicitly instead of leaving implicit.
     /// `suppressedByStartFallback` forces the preference-off branch for one
     /// graph-build retry after VPIO was requested but did not become active
     /// (see `VoiceProcessingStartFallbackPolicy`). It never mutates
@@ -147,11 +101,7 @@ extension Audio {
             // cached flag, because a prior route change can leave VPIO armed
             // until the input node is told to release it.
             //
-            // Capture the pre-call state `disarmVoiceProcessing` is about to
-            // branch on so the returned bind result matches whatever it
-            // actually leaves behind — including its own early return when
-            // the engine is running, which does NOT clear the cache. See
-            // `voiceProcessingEnabledAfterDisarmAttempt`'s doc comment.
+            // Disarm returns early while the engine runs and leaves the cache.
             let engineIsRunningBeforeDisarm = engine?.isRunning ?? false
             let voiceProcessingEnabledBeforeDisarm = voiceProcessingEnabled
             disarmVoiceProcessing(
@@ -161,10 +111,7 @@ extension Audio {
             )
             return VoiceProcessingBindResult(
                 boundInputDeviceIDBeforeWrap: boundInputDeviceIDBeforeWrap,
-                enabled: Self.voiceProcessingEnabledAfterDisarmAttempt(
-                    engineIsRunning: engineIsRunningBeforeDisarm,
-                    priorVoiceProcessingEnabled: voiceProcessingEnabledBeforeDisarm
-                )
+                enabled: engineIsRunningBeforeDisarm ? voiceProcessingEnabledBeforeDisarm : false
             )
         }
 
@@ -187,12 +134,10 @@ extension Audio {
         do {
             try inputNode.setVoiceProcessingEnabled(true)
             inputNode.isVoiceProcessingAGCEnabled = true
-            if #available(macOS 14.0, *) {
-                inputNode.voiceProcessingOtherAudioDuckingConfiguration = AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
-                    enableAdvancedDucking: false,
-                    duckingLevel: .min
-                )
-            }
+            inputNode.voiceProcessingOtherAudioDuckingConfiguration = AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
+                enableAdvancedDucking: false,
+                duckingLevel: .min
+            )
             voiceProcessingEnabled = true
             AppLogger.audioMic.info("Voice processing enabled on meeting mic", [
                 "agc": "\(inputNode.isVoiceProcessingAGCEnabled)",

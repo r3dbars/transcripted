@@ -36,7 +36,7 @@ extension Audio {
         lastMicBufferTime: inout TimeInterval
     ) throws -> MicRecoverySegmentStart {
         let recordingSnapshot = graph.recordingSnapshot
-        refreshRealtimeAGCForCurrentProcessingMode(resetExisting: true)
+        refreshRealtimeAGCForCurrentProcessingMode()
         let oldChannelCount = self.inputChannelCount
         AppLogger.audioMic.info(
             usedInPlaceRestart
@@ -46,7 +46,6 @@ extension Audio {
         )
 
         // ALWAYS update channel count for proper downmix handling
-        // This was a bug: if only channel count changed (not sample rate), downmix wouldn't work
         self.inputChannelCount = recordingSnapshot.channelCount
         if recordingSnapshot.channelCount > 1 && oldChannelCount != recordingSnapshot.channelCount {
             AppLogger.audioMic.debug("Recovery: will manually downmix to mono", ["channels": "\(recordingSnapshot.channelCount)"])
@@ -169,15 +168,13 @@ extension Audio {
     func retireMicWriterForRecovery(
         sessionGeneration: UInt64
     ) -> MicWriterOwnership<AVAudioFile>.RecoveryRetirement {
-        let retirement = micAudioFileQueue.sync {
+        micAudioFileQueue.sync {
             let retirement = micAudioFileOwnership.retireWriterForRecovery(by: sessionGeneration)
             if case .retired(let retiringWriter) = retirement {
                 retiringWriter.close()
             }
             return retirement
         }
-        afterMicRecoveryWriterRetiredForTesting?()
-        return retirement
     }
 
     /// Runs when a recovery attempt ends. Removes a segment the attempt did

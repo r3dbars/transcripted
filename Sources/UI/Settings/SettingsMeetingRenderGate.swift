@@ -44,37 +44,28 @@ struct SettingsMeetingRenderKey<Coarse: Equatable>: Equatable {
 /// gate publishes only when the key differs from the last one.
 @MainActor
 final class SettingsMeetingRenderGate<Key: Equatable>: ObservableObject {
-    typealias Scheduler = (@escaping @MainActor () -> Void) -> Void
-
     private(set) var key: Key
     private let makeKey: @MainActor () -> Key
-    private let schedule: Scheduler
     private var isEvaluationPending = false
     private var subscription: AnyCancellable?
 
     init<Changes: Publisher>(
         changes: Changes,
-        makeKey: @escaping @MainActor () -> Key,
-        schedule: @escaping Scheduler = SettingsMeetingRenderGate.nextMainActorTurn
+        makeKey: @escaping @MainActor () -> Key
     ) where Changes.Failure == Never {
         self.makeKey = makeKey
-        self.schedule = schedule
         self.key = makeKey()
         subscription = changes.sink { [weak self] _ in
             self?.changeDidArrive()
         }
     }
 
-    /// Run `work` after the current main-actor turn. Not `RunLoop.main`,
-    /// which stalls while a menu is tracking.
-    nonisolated static func nextMainActorTurn(_ work: @escaping @MainActor () -> Void) {
-        Task { @MainActor in work() }
-    }
-
     func changeDidArrive() {
         guard !isEvaluationPending else { return }
         isEvaluationPending = true
-        schedule { [weak self] in
+        // Run after the current main-actor turn. Not `RunLoop.main`, which
+        // stalls while a menu is tracking.
+        Task { @MainActor [weak self] in
             self?.evaluate()
         }
     }

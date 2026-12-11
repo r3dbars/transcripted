@@ -104,13 +104,10 @@ enum MeetingImportWorkflow {
             log("Nemotron models aren't local and --no-download is set; using pyannote.")
             backend = .pyannote
         }
-        let onlineWeSpeaker = MeetingImportModels.localOnlineWeSpeakerModels()
         if command.noDownload, let error = MeetingImportModels.noDownloadWeSpeakerError(
             engine: backend.rawValue,
             hasInjectedEmbedder: embedder != nil,
-            hasOfflineWeSpeaker: modelPaths.diarization != nil,
-            usesOnlineWeSpeaker: ProcessInfo.processInfo.environment["TRANSCRIPTED_NEMOTRON_EMBEDDER"] == "online",
-            hasOnlineWeSpeaker: onlineWeSpeaker != nil
+            hasOfflineWeSpeaker: modelPaths.diarization != nil
         ) {
             throw error
         }
@@ -122,8 +119,7 @@ enum MeetingImportWorkflow {
                         bundled: modelPaths.nemotron,
                         cache: modelPaths.nemotronCache,
                         allowDownload: !command.noDownload
-                    ),
-                    onlineWeSpeaker: onlineWeSpeaker
+                    )
                 ),
                 segmentEmbedder: embedder,
                 backend: backend,
@@ -256,10 +252,8 @@ private final class MeetingImportSpeechEngine: SpeechToTextEngine {
     }
 
     // Same packing as the app (see SpeechSegmentPacking): short segments share
-    // one 15 s Parakeet window. TRANSCRIPTED_MEETING_STT_PACKING=0 turns it
-    // off, which is how a before/after speed run compares the two paths.
+    // one 15 s Parakeet window.
     var packedSegmentWindowSamples: Int? {
-        guard ProcessInfo.processInfo.environment["TRANSCRIPTED_MEETING_STT_PACKING"] != "0" else { return nil }
         return ASRConstants.maxModelSamples - ASRConstants.samplesPerEncoderFrame
     }
 
@@ -268,7 +262,7 @@ private final class MeetingImportSpeechEngine: SpeechToTextEngine {
         source: AudioSource,
         language: TranscriptionLanguageContext
     ) async throws -> [String]? {
-        guard segments.count > 1, packedSegmentWindowSamples != nil else { return nil }
+        guard segments.count > 1 else { return nil }
         try Task.checkCancellation()
         let layout = SpeechSegmentPacking.layout(segments)
         guard layout.samples.count <= ASRConstants.maxModelSamples else { return nil }
@@ -299,22 +293,13 @@ enum MeetingImportModels {
         var nemotronAvailable: Bool { nemotron != nil || nemotronCache != nil }
     }
 
-    static let diarizationRequiredPaths = CLIDiarizationModels.requiredPaths
-
-    static let nemotronCacheMarkerName = DiarizationBackend.nemotronCacheMarkerName
-    static let nemotronCacheSilenceName = DiarizationBackend.nemotronCacheSilenceName
-
     /// Flat bundled Nemotron layout for the resolved preset.
     static func nemotronRequiredPaths(
         environment: [String: String] = [:]
     ) -> [String] {
-        let preset = resolvedPreset(environment: environment)
+        let preset = DiarizationService.resolvedNemotronPresetName()
         return [DiarizationBackend.nemotronModelFileName(preset: preset)]
             + DiarizationBackend.nemotronRequiredCompanionFiles(preset: preset)
-    }
-
-    static func resolvedPreset(environment: [String: String] = [:]) -> String {
-        DiarizationService.resolvedNemotronPresetName(environment: environment)
     }
 
     static let nemotronCacheRelativePath = "Library/Application Support/FluidAudio/Models/nemotron-3-diarization"
@@ -400,8 +385,8 @@ enum MeetingImportModels {
         homeDirectory: URL
     ) -> URL? {
         let cache = homeDirectory.appendingPathComponent("Library/Application Support/FluidAudio/Models/speaker-diarization")
-        return bundledDiarizationModels(in: bundledResourceDirectories)
-            ?? fluidAudioRoot(for: cache)
+        return CLIDiarizationModels.bundled(in: bundledResourceDirectories)
+            ?? CLIDiarizationModels.fluidAudioRoot(for: cache)
     }
 
     static func bundledOrCachedParakeet() -> URL? {
@@ -418,9 +403,9 @@ enum MeetingImportModels {
         environment: [String: String] = [:]
     ) -> (pyannote: URL?, nemotron: URL?) {
         if completeNemotronModels(at: directory, environment: environment) {
-            return (fluidAudioRoot(for: directory), directory)
+            return (CLIDiarizationModels.fluidAudioRoot(for: directory), directory)
         }
-        if let root = fluidAudioRoot(for: directory) {
+        if let root = CLIDiarizationModels.fluidAudioRoot(for: directory) {
             return (root, nil)
         }
         return (nil, nil)
@@ -468,7 +453,7 @@ enum MeetingImportModels {
         preset: String? = nil
     ) -> Bool {
         guard matchingNemotronCacheMarker(at: directory) else { return false }
-        let preset = preset ?? resolvedPreset(environment: environment)
+        let preset = preset ?? DiarizationService.resolvedNemotronPresetName()
         let fm = FileManager.default
         let companionRoots = DiarizationBackend.nemotronCompanionSearchRoots
         for companion in DiarizationBackend.nemotronRequiredCompanionFiles(preset: preset) {
@@ -483,7 +468,7 @@ enum MeetingImportModels {
     }
 
     static func matchingNemotronCacheMarker(at directory: URL) -> Bool {
-        let url = directory.appendingPathComponent(nemotronCacheMarkerName)
+        let url = directory.appendingPathComponent(DiarizationBackend.nemotronCacheMarkerName)
         guard let data = try? Data(contentsOf: url),
               let contents = String(data: data, encoding: .utf8) else {
             return false
@@ -531,49 +516,17 @@ enum MeetingImportModels {
     }
 
     /// Nemotron with no injected voiceprint loads WeSpeaker from the pyannote
-    /// FBank/Embedding files, or the lab-only online models. `--no-download`
-    /// must already have those files.
+    /// FBank/Embedding files. `--no-download` must already have those files.
     static func noDownloadWeSpeakerError(
         engine: String,
         hasInjectedEmbedder: Bool,
-        hasOfflineWeSpeaker: Bool,
-        usesOnlineWeSpeaker: Bool,
-        hasOnlineWeSpeaker: Bool
+        hasOfflineWeSpeaker: Bool
     ) -> ValidationError? {
         guard engine == "nemotron", !hasInjectedEmbedder else { return nil }
-        if usesOnlineWeSpeaker {
-            if !hasOnlineWeSpeaker {
-                return ValidationError("--no-download requires local online WeSpeaker models (online-diarizer-models) when TRANSCRIPTED_NEMOTRON_EMBEDDER=online. Open Transcripted once or omit --no-download.")
-            }
-            return nil
-        }
         if !hasOfflineWeSpeaker {
             return ValidationError("--no-download requires local pyannote WeSpeaker models (FBank/Embedding) when Nemotron has no injected voiceprint. Supply --diarization-models-dir or pick --speaker-embedder redimnet2.")
         }
         return nil
-    }
-
-    static let onlineWeSpeakerRequiredPaths = [
-        "pyannote_segmentation.mlmodelc", "wespeaker_v2.mlmodelc"
-    ]
-
-    static func localOnlineWeSpeakerModels(
-        bundledResourceDirectories: [URL] = CLIModelPaths.bundledResourceDirectories(),
-        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
-    ) -> URL? {
-        let bundled = bundledResourceDirectories.map {
-            $0.appendingPathComponent(FluidWeSpeakerSegmentEmbedder.bundleDirectoryName, isDirectory: true)
-        }.first { completeOnlineWeSpeakerModels(at: $0) }
-        if let bundled { return bundled }
-        let cache = homeDirectory
-            .appendingPathComponent("Library/Application Support/FluidAudio/Models/speaker-diarization", isDirectory: true)
-        return completeOnlineWeSpeakerModels(at: cache) ? cache : nil
-    }
-
-    static func completeOnlineWeSpeakerModels(at directory: URL) -> Bool {
-        onlineWeSpeakerRequiredPaths.allSatisfy {
-            FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
-        }
     }
 
     static func bundledNemotronModels(
@@ -591,22 +544,6 @@ enum MeetingImportModels {
         nemotronRequiredPaths(environment: environment).allSatisfy {
             FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
         }
-    }
-
-    // pyannote folder rules are shared with `diarize` / `batch` in
-    // CLIDiarizationModels (CLIModelPaths.swift).
-    static func bundledDiarizationModels(
-        in resourceDirectories: [URL] = CLIModelPaths.bundledResourceDirectories()
-    ) -> URL? {
-        CLIDiarizationModels.bundled(in: resourceDirectories)
-    }
-
-    static func fluidAudioRoot(for directory: URL) -> URL? {
-        CLIDiarizationModels.fluidAudioRoot(for: directory)
-    }
-
-    static func completeDiarizationModels(at directory: URL) -> Bool {
-        CLIDiarizationModels.complete(at: directory)
     }
 
     // Voiceprint resolution lives in MeetingImportVoiceprint.swift.

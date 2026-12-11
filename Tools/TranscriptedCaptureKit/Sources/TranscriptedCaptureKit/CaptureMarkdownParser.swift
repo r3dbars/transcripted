@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// YAML frontmatter values plus the Markdown body that follows it.
@@ -673,13 +674,22 @@ public enum CaptureMarkdownParser {
 
             parsed.text = bodyLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
             if parsed.entryId.isEmpty {
-                let digest = CaptureLegacyEntryIdentity.digest(filename: filename, section: section)
+                let digest = legacyDigest(filename: filename, section: section)
                 let occurrence = occurrences[digest, default: 0]
                 occurrences[digest] = occurrence + 1
                 parsed.legacyIdentity = "\(digest)-\(occurrence)"
             }
             return parsed
         }
+    }
+
+    /// Deterministic identity for old day-file sections without an Entry ID.
+    /// Length-prefix components to keep their boundaries unambiguous. IDs are
+    /// scoped to the filename, so moving a library does not change them.
+    private static func legacyDigest(filename: String, section: String) -> String {
+        let components = [filename, section.trimmingCharacters(in: .whitespacesAndNewlines)]
+        let payload = components.map { "\($0.utf8.count):\($0)" }.joined()
+        return SHA256.hash(data: Data(payload.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     // MARK: - Dictation entries

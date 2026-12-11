@@ -27,21 +27,8 @@ CACHE_ROOT="$REPO_ROOT/.build/fast-tests-cache"
 CACHE_INPUT="$REPO_ROOT/$BUILD_DIR/.fast-tests-cache-input.$$"
 CACHE_OUTPUT_MAP=""
 TEST_OBJECT_DIR=""
-COVERAGE_DIR="$BUILD_DIR/coverage/fast-tests"
-COVERAGE_PROFDATA="$COVERAGE_DIR/coverage.profdata"
-COVERAGE_SUMMARY="$COVERAGE_DIR/summary.txt"
-COVERAGE_LCOV="$COVERAGE_DIR/report.lcov"
-COVERAGE_IGNORE_REGEX='(^|/)Tests/|(^|/)build/'
 
-coverage_requested=false
-coverage_env="${FAST_TEST_COVERAGE:-${TRANSCRIPTED_FAST_TEST_COVERAGE:-0}}"
-case "$coverage_env" in
-    1|true|TRUE|yes|YES)
-        coverage_requested=true
-        ;;
-esac
-
-USAGE="Usage: bash run-tests.sh [--coverage] [--filter <entryFn|File>] [--list]"
+USAGE="Usage: bash scripts/entrypoints/run-tests.sh [--filter <entryFn|File>] [--list]"
 
 filter_selector=""
 list_only=false
@@ -63,9 +50,6 @@ for arg in "$@"; do
         continue
     fi
     case "$arg" in
-        --coverage)
-            coverage_requested=true
-            ;;
         --filter|--only)
             expect_filter_value=true
             ;;
@@ -78,7 +62,6 @@ for arg in "$@"; do
         -h|--help)
             echo "$USAGE"
             echo ""
-            echo "Set FAST_TEST_COVERAGE=1 or pass --coverage to write LLVM coverage artifacts to $COVERAGE_DIR."
             echo "Pass --filter <selector> (or --only <selector>) to run a single suite by entry function or file name."
             echo "Pass --list to print the known fast-test entry functions and exit."
             echo "Set TRANSCRIPTED_FAST_TESTS_NO_CACHE=1 to disable the persistent app-source compile cache."
@@ -163,7 +146,7 @@ acquire_cache_lock() {
         # Stale-steal heuristic for crashed holders. There is no heartbeat, so
         # a legitimately-running holder longer than this window could have its
         # lock stolen — 60 minutes is far above any observed full run
-        # (~2 min) or cold coverage build, trading that residual risk against
+        # (~2 min) or cold build, trading that residual risk against
         # an unrecoverable deadlock after a crash.
         if [ -n "$(find "$lock_dir" -maxdepth 0 -mmin +60 2>/dev/null)" ]; then
             rm -rf "$lock_dir"
@@ -425,14 +408,8 @@ cat >> "$GENERATED_RUNNER" <<'EOF'
 EOF
 
 FAST_TEST_SOURCES=(
-    "Tests/UI/SpeakersScrollDiagnostics.swift"
-    "Tests/UI/CaptureListScrollDiagnostics.swift"
     "Tests/FastTestApplicationHost.swift"
     "Tests/TestHelpers.swift"
-    "Tests/MeetingSplitSessionFixture.swift"
-    "Tests/ImportedTranscriptionQueueJournalFixture.swift"
-    "Tests/MeetingTitlesTestSupport.swift"
-    "Tests/UI/CallAppHintHarnessIsolation.swift"
     "$GENERATED_RUNNER"
 )
 
@@ -463,26 +440,24 @@ APP_SOURCES=(
     "Sources/Support/AgentSearchProgramSync.swift"
     "Sources/Support/AgentSearchModelController.swift"
     "Sources/Support/MCPSearchSourcesStore.swift"
-    "Sources/Support/AgentActivityLog.swift"
+    "Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/AgentActivityLog.swift"
     "Sources/Support/SearchIndexBridge.swift"
     "Sources/Support/LaunchAtLoginPreferences.swift"
     "Sources/Support/LaunchAtLoginController.swift"
     "Sources/Support/PermissionsOnboardingPreferences.swift"
     "Sources/Support/AutomatedLaunchEnvironment.swift"
     "Sources/Support/HotkeyPreferences.swift"
-    "Sources/Support/OnboardingDictationShortcutPolicy.swift"
     "Sources/Support/PhysicalDictationTriggerPreferences.swift"
     "Sources/Support/DictationShortcutUpgrade.swift"
-    "Sources/Support/CustomDictionaryFormat.swift"
-    "Sources/Support/CustomDictionaryTransaction.swift"
-    "Sources/Support/CustomDictionaryRequests.swift"
+    "Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/CustomDictionaryFormat.swift"
+    "Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/CustomDictionaryTransaction.swift"
+    "Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/CustomDictionaryRequests.swift"
     "Sources/Support/CustomDictionaryPreferences.swift"
     "Sources/Support/SpeakerEmbedderPreferences.swift"
     "Sources/Meeting/SpeakerEmbedderLoadFailureMemory.swift"
     "Sources/Meeting/SpeakerEmbedderChoiceResolution.swift"
     "Sources/TranscriptedCore/Speaker/SpeakerVoiceprintSelection.swift"
     "Sources/TranscriptedCore/Speaker/SpeakerConfirmationMeetingID.swift"
-    "Sources/Support/DiarizationBackendPreferences.swift"
     "Sources/Support/DockVisibilityPreferences.swift"
     "Sources/Support/MicrophoneProcessingPreferences.swift"
     "Sources/Support/CallAppMicrophoneSharingMonitor.swift"
@@ -500,14 +475,12 @@ APP_SOURCES=(
     "Sources/Support/TranscriptionModelPreferences.swift"
     "Sources/Support/TranscriptionLanguagePreferences.swift"
     "Sources/Speech/MeetingLanguageDetectionPolicy.swift"
-    "Sources/Support/ExistingInstallModelPrefetchPolicy.swift"
     "Sources/Support/ModelCacheInventory.swift"
     "Sources/Support/ModelCacheInventory+Cohere.swift"
     "Sources/Support/ModelCacheSnapshot.swift"
     "Sources/Support/SingleInstanceGuard.swift"
     "Sources/Support/SingleInstanceReopenPolicy.swift"
     "Sources/Support/AppLaunchSteps.swift"
-    "Sources/Support/AppLaunchWindowPolicy.swift"
     "Sources/Support/DictationAutoSendPreferences.swift"
     "Sources/Support/DictationTargetAccessibilityPrimer.swift"
     "Sources/Support/StaleAccessibilityGrantPolicy.swift"
@@ -560,11 +533,9 @@ APP_SOURCES=(
     "Sources/Speech/DictationMuffleMachine.swift"
     "Sources/Speech/DictationSessionTypes.swift"
     "Sources/Speech/SpeechTimedToken.swift"
-    "Sources/Meeting/MeetingTimedTokenBridge.swift"
     "Sources/TranscriptedCore/Pipeline/SpeechSegmentPacking.swift"
     "Sources/Speech/ParakeetModelInitDiagnostics.swift"
     "Sources/Speech/ParakeetModelState.swift"
-    "Sources/Speech/WhisperModelStatePolicy.swift"
     "Sources/Speech/WhisperCachedModelPolicy.swift"
     "Sources/Speech/WhisperVoicedSpeechGate.swift"
     "Sources/Speech/WhisperHallucinationFilter.swift"
@@ -572,7 +543,6 @@ APP_SOURCES=(
     "Sources/Speech/WhisperOperationGate.swift"
     "Sources/Speech/ModelLoadProgressWaiter.swift"
     "Sources/Speech/SharedLoadWaiter.swift"
-    "Sources/Speech/CohereUseEpochs.swift"
     "Sources/Speech/ASRInferenceWaiterQueue.swift"
     "Sources/Speech/ParakeetASRInferenceGate.swift"
     "Sources/Speech/ParakeetPrewarmPolicy.swift"
@@ -612,11 +582,8 @@ APP_SOURCES=(
     "Sources/Speech/PersistentDictationInputController.swift"
     "Sources/Support/AppTerminationSequence.swift"
     "Sources/Meeting/MeetingSessionState.swift"
-    "Sources/App/LabControlCommand.swift"
-    "Sources/App/DebugControlCommand.swift"
     "Sources/App/DetectedMeetingPromptWiring.swift"
     "Sources/Meeting/MeetingSessionStateMachine.swift"
-    "Sources/Meeting/MeetingPipelinePhaseCadence.swift"
     "Sources/Meeting/LiveTranscriptPrewarmPolicy.swift"
     "Sources/Meeting/LiveDictationIdleBackstop.swift"
     "Sources/Meeting/MeetingRecordingStartGate.swift"
@@ -625,8 +592,6 @@ APP_SOURCES=(
     "Sources/Meeting/MeetingMicOnlyNotice.swift"
     "Sources/Meeting/MeetingCaptureSupport.swift"
     "Sources/Meeting/MeetingStopSequence.swift"
-    "Sources/Meeting/MeetingSessionController+CallEnd.swift"
-    "Sources/Meeting/MeetingSessionController+MeetingSplit.swift"
     "Sources/Meeting/MeetingSplitOffer.swift"
     "Sources/Meeting/MeetingMicPCMRelay.swift"
     "Sources/Meeting/MeetingCaptureHealthTelemetry.swift"
@@ -635,7 +600,6 @@ APP_SOURCES=(
     "Sources/Meeting/FailedMeetingUsableAudio.swift"
     "Sources/Meeting/FailedMeetingItem.swift"
     "Sources/Meeting/MeetingTranscriptionRequestBuilder.swift"
-    "Sources/Meeting/MeetingStoppedAudioCheckpointPolicy.swift"
     "Sources/Support/LocalSpeakerPreferences.swift"
     "Sources/Meeting/FailedMeetingPresentation.swift"
     "Sources/Meeting/MeetingPromptDetector.swift"
@@ -651,7 +615,6 @@ APP_SOURCES=(
     "Sources/Meeting/MeetingPromptTelemetry.swift"
     "Sources/Meeting/MicActivityMonitor.swift"
     "Sources/Meeting/MeetingEndDetectionPolicy.swift"
-    "Sources/Meeting/MeetingHotkeyTogglePolicy.swift"
     "Sources/Meeting/MeetingAutoRecordPolicy.swift"
     "Sources/Meeting/CameraActivityMonitor.swift"
     "Sources/Meeting/SustainedActivityConfirmer.swift"
@@ -698,10 +661,7 @@ APP_SOURCES=(
     "Sources/Meeting/LiveDictationPreview.swift"
     "Sources/Meeting/LiveMeetingCaptionLog.swift"
     "Sources/Meeting/LiveMeetingCaptionSampleQueue.swift"
-    "Sources/Meeting/LiveMeetingCaptionTrackSet.swift"
-    "Sources/Meeting/LiveMeetingCaptionTrack.swift"
     "Sources/Meeting/LiveMeetingAudioDownmix.swift"
-    "Sources/Meeting/MeetingQuickSummaryExtractor.swift"
     "Sources/Meeting/MeetingQuickSummaryWriter.swift"
     "Sources/Meeting/MeetingTitlesPrompt.swift"
     "Sources/Meeting/MeetingTitlesSummaryOptions.swift"
@@ -711,7 +671,6 @@ APP_SOURCES=(
     "Sources/Meeting/MeetingTitlesLabeler.swift"
     "Sources/Meeting/MeetingTitlesQueue.swift"
     "Sources/Meeting/MeetingTitlesJob.swift"
-    "Sources/Meeting/MeetingTitlesModelStore.swift"
     "Sources/Meeting/MeetingTitlesServer.swift"
     "Sources/Meeting/MeetingTitlesLocalEndpoint.swift"
     "Sources/Meeting/MeetingTitlesDefault.swift"
@@ -729,14 +688,12 @@ APP_SOURCES=(
     "Sources/UI/MenuBar/MenuBarActionRowView.swift"
     "Sources/UI/MenuBar/MenuBarPrimaryActionsView.swift"
     "Sources/UI/MenuBar/MenuBarUtilityActionsView.swift"
-    "Sources/UI/MenuBar/MenuBarKeyViewLoop.swift"
     "Sources/UI/MenuBar/MenuBarPopoverPresentation.swift"
     "Sources/UI/Shared/AccessibilityDisplayPolicy.swift"
     "Sources/UI/Settings/TranscriptedSettingsSidebar.swift"
     "Sources/UI/Settings/TranscriptedOnboardingWindow.swift"
     "Sources/UI/Settings/TranscriptedSettingsWindow.swift"
     "Sources/UI/Settings/SettingsWindowContentHost.swift"
-    "Sources/UI/Settings/SettingsFocusRequestLatch.swift"
     "Sources/UI/Shared/MeetingPillFinishPresentation.swift"
     "Sources/UI/MenuBar/PasteLastDictationFeedback.swift"
     "Sources/UI/Overlay/DictionaryRequestPromptPolicy.swift"
@@ -758,7 +715,6 @@ APP_SOURCES=(
     "Sources/Meeting/MeetingTranscriptSavedPolicy.swift"
     "Sources/Observability/WorkflowRecoveryTelemetry.swift"
     "Sources/Observability/CrashReporterPrivacyOptions.swift"
-    "Sources/Observability/SentrySDKOptionsBuilder.swift"
     "Sources/Observability/SpeakerRecognitionTelemetry.swift"
     "Sources/Observability/ActivationTelemetry.swift"
     "Sources/Observability/RetentionTelemetry.swift"
@@ -771,13 +727,11 @@ APP_SOURCES=(
     "Sources/Observability/ObservabilityLogRotation.swift"
     "Sources/Support/AnalyticsPreferences.swift"
     "Sources/Observability/CrashReportingPreferences.swift"
-    "Sources/Observability/EventFileWritePolicy.swift"
     "Sources/Observability/LocalObservabilityPayloadSanitizer.swift"
     "Sources/Observability/ObservabilityEvent.swift"
     "Sources/Observability/ReliabilityPacketRecorder.swift"
     "Sources/Observability/ObservabilityEventCapturePlan.swift"
     "Sources/Observability/EventFileWriter.swift"
-    "Sources/Observability/LocalEventShutdownFlush.swift"
     "Sources/Observability/AppLogSink.swift"
     "Sources/TranscriptedCore/Logging/LogTailTrimmer.swift"
     "Sources/TranscriptedCore/Utilities/FilePermissions.swift"
@@ -812,7 +766,6 @@ APP_SOURCES=(
     "Sources/UI/Shared/VoicePrintGeometry.swift"
     "Sources/UI/Shared/VoicePrintCascadePlan.swift"
     "Sources/UI/Settings/SpeakerPrintDirectory.swift"
-    "Sources/UI/Settings/SpeakerPeopleQuietList.swift"
     "Sources/UI/Settings/SpeakerReviewCardProgress.swift"
     "Sources/Meeting/SpeakerNamingStanding.swift"
     "Sources/Meeting/SpeakerSilentNameCorrectionTelemetry.swift"
@@ -821,7 +774,6 @@ APP_SOURCES=(
     "Sources/Meeting/SpeakerLibrarySnapshotTelemetry.swift"
     "Sources/TranscriptedCore/Speaker/SpeakerEmbeddingThresholds.swift"
     "Sources/TranscriptedCore/Speaker/SpeakerAutoNamingPreference.swift"
-    "Sources/TranscriptedCore/Utilities/LabKnobOverrides.swift"
     "Sources/Meeting/SpeakerPeopleReviewPolicy.swift"
     "Sources/TranscriptedCore/Storage/TranscriptFormatOptions.swift"
     "Sources/Support/SpeakerNameSelectionPolicy.swift"
@@ -840,7 +792,6 @@ APP_SOURCES=(
     "Sources/UI/Shared/SupportEmailDispatcher.swift"
     "Sources/UI/Shared/FirstRunExperience.swift"
     "Sources/Support/AppSoundPlayer.swift"
-    "Sources/UI/Shared/FocusOrderContract.swift"
     "Sources/UI/Settings/TranscriptedSettingsPage.swift"
     "Sources/UI/Settings/TranscriptedSettingsNavigationModel.swift"
     "Sources/UI/Settings/TranscriptedMenuCommandCatalog.swift"
@@ -853,8 +804,6 @@ APP_SOURCES=(
     "Sources/UI/Settings/AgentSetupFailureCopy.swift"
     "Sources/UI/Settings/SpeakerNameAutocompleteField.swift"
     "Sources/UI/Settings/SettingsRecentCaptureRefreshPolicy.swift"
-    "Sources/UI/Settings/ShortcutRecordingEventPolicy.swift"
-    "Sources/UI/Settings/HomeDeleteConfirmationPolicy.swift"
     "Sources/UI/Settings/HomeHitTarget.swift"
     "Sources/UI/Settings/HomeMeetingCardPresentation.swift"
     "Sources/UI/Settings/HomeMeetingRailPresentation.swift"
@@ -864,8 +813,6 @@ APP_SOURCES=(
     "Sources/UI/Settings/HomeRowMenuPolicy.swift"
     "Sources/UI/Settings/SpeakerPeopleSettingsConstants.swift"
     "Sources/UI/Settings/SettingsActionFailureCopy.swift"
-    "Sources/UI/Settings/OnboardingAbandonmentReasonPolicy.swift"
-    "Sources/UI/Settings/OnboardingPermissionLifecyclePolicy.swift"
     "Sources/UI/Settings/HomeRootAlertPolicy.swift"
     "Sources/UI/Settings/StorageConfirmationPolicy.swift"
     "Sources/UI/Settings/MeetingTitlesSettingsCopy.swift"
@@ -876,10 +823,8 @@ APP_SOURCES=(
     "Sources/UI/Settings/MicrophoneSettingsPolicy.swift"
     "Sources/UI/Settings/HomeScanWarningPolicy.swift"
     "Sources/UI/Shared/OwnFileResolver.swift"
-    "Sources/UI/Shared/HomeMeetingRowActionTargets.swift"
     "Sources/UI/Shared/HomeMeetingRename.swift"
     "Sources/UI/Shared/HomeCopyMeetingReader.swift"
-    "Sources/UI/Shared/HomeActivityIndicatorPolicy.swift"
     "Sources/UI/Shared/DictionaryPastMeetingFix.swift"
     "Sources/UI/Shared/MisheardWordFix.swift"
     "Sources/UI/Shared/DictionaryPastMeetingBackupStore.swift"
@@ -889,7 +834,6 @@ APP_SOURCES=(
     "Sources/UI/Settings/HomeFailedMeetingInlinePresentation.swift"
     "Sources/UI/Settings/SpeakerReviewPresentationGate.swift"
     "Sources/UI/Settings/FailedMeetingRecoveryPresentation.swift"
-    "Sources/UI/Settings/HomeTranscriptionActivityCopy.swift"
     "Sources/UI/Overlay/CapturePillController.swift"
     "Sources/UI/Overlay/NotchIslandPresentation.swift"
     "Sources/UI/Overlay/NotchIslandPresentation+Notes.swift"
@@ -897,7 +841,6 @@ APP_SOURCES=(
     "Sources/UI/Shared/MeetingLanguageMenu.swift"
     "Sources/UI/Overlay/MeetingDiscardConfirmation.swift"
     "Sources/UI/Overlay/MeetingAutoRecordNoteCopy.swift"
-    "Sources/UI/Overlay/RecentDictationPasteAction.swift"
     "Sources/UI/Overlay/NotchIslandSpeakerReviewPolicy.swift"
     "Sources/UI/Overlay/NotchIslandSpeakerReviewPolicy+CallAppHint.swift"
     "Sources/UI/Overlay/NotchIslandGeometry.swift"
@@ -905,12 +848,10 @@ APP_SOURCES=(
     "Sources/UI/Overlay/NotchIslandMeetingLevelRow.swift"
     "Sources/UI/Overlay/NotchIslandAppIconCache.swift"
     "Sources/UI/Overlay/NotchIslandPanel.swift"
-    "Sources/UI/Overlay/DictationOverlayPlacementPolicy.swift"
     "Sources/UI/Overlay/DictationMeterPolicy.swift"
     "Sources/UI/Overlay/MeetingPromptPriority.swift"
     "Sources/UI/Overlay/DictationEscapeCancelPolicy.swift"
     "Sources/UI/Overlay/DictationManualPasteKeystroke.swift"
-    "Sources/UI/Overlay/DictationMessageActionFollowUp.swift"
     "Sources/Dictation/DictationSessionCapWarningPolicy.swift"
     "Sources/UI/Overlay/DictationQueuedStartPolicy.swift"
     "Sources/Speech/DictationTrigger.swift"
@@ -936,8 +877,6 @@ APP_SOURCES=(
     "Sources/UI/Settings/SpeakerWhoSpokeCardMeasurement.swift"
     "Sources/UI/Settings/SpeakerDuplicateDetection.swift"
     "Sources/UI/Shared/SpeakerClipPlayback.swift"
-    "Sources/UI/Settings/AutoEnterDisplayNameResolver.swift"
-    "Sources/UI/Settings/HomeBackgroundTapCatcher.swift"
     "Sources/UI/Settings/HomeMeetingOutsideClickMonitor.swift"
     "Sources/UI/Settings/HomeMeetingSelectableText.swift"
     "Sources/UI/Overlay/MeetingDurationFormatter.swift"
@@ -971,8 +910,6 @@ APP_SOURCES=(
     "Sources/Writing/WritingAnalytics.swift"
     "Sources/Writing/WritingSetupState.swift"
     "Sources/Support/CoalescedRefreshState.swift"
-    "Sources/Writing/WritingDayFileReader.swift"
-    "Sources/Writing/WritingStorageUsage.swift"
     "Sources/Writing/LegacyWritingDataCleanup.swift"
 )
 
@@ -1009,13 +946,6 @@ CACHE_SWIFTC_FLAGS=(
     -framework ScreenCaptureKit
     -lsqlite3
 )
-
-if [ "$coverage_requested" = true ]; then
-    CACHE_SWIFTC_FLAGS+=(
-        -profile-generate
-        -profile-coverage-mapping
-    )
-fi
 
 write_output_file_map() {
     local output_map="$1"
@@ -1105,12 +1035,6 @@ fi
 
 TEST_BINARY="$BUILD_DIR/tests"
 
-if [ "$coverage_requested" = true ]; then
-    mkdir -p "$COVERAGE_DIR"
-    rm -f "$COVERAGE_DIR"/*.profraw "$COVERAGE_PROFDATA" "$COVERAGE_SUMMARY" "$COVERAGE_LCOV"
-    TEST_BINARY="$COVERAGE_DIR/tests"
-fi
-
 echo "Compiling tests..."
 SWIFTC_ARGS=(
     swiftc
@@ -1138,10 +1062,6 @@ compile_status=${PIPESTATUS[0]}
 set -e
 if [ "$compile_status" -ne 0 ]; then
     echo ""
-    python3 "$REPO_ROOT/scripts/dev/explain-missing-sources.py" \
-        --log "$compile_log" \
-        --list "the APP_SOURCES list in scripts/entrypoints/run-tests.sh" || true
-    echo ""
     echo "+------------------------------------------------------------------+"
     echo "| Fast-test compile failed.                                        |"
     echo "| A 'cannot find ... in scope' usually means a convention-derived |"
@@ -1166,7 +1086,7 @@ echo ""
 
 print_failure_rerun_hint() {
     echo ""
-    echo "Re-run one suite with: bash run-tests.sh --filter <entryFn>"
+    echo "Re-run one suite with: bash scripts/entrypoints/run-tests.sh --filter <entryFn>"
 }
 
 run_with_completion_guard() {
@@ -1177,50 +1097,9 @@ run_with_completion_guard() {
         -- "$RUN_BINARY"
 }
 
-if [ "$coverage_requested" = true ]; then
-    run_status=0
-    LLVM_PROFILE_FILE="$COVERAGE_DIR/default-%p.profraw" run_with_completion_guard || run_status=$?
-    if [ "$run_status" -ne 0 ]; then
-        print_failure_rerun_hint
-        exit "$run_status"
-    fi
-
-    profraw_files=("$COVERAGE_DIR"/*.profraw)
-    if [ ! -e "${profraw_files[0]}" ]; then
-        echo "No LLVM profile data was written under $COVERAGE_DIR"
-        exit 1
-    fi
-
-    llvm_profdata="${LLVM_PROFDATA:-}"
-    if [ -z "$llvm_profdata" ]; then
-        llvm_profdata="$(xcrun --find llvm-profdata)"
-    fi
-
-    llvm_cov="${LLVM_COV:-}"
-    if [ -z "$llvm_cov" ]; then
-        llvm_cov="$(xcrun --find llvm-cov)"
-    fi
-
-    echo ""
-    echo "Writing coverage artifacts..."
-    "$llvm_profdata" merge -sparse "${profraw_files[@]}" -o "$COVERAGE_PROFDATA"
-    "$llvm_cov" report "$RUN_BINARY" \
-        -instr-profile="$COVERAGE_PROFDATA" \
-        -ignore-filename-regex="$COVERAGE_IGNORE_REGEX" \
-        > "$COVERAGE_SUMMARY"
-    "$llvm_cov" export "$RUN_BINARY" \
-        -instr-profile="$COVERAGE_PROFDATA" \
-        -format=lcov \
-        -ignore-filename-regex="$COVERAGE_IGNORE_REGEX" \
-        > "$COVERAGE_LCOV"
-
-    echo "Coverage summary: $COVERAGE_SUMMARY"
-    echo "Coverage LCOV: $COVERAGE_LCOV"
-else
-    run_status=0
-    run_with_completion_guard || run_status=$?
-    if [ "$run_status" -ne 0 ]; then
-        print_failure_rerun_hint
-        exit "$run_status"
-    fi
+run_status=0
+run_with_completion_guard || run_status=$?
+if [ "$run_status" -ne 0 ]; then
+    print_failure_rerun_hint
+    exit "$run_status"
 fi

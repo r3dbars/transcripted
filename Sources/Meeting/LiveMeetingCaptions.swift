@@ -117,9 +117,8 @@ final class LiveMeetingCaptions: ObservableObject {
             log.clearTentative()
         }
         status = .preparing
-        let tracks = LiveMeetingCaptionTracks(capturesSystemAudio: capturesSystemAudio) {
-            LiveMeetingCaptionTrack()
-        }
+        let tracks = LiveMeetingCaptionTracks(microphone: LiveMeetingCaptionTrack(),
+                                              system: capturesSystemAudio ? LiveMeetingCaptionTrack() : nil)
         lastSequence = [:]
         // Audio queues while the models load, up to the tracks' bound.
         current.tracks.withLock { $0 = tracks }
@@ -193,8 +192,13 @@ final class LiveMeetingCaptions: ObservableObject {
     }
 }
 
-/// Fresh recognizers per meeting, only for its actual capture sources.
-fileprivate typealias LiveMeetingCaptionTracks = LiveMeetingCaptionTrackSet<LiveMeetingCaptionTrack>
+/// Fresh recognizers per meeting, only for its actual capture sources. An
+/// absent capture source never constructs a recognizer, allocates its queue,
+/// or loads its model.
+fileprivate struct LiveMeetingCaptionTracks: Sendable {
+    let microphone: LiveMeetingCaptionTrack
+    let system: LiveMeetingCaptionTrack?
+}
 
 /// Whether the live transcript should pause for a dictation. Set on the main
 /// actor when the router's recording or transcribing state changes, read by

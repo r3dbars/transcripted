@@ -17,12 +17,8 @@ final class SingleInstanceGuard {
         ProcessInfo.processInfo.environment["TRANSCRIPTED_DISABLE_SINGLE_INSTANCE_GUARD"] == "1"
     }
 
-    private let lockURL: URL
+    private let lockURL = FileManager.default.transcriptedAppInstanceLockURL
     private var lockFileDescriptor: Int32 = -1
-
-    init(lockURL: URL = FileManager.default.transcriptedAppInstanceLockURL) {
-        self.lockURL = lockURL
-    }
 
     deinit {
         release()
@@ -92,11 +88,7 @@ final class SingleInstanceGuard {
             application.processIdentifier != currentProcessID
                 && application.bundleIdentifier == bundleIdentifier
         }
-        if #available(macOS 14.0, *) {
-            existing?.activate()
-        } else {
-            existing?.activate(options: [.activateIgnoringOtherApps])
-        }
+        existing?.activate()
     }
 }
 

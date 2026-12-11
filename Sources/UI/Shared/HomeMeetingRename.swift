@@ -173,11 +173,7 @@ enum HomeMeetingSpeakerRename {
     }
 
     private static func normalizedName(_ raw: String) -> String? {
-        let normalized = raw
-            .components(separatedBy: .newlines)
-            .joined(separator: " ")
-            .split(whereSeparator: \.isWhitespace)
-            .joined(separator: " ")
+        let normalized = HomeMeetingSpeakerNamingPolicy.normalize(raw)
         return normalized.isEmpty ? nil : normalized
     }
 
@@ -398,7 +394,7 @@ enum HomeMeetingRename {
         guard let normalizedTitle = MeetingRecordingTitlePolicy.normalized(rawTitle) else {
             throw HomeMeetingRenameError.emptyTitle
         }
-        guard let values = appOwnedMeetingValues(url, fileManager: fileManager) else {
+        guard let values = HomeMeetingDeletion.appOwnedMeetingTranscriptValues(url) else {
             throw HomeMeetingRenameError.notOwnedMeeting
         }
 
@@ -443,19 +439,6 @@ enum HomeMeetingRename {
                 removeItem: removeItem,
                 recoveryStoreDirectory: recoveryStoreDirectory
             )
-        } catch let artifactError as MeetingArtifactRenameError {
-            if rewritten != raw {
-                do {
-                    try TranscriptFileRewrite.write(raw, to: url)
-                    fileManager.restrictFileToOwnerOnly(at: url)
-                } catch {
-                    throw HomeMeetingRenameError.writeFailed
-                }
-            }
-            if let recoveryNotice = artifactError.recoveryNotice(sourceTranscriptURL: url) {
-                throw HomeMeetingRenameError.artifactRecoveryRequired(recoveryNotice)
-            }
-            throw HomeMeetingRenameError.artifactRenameFailed
         } catch {
             if rewritten != raw {
                 do {
@@ -464,6 +447,10 @@ enum HomeMeetingRename {
                 } catch {
                     throw HomeMeetingRenameError.writeFailed
                 }
+            }
+            if let artifactError = error as? MeetingArtifactRenameError,
+               let recoveryNotice = artifactError.recoveryNotice(sourceTranscriptURL: url) {
+                throw HomeMeetingRenameError.artifactRecoveryRequired(recoveryNotice)
             }
             throw HomeMeetingRenameError.artifactRenameFailed
         }
@@ -516,26 +503,6 @@ enum HomeMeetingRename {
         }
 
         return lines.joined(separator: "\n")
-    }
-
-    // MARK: - Ownership
-
-    private static func appOwnedMeetingValues(
-        _ url: URL,
-        fileManager: FileManager
-    ) -> [String: String]? {
-        guard fileManager.fileExists(atPath: url.path),
-              let values = try? TranscriptFrontmatter.readValues(from: url),
-              values["capture_type"]?.lowercased() == "meeting",
-              isValidIdentifier(values["transcript_id"]) || isValidIdentifier(values["capture_id"]) else {
-            return nil
-        }
-        return values
-    }
-
-    private static func isValidIdentifier(_ value: String?) -> Bool {
-        guard let value else { return false }
-        return UUID(uuidString: value) != nil
     }
 
     private static func creationDate(of url: URL, fileManager: FileManager) -> Date? {

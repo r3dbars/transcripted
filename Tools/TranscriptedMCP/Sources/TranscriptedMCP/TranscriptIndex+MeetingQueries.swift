@@ -9,28 +9,6 @@ import TranscriptedCaptureKit
 extension TranscriptIndex {
     // MARK: - Queries
 
-    /// Meeting-only search, kept for callers that want meeting groups. Same
-    /// engine and ranking as `searchContext` with `kind: .meeting`.
-    func searchUtterances(query: String, speaker: String?, dateFrom: String?, dateTo: String?, maxMeetings: Int = 10, snippetsPerMeeting: Int = 3, mode: SearchMode = .lexical) throws -> GroupedSearchResult {
-        let context = try searchContext(
-            query: query, speaker: speaker, kind: .meeting, dateFrom: dateFrom, dateTo: dateTo,
-            maxItems: maxMeetings, mode: mode, snippetsPerItem: snippetsPerMeeting
-        )
-        let groups = context.results.map { item in
-            MeetingSearchGroup(
-                meetingTitle: item.title,
-                meetingDate: item.date,
-                meetingDateTime: item.datetime,
-                filename: item.filename,
-                snippets: item.snippets.map {
-                    SearchSnippet(speaker: $0.speaker ?? "", speakerId: $0.speakerId, timestamp: $0.timestamp ?? "", text: $0.text)
-                },
-                score: item.score
-            )
-        }
-        return GroupedSearchResult(results: groups, totalMeetingsMatched: context.totalItemsMatched, truncated: context.truncated)
-    }
-
     /// Summary snippets for a meeting whose summary document matched: fields
     /// holding a query word first, then the rest, at most `limit`.
     static func summarySearchSnippets(words: [String], summary: SummaryCandidate, limit: Int) -> [SearchSnippet] {
@@ -103,10 +81,6 @@ extension TranscriptIndex {
             .filter { !$0.isEmpty }
             .joined(separator: " | ")
         return String(singleLine.prefix(320))
-    }
-
-    func getSpeakerHistory(speaker: String) throws -> SpeakerHistoryResult {
-        try speakerHistoryMatches(speaker: speaker).history
     }
 
     private func speakerHistoryMatches(

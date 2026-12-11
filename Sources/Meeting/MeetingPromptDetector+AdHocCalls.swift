@@ -165,7 +165,7 @@ extension MeetingPromptDetector {
             }
             detectedCallSession = session
         }
-        requestEvaluation()
+        scheduleEvaluation()
     }
 
     /// Folds the current ad-hoc call signals into the running session. A

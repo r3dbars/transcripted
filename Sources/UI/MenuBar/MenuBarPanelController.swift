@@ -87,6 +87,10 @@ final class MenuBarPanelController: NSViewController {
         // Opens on Meetings (`.home`); keeps the "home" action id so the menu_action series stays continuous.
         content.utilityActionsView.onOpenTranscripted = { [weak self] in self?.openSettingsFromMenu(.home, actionID: "home") }
         content.utilityActionsView.onCheckForUpdates = { [weak self] in self?.performUpdateActionFromMenu() }
+        content.utilityActionsView.onQuit = { [weak self] in
+            self?.trackMenuAction("quit")
+            NSApplication.shared.terminate(nil)
+        }
         content.onUpdateAction = { [weak self] in self?.performUpdateActionFromMenu() }
         view = content
         contentView = content
@@ -371,8 +375,6 @@ final class MenuBarPanelController: NSViewController {
             return
         }
         guard MenuBarMeetingCapturePhase.resolve(appState.meetingSession.state) == .recording else { return }
-        // The hotkey status was re-read every second here before; it only
-        // publishes on a real change, which schedules a full refresh.
         appState.contextCapture.refreshShortcutStatus()
         content.primaryActionsView.updateMeetingTrailing(
             MeetingDurationFormatter.formatDuration(appState.meetingSession.recordingDuration)
@@ -402,7 +404,7 @@ final class MenuBarPanelController: NSViewController {
     /// The popover is open. A closed popover keeps this view in its hidden
     /// window, so having a window isn't enough.
     private var isPopoverOnScreen: Bool {
-        isViewLoaded && MenuBarPopoverPresentation.isOnScreen(window: view.window)
+        isViewLoaded && view.window?.isVisible == true
     }
 
     private func refreshWhilePopoverClosed() {
@@ -543,48 +545,23 @@ final class MenuBarPanelController: NSViewController {
         )
     }
 
-    private var isCaptureActiveForUpdateSafety: Bool {
-        updateBlockedReason != nil
-    }
-
     /// The disabled row says what it's waiting on instead of just greying out.
     private func updateRowDetail(
         for status: SparkleUpdaterController.UpdateStatus,
         presentationDetail: String
     ) -> String {
         UpdateActionSafetyPolicy.blockedDetail(
-            state: updateActionSafetyState(for: status.state),
+            state: status.actionSafetyState,
             reason: updateBlockedReason
         ) ?? presentationDetail
     }
 
     private func updateActionEnabled(for status: SparkleUpdaterController.UpdateStatus) -> Bool {
         UpdateActionSafetyPolicy.canRunUserAction(
-            state: updateActionSafetyState(for: status.state),
+            state: status.actionSafetyState,
             sparkleCanRunUserAction: status.canRunUserUpdateAction,
             availableUpdateDownloadsAutomatically: appState.sparkleUpdater.availableUpdateDownloadsAutomatically,
-            isCaptureActive: isCaptureActiveForUpdateSafety
+            isCaptureActive: updateBlockedReason != nil
         )
-    }
-
-    private func updateActionSafetyState(
-        for state: SparkleUpdaterController.UpdateStatus.State
-    ) -> UpdateActionSafetyState {
-        switch state {
-        case .unknown:
-            return .unknown
-        case .readyToCheck:
-            return .readyToCheck
-        case .checking:
-            return .checking
-        case .noUpdateAvailable:
-            return .noUpdateAvailable
-        case .updateAvailable:
-            return .updateAvailable
-        case .downloading:
-            return .downloading
-        case .readyToInstall:
-            return .readyToInstall
-        }
     }
 }

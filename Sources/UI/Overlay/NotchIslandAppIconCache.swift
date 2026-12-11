@@ -1,12 +1,6 @@
 // NotchIslandAppIconCache.swift
-// The "Insert into <app>" button's app icon, drawn once per take.
-//
-// The icon from NSRunningApplication is an IconServices image: drawing it at
-// a new size can mean IconServices renders it right then. The dictation
-// drop-down used to be rebuilt on every hover, and its button drew the icon
-// through a drawing handler on every display pass. Now the icon is drawn
-// once per take into a small bitmap at the button's size and the button
-// shows that bitmap.
+// The "Insert into <app>" button's app icon, drawn once per take into a
+// small bitmap, so IconServices doesn't re-render it on every display pass.
 
 import AppKit
 

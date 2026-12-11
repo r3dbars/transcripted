@@ -32,7 +32,7 @@ public protocol BackgroundLoadingSpeakerSegmentEmbedder: SpeakerSegmentEmbedder 
 
 public final class BackgroundLoadedSpeakerSegmentEmbedder: BackgroundLoadingSpeakerSegmentEmbedder, @unchecked Sendable {
 
-    public enum LoadState: Sendable, Equatable {
+    private enum LoadState: Sendable, Equatable {
         case notStarted
         case loading
         case loaded
@@ -72,12 +72,6 @@ public final class BackgroundLoadedSpeakerSegmentEmbedder: BackgroundLoadingSpea
         self.loadQueue = loadQueue
         self.onLoadEnded = onLoadEnded
         self.load = load
-    }
-
-    public var loadState: LoadState {
-        condition.lock()
-        defer { condition.unlock() }
-        return state
     }
 
     public func waitUntilLoaded() async -> Bool {

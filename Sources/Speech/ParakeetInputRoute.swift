@@ -10,10 +10,6 @@
 // the config-change ignore window armed before that read, and the
 // override is applied to this engine's AUHAL only; nothing here writes the
 // Mac-wide default input. Read Sources/Speech/AGENTS.md before changing it.
-//
-// These are internal collaborator methods on ParakeetEngine. ParakeetEngine
-// (ParakeetEngine.swift) stays the public-API owner and @MainActor home for
-// the state; this file only groups one slice of its implementation.
 
 @preconcurrency import AVFoundation
 import CoreAudio

@@ -71,8 +71,8 @@ struct ImportAudio: AsyncParsableCommand {
             throw ValidationError("--speaker-embedder cannot be empty.")
         }
         #endif
-        guard Self.diarizationEngineChoices.contains(diarizationEngine) else {
-            throw ValidationError("--diarization-engine must be " + Self.diarizationEngineChoices.joined(separator: ", ") + ".")
+        guard CLIDiarization.engineChoices.contains(diarizationEngine) else {
+            throw ValidationError("--diarization-engine must be " + CLIDiarization.engineChoices.joined(separator: ", ") + ".")
         }
         if noSpeakerIdentification && nameLikelySpeakers {
             throw ValidationError("--name-likely-speakers cannot be combined with --no-speaker-identification.")
@@ -129,8 +129,6 @@ struct ImportAudio: AsyncParsableCommand {
         ["app"]
         #endif
     }
-
-    static var diarizationEngineChoices: [String] { CLIDiarization.engineChoices }
 
     var resolvedOutputDirectory: URL {
         Self.outputDirectory(override: outputDir)

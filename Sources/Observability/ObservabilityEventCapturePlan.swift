@@ -1,8 +1,8 @@
 import Foundation
 
 /// What `EventReporter.capture` sends where, worked out with no side effects
-/// so the fast tests can check it. `EventReporter` runs the plan: it writes
-/// `localEntry` to events.jsonl, hands `entry` to the reliability recorder,
+/// so the fast tests can check it. `EventReporter` runs the plan: it writes a
+/// sanitized copy of `entry` to events.jsonl, hands `entry` to the reliability recorder,
 /// tracks `forwarded` in PostHog, counts `sentryPolicy` failures in PostHog,
 /// and sends them to Sentry when `forwardsToSentry` is set.
 struct ObservabilityEventCapturePlan {
@@ -10,14 +10,8 @@ struct ObservabilityEventCapturePlan {
     /// enrichment. Sentry and the reliability-failure analytics event get this.
     let mergedContext: [String: String]
     /// The raw entry. The reliability recorder positive-allowlists and redacts
-    /// every value itself, so it must see this one, not `localEntry`.
+    /// every value itself, so it must see this one, not the sanitized copy.
     let entry: ObservabilityEvent
-    /// The locally sanitized copy that goes to disk. Computed lazily so
-    /// `@MainActor` callers can hand `entry` to a utility task and run the
-    /// regex sanitizer off the main thread.
-    var localEntry: ObservabilityEvent {
-        LocalObservabilityPayloadSanitizer.sanitize(entry)
-    }
     /// The PostHog event, built only from the caller's own context.
     let forwarded: AnalyticsEventForwardingPolicy.ForwardedEvent?
     /// Set for allowlisted hard failures. Every one is counted in PostHog as

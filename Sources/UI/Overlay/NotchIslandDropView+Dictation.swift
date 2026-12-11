@@ -1,7 +1,6 @@
 // NotchIslandDropView+Dictation.swift
 // The dictation hover's drop-down: the live words (when the preview is
 // streaming), then Cancel and "Insert into <app>" with the app's own icon.
-// Split out of NotchIslandView.swift.
 
 import AppKit
 
@@ -44,9 +43,5 @@ extension NotchIslandDropView {
         }
         // Trailing like every other row, with Paste again as the primary.
         addButtons(NotchIslandDropButtons.buttons(for: drop), targetIcon: { nil })
-    }
-
-    static func insertTitle(appName: String?) -> String {
-        NotchIslandDropButtons.insertTitle(appName: appName)
     }
 }

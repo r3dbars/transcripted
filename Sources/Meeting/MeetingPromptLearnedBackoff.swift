@@ -2,12 +2,6 @@
 // Remembers how the user answers the detected-call prompt, per kind of call,
 // across relaunches. Foundation only.
 //
-// Before this, "Not now" bought 30 minutes, the memory lived only in RAM, and
-// a relaunch or a new day started the nagging over. Now each consecutive
-// "Not now" for the same kind of call stays quiet longer, a Record resets it,
-// and an unrecognized browser mic that the user keeps turning down stops
-// prompting on its own.
-//
 // Kinds are coarse strings (`native:zoom`, `browser_verified`,
 // `browser_call_site`, `browser_camera`, `browser_unverified`) so a "Not now"
 // to ChatGPT voice never silences a real Google Meet tab. Nothing here holds titles, bundle IDs, or times of day
@@ -85,10 +79,6 @@ final class MeetingPromptLearnedBackoff {
 
     func entry(for kind: String, now: Date) -> Entry {
         forgettingStaleStreak(entries[kind] ?? Entry(), now: now)
-    }
-
-    func dismissStreak(for kind: String, now: Date) -> Int {
-        entry(for: kind, now: now).dismissStreak
     }
 
     /// When the kind is quiet because of earlier "Not now"s, the end of that

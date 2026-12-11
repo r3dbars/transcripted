@@ -87,7 +87,7 @@ enum ReliabilityPacketRecorder {
     private static let decoder = JSONDecoder()
     private static let encoderLock = NSLock()
     private static let encoder = JSONEncoder()
-    private static let pendingRecordTasks = PendingReliabilityTaskTracker()
+    private static let pendingRecordTasks = PendingTaskTracker()
     /// Tail of the append chain: packets are built off main in parallel, then
     /// each waits for the one before it so `reliability.jsonl` keeps record order.
     @MainActor private static var lastRecordTask: Task<Void, Never>?
@@ -128,9 +128,7 @@ enum ReliabilityPacketRecorder {
 
     // MARK: - Shared append primitives
 
-    /// Encode a packet into the newline-terminated JSONL record that gets written to
-    /// disk, or `nil` if encoding fails. Shared by the production writer actor and the
-    /// synchronous test seam so the on-disk line framing stays identical.
+    /// Encode a packet into its newline-terminated JSONL line, or `nil` if encoding fails.
     static func encodedLine(for packet: ReliabilityPacket) -> Data? {
         let data: Data
         do {
@@ -144,32 +142,13 @@ enum ReliabilityPacketRecorder {
         return lineData
     }
 
-    /// Prepare the reliability log directory + file (tightened to owner-only) and return
-    /// an open write handle, or `nil` if preparation failed. Shared by the production
-    /// writer actor and the synchronous test seam so the create/rotate/restrict/open
-    /// sequence — including `restrictFileToOwnerOnly(at:)` before opening the handle —
-    /// stays identical.
+    /// Prepare the reliability log directory + file (owner-only) and return an open write handle.
     static func openPreparedHandle(at fileURL: URL) -> FileHandle? {
         ObservabilityLogFilePreparation.openPreparedHandle(
             at: fileURL,
             onDirectoryError: { fputs("⚠️ RELIABILITY | failed to create reliability directory: \($0)\n", stderr) },
             onOpenError: { fputs("⚠️ RELIABILITY | failed to open reliability log: \($0)\n", stderr) }
         )
-    }
-
-    /// Test seam: synchronously append a single packet to a caller-supplied file using
-    /// the exact same prepare/append logic as the production writer actor (the actor
-    /// keeps a persistent handle; this opens and closes one per call). Not used on the
-    /// production path. Returns `true` if the line was written.
-    @discardableResult
-    static func appendForTesting(_ packet: ReliabilityPacket, to fileURL: URL) -> Bool {
-        guard let lineData = encodedLine(for: packet),
-              let handle = openPreparedHandle(at: fileURL) else {
-            return false
-        }
-        defer { try? handle.close() }
-        LockedFileAppender.append(lineData, to: handle)
-        return true
     }
 
     static let recentReadByteLimit = 512 * 1024
@@ -512,7 +491,7 @@ enum ReliabilityPacketRecorder {
     }
 }
 
-private final class PendingReliabilityTaskTracker: @unchecked Sendable {
+final class PendingTaskTracker: @unchecked Sendable {
     private let lock = NSLock()
     private var tasks: [Int: Task<Void, Never>?] = [:]
     private var nextID = 0

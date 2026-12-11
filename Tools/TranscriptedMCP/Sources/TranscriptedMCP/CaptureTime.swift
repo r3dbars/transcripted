@@ -22,11 +22,6 @@ struct MCPTimeContext {
     let now: Date
     let timeZone: TimeZone
 
-    init(now: Date, timeZone: TimeZone) {
-        self.now = now
-        self.timeZone = timeZone
-    }
-
     /// The real clock and the Mac's current zone. Resets Foundation's cached
     /// system zone first so a long-running server follows a zone change.
     static func live() -> MCPTimeContext {

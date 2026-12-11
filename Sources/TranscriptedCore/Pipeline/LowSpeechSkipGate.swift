@@ -38,11 +38,6 @@ public enum LowSpeechSkipGate {
         return total + (current.end - current.start)
     }
 
-    /// `speechSeconds(ofSpans:)` over the utterances' own time ranges.
-    public static func speechSeconds(of utterances: [TranscriptionUtterance]) -> TimeInterval {
-        speechSeconds(ofSpans: utterances.map { (start: $0.start, end: $0.end) })
-    }
-
     /// True only when the setting is on (`minimum` non-nil) and the speech is
     /// strictly under it. Exactly the minimum keeps the meeting.
     public static func shouldSkip(speechSeconds: TimeInterval, minimum: TimeInterval?) -> Bool {
@@ -175,10 +170,7 @@ struct LowSpeechSkipCheck: Sendable {
     /// scan hears anything on, or a track the scan can't fully read, keeps
     /// the meeting outright. Runs only when a meeting is about to be dropped,
     /// so kept meetings read no audio.
-    func enforce(
-        _ evidence: LowSpeechSkipGate.Evidence,
-        scanTrack: (URL) -> SpeechLikeTrackScanner.Scan? = LowSpeechSkipCheck.scanTrack(_:)
-    ) throws {
+    func enforce(_ evidence: LowSpeechSkipGate.Evidence) throws {
         guard LowSpeechSkipGate.shouldSkip(speechSeconds: evidence.speechSeconds, minimum: minimumSeconds) else { return }
         guard LowSpeechSkipGate.captureAllowsSkip(
             evidence,
@@ -192,7 +184,9 @@ struct LowSpeechSkipCheck: Sendable {
         var scanned = evidence
         for (url, isMic) in [(micURL, true), (systemURL, false)] {
             guard let url else { continue }
-            guard let scan = scanTrack(url) else {
+            // Streams the track from disk; nil (keep) when it can't be fully read.
+            // A track over the maximum isn't read past its header.
+            guard let scan = SpeechLikeTrackScanner.scan(url: url, maximumDuration: Self.maximumSkippableDuration) else {
                 AppLogger.pipeline.info("Kept a low-speech meeting: a track could not be read for a speech scan")
                 return
             }
@@ -213,14 +207,6 @@ struct LowSpeechSkipCheck: Sendable {
             return
         }
         throw LowSpeechSkip(speechSeconds: seconds, minimumSeconds: minimumSeconds)
-    }
-
-    /// Streams the track from disk at its own rate, one 30 s window at a
-    /// time; nil (keep) when it can't be fully read. A track over
-    /// `maximumSkippableDuration` isn't read past its header. Called only
-    /// right before a skip.
-    nonisolated static func scanTrack(_ url: URL) -> SpeechLikeTrackScanner.Scan? {
-        SpeechLikeTrackScanner.scan(url: url, maximumDuration: maximumSkippableDuration)
     }
 }
 

@@ -1,6 +1,5 @@
 import Foundation
 
-@available(macOS 14.0, *)
 struct MeetingPromptCalendarEventSnapshot: Equatable, Sendable {
     let id: String
     let title: String?
@@ -67,54 +66,11 @@ struct MeetingPromptCalendarEventSnapshot: Equatable, Sendable {
     }
 }
 
-@available(macOS 14.0, *)
 struct MeetingPromptRuntimeSnapshot: Equatable {
     let runningBundleIDs: Set<String>
     let frontmostBundleID: String?
-    let recentNativeActivity: [MeetingPromptProvider: Date]
-    let runtimeSuppressedUntil: [MeetingPromptProvider: Date]
-    let micActiveBundleIDs: Set<String>
-    /// Whether a camera has been confirmed in use (CameraActivityMonitor). Boolean
-    /// only — CoreMediaIO gives no process attribution — so it is attributed to a
-    /// provider via the frontmost app when nothing holds the mic.
-    let cameraInUse: Bool
-    /// Bundle IDs of native conferencing apps confirmed to be playing audio
-    /// output (MicActivityMonitor's output side). Catches the listen-only /
-    /// hard-muted join where nothing holds the mic and the camera stays off.
-    let audioOutputActiveBundleIDs: Set<String>
-    let isOwnCaptureActive: Bool
-    let isMicInputPromptEnabled: Bool
-
-    init(
-        runningBundleIDs: Set<String>,
-        frontmostBundleID: String?,
-        recentNativeActivity: [MeetingPromptProvider: Date],
-        runtimeSuppressedUntil: [MeetingPromptProvider: Date],
-        micActiveBundleIDs: Set<String> = [],
-        cameraInUse: Bool = false,
-        audioOutputActiveBundleIDs: Set<String> = [],
-        isOwnCaptureActive: Bool = false,
-        isMicInputPromptEnabled: Bool = true
-    ) {
-        self.runningBundleIDs = runningBundleIDs
-        self.frontmostBundleID = frontmostBundleID
-        self.recentNativeActivity = recentNativeActivity
-        self.runtimeSuppressedUntil = runtimeSuppressedUntil
-        self.micActiveBundleIDs = micActiveBundleIDs
-        self.cameraInUse = cameraInUse
-        self.audioOutputActiveBundleIDs = audioOutputActiveBundleIDs
-        self.isOwnCaptureActive = isOwnCaptureActive
-        self.isMicInputPromptEnabled = isMicInputPromptEnabled
-    }
 }
 
-@available(macOS 14.0, *)
-struct MeetingPromptScoredCandidate {
-    let candidate: MeetingPromptDetector.Candidate
-    let score: Int
-}
-
-@available(macOS 14.0, *)
 struct MeetingPromptSuppression: Equatable {
     let candidate: MeetingPromptDetector.Candidate
     let reason: MeetingPromptSuppressionReason
@@ -122,7 +78,6 @@ struct MeetingPromptSuppression: Equatable {
     let captureActivity: MeetingPromptOwnCaptureActivity?
 }
 
-@available(macOS 14.0, *)
 extension MeetingPromptDetector.Candidate {
     /// Whether a browser (not a native app) is the call surface. A browser
     /// call named by its tab title keeps its real provider (a Teams tab is
@@ -247,17 +202,5 @@ enum MeetingPromptOverlayPromptState: Equatable {
         case .prompt, .preparing, .recording, .transcribing, .error:
             return false
         }
-    }
-}
-
-struct MeetingPromptPresentationSnapshot: Equatable {
-    let sessionState: MeetingPromptSessionPromptState
-    let overlayState: MeetingPromptOverlayPromptState
-}
-
-enum MeetingPromptPresentationGate {
-    static func allowsDetectedMeetingPrompt(_ snapshot: MeetingPromptPresentationSnapshot) -> Bool {
-        snapshot.sessionState.allowsDetectedMeetingPrompt
-            && snapshot.overlayState.allowsDetectedMeetingPrompt
     }
 }

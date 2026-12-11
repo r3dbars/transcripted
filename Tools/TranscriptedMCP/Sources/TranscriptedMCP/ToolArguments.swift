@@ -31,7 +31,6 @@ func invalidInputResult(_ error: Error) -> CallTool.Result {
 }
 
 struct ToolArguments {
-    let toolName: String
     /// Arguments with `null`, blank strings and host-added keys dropped.
     let values: [String: Value]
     /// Argument names as the caller sent them, for error text (`limit` when
@@ -61,11 +60,10 @@ struct ToolArguments {
         }
     }
 
-    /// Reads `params.arguments` for `toolName` (defaults to `params.name`) and
-    /// rejects argument names the tool does not take.
-    init(_ params: CallTool.Parameters, toolName: String? = nil) throws {
-        let name = toolName ?? params.name
-        self.toolName = name
+    /// Reads `params.arguments` for the tool `params.name` and rejects
+    /// argument names the tool does not take.
+    init(_ params: CallTool.Parameters) throws {
+        let name = params.name
         var values = (params.arguments ?? [:]).filter { key, value in
             !Self.isHostAdded(key) && !Self.isNotGiven(value)
         }

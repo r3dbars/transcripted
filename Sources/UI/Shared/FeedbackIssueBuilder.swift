@@ -2,7 +2,6 @@ import Foundation
 
 enum FeedbackIssueBuilder {
     static let supportEmailAddress = "help@transcripted.app"
-    static let emailURLString = "mailto:\(supportEmailAddress)"
     static let maxEmailURLCharacterCount = 6_000
 
     private static let title = "Transcripted Feedback"
@@ -93,13 +92,6 @@ enum FeedbackIssueBuilder {
     }
 }
 
-/// What Settings says after Send Diagnostics.
-enum SupportDiagnosticsStatusCopy {
-    static func sent(eventID: String) -> String {
-        "Sent. Next, click Email support and tell us what happened. Your report ID (\(eventID.prefix(8))) goes along with the email so we can find it."
-    }
-}
-
 /// A diagnostic event sent this session. Email support includes its ID for an
 /// hour so the email and the event can be matched up; after that it is
 /// probably about something else.
@@ -127,7 +119,10 @@ struct SupportDiagnosticsStatus: Equatable {
     }
 
     static func sent(_ report: SupportDiagnosticReport) -> SupportDiagnosticsStatus {
-        var status = SupportDiagnosticsStatus(SupportDiagnosticsStatusCopy.sent(eventID: report.id))
+        // What Settings says after Send Diagnostics.
+        var status = SupportDiagnosticsStatus(
+            "Sent. Next, click Email support and tell us what happened. Your report ID (\(report.id.prefix(8))) goes along with the email so we can find it."
+        )
         status.report = report
         return status
     }

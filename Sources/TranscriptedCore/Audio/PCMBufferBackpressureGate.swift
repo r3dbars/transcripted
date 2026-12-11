@@ -129,10 +129,6 @@ final class PCMBufferBackpressureGate: @unchecked Sendable {
         }
     }
 
-    var pendingBytesForTesting: Int {
-        pendingBytes.load(ordering: .acquiring)
-    }
-
     private func isAdmitting(_ encodedState: UInt64, generation: UInt64) -> Bool {
         encodedState == encoded(generation: generation, state: .open)
             || encodedState == encoded(generation: generation, state: .finishing)
@@ -286,9 +282,5 @@ final class BoundedPCMBufferFanout: @unchecked Sendable {
 
     func flush(completion: @escaping () -> Void) {
         queue.async(execute: completion)
-    }
-
-    var pendingBytesForTesting: Int {
-        backpressure.pendingBytesForTesting
     }
 }

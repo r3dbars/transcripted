@@ -38,7 +38,7 @@ enum FocusedTextPasteConfirmationPolicy {
         setMessagingTimeout(systemWide, messagingTimeout)
         guard let focusedElement = copyFocusedElement(systemWide) else { return nil }
         // This file is compiled directly into the fast-test binary without the
-        // TranscriptedCore module's search path (see APP_SOURCES in run-tests.sh),
+        // TranscriptedCore module's search path (see APP_SOURCES in scripts/entrypoints/run-tests.sh),
         // so the app logger isn't available here; this follows the same
         // fputs(..., stderr) idiom Sources/Observability/AppLogSink.swift falls back to.
         guard CFGetTypeID(focusedElement) == AXUIElementGetTypeID() else {

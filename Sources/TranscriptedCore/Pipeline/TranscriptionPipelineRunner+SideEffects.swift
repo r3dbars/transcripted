@@ -12,10 +12,6 @@ extension TranscriptionTaskManager {
         let retainedAudioURLs: [URL]
     }
 
-    /// Not `private`: exercised directly (via `@testable import`) by pipeline-rollback tests
-    /// that drive `registerSavedTranscriptRollback` through both its delete and restore branches
-    /// without re-running the whole async pipeline. Still internal-only — outside the module
-    /// boundary this stays invisible, same as before.
     struct ReplacementTranscriptRollback: Sendable {
         let url: URL
         let originalData: Data
@@ -34,7 +30,7 @@ extension TranscriptionTaskManager {
             let originalData = try Data(contentsOf: targetURL)
             let originalFileDates = OriginalFileDates.capture(for: targetURL)
             let values = try? TranscriptFrontmatter.readValues(from: targetURL)
-            let transcriptId = replacementTranscriptId(from: values)
+            let transcriptId = values.flatMap(TranscriptFrontmatter.captureID(in:))
             return ReplacementTranscriptRollback(
                 url: targetURL,
                 originalData: originalData,
@@ -88,10 +84,6 @@ extension TranscriptionTaskManager {
                     ])
                 }
             }
-        }
-
-        private static func replacementTranscriptId(from values: [String: String]?) -> UUID? {
-            values.flatMap(TranscriptFrontmatter.captureID(in:))
         }
     }
 
@@ -183,10 +175,6 @@ extension TranscriptionTaskManager {
         (statsStore ?? StatsDatabase.shared).recordSession(metadata)
     }
 
-    /// Not `private`: the "superseded task" branch below (`canCommitTaskSideEffects` returning
-    /// false without any `Task.checkCancellation()` throw) is exercised directly by
-    /// `PipelineRollbackRegistryManagerTests` so that scenario is tested against the real
-    /// method instead of only inferred from `PipelineRollbackRegistry`'s generic behavior.
     func commitSavedTranscriptSideEffectsUnlessCancelled(
         taskId: UUID,
         savedURL: URL,
@@ -337,7 +325,6 @@ final class PipelineRollbackRegistry: @unchecked Sendable {
     }
 }
 
-@available(macOS 14.0, *)
 struct DeferredTranscriptStatsStore: StatsStore {
     func recordSession(_ metadata: RecordingMetadata) {}
     func getTotalRecordingsCount() -> Int { 0 }
