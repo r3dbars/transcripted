@@ -1,0 +1,215 @@
+// ModelCacheInventoryTests.swift
+// Model cache discovery, completeness validation, Parakeet v2 retirement gate,
+// Cohere hard-link accounting, and safe owned-directory cleanup boundaries.
+
+import Foundation
+
+func testModelCacheInventory() {
+    runSuite("ModelCacheInventory — measures caches without double-counting Whisper or Cohere and keeps diagnostics path-free") {
+        let root = makeCacheTestRoot("Snapshot")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let fluid = root.appendingPathComponent("FluidAudio/Models", isDirectory: true)
+        let cache = root.appendingPathComponent("cache", isDirectory: true)
+        let whisper = cache.appendingPathComponent("whisperkit/models", isDirectory: true)
+        let modelsRoot = root.appendingPathComponent("models", isDirectory: true)
+
+        writeCacheFile(fluid.appendingPathComponent("parakeet-tdt-0.6b-v3/model.bin"), bytes: 100)
+        writeCacheFile(fluid.appendingPathComponent("parakeet-tdt-0.6b-v3-coreml/model.bin"), bytes: 40)
+        writeCacheFile(whisper.appendingPathComponent("argmaxinc/whisperkit-coreml/openai_whisper-large-v3-v20240930_turbo_632MB/model.bin"), bytes: 50)
+        writeCacheFile(whisper.appendingPathComponent("argmaxinc/whisperkit-coreml/openai_whisper-large-v3-v20240930_626MB/model.bin"), bytes: 30)
+        writeCacheFile(cache.appendingPathComponent("cohere-nano/model.gguf"), bytes: 11)
+        writeCacheFile(cache.appendingPathComponent("cohere-transcribe-2b/model.gguf.partial"), bytes: 23)
+        writeCacheFile(cache.appendingPathComponent("other/state.bin"), bytes: 7)
+        writeCacheFile(ModelCacheInventory.writingModelsDirectory(in: modelsRoot).appendingPathComponent("old.gguf"), bytes: 19)
+
+        let snapshot = ModelCacheInventory.snapshot(
+            fluidAudioModelsDirectory: fluid,
+            transcriptedCacheDirectory: cache,
+            whisperModelsDirectory: whisper,
+            meetingTitlesModelsDirectory: ModelCacheInventory.meetingTitlesModelsDirectory(in: modelsRoot),
+            writingModelsDirectory: ModelCacheInventory.writingModelsDirectory(in: modelsRoot),
+            agentSearchModelsDirectory: ModelCacheInventory.agentSearchModelsDirectory(in: modelsRoot)
+        )
+
+        assertEqual(snapshot.fluidAudioModelsBytes, 140)
+        assertEqual(snapshot.staleFluidAudioModelBytes, 40)
+        assertEqual(snapshot.whisperModelsBytes, 80)
+        assertEqual(snapshot.staleWhisperModelBytes, 30)
+        assertEqual(snapshot.cohereBytes(for: .nano), 11)
+        assertEqual(snapshot.cohereBytes(for: .transcribe2B), 23)
+        assertEqual(snapshot.appCacheOnlyBytes, 7, "app cache excludes Whisper and Cohere downloads")
+        assertEqual(snapshot.writingModelBytes, 19)
+        assertEqual(snapshot.totalKnownBytes, 280, "every byte is counted once")
+
+        assertEqual(snapshot.reclaimableCohereVariants(selected: [.nano]), [.transcribe2B])
+        assertEqual(snapshot.cohereStorageLine(for: .nano, selected: [.nano])?.hasSuffix(", in use"), true)
+        assertEqual(snapshot.cohereStorageLine(for: .transcribe2B, selected: [.nano])?.hasSuffix(", can go"), true)
+        assertEqual(
+            snapshot.reclaimableBytes(includeWhisper: false, includeCohere: [.transcribe2B]),
+            40 + 30 + 19 + 23
+        )
+
+        // Hard link to an installed model must not double-count or double-credit bytes freed.
+        let nanoModel = cache.appendingPathComponent("cohere-nano/model.gguf")
+        let nanoLink = cache.appendingPathComponent("cohere-nano/.load-link")
+        try? FileManager.default.linkItem(at: nanoModel, to: nanoLink)
+        let freed = ModelCacheInventory.bytesFreed(in: cache.appendingPathComponent("cohere-nano")) {
+            try? FileManager.default.removeItem(at: nanoModel)
+            try? FileManager.default.removeItem(at: nanoLink)
+        }
+        assertEqual(freed, 11, "removing a model and its hard link frees its size once")
+
+        let fields = snapshot.diagnosticsFields
+        assertEqual(fields["known_stale_model_count"], "1")
+        assertEqual(fields["known_stale_models"], "parakeet-tdt-0.6b-v3-coreml")
+        assertFalse(fields.values.contains { $0.contains("/Users/") || $0.contains("/var/") }, "diagnostics must omit raw paths")
+    }
+
+    runSuite("ModelCacheInventory — validates active Parakeet completeness and rejects symlinked model dirs") {
+        let root = makeCacheTestRoot("Complete")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let fluid = root.appendingPathComponent("FluidAudio/Models", isDirectory: true)
+        let active = fluid.appendingPathComponent(ParakeetModelVariant.v3.directoryName, isDirectory: true)
+        for name in ParakeetModelVariant.v3.requiredModelDirectoryNames {
+            writeCacheFile(active.appendingPathComponent("\(name)/coremldata.bin"), bytes: 8)
+        }
+        for name in ParakeetModelVariant.v3.requiredFileNames {
+            writeCacheFile(active.appendingPathComponent(name), bytes: 4)
+        }
+
+        assertEqual(
+            ModelCacheInventory.activeParakeetModelDirectory(variant: .v3, fluidAudioModelsDirectory: fluid)?.path,
+            active.standardizedFileURL.path,
+            "complete Parakeet v3 cache should resolve"
+        )
+
+        let decoder = active.appendingPathComponent("Decoder.mlmodelc")
+        try? FileManager.default.removeItem(at: decoder)
+        try? FileManager.default.createSymbolicLink(at: decoder, withDestinationURL: active.appendingPathComponent("Encoder.mlmodelc"))
+        assertNil(
+            ModelCacheInventory.activeParakeetModelDirectory(variant: .v3, fluidAudioModelsDirectory: fluid),
+            "symlinked compiled model directory must fail completeness"
+        )
+    }
+
+    runSuite("ModelCacheInventory — Parakeet v2 stays untouched unless migrated, and cleanup respects FluidAudio boundaries") {
+        let root = makeCacheTestRoot("V2Gate")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suiteName = "ModelCacheInventoryTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let v3 = root.appendingPathComponent("parakeet-tdt-0.6b-v3/Encoder.mlmodelc/data.bin")
+        let v2 = root.appendingPathComponent("parakeet-tdt-0.6b-v2/model.bin")
+        let nemotron = root.appendingPathComponent("Nemotron-3.5-ASR-Streaming-Multilingual-0.6b-CoreML/model.bin")
+        let unknown = root.appendingPathComponent("third-party-model/model.bin")
+        writeCacheFile(v3, bytes: 11)
+        writeCacheFile(v2, bytes: 13)
+        writeCacheFile(nemotron, bytes: 29)
+        writeCacheFile(unknown, bytes: 19)
+
+        let beforeMigration = try? ModelCacheInventory.removeKnownStaleFluidAudioModels(
+            fluidAudioModelsDirectory: root,
+            userDefaults: defaults
+        )
+        assertEqual(beforeMigration?.removedBytes, 29, "only retired Nemotron is removed before v2 migration")
+        assertEqual(beforeMigration?.removedNames, ["Nemotron-3.5-ASR-Streaming-Multilingual-0.6b-CoreML"])
+        assertTrue(FileManager.default.fileExists(atPath: v2.path), "shared FluidAudio v2 cache stays untouched before migration")
+        assertTrue(FileManager.default.fileExists(atPath: v3.path), "active Parakeet v3 stays")
+        assertTrue(FileManager.default.fileExists(atPath: unknown.path), "unknown model directory stays")
+
+        defaults.set("parakeet-tdt-v2", forKey: "transcription-model-preference")
+        assertEqual(TranscriptionModelPreferences.preferredModel(userDefaults: defaults), .parakeetTDTv3)
+        let afterMigration = try? ModelCacheInventory.removeKnownStaleFluidAudioModels(
+            fluidAudioModelsDirectory: root,
+            userDefaults: defaults
+        )
+        assertEqual(afterMigration?.removedBytes, 13, "migrated user reclaims retired Parakeet v2")
+        assertFalse(FileManager.default.fileExists(atPath: v2.path))
+        assertTrue(FileManager.default.fileExists(atPath: unknown.path))
+    }
+
+    runSuite("ModelCacheInventory — cleanup preserves active Whisper Turbo, removes owned caches, and refuses outside or symlinked paths") {
+        let root = makeCacheTestRoot("Boundaries")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let fluid = root.appendingPathComponent("FluidAudio/Models", isDirectory: true)
+        let cache = root.appendingPathComponent("cache", isDirectory: true)
+        let whisperModels = cache.appendingPathComponent("whisperkit/models", isDirectory: true)
+        let whisperSibling = cache.appendingPathComponent("whisperkit/state.json")
+        let modelsRoot = root.appendingPathComponent("models", isDirectory: true)
+        let writingModel = ModelCacheInventory.writingModelsDirectory(in: modelsRoot).appendingPathComponent("legacy.gguf")
+        let activeTurbo = whisperModels.appendingPathComponent("argmaxinc/whisperkit-coreml/openai_whisper-large-v3-v20240930_turbo_632MB/model.bin")
+        let retiredV3 = whisperModels.appendingPathComponent("argmaxinc/whisperkit-coreml/openai_whisper-large-v3-v20240930_626MB/model.bin")
+        let retiredManifest = whisperModels.appendingPathComponent(".transcripted/whisper-large-v3-v20240930_626MB.json")
+        let staleFluid = fluid.appendingPathComponent("parakeet-tdt-0.6b-v3-coreml/data.bin")
+
+        writeCacheFile(staleFluid, bytes: 17)
+        writeCacheFile(activeTurbo, bytes: 23)
+        writeCacheFile(retiredV3, bytes: 31)
+        writeCacheFile(retiredManifest, bytes: 5)
+        writeCacheFile(whisperSibling, bytes: 9)
+        writeCacheFile(writingModel, bytes: 15)
+
+        let selective = try? ModelCacheInventory.removeReclaimableCaches(
+            includeWhisper: false,
+            fluidAudioModelsDirectory: fluid,
+            transcriptedCacheDirectory: cache,
+            whisperModelsDirectory: whisperModels,
+            modelsRootDirectory: modelsRoot
+        )
+        assertEqual(selective?.removedBytes, 17 + 31 + 5 + 15)
+        assertTrue(FileManager.default.fileExists(atPath: activeTurbo.path), "active Whisper Turbo stays when includeWhisper is false")
+        assertFalse(FileManager.default.fileExists(atPath: retiredV3.path), "retired Whisper Large V3 is reclaimed")
+        assertFalse(FileManager.default.fileExists(atPath: writingModel.path), "leftover writing models are reclaimed")
+        assertTrue(FileManager.default.fileExists(atPath: whisperSibling.path), "sibling non-model cache files stay")
+
+        // Non-Whisper path is refused.
+        let outsideDir = root.appendingPathComponent("outside", isDirectory: true)
+        let outsideFile = outsideDir.appendingPathComponent("keep.txt")
+        writeCacheFile(outsideFile, bytes: 12)
+        let refusedOutside = try? ModelCacheInventory.removeWhisperModels(
+            transcriptedCacheDirectory: cache,
+            whisperModelsDirectory: outsideDir
+        )
+        assertEqual(refusedOutside, .empty, "non-Whisper directory must never be deleted")
+        assertTrue(FileManager.default.fileExists(atPath: outsideFile.path))
+
+        // Symlinked whisperkit/models escaping cache is refused.
+        let escapeCache = root.appendingPathComponent("escape-cache", isDirectory: true)
+        let escapeModels = escapeCache.appendingPathComponent("whisperkit/models", isDirectory: true)
+        try? FileManager.default.createDirectory(at: escapeModels.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.createSymbolicLink(at: escapeModels, withDestinationURL: outsideDir)
+        let refusedEscape = try? ModelCacheInventory.removeWhisperModels(
+            transcriptedCacheDirectory: escapeCache,
+            whisperModelsDirectory: escapeModels
+        )
+        assertEqual(refusedEscape, .empty, "symlinked Whisper models dir must never be deleted")
+        assertTrue(FileManager.default.fileExists(atPath: outsideFile.path))
+
+        // Symlinked writing models folder is refused.
+        let linkedModelsRoot = root.appendingPathComponent("linked-models", isDirectory: true)
+        try? FileManager.default.createDirectory(at: linkedModelsRoot, withIntermediateDirectories: true)
+        try? FileManager.default.createSymbolicLink(
+            at: ModelCacheInventory.writingModelsDirectory(in: linkedModelsRoot),
+            withDestinationURL: outsideDir
+        )
+        let refusedWriting = try? ModelCacheInventory.removeWritingModels(modelsRootDirectory: linkedModelsRoot)
+        assertEqual(refusedWriting, .empty, "symlinked writing models folder must never be deleted")
+        assertTrue(FileManager.default.fileExists(atPath: outsideFile.path))
+    }
+}
+
+private func makeCacheTestRoot(_ label: String) -> URL {
+    let url = FileManager.default.temporaryDirectory
+        .appendingPathComponent("ModelCacheInventoryTests-\(label)-\(UUID().uuidString)", isDirectory: true)
+    try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
+}
+
+private func writeCacheFile(_ url: URL, bytes: Int) {
+    try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    FileManager.default.createFile(atPath: url.path, contents: Data(repeating: 1, count: bytes))
+}

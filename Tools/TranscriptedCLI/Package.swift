@@ -111,5 +111,23 @@ let package = Package(
                 .linkedFramework("Network"),
             ] : [])
         ),
+        .testTarget(
+            name: "TranscriptedCLITests",
+            dependencies: argumentParserTargets + [
+                "transcripted-cli",
+            ],
+            path: "Tests/TranscriptedCLITests",
+            swiftSettings: (hasMeetingImportDeps ? [.define("TRANSCRIPTEDCLI_WITH_MEETING_IMPORT")] : []) + (hasAudioPipelineDeps ? [
+                .define("TRANSCRIPTEDCLI_WITH_DIARIZATION"),
+                .define("TRANSCRIPTEDCLI_WITH_TRANSCRIPTION"),
+                .unsafeFlags([
+                    "-F", depsFrameworksRoot,
+                    "-I", depsModulesRoot,
+                    "-I", "\(depsModulesRoot)/FastClusterWrapper",
+                    "-I", "\(depsModulesRoot)/MachTaskSelfWrapper",
+                    "-I", "\(depsModulesRoot)/yyjson",
+                ] + argumentParserModuleFlags),
+            ] : [])
+        ),
     ]
 )

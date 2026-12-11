@@ -6,6 +6,7 @@
 // private named NSPasteboard, never the general one.
 
 import AppKit
+import ApplicationServices
 import Foundation
 
 func testClipboardRestoringTextPaster() async {
@@ -137,6 +138,297 @@ func testClipboardRestoringTextPaster() async {
         let finalClipboard = await MainActor.run { NSPasteboard(name: pasteboardName).string(forType: .string) }
         assertTrue(finalClipboard != secret, "a concealed clipboard must not come back on a later paste")
         assertEqual(finalClipboard, firstDictation, "the next paste should restore what was on the clipboard when it started")
+    }
+
+    await MainActor.run {
+        runSuite("ClipboardRestoringTextPaster.capture — AX focused element CFTypeRef check is crash-proof") {
+            let systemWide = AXUIElementCreateSystemWide()
+            var boundedCount = 0
+            let wrongType = FocusedTextPasteConfirmationPolicy.boundedFocusedElement(
+                systemWide: systemWide,
+                setMessagingTimeout: { _, _ in boundedCount += 1 },
+                copyFocusedElement: { _ in "not an AXUIElement" as CFString }
+            )
+            assertNil(wrongType, "non-AXUIElement CFTypeRef must degrade to nil without crashing")
+            assertEqual(boundedCount, 1, "the mismatched object must never be passed to AXUIElementSetMessagingTimeout")
+
+            let missing = FocusedTextPasteConfirmationPolicy.boundedFocusedElement(
+                systemWide: systemWide,
+                setMessagingTimeout: { _, _ in },
+                copyFocusedElement: { _ in nil }
+            )
+            assertNil(missing, "missing focused element returns nil")
+        }
+
+        runSuite("ClipboardRestoringTextPaster.restorePasteboardItems — preserves user copy and restores only unchanged temporary text") {
+            let pasteboard = NSPasteboard(name: NSPasteboard.Name("TranscriptedRestoreGuardTest-\(UUID().uuidString)"))
+            let paster = ClipboardRestoringTextPaster()
+            let original = "synthetic original"
+            let temporary = "synthetic temporary dictation"
+            let userCopy = "synthetic user copy"
+
+            pasteboard.clearContents()
+            pasteboard.setString(original, forType: .string)
+            let snapshot = paster.snapshotPasteboardItems(from: pasteboard)
+
+            pasteboard.clearContents()
+            pasteboard.setString(temporary, forType: .string)
+            let tempCount = pasteboard.changeCount
+
+            pasteboard.clearContents()
+            pasteboard.setString(userCopy, forType: .string)
+            paster.restorePasteboardItems(snapshot, temporaryString: temporary, temporaryChangeCount: tempCount, to: pasteboard)
+            assertEqual(pasteboard.string(forType: .string), userCopy, "restore must never overwrite a user copy")
+
+            pasteboard.clearContents()
+            pasteboard.setString(temporary, forType: .string)
+            let unchangedCount = pasteboard.changeCount
+            paster.restorePasteboardItems(snapshot, temporaryString: temporary, temporaryChangeCount: unchangedCount, to: pasteboard)
+            assertEqual(pasteboard.string(forType: .string), original, "unchanged temporary clipboard should restore cleanly")
+        }
+
+        runSuite("ClipboardRestoringTextPaster.snapshotPasteboardItems — prioritizes cheap types, skips file promises, blocks nested snapshots") {
+            let ordered = ClipboardRestoringTextPaster.prioritizedSnapshotTypes([
+                .tiff,
+                NSPasteboard.PasteboardType("dyn.custom"),
+                .png,
+                .string,
+            ])
+            assertEqual(ordered, [.string, .png, .tiff, NSPasteboard.PasteboardType("dyn.custom")])
+
+            let pasteboard = NSPasteboard(name: NSPasteboard.Name("TranscriptedSnapshotPolicyTest-\(UUID().uuidString)"))
+            pasteboard.clearContents()
+            let item = NSPasteboardItem()
+            item.setString("kept text", forType: .string)
+            item.setData(Data([1, 2]), forType: NSPasteboard.PasteboardType("com.apple.pasteboard.promised-file-url"))
+            pasteboard.writeObjects([item])
+            let snapshot = ClipboardRestoringTextPaster().snapshotPasteboardItems(from: pasteboard)
+            assertTrue(snapshot.isComplete, "file-promise types are skipped without blocking restorable text")
+            assertNil(snapshot.items.first?[NSPasteboard.PasteboardType("com.apple.pasteboard.promised-file-url")])
+
+            ClipboardRestoringTextPaster.isSnapshottingPasteboard = true
+            let nested = ClipboardRestoringTextPaster().snapshotPasteboardItems(from: pasteboard)
+            ClipboardRestoringTextPaster.isSnapshottingPasteboard = false
+            assertFalse(nested.isComplete, "nested re-entrant snapshots must be blocked")
+            assertEqual(nested.incompleteCause, .changed)
+        }
+    }
+
+    await runSuite("ClipboardRestoringTextPaster.snapshotPasteboardItems — own-process lazy provider does not self-deadlock on main") {
+        final class LazyStringProvider: NSObject, NSPasteboardItemDataProvider {
+            let value: String
+            var provided = false
+            init(_ value: String) { self.value = value }
+            func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+                provided = true
+                item.setString(value, forType: type)
+            }
+        }
+
+        let pasteboardName = NSPasteboard.Name("TranscriptedOwnProcessLazyTest-\(UUID().uuidString)")
+        let (snapshot, provided) = await MainActor.run { () -> (ClipboardRestoringTextPaster.PasteboardSnapshot, Bool) in
+            let pasteboard = NSPasteboard(name: pasteboardName)
+            pasteboard.clearContents()
+            let provider = LazyStringProvider("copied inside Transcripted")
+            let item = NSPasteboardItem()
+            item.setDataProvider(provider, forTypes: [.string])
+            pasteboard.writeObjects([item])
+            let result = ClipboardRestoringTextPaster().snapshotPasteboardItems(from: pasteboard)
+            return (result, provider.provided)
+        }
+
+        assertTrue(provided, "main-thread snapshot must pump runloop to service own-process lazy provider")
+        assertTrue(snapshot.isComplete, "own-process lazy pasteboard must not time out as incomplete")
+        assertEqual(
+            snapshot.items.first?[.string].flatMap { String(data: $0, encoding: .utf8) },
+            "copied inside Transcripted"
+        )
+    }
+
+    await runSuite("ClipboardRestoringTextPaster.paste — never overwrites a user copy made during paste or after fallback") {
+        let pasteboardName = NSPasteboard.Name("TranscriptedUserCopyDuringPaste-\(UUID().uuidString)")
+        let paster = await MainActor.run { ClipboardRestoringTextPaster() }
+
+        // 1. User copy made after a confirmed paste survives scheduled restore.
+        let confirmedCopy = "user copy after confirmed paste"
+        let outcome1 = await MainActor.run { () -> TextPasteOutcome in
+            let pasteboard = NSPasteboard(name: pasteboardName)
+            pasteboard.clearContents()
+            pasteboard.setString("before paste", forType: .string)
+            let outcome = paster.paste(
+                "dictated words",
+                pasteboard: pasteboard,
+                accessibilityTrusted: { true },
+                requestAccessibilityTrust: {},
+                pasteDispatcher: {
+                    _ = pasteboard.string(forType: .string)
+                    return true
+                },
+                pasteConfirmed: { true },
+                restoreDelay: 5_000_000,
+                fallbackRestoreDelay: 20_000_000
+            )
+            pasteboard.clearContents()
+            pasteboard.setString(confirmedCopy, forType: .string)
+            return outcome
+        }
+        assertEqual(outcome1, .pasted)
+        await paster.waitForPendingClipboardRestore()
+        let clipboardAfterConfirmed = await MainActor.run { NSPasteboard(name: pasteboardName).string(forType: .string) }
+        assertEqual(clipboardAfterConfirmed, confirmedCopy)
+
+        // 2. Same-text rich user copy made during an unconfirmed paste is preserved across the next paste.
+        let sharedText = "synthetic shared text"
+        let customType = NSPasteboard.PasteboardType("com.transcripted.same-text-rich-copy")
+        let customData = Data([0xfe, 0xed])
+        await MainActor.run {
+            let pasteboard = NSPasteboard(name: pasteboardName)
+            pasteboard.clearContents()
+            pasteboard.setString("before unconfirmed paste", forType: .string)
+            _ = paster.paste(
+                sharedText,
+                pasteboard: pasteboard,
+                accessibilityTrusted: { true },
+                requestAccessibilityTrust: {},
+                pasteDispatcher: {
+                    let userItem = NSPasteboardItem()
+                    userItem.setString(sharedText, forType: .string)
+                    userItem.setData(customData, forType: customType)
+                    pasteboard.clearContents()
+                    pasteboard.writeObjects([userItem])
+                    return true
+                },
+                confirmationSource: { NeutralFocusConfirmationSource() },
+                pasteConfirmationWait: 0
+            )
+            _ = paster.paste(
+                "next dictation",
+                pasteboard: pasteboard,
+                accessibilityTrusted: { true },
+                requestAccessibilityTrust: {},
+                pasteDispatcher: {
+                    _ = pasteboard.string(forType: .string)
+                    return true
+                },
+                pasteConfirmed: { true },
+                restoreDelay: 5_000_000,
+                fallbackRestoreDelay: 20_000_000
+            )
+        }
+        await paster.waitForPendingClipboardRestore()
+        let preservedRich = await MainActor.run {
+            NSPasteboard(name: pasteboardName).pasteboardItems?.first?.data(forType: customType)
+        }
+        assertEqual(preservedRich, customData, "same-text rich user copy during paste must never be replaced later")
+
+        // 3. Copy made after a fallback copy is never overwritten by the next paste's pre-fallback snapshot.
+        let copyAfterFallback = "user copy after fallback"
+        await MainActor.run {
+            let pasteboard = NSPasteboard(name: pasteboardName)
+            pasteboard.clearContents()
+            pasteboard.setString("before fallback", forType: .string)
+            _ = paster.paste(
+                "unconfirmed fallback dictation",
+                pasteboard: pasteboard,
+                accessibilityTrusted: { true },
+                requestAccessibilityTrust: {},
+                pasteDispatcher: { true },
+                confirmationSource: { NeutralFocusConfirmationSource() },
+                pasteConfirmationWait: 0
+            )
+            pasteboard.clearContents()
+            pasteboard.setString(copyAfterFallback, forType: .string)
+            _ = paster.paste(
+                "confirmed follow-up dictation",
+                pasteboard: pasteboard,
+                accessibilityTrusted: { true },
+                requestAccessibilityTrust: {},
+                pasteDispatcher: {
+                    _ = pasteboard.string(forType: .string)
+                    return true
+                },
+                pasteConfirmed: { true },
+                restoreDelay: 5_000_000,
+                fallbackRestoreDelay: 20_000_000
+            )
+        }
+        await paster.waitForPendingClipboardRestore()
+        let clipboardAfterFallbackCopy = await MainActor.run { NSPasteboard(name: pasteboardName).string(forType: .string) }
+        assertEqual(
+            clipboardAfterFallbackCopy,
+            copyAfterFallback,
+            "a copy made after fallback must win over the saved pre-fallback clipboard"
+        )
+    }
+
+    await runSuite("ClipboardRestoringTextPaster.paste — Auto Enter never fires on likely or unconfirmed selected-target paste") {
+        let existingClipboard = "selected app original clipboard"
+        let pasteboardName = NSPasteboard.Name("TranscriptedSelectedAutoEnter-\(UUID().uuidString)")
+        let paster = await MainActor.run { ClipboardRestoringTextPaster() }
+        let selectedTarget = DictationPasteTarget(processIdentifier: 99_999, bundleIdentifier: "com.example.Chat")
+
+        let likelyOutcome = await MainActor.run { () -> TextPasteOutcome in
+            let pasteboard = NSPasteboard(name: pasteboardName)
+            pasteboard.clearContents()
+            pasteboard.setString(existingClipboard, forType: .string)
+            return paster.paste(
+                "selected target dictation",
+                target: selectedTarget,
+                pasteboard: pasteboard,
+                accessibilityTrusted: { true },
+                requestAccessibilityTrust: {},
+                pasteDispatcher: {
+                    _ = pasteboard.string(forType: .string)
+                    return true
+                },
+                confirmationSource: { NeutralFocusConfirmationSource() },
+                targetMatchesFrontmost: { $0 == selectedTarget },
+                restoreDelay: 5_000_000,
+                fallbackRestoreDelay: 20_000_000,
+                pasteConfirmationWait: 0.02
+            )
+        }
+        assertEqual(likelyOutcome, .likelyPasted, "read without AX proof is only a likely paste")
+        assertFalse(likelyOutcome.allowsAutoSend, "likely paste on a selected target must never authorize Auto Enter")
+        assertEqual(likelyOutcome.autoSendBlockReason, .pasteUnverified)
+        await paster.waitForPendingClipboardRestore()
+        let clipboardAfterLikely = await MainActor.run { NSPasteboard(name: pasteboardName).string(forType: .string) }
+        assertEqual(clipboardAfterLikely, existingClipboard)
+
+        assertTrue(selectedTarget.ownsFocusedElement(focusedProcessIdentifier: 99_999))
+        assertTrue(selectedTarget.ownsFocusedElement(focusedProcessIdentifier: nil), "unknown focused PID does not block")
+        assertFalse(selectedTarget.ownsFocusedElement(focusedProcessIdentifier: 12_345), "different focused PID blocks Auto Enter")
+    }
+
+    await runSuite("ClipboardRestoringTextPaster.restorePendingClipboardsBeforeQuit — runs delayed restore immediately") {
+        let originalClipboard = "clipboard before app quit"
+        let pasteboardName = NSPasteboard.Name("TranscriptedQuitRestore-\(UUID().uuidString)")
+        let paster = await MainActor.run { ClipboardRestoringTextPaster() }
+
+        let (outcome, afterQuit) = await MainActor.run { () -> (TextPasteOutcome, String?) in
+            let pasteboard = NSPasteboard(name: pasteboardName)
+            pasteboard.clearContents()
+            pasteboard.setString(originalClipboard, forType: .string)
+            let result = paster.paste(
+                "dictation right before quit",
+                pasteboard: pasteboard,
+                accessibilityTrusted: { true },
+                requestAccessibilityTrust: {},
+                pasteDispatcher: {
+                    _ = pasteboard.string(forType: .string)
+                    return true
+                },
+                pasteConfirmed: { false },
+                restoreDelay: 5_000_000,
+                fallbackRestoreDelay: 5_000_000_000,
+                pasteConfirmationWait: 0.02
+            )
+            ClipboardRestoringTextPaster.restorePendingClipboardsBeforeQuit()
+            return (result, pasteboard.string(forType: .string))
+        }
+        assertEqual(outcome, .likelyPasted)
+        assertEqual(afterQuit, originalClipboard, "quit must restore delayed clipboard immediately")
+        await paster.waitForPendingClipboardRestore()
     }
 }
 

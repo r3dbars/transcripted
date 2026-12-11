@@ -8,3 +8,4 @@ Workflows, the shared deps action and the public templates. Repo-wide rules live
 - **Release Candidate is trusted-input only.** It rejects a `source_ref` that lacks the current `origin/main` tip or differs from main in anything but `Info.plist` and the generated `Tools/TranscriptedMCP/Sources/TranscriptedMCP/BuildVersion.swift` (both written by `scripts/release/bump-release-version.py`), and rejects an existing `v<version>` release. Don't loosen those checks.
 - **Don't push empty commits to retrigger CI.** Say which check is unproven instead.
 - The sweep workflow does nothing until the Mac runner exists (no heartbeat variable). Keep that guard.
+- **Re-running after a self-hosted Mac failure:** use "Re-run all jobs", not "Re-run failed jobs" — "Re-run failed jobs" reuses the old `pick-runner` output and routes right back to the Mac.

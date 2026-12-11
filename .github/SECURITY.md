@@ -43,7 +43,7 @@ Default local storage locations (capture paths follow the selected library):
 | FluidAudio models | `~/Library/Application Support/FluidAudio/Models/` | Core ML model assets |
 | Writing models | `~/Library/Application Support/Transcripted/models/writing/<id>/model.gguf` | GGUF |
 
-See [Storage paths](docs/storage-paths.md) for the detailed layout, overrides, and legacy locations.
+See [Storage paths](../docs/storage-paths.md) for the detailed layout, overrides, and legacy locations.
 
 Operational caveats:
 

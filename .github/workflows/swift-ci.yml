@@ -65,7 +65,7 @@ jobs:
           TRANSCRIPTED_SKIP_TIMING_SENSITIVE_TESTS: "1"
         run: bash check.sh fast
 
-  # swift test (Core, Writing), the MCP and CaptureKit tests and the import smoke.
+  # swift test (Core, Writing), the MCP, CaptureKit and CLI tests, QA build and the import smoke.
   spm-tests:
     needs: pick-runner
     runs-on: ${{ fromJSON(needs.pick-runner.outputs.runs-on) }}
@@ -89,7 +89,12 @@ jobs:
         shell: bash
         env:
           TRANSCRIPTED_MAX_LAUNCH_INTERACTIVE_MS: ${{ runner.environment == 'self-hosted' && '10000' || '3000' }}
-        run: bash build.sh --no-open
+        run: |
+          bash build.sh --no-open
+          if [ ! -s build/launch-ui-smoke.json ]; then
+            echo "::error::Launch smoke report build/launch-ui-smoke.json was not written; launch smoke must run in CI."
+            exit 1
+          fi
 
   build-and-test:
     needs: [pick-runner, checks, spm-tests, app-build]
@@ -100,11 +105,18 @@ jobs:
       - name: Require every Swift CI job to succeed
         shell: bash
         run: |
-          results="pick-runner=${{ needs.pick-runner.result }} checks=${{ needs.checks.result }} spm-tests=${{ needs.spm-tests.result }} app-build=${{ needs.app-build.result }}"
-          echo "$results"
-          case "$results" in
-            *=failure*|*=cancelled*|*=skipped*) echo "::error::A Swift CI job did not succeed ($results)."; exit 1 ;;
-          esac
+          set -euo pipefail
+          pick_result='${{ needs.pick-runner.result }}'
+          checks_result='${{ needs.checks.result }}'
+          spm_result='${{ needs.spm-tests.result }}'
+          app_result='${{ needs.app-build.result }}'
+          echo "pick-runner=$pick_result checks=$checks_result spm-tests=$spm_result app-build=$app_result"
+          for result in "$pick_result" "$checks_result" "$spm_result" "$app_result"; do
+            if [ "$result" != "success" ]; then
+              echo "::error::A Swift CI job did not succeed (pick-runner=$pick_result checks=$checks_result spm-tests=$spm_result app-build=$app_result)."
+              exit 1
+            fi
+          done
 
   # Outward-facing guards that need no Mac.
   repo-hygiene:
@@ -116,6 +128,10 @@ jobs:
         run: |
           python3 .githooks/public-repo-guard.py --self-test
           python3 .githooks/check-commit-credit.py --self-test
+          python3 scripts/ci/pick-ci-runner.py --self-test
+          bash scripts/ci/mac-runner.sh self-test
+          python3 scripts/release/mark-appcast-critical.py --self-test
+          python3 scripts/release/bump-release-version.py --check
       # Installs older than the first release on the new feed read docs/appcast.xml
       # straight from main, so any change to it ships to them at once.
       - name: Legacy appcast stays frozen

@@ -11,3 +11,4 @@ Packaging helpers for shipping a build: version bump, Sparkle appcast, DMG signi
 - `provision-release-models.sh` places the Nemotron diarizer and ReDimNet2 models exactly where `build-beta.sh` bundles them; release builds fail or ship without models if this drifts.
 - `update-cask.sh <version>` runs only after the release is public; then commit the cask.
 - `Info.plist` `SUFeedURL` and `SUPublicEDKey` must keep matching the real feed. Several scripts have a live-feed or installed-app side: say what you did not verify.
+- **Third-party notices gap:** `Resources/THIRD_PARTY_LICENSES.md` ships inside the app bundle, while the `.mcpb` archive zipped by `.github/workflows/publish-mcp-registry.yml` still does not bundle MCP-side third-party notices.

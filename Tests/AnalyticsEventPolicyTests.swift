@@ -5,32 +5,22 @@ import Foundation
 
 func testAnalyticsEventPolicy() {
     runSuite("AnalyticsEventPolicy taxonomy blocks sensitive property names") {
-        let forbiddenFragments = [
-            "audio_path",
-            "audio_ref",
-            "authorization",
-            "bundle",
-            "credential",
-            "device_id",
-            "distinct_id",
-            "email",
-            "file",
-            "filename",
-            "identity",
-            "invitee",
-            "meeting_title",
-            "person_id",
-            "raw_url",
-            "referrer",
-            "speaker",
-            "source_app",
-            "text",
-            "title",
-            "token",
-            "transcript",
-            "url",
-            "user_id",
-        ]
+        let forbiddenFragments = Array(
+            Set(PayloadSanitizationCore.baseSensitiveKeyFragments).union([
+                "audio_path",
+                "audio_ref",
+                "device_id",
+                "distinct_id",
+                "filename",
+                "identity",
+                "invitee",
+                "meeting_title",
+                "person_id",
+                "raw_url",
+                "referrer",
+                "user_id",
+            ])
+        ).sorted()
         let properties = allAllowedAnalyticsPropertyNames()
 
         for property in properties {
@@ -41,6 +31,52 @@ func testAnalyticsEventPolicy() {
                     "\(property) should not include forbidden analytics fragment \(fragment)"
                 )
             }
+        }
+    }
+
+    runSuite("AnalyticsEventPolicy and SentryEventPolicy keys survive their sanitizers") {
+        let analyticsKeys = Set(allAllowedAnalyticsPropertyNames())
+            .union(PayloadSanitizationCore.commonTelemetryKeys)
+            .sorted()
+        for key in analyticsKeys {
+            let sampleValue = validTelemetrySampleValue(for: key)
+            let sanitized = AnalyticsPayloadSanitizer.sanitizeProperties(
+                [key: sampleValue],
+                allowedKeys: [key]
+            )
+            assertEqual(
+                sanitized[key],
+                sampleValue,
+                "analytics key '\(key)' must survive AnalyticsPayloadSanitizer without being silently dropped"
+            )
+        }
+
+        let sentryTagKeys = SentryEventPolicy.allowedDiagnosticTagKeys
+            .union(PayloadSanitizationCore.commonTelemetryKeys)
+            .sorted()
+        for key in sentryTagKeys {
+            let sampleValue = validTelemetrySampleValue(for: key)
+            let sanitized = SentryPayloadSanitizer.sanitizeTags([key: sampleValue])
+            assertEqual(
+                sanitized[key],
+                sampleValue,
+                "Sentry tag key '\(key)' must survive SentryPayloadSanitizer without being silently dropped"
+            )
+        }
+
+        let crashRuntimeInputs: [String: String] = [
+            "build_channel": "release",
+            "build_revision": "abc1234",
+            "last_event": "dictation_started",
+            OpenScreenDiagnostics.key: OpenScreenDiagnostics.menuBar,
+        ]
+        let sanitizedRuntime = SentryPayloadSanitizer.sanitizeCrashRuntimeTags(crashRuntimeInputs)
+        for (key, value) in crashRuntimeInputs {
+            assertEqual(
+                sanitizedRuntime[key],
+                value,
+                "crash runtime tag '\(key)' must survive SentryPayloadSanitizer.sanitizeCrashRuntimeTags"
+            )
         }
     }
 
@@ -125,4 +161,26 @@ func testAnalyticsEventPolicy() {
 
 private func allAllowedAnalyticsPropertyNames() -> [String] {
     Set(AnalyticsEventPolicy.allPolicies.flatMap { $0.allowedProperties }).sorted()
+}
+
+private func validTelemetrySampleValue(for key: String) -> String {
+    if let allowed = SpeakerAccuracyAnalyticsValues.allowedValues[key]?.sorted().first {
+        return allowed
+    }
+    switch key {
+    case "session_id", "correlation_id", "install_uuid", "save_id":
+        return "00000000-0000-4000-8000-000000000001"
+    case "work_source":
+        return WorkCircuitDiagnostics.Source.engineGraph.rawValue
+    case "work_step":
+        return WorkCircuitDiagnostics.Step.start.rawValue
+    case "inflight_bucket":
+        return "1"
+    case StoppedAudioPersistCause.key:
+        return StoppedAudioPersistCause.diskFull.rawValue
+    case OpenScreenDiagnostics.key:
+        return OpenScreenDiagnostics.menuBar
+    default:
+        return "ok"
+    }
 }
