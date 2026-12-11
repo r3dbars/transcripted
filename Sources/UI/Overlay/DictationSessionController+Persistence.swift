@@ -120,13 +120,13 @@ extension DictationSessionController {
         delivery: DictationDelivery,
         recovery: DictationStoppedAudioRecovery?
     ) -> Task<DictationTranscriptPersistenceResult, Never> {
-        let sourceAppName = sessionSourceApp?.localizedName ?? "Unknown"
-        let sourceBundleID = sessionSourceApp?.bundleIdentifier
+        let sourceAppName = sessionSourceAppName ?? "Unknown"
+        let sourceBundleID = sessionPasteTarget?.bundleIdentifier
         let keepWindow = AudioStoragePreferences.dictationAudioKeepWindow()
 
         return Task.detached(priority: .utility) {
             // Retire (or keep) only this writer's checkpoint, even if a new session has started.
-            DictationStoppedAudioRecoveryStore.saveTranscriptAndRetire(
+            var result = DictationStoppedAudioRecoveryStore.saveTranscriptAndRetire(
                 recovery: recovery,
                 keepWindow: keepWindow,
                 currentKeepWindow: { AudioStoragePreferences.dictationAudioKeepWindow() }
@@ -139,6 +139,10 @@ extension DictationSessionController {
                     audioRelativePath: audioRelativePath
                 )
             }
+            if let saved = result.saved {
+                result.artifactVerified = ActivationTelemetry.savedDictationArtifactExists(saved.url)
+            }
+            return result
         }
     }
 
@@ -156,15 +160,14 @@ extension DictationSessionController {
             let wordCountBucket = context["word_count_bucket"] ?? "unknown"
             let trigger = context["trigger"] ?? DictationTrigger.unknown.rawValue
             let correlationID = context["correlation_id"]
-            let artifactExists = ActivationTelemetry.trackDictationArtifactSaved(
-                savedURL: saved.url,
-                delivery: delivery.rawValue,
-                durationBucket: durationBucket,
-                trigger: trigger,
-                wordCountBucket: wordCountBucket,
-                correlationID: correlationID
-            )
-            if artifactExists {
+            if result.artifactVerified {
+                ActivationTelemetry.trackDictationArtifactSaved(
+                    delivery: delivery.rawValue,
+                    durationBucket: durationBucket,
+                    trigger: trigger,
+                    wordCountBucket: wordCountBucket,
+                    correlationID: correlationID
+                )
                 ActivationTelemetry.trackFirstArtifactSavedIfNeeded(
                     artifactKind: .dictation,
                     surface: .dictationSave,

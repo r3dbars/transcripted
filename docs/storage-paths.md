@@ -166,6 +166,14 @@ stored voices; it does not guarantee recognition accuracy. Retention does take
 away the old meeting's own audio, so naming a voice in a meeting whose audio
 was deleted saves the name but can't teach its voiceprint.
 
+When the meeting session starts, Transcripted checks the age of failed
+recordings from when they entered the retry queue. Forever skips this cleanup.
+Newly confirmed 7-day and 30-day choices remove expired recordings and retry
+rows, even when no transcript exists. Don't keep uses 7 days for failures.
+If you picked 7 days or Don't keep before the warning covered failed recordings,
+those failures still get 30 days. To shorten that window, choose **Use 7 days…**
+in Settings › Storage and confirm. Retrying a failure does not reset its age.
+
 On launch, Transcripted also performs best-effort compression for existing
 retained audio folders that already have matching Markdown transcripts. Failed
 audio that is still referenced by the failed-meeting retry queue can also be

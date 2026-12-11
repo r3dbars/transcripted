@@ -203,15 +203,23 @@ final class MeetingTitlesController: ObservableObject {
             catchUpBurstLimit: catchUpBurstLimit,
             catchUpBurstCooldown: catchUpBurstCooldown,
         )
-        environment.beforeEngineStart = { [weak self] in
-            await self?.prepareHelperStart() ?? false
+        // The router can switch to the bundled helper after a failed request.
+        // Ask for the handoff at the actual cold start, whichever route got here.
+        if let server = Self.bundledServer(of: host) {
+            server.setStartAdmission { [weak self] in
+                await self?.prepareHelperStart() ?? false
+            }
+        } else {
+            environment.beforeEngineStart = { [weak self] in
+                await self?.prepareHelperStart() ?? false
+            }
         }
         environment.summaryOptions = { MeetingTitlesSummaryOptions.load(from: defaults) }
         queue = MeetingTitlesQueue(host: host, environment: environment)
         // The same check once more right before the spawn: the first start
         // verifies the 3.1 GB model, and memory can fill up meanwhile.
         Self.bundledServer(of: host)?.setSpawnAdmission { [weak self] in
-            await self?.hasMemoryRoomToStartHelper ?? false
+            await self?.canSpawnHelper ?? false
         }
         queue.onActivityChange = { [weak self] activity in
             guard let self else { return }
@@ -249,11 +257,8 @@ final class MeetingTitlesController: ObservableObject {
             ?? ((host as? MeetingTitlesEndpointRoutingHost)?.bundled as? MeetingTitlesLlamaServer)
     }
 
-    /// True when jobs go to the person's own local endpoint first. Its
-    /// server already holds its memory, so the helper's memory hold doesn't
-    /// apply; a fallback start still passes the spawn admission.
-    var usesLocalEndpoint: Bool {
-        (host as? MeetingTitlesEndpointRoutingHost)?.usesLocalEndpoint == true
+    private var canSpawnHelper: Bool {
+        !busyProvider() && hasMemoryRoomToStartHelper
     }
 
     /// Jobs run only with the feature on and the model on disk (and not

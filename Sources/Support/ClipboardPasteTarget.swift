@@ -211,27 +211,17 @@ struct DictationPasteTarget: Equatable {
 
     static func capture(sourceApp: NSRunningApplication?) -> DictationPasteTarget? {
         guard let sourceApp else { return nil }
-        return DictationPasteTarget(
-            processIdentifier: sourceApp.processIdentifier,
-            bundleIdentifier: sourceApp.bundleIdentifier
-        )
+        return DictationPasteTarget(processIdentifier: sourceApp.processIdentifier, bundleIdentifier: nil)
     }
 
-    static func preferredDestination(
-        frontmostProcessIdentifier: pid_t?,
-        frontmostBundleIdentifier: String?,
-        transcriptedBundleIdentifier: String?,
-        fallback: DictationPasteTarget?
+    /// The person can change apps while recording. Once Stop is accepted, only
+    /// this PID can receive the automatic paste, however long recognition takes.
+    static func atStop(
+        frontmostPID: pid_t?, ownPID: pid_t, previous: DictationPasteTarget?
     ) -> DictationPasteTarget? {
-        guard let frontmostProcessIdentifier,
-              let frontmostBundleIdentifier,
-              frontmostBundleIdentifier != transcriptedBundleIdentifier else {
-            return fallback
-        }
-        return DictationPasteTarget(
-            processIdentifier: frontmostProcessIdentifier,
-            bundleIdentifier: frontmostBundleIdentifier
-        )
+        guard let frontmostPID, frontmostPID > 0 else { return nil }
+        if frontmostPID == ownPID || frontmostPID == previous?.processIdentifier { return previous }
+        return DictationPasteTarget(processIdentifier: frontmostPID, bundleIdentifier: nil)
     }
 
     func matchesCurrentFrontmostApp() -> Bool {
@@ -247,22 +237,29 @@ struct DictationPasteTarget: Equatable {
         )
     }
 
-    /// Return goes to whatever holds key focus, and a launcher panel can take
-    /// key focus without becoming frontmost. Blocks only when both pids are
-    /// known and differ, so apps that expose little to Accessibility keep Auto Enter.
-    func ownsFocusedElement(focusedProcessIdentifier: pid_t?) -> Bool {
+    /// A launcher panel can take focus without becoming frontmost. When
+    /// Stop identified a field, a PID alone cannot confirm the destination.
+    func ownsFocusedElement(
+        focusedProcessIdentifier: pid_t?, expectedField: CFTypeRef? = nil, focusedField: CFTypeRef? = nil
+    ) -> Bool {
+        if let expectedField {
+            guard let focusedField, CFEqual(expectedField, focusedField) else { return false }
+        }
         guard let processIdentifier, let focusedProcessIdentifier else { return true }
         return processIdentifier == focusedProcessIdentifier
     }
 
-    func ownsCurrentFocusedElement() -> Bool {
+    func ownsCurrentFocusedElement(expectedField: AXUIElement?) -> Bool {
         let focused = FocusedTextPasteConfirmationPolicy.boundedFocusedElement(
             systemWide: AXUIElementCreateSystemWide()
-        ).flatMap { element -> pid_t? in
+        )
+        let focusedPID = focused.flatMap { element -> pid_t? in
             var pid: pid_t = 0
             return AXUIElementGetPid(element, &pid) == .success ? pid : nil
         }
-        return ownsFocusedElement(focusedProcessIdentifier: focused)
+        return ownsFocusedElement(
+            focusedProcessIdentifier: focusedPID, expectedField: expectedField, focusedField: focused
+        )
     }
 
     func matches(processIdentifier currentProcessIdentifier: pid_t?, bundleIdentifier currentBundleIdentifier: String?) -> Bool {

@@ -140,6 +140,8 @@ final class ClipboardRestoringTextPaster {
     func paste(
         _ text: String,
         target: DictationPasteTarget? = nil,
+        requireTarget: Bool = false,
+        initialField: AXUIElement? = nil,
         activationWait: TimeInterval = TranscriptedConstants.clipboardTargetActivationWait,
         pasteboard: any ClipboardPasteboard = NSPasteboard.general,
         accessibilityTrusted: () -> Bool = { AXIsProcessTrusted() },
@@ -157,6 +159,7 @@ final class ClipboardRestoringTextPaster {
         pasteConfirmationWait: TimeInterval = TranscriptedConstants.clipboardPasteConfirmationWait,
         endWaitOnLikelyPaste: Bool = false,
         onLateConfirmation: (@MainActor (ClipboardPasteConfirmationDiagnostic) -> Void)? = nil,
+        onConfirmedField: (@MainActor (AXUIElement) -> Void)? = nil,
         onDispatched: (@MainActor () -> Void)? = nil,
         snapshotRead: ClipboardSnapshotReadContext = .production(),
         ownWindowTextInput: @MainActor (String) -> Bool = OwnWindowTextDelivery.insertIntoFocusedField
@@ -218,14 +221,13 @@ final class ClipboardRestoringTextPaster {
         let targetIsActiveApp: @MainActor (DictationPasteTarget) -> Bool = { candidate in
             targetMatchesFrontmost?(candidate) ?? candidate.matchesCurrentFrontmostApp()
         }
-        if let target,
-           !targetIsActiveApp(target),
-           !waitForTargetActivation(
-               target,
-               timeout: activationWait,
-               isCurrentOperation: isCurrentOperation,
-               targetIsFrontmost: targetIsActiveApp
-           ) {
+        let targetReady = target.map { destination in
+            targetIsActiveApp(destination) || waitForTargetActivation(
+                destination, timeout: activationWait,
+                isCurrentOperation: isCurrentOperation, targetIsFrontmost: targetIsActiveApp
+            )
+        } ?? !requireTarget
+        if !targetReady {
             guard isCurrentOperation() else { return cancelledOutcome }
             return focusChangedManualCopyOutcome(
                 copyTextForManualPaste(
@@ -261,6 +263,17 @@ final class ClipboardRestoringTextPaster {
         let accessibilityConfirmation = confirmationSource?() ?? FocusedTextPasteConfirmation.capture()
         accessibilityCaptureMS = max(0, Int(((CFAbsoluteTimeGetCurrent() - accessibilityStartedAt) * 1_000).rounded()))
         guard isCurrentOperation() else { return cancelledOutcome }
+        // A single app can host several conversations. When AX identifies
+        // a different field after transcription, offer explicit paste instead.
+        if let initialField, let current = accessibilityConfirmation as? FocusedTextPasteConfirmation,
+           !CFEqual(initialField, current.focusedElement) {
+            return focusChangedManualCopyOutcome(
+                copyTextForManualPaste(
+                    text, to: pasteboard, isCurrentOperation: isCurrentOperation, snapshotRead: snapshotRead
+                ),
+                isCurrentOperation: isCurrentOperation
+            )
+        }
         let snapshot = snapshotClipboardForPaste(
             from: pasteboard,
             read: snapshotRead,
@@ -276,7 +289,7 @@ final class ClipboardRestoringTextPaster {
         // Revalidate the destination before borrowing the clipboard or posting Cmd+V.
         if let target {
             let targetStillFocused = targetMatchesFrontmost?(target)
-                ?? (target.matchesCurrentFrontmostApp() && target.ownsCurrentFocusedElement())
+                ?? (target.matchesCurrentFrontmostApp() && target.ownsCurrentFocusedElement(expectedField: initialField))
             guard isCurrentOperation() else { return cancelledOutcome }
             if !targetStillFocused {
                 return focusChangedManualCopyOutcome(
@@ -568,6 +581,9 @@ final class ClipboardRestoringTextPaster {
             token: pasteToken,
             delay: restoreDelay
         )
+        if let confirmation = accessibilityConfirmation as? FocusedTextPasteConfirmation {
+            onConfirmedField?(confirmation.focusedElement)
+        }
         return .pasted
     }
 

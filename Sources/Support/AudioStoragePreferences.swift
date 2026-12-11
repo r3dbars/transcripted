@@ -29,6 +29,13 @@ enum AudioRetentionWindow: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Before the failed-recording warning existed, both short choices gave
+    /// untranscribed audio 30 days. An upgrade alone must never shorten that.
+    func failedMeetingDays(confirmedWindow: String?) -> Int? {
+        guard let days else { return nil }
+        return confirmedWindow == rawValue ? days : max(30, days)
+    }
+
     /// True for "Don't keep": audio goes as soon as the meeting's transcript
     /// is saved and its speakers are named, not on a timer.
     var deletesOnceDone: Bool { self == .dontKeep }
@@ -58,11 +65,38 @@ enum AudioStoragePreferences {
         return window
     }
 
+    static let confirmedFailedWindowKey = "meeting-failed-audio-confirmed-window"
+
+    /// Forever skips cleanup entirely, including entries on offline libraries.
+    static func pruneFailedMeetings(userDefaults: UserDefaults = .standard, _ cleanup: (Int) -> Void) {
+        let window = deleteAudioAfter(userDefaults: userDefaults)
+        if let days = window.failedMeetingDays(confirmedWindow: userDefaults.string(forKey: confirmedFailedWindowKey)) {
+            cleanup(days)
+        }
+    }
+
+    /// Confirm the existing short window for failed recordings only. A
+    /// stale prompt cannot change the current meeting retention choice.
+    static func confirmFailedWindow(_ window: AudioRetentionWindow, userDefaults: UserDefaults = .standard) {
+        guard window == deleteAudioAfter(userDefaults: userDefaults),
+              window.days == 7,
+              userDefaults.string(forKey: confirmedFailedWindowKey) != window.rawValue else { return }
+        userDefaults.set(window.rawValue, forKey: confirmedFailedWindowKey)
+    }
+
+    /// The Storage picker confirms every finite window before applying it.
     static func setDeleteAudioAfter(
         _ window: AudioRetentionWindow,
         userDefaults: UserDefaults = .standard
     ) {
-        userDefaults.set(window.rawValue, forKey: deleteAudioAfterKey)
+        if userDefaults.string(forKey: deleteAudioAfterKey) != window.rawValue {
+            userDefaults.set(window.rawValue, forKey: deleteAudioAfterKey)
+        }
+        if window.days == 7 {
+            confirmFailedWindow(window, userDefaults: userDefaults)
+        } else if userDefaults.object(forKey: confirmedFailedWindowKey) != nil {
+            userDefaults.removeObject(forKey: confirmedFailedWindowKey)
+        }
     }
 }
 

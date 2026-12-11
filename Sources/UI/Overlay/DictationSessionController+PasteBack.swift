@@ -2,6 +2,7 @@
 // Paste-back: the Not pasted / clipboard-busy notices, the paste itself, and Auto Enter.
 
 import AppKit
+import ApplicationServices
 
 extension DictationSessionController {
     /// A clipboard paste-back couldn't set aside kept it from running. Copy
@@ -59,7 +60,7 @@ extension DictationSessionController {
         ) { [weak self, weak overlayController] in
             guard let self, let overlayController else { return }
             let frontmost = NSWorkspace.shared.frontmostApplication
-            guard frontmost?.bundleIdentifier != Bundle.main.bundleIdentifier else {
+            guard let frontmost, frontmost.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
                 // A Transcripted window is in front: pasting there would go
                 // nowhere, so say what to do instead of doing nothing.
                 self.showNotPasted(
@@ -142,17 +143,22 @@ extension DictationSessionController {
         _ text: String,
         followCurrentFocus: Bool = true
     ) -> TextPasteOutcome {
-        if followCurrentFocus {
-            retargetPasteToCurrentFocus()
-        } else {
-            appState?.logger.log("DICTATION | long model wait, keeping the original paste target")
-        }
+        // The explicit Paste and Paste Anyway actions follow the user's click.
+        if followCurrentFocus { pinPasteDestination(NSWorkspace.shared.frontmostApplication) }
+        return pasteIntoSessionTarget(text)
+    }
+
+    func pasteIntoSessionTarget(
+        _ text: String,
+        initialField: AXUIElement? = nil,
+        onConfirmedField: (@MainActor (AXUIElement) -> Void)? = nil
+    ) -> TextPasteOutcome {
         autoSendRequestDecision = DictationAutoSendPolicy.requestDecision(
             isEnabled: DictationAutoSendPreferences.isEnabled(),
             key: DictationAutoSendPreferences.sendKey(),
             text: text,
             duration: CFAbsoluteTimeGetCurrent() - sessionStartTime,
-            sourceBundleID: sessionSourceApp?.bundleIdentifier,
+            sourceBundleID: sessionPasteTarget?.bundleIdentifier,
             allowedBundleIDs: DictationAutoSendPreferences.allowedBundleIDs()
         )
         let sessionID = currentDictationSessionID
@@ -160,10 +166,14 @@ extension DictationSessionController {
         let outcome = textPaster.paste(
             text,
             target: sessionPasteTarget,
+            requireTarget: true,
+            initialField: initialField,
+            activationWait: 0,
             endWaitOnLikelyPaste: autoSendRequestDecision.pasteMayEndWaitOnLikelyPaste,
             onLateConfirmation: { diagnostic in
                 Self.recordLateConfirmation(diagnostic, sessionID: sessionID, trigger: trigger)
             },
+            onConfirmedField: onConfirmedField,
             onDispatched: { [weak self] in self?.pasteAwaitingConfirmationSessionID = sessionID }
         )
         pasteAwaitingConfirmationSessionID = nil
@@ -259,24 +269,40 @@ extension DictationSessionController {
         }
     }
 
-    private func retargetPasteToCurrentFocus() {
-        let previousTarget = sessionPasteTarget
-        let frontmostApp = NSWorkspace.shared.frontmostApplication
-        let frontmostTarget = DictationPasteTarget.capture(sourceApp: frontmostApp)
-        let resolvedTarget = DictationPasteTarget.preferredDestination(
-            frontmostProcessIdentifier: frontmostApp?.processIdentifier,
-            frontmostBundleIdentifier: frontmostApp?.bundleIdentifier,
-            transcriptedBundleIdentifier: Bundle.main.bundleIdentifier,
-            fallback: previousTarget
-        )
-
-        sessionPasteTarget = resolvedTarget
-        if resolvedTarget == frontmostTarget,
-           frontmostApp?.bundleIdentifier != Bundle.main.bundleIdentifier {
-            sessionSourceApp = frontmostApp
+    /// Capture the PID synchronously. Never wait for LaunchServices before
+    /// starting the microphone or delivering the text. Until metadata arrives,
+    /// that PID can receive a paste but is ineligible for Auto Enter.
+    func setPasteDestination(_ app: NSRunningApplication?, target: DictationPasteTarget?, prime: Bool) {
+        sessionSourceApp = app
+        sessionSourceAppName = nil
+        sessionPasteTarget = target
+        guard let app, let pid = target?.processIdentifier else { return }
+        let sessionID = currentDictationSessionID
+        Task { @MainActor [weak self] in
+            let bundleID = await RunningApplicationsReader.bundleIdentifier(of: app)
+            guard let self, self.currentDictationSessionID == sessionID,
+                  self.sessionPasteTarget?.processIdentifier == pid else { return }
+            self.sessionPasteTarget = DictationPasteTarget(processIdentifier: pid, bundleIdentifier: bundleID)
+            // Never start building an AX tree once Stop has been admitted.
+            if prime, self.isDictating, self.stopFinalizationGate.admittedSessionID != sessionID {
+                self.primeAutoEnterTargetAccessibility()
+            }
+            let name = await RunningApplicationsReader.localizedName(forProcessID: pid)
+            guard self.currentDictationSessionID == sessionID,
+                  self.sessionPasteTarget?.processIdentifier == pid else { return }
+            self.sessionSourceAppName = name
         }
+    }
 
+    func pinPasteDestination(_ frontmostApp: NSRunningApplication?) {
+        let previousTarget = sessionPasteTarget
+        let resolvedTarget = DictationPasteTarget.atStop(
+            frontmostPID: frontmostApp?.processIdentifier,
+            ownPID: ProcessInfo.processInfo.processIdentifier,
+            previous: previousTarget
+        )
         if resolvedTarget != previousTarget {
+            setPasteDestination(frontmostApp, target: resolvedTarget, prime: false)
             appState?.logger.log("DICTATION | paste target updated to current focus")
             EventReporter.shared.capture(
                 level: .info,
@@ -290,6 +316,7 @@ extension DictationSessionController {
 
     func performAutoEnterIfNeeded(
         pasteOutcome: TextPasteOutcome,
+        confirmedField: AXUIElement?,
         sessionID: UUID
     ) async -> DictationAutoSendOutcome {
         guard autoSendRequestDecision.expected,
@@ -311,6 +338,6 @@ extension DictationSessionController {
         guard DictationEscapeCancelPolicy.allowsAutoEnter(
             sessionID: sessionID, escKeptSessionID: escKeptSessionID
         ) else { return .disabled }
-        return autoSender.send(autoSendRequestDecision.key, target: sessionPasteTarget)
+        return autoSender.send(autoSendRequestDecision.key, target: sessionPasteTarget, confirmedField: confirmedField)
     }
 }

@@ -308,9 +308,7 @@ enum ActivationTelemetry {
         ]
     }
 
-    @discardableResult
     static func trackDictationArtifactSaved(
-        savedURL: URL,
         delivery: String,
         durationBucket: String,
         surface: Surface = .dictationSave,
@@ -318,9 +316,7 @@ enum ActivationTelemetry {
         wordCountBucket: String,
         correlationID: String? = nil,
         saveID: String? = nil
-    ) -> Bool {
-        guard savedDictationArtifactExists(savedURL) else { return false }
-
+    ) {
         var properties = dictationArtifactSavedProperties(
             delivery: delivery, durationBucket: durationBucket, saveOutcome: "success",
             surface: surface, trigger: trigger, wordCountBucket: wordCountBucket
@@ -333,7 +329,6 @@ enum ActivationTelemetry {
             "dictation_artifact_saved",
             properties: properties
         )
-        return true
     }
 
     static func savedDictationArtifactExists(

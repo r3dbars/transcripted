@@ -2,6 +2,7 @@ import Foundation
 
 /// Promise: a user-set titles endpoint can only be on this Mac, so transcript
 /// text is never sent off device.
+@MainActor
 func testMeetingTitlesLocalEndpoint() async {
     runSuite("Addresses off this Mac are rejected") {
         let rejected = [
@@ -40,4 +41,83 @@ func testMeetingTitlesLocalEndpoint() async {
         // localhost is pinned to 127.0.0.1, so a hosts-file entry can't move it.
         assertEqual(url("http://LocalHost:11434/v1/"), "http://127.0.0.1:11434/v1/chat/completions")
     }
+
+    runSuite("Only a valid applied pair changes the endpoint used by a meeting") {
+        typealias Preferences = MeetingTitlesLocalEndpointPreferences
+        let suite = "MeetingTitlesLocalEndpointTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("http://127.0.0.1:1234", forKey: Preferences.urlKey)
+        defaults.set("old", forKey: Preferences.modelKey)
+        assertTrue(Preferences.current(userDefaults: defaults) == nil)
+        defaults.set(true, forKey: Preferences.enabledKey)
+        let original = Preferences.current(userDefaults: defaults)
+        assertEqual(original?.model, "old")
+        var draft = Preferences.saved(userDefaults: defaults)
+        draft.urlString = "http://localhost:4321"
+        assertEqual(Preferences.current(userDefaults: defaults), original)
+        draft.model = "new"
+        assertEqual(Preferences.current(userDefaults: defaults), original)
+        assertTrue(draft.apply(userDefaults: defaults))
+        let applied = Preferences.current(userDefaults: defaults)
+        assertEqual(applied?.chatCompletionsURL.port, 4321)
+        assertEqual(applied?.model, "new")
+        draft.urlString = "https://example.com"
+        assertFalse(draft.apply(userDefaults: defaults))
+        assertEqual(Preferences.current(userDefaults: defaults), applied)
+        defaults.set(false, forKey: Preferences.enabledKey)
+        assertTrue(Preferences.current(userDefaults: defaults) == nil)
+    }
+
+    await runSuite("A failed endpoint must obtain the dictation helper handoff before a bundled start") {
+        let suite = "MeetingTitlesLocalEndpointTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let store = PinnedModelStore(asset: .meetingTitles, rootDirectory: root, modelDirectory: root, modelFileName: "absent.gguf")
+        // A deliberately missing executable lets us observe admission without
+        // opening any model, launching a helper or making a network request.
+        let server = MeetingTitlesLlamaServer(
+            configuration: .init(helperURL: root.appendingPathComponent("absent")),
+            openModel: { throw MeetingTitlesEngineError.launchFailed }
+        )
+        let host = MeetingTitlesEndpointRoutingHost(
+            bundled: server,
+            endpoint: { try? MeetingTitlesLocalEndpoint.validate(urlString: "http://localhost:1234", model: "m").get() },
+            makeClient: { _ in FailingTitlesEndpoint() }
+        )
+        let controller = MeetingTitlesController(store: store, host: host, defaults: defaults, meetingsDirectory: { nil })
+        var handoffs = 0
+        controller.beforeServerStart = {
+            handoffs += 1
+            return false
+        }
+        do {
+            let engine = try await host.start()
+            assertEqual(handoffs, 0, "a custom endpoint alone needs no handoff")
+            _ = try await engine.chat(body: Data())
+            assertTrue(false, "fallback should defer")
+        } catch {
+            assertEqual(error as? MeetingTitlesEngineError, .deferred)
+        }
+        assertEqual(handoffs, 1)
+        controller.beforeServerStart = {
+            handoffs += 1
+            return true
+        }
+        do {
+            let engine = try await host.start()
+            _ = try await engine.chat(body: Data())
+            assertTrue(false, "the fixture has no executable")
+        } catch {
+            assertEqual(error as? MeetingTitlesEngineError, .helperMissing)
+        }
+        assertEqual(handoffs, 2)
+        withExtendedLifetime(controller) {}
+    }
+}
+
+private final class FailingTitlesEndpoint: MeetingTitlesEngine {
+    func countTokens(_ text: String) async throws -> Int { 1 }
+    func chat(body: Data) async throws -> String { throw MeetingTitlesEngineError.requestFailed }
 }

@@ -7,7 +7,7 @@ enum WorkflowRecoveryTelemetry {
         retrySource: String,
         attempt: Int = 1,
         surface: String,
-        artifactRetained: Bool
+        artifactRetained: Bool?
     ) {
         AnalyticsReporter.track(
             "workflow_recovery_attempted",
@@ -30,7 +30,7 @@ enum WorkflowRecoveryTelemetry {
         result: String,
         elapsedSeconds: TimeInterval? = nil,
         surface: String,
-        artifactRetained: Bool,
+        artifactRetained: Bool?,
         retryOutcomeKind: String? = nil
     ) {
         var properties = baseProperties(
@@ -58,21 +58,25 @@ enum WorkflowRecoveryTelemetry {
         }
     }
 
-    private static func baseProperties(
+    static func baseProperties(
         workflowKind: String,
         failureKind: String,
         retrySource: String,
         attempt: Int,
         surface: String,
-        artifactRetained: Bool
+        artifactRetained: Bool?
     ) -> [String: String] {
-        [
+        var properties = [
             "workflow_kind": workflowKind,
             "failure_kind": failureKind,
             "retry_source": retrySource,
             "recovery_attempt_bucket": AnalyticsReporter.countBucket(attempt),
             "surface": surface,
-            "artifact_retained": artifactRetained ? "true" : "false",
         ]
+        // Unknown evidence must not count as either a retained or a lost recording.
+        if let artifactRetained {
+            properties["artifact_retained"] = artifactRetained ? "true" : "false"
+        }
+        return properties
     }
 }

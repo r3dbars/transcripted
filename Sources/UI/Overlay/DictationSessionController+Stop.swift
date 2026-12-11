@@ -2,6 +2,13 @@
 // Stopping a dictation: checkpoint, transcribe, and paste or save the take.
 
 import AppKit
+import ApplicationServices
+
+// Only an immutable AX identity crosses from the bounded lookup to the
+// main actor. No field value, selection or observer crosses the boundary.
+private struct StopFocus: @unchecked Sendable {
+    let element: AXUIElement?
+}
 
 extension DictationSessionController {
     /// Stop dictation and paste — selected local STT batch transcription.
@@ -183,6 +190,16 @@ extension DictationSessionController {
             // @MainActor callers cannot interleave between the early fence and
             // admission, but keep the policy as the final ownership check.
             return
+        }
+        if autoPaste && trigger != .sessionCap {
+            pinPasteDestination(NSWorkspace.shared.frontmostApplication)
+        }
+        // Overlap the bounded focus lookup with mic drain and recognition.
+        let stopFocus = Task.detached(priority: .userInitiated) {
+            guard autoPaste, AXIsProcessTrusted() else { return StopFocus(element: nil) }
+            return StopFocus(element: FocusedTextPasteConfirmationPolicy.boundedFocusedElement(
+                systemWide: AXUIElementCreateSystemWide()
+            ))
         }
         // Stop admitted: bring the music back now, not after the mic drains.
         DictationAudioMuffler.shared.micClosed()
@@ -459,16 +476,18 @@ extension DictationSessionController {
                 return
             }
 
+            let initialField = await stopFocus.value.element
+            guard DictationSessionCompletionPolicy.canPublish(
+                sessionID: taskSessionID, currentSessionID: self.currentDictationSessionID,
+                isDictating: self.isDictating, cancelled: Task.isCancelled
+            ) else { return }
             appState.logger.log("DICTATION | pasting \(text.count) chars")
             lastCompletedText = text
             stopTiming.pasteStartedAt = CFAbsoluteTimeGetCurrent()
-            let modelWaitSeconds = (stopTiming.modelReadyAt ?? 0) - (stopTiming.modelWaitStartedAt ?? 0)
-            let pasteOutcome = self.pasteWithClipboardRestore(
-                text,
-                followCurrentFocus: DictationPostStopModelWaitPolicy.pasteFollowsCurrentFocus(
-                    modelWaitSeconds: modelWaitSeconds
-                )
-            )
+            var confirmedField: AXUIElement?
+            let pasteOutcome = self.pasteIntoSessionTarget(text, initialField: initialField) { field in
+                if let initialField, CFEqual(initialField, field) { confirmedField = field }
+            }
             stopTiming.pastedAt = CFAbsoluteTimeGetCurrent()
             // Paste confirmation pumps the run loop, so cancellation/restart can occur here too.
             guard DictationSessionCompletionPolicy.canPublish(
@@ -489,6 +508,7 @@ extension DictationSessionController {
             stopTiming.autoEnterStartedAt = CFAbsoluteTimeGetCurrent()
             let autoSendOutcome = await self.performAutoEnterIfNeeded(
                 pasteOutcome: pasteOutcome,
+                confirmedField: confirmedField,
                 sessionID: taskSessionID
             )
             stopTiming.autoEnterFinishedAt = CFAbsoluteTimeGetCurrent()

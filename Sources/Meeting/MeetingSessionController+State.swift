@@ -474,17 +474,9 @@ final class MeetingSessionController: ObservableObject {
         // Meetings → "Needs Attention", with retry / delete actions wired
         // through `failedMeetingStore`.
         self.failedManager = FailedTranscriptionManager(paths: storagePaths)
-        // The failed queue holds the only copy of a meeting that never got a
-        // transcript, so the user's audio-retention choice applies here too,
-        // but the queue stays bounded. A 7- or 30-day window never prunes
-        // failed audio sooner than the 30-day floor; "Never delete audio"
-        // (the shipped default) keeps failed rows for the longer cap instead
-        // of forever, so Needs Attention and disk use cannot grow unbounded.
-        let failedMeetingRetentionDays = AudioStoragePreferences.deleteAudioAfter().days
-            .map { max($0, TranscriptedConstants.failedMeetingAudioRetentionDays) }
-            ?? TranscriptedConstants.failedMeetingAudioRetentionCapDays
-        self.failedManager.cleanupOldFailedTranscriptions(
-            olderThanDays: failedMeetingRetentionDays
+        // Failed audio has no final transcript. Only the age window applies.
+        AudioStoragePreferences.pruneFailedMeetings(
+            self.failedManager.cleanupOldFailedTranscriptions(olderThanDays:)
         )
 
         // Task manager drives the pipeline and publishes progress.

@@ -59,10 +59,6 @@ jobs:
       - uses: actions/checkout@v5
       - name: Fast tests and end-to-end smoke
         shell: bash
-        env:
-          # Clipboard timing proofs can't hold under shared-runner jitter; they
-          # still run on every local bash check.sh.
-          TRANSCRIPTED_SKIP_TIMING_SENSITIVE_TESTS: "1"
         run: bash check.sh fast
 
   # swift test (Core, Writing), the MCP, CaptureKit and CLI tests, QA build and the import smoke.

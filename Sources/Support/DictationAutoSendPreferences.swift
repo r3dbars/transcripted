@@ -115,6 +115,15 @@ enum DictationAutoSendPreferences {
 }
 
 enum DictationAutoSendPolicy {
+    /// The field observed before Cmd+V must still own focus after the
+    /// confirmation and clipboard waits, even inside a single app.
+    static func sameDestination(
+        targetPID: pid_t?, focusedPID: pid_t, confirmedField: CFTypeRef?, focusedField: CFTypeRef?
+    ) -> Bool {
+        guard targetPID == focusedPID, let confirmedField, let focusedField else { return false }
+        return CFEqual(confirmedField, focusedField)
+    }
+
     static func requestDecision(
         isEnabled: Bool,
         key: DictationAutoSendKey,
@@ -189,7 +198,7 @@ enum DictationAutoSendFailure: Equatable {
         case .accessibilityMissing:
             return "Pasted, but didn't press send because Accessibility is off."
         case .targetChanged:
-            return "Pasted, but didn't press send because you switched apps."
+            return "Pasted, but didn't press send because the original field couldn't be verified."
         case .eventCreationFailed:
             return "Pasted, but couldn't press send. Press it yourself."
         }
@@ -290,13 +299,23 @@ extension DictationAutoSendTelemetry {
 
 @MainActor
 final class DictationAutoSender {
-    func send(_ key: DictationAutoSendKey, target: DictationPasteTarget? = nil) -> DictationAutoSendOutcome {
+    func send(
+        _ key: DictationAutoSendKey, target: DictationPasteTarget?, confirmedField: AXUIElement?
+    ) -> DictationAutoSendOutcome {
         guard AXIsProcessTrusted() else {
             return .failed(.accessibilityMissing)
         }
 
-        guard target?.matchesCurrentFrontmostApp() != false,
-              target?.ownsCurrentFocusedElement() != false else {
+        let focused = FocusedTextPasteConfirmationPolicy.boundedFocusedElement(
+            systemWide: AXUIElementCreateSystemWide()
+        )
+        var focusedPID: pid_t = 0
+        guard let target, let focused,
+              AXUIElementGetPid(focused, &focusedPID) == .success,
+              DictationAutoSendPolicy.sameDestination(
+                targetPID: target.processIdentifier, focusedPID: focusedPID,
+                confirmedField: confirmedField, focusedField: focused
+              ), target.matchesCurrentFrontmostApp() else {
             return .failed(.targetChanged)
         }
 

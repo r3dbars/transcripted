@@ -58,6 +58,16 @@ enum MeetingFailureKind: String {
         return classify(errorKind: rowAfter.errorKind, message: rowAfter.errorMessage).rawValue
     }
 
+    /// The artifact here is the failed queue's retry source. A successful
+    /// transcript can move the recording elsewhere. An offline library can
+    /// make a retained row's files invisible. Neither proves loss.
+    /// Checks the filesystem, so callers run this away from the main actor.
+    static func retryArtifactRetained(published: Bool, rowAfter: FailedTranscription?) -> Bool? {
+        guard !published else { return nil }
+        guard let rowAfter else { return false }
+        return rowAfter.audioFilesExist() ? true : nil
+    }
+
     var shouldReportAsSkippedTranscript: Bool {
         switch self {
         case .recordingTooShort, .emptyAudio, .noSpeechDetected:

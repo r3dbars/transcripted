@@ -13,19 +13,43 @@ enum MeetingTitlesLocalEndpointPreferences {
     static let urlKey = "meetingTitlesLocalEndpointURL"
     static let modelKey = "meetingTitlesLocalEndpointModel"
 
-    /// The endpoint to use, or nil: switch off, or a URL or model that
-    /// doesn't pass `MeetingTitlesLocalEndpoint.validate` (never contacted).
-    static func current(userDefaults: UserDefaults = .standard) -> MeetingTitlesLocalEndpoint? {
-        guard userDefaults.bool(forKey: enabledKey) else { return nil }
-        return try? MeetingTitlesLocalEndpoint.validate(
+    private static let configurationKey = "meetingTitlesLocalEndpointConfiguration"
+
+    /// Settings edits this value in memory. Publish both fields in one
+    /// defaults write so a background job never reads half of a change.
+    struct Draft: Equatable {
+        var urlString: String
+        var model: String
+
+        var validation: Result<MeetingTitlesLocalEndpoint, MeetingTitlesLocalEndpoint.ValidationError> {
+            MeetingTitlesLocalEndpoint.validate(urlString: urlString, model: model)
+        }
+
+        func apply(userDefaults: UserDefaults = .standard) -> Bool {
+            guard case .success = validation else { return false }
+            userDefaults.set(["url": urlString, "model": model], forKey: configurationKey)
+            return true
+        }
+    }
+
+    static func saved(userDefaults: UserDefaults = .standard) -> Draft {
+        if let pair = userDefaults.dictionary(forKey: configurationKey) {
+            return Draft(urlString: pair["url"] as? String ?? "", model: pair["model"] as? String ?? "")
+        }
+        // Existing installations saved the two fields separately.
+        return Draft(
             urlString: userDefaults.string(forKey: urlKey) ?? "",
             model: userDefaults.string(forKey: modelKey) ?? ""
-        ).get()
+        )
+    }
+
+    static func current(userDefaults: UserDefaults = .standard) -> MeetingTitlesLocalEndpoint? {
+        guard userDefaults.bool(forKey: enabledKey) else { return nil }
+        return try? saved(userDefaults: userDefaults).validation.get()
     }
 }
 
-/// A checked local endpoint: loopback only, so transcript text never leaves
-/// the Mac.
+/// The app sends requests only to loopback. The person controls the runner.
 struct MeetingTitlesLocalEndpoint: Equatable, Sendable {
     /// The `/chat/completions` URL requests go to. A `localhost` host is
     /// already rewritten to 127.0.0.1, so a hosts-file entry can't send it
@@ -48,7 +72,7 @@ struct MeetingTitlesLocalEndpoint: Equatable, Sendable {
             case .malformed: "That address isn't a URL. Try http://127.0.0.1:11434/v1."
             case .unsupportedScheme: "Use an http:// or https:// address."
             case .credentialsInURL: "Leave the user name and password out of the address."
-            case .notLoopback: "Only this Mac is allowed: 127.0.0.1, ::1 or localhost. Transcripts never leave the Mac."
+            case .notLoopback: "Use a server on this Mac at 127.0.0.1, ::1 or localhost."
             case .missingModel: "Enter the model name your server uses."
             }
         }
@@ -170,9 +194,6 @@ final class MeetingTitlesEndpointRoutingHost: MeetingTitlesEngineHost, @unchecke
         self.endpoint = endpoint
         self.makeClient = makeClient
     }
-
-    /// True when a valid local endpoint is set (the bundled helper may not start).
-    var usesLocalEndpoint: Bool { endpoint() != nil }
 
     func start() async throws -> any MeetingTitlesEngine {
         guard let endpoint = endpoint() else { return try await bundled.start() }

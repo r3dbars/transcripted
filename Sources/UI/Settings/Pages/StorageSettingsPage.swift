@@ -48,6 +48,7 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
     let failureDetailsButton: (String?) -> FailureDetailsButton
 
     /// Pending meeting and dictation audio windows, one slot each.
+    @AppStorage(AudioStoragePreferences.confirmedFailedWindowKey) private var confirmedFailedWindow = ""
     @State private var retentionPrompts = StorageRetentionPrompts()
     @State private var showReclaimableCacheCleanupConfirmation = false
     @State private var showsModelBreakdown = false
@@ -58,6 +59,9 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
             SettingsCard {
                 libraryRow
                 deleteAudioRow
+                if failedMeetingDays != audioRetentionWindow.days {
+                    failedMeetingUpgradeRow
+                }
                 keepDictationAudioRow
                 freeUpSpaceRow
             }
@@ -186,12 +190,41 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
         }
     }
 
+    private var failedMeetingDays: Int? {
+        audioRetentionWindow.failedMeetingDays(confirmedWindow: confirmedFailedWindow)
+    }
+
+    private var failedMeetingInfo: String {
+        guard let days = failedMeetingDays else {
+            return "Forever keeps failed recordings until you retry or delete them."
+        }
+        return "At launch, failed recordings older than \(days) days are removed from the retry queue, even without a transcript."
+    }
+
+    private var failedMeetingUpgradeRow: some View {
+        HStack(spacing: 8) {
+            Text("Failed recordings still get 30 days so you have time to retry them.")
+                .font(LibraryTokens.meta)
+                .foregroundStyle(LibraryTokens.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button("Use 7 days…") {
+                retentionPrompts.requestShortFailedWindow(audioRetentionWindow)
+            }
+            .buttonStyle(.transcriptedQuiet)
+            .accessibilityIdentifier("transcripted.settings.storage.failed-meeting-retention")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .overlay(alignment: .bottom) { SettingsRowHairline() }
+    }
+
     private var deleteAudioRow: some View {
         SettingsControlRow(
             title: "Keep meeting audio",
             info: GeneralInfo(
                 title: "Keep meeting audio",
-                message: "Transcripts are always kept; this is only the audio. Don't keep deletes it once a meeting's speakers are named (after 7 days at most), so playback and Transcribe again go with it. A shorter window asks before it deletes anything."
+                message: "Transcripts stay. Starred meetings keep their audio. Don't keep removes other recordings once the speakers are named or after 7 days. \(failedMeetingInfo)"
             ),
             automationIdentifier: "transcripted.settings.storage.delete-audio"
         ) {
@@ -456,7 +489,7 @@ private extension StorageSettingsPage {
                 switch slot {
                 case .captureLibrary:
                     captureLibraryChoicePromptBinding.wrappedValue = false
-                case .meetingAudio, .dictationAudio:
+                case .meetingAudio, .failedMeetingAudio, .dictationAudio:
                     retentionPrompts.dismiss(slot)
                 case .freeUpSpace:
                     showReclaimableCacheCleanupConfirmation = false
@@ -501,6 +534,14 @@ private extension StorageSettingsPage {
             // Return lands on the safe choice, as before.
             Button("Cancel", role: .cancel) {}
                 .keyboardShortcut(.defaultAction)
+        case .failedMeetingAudio:
+            if let window = retentionPrompts.pendingFailedWindow {
+                Button("Use 7 days", role: .destructive) {
+                    AudioStoragePreferences.confirmFailedWindow(window)
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+                .keyboardShortcut(.defaultAction)
         case .dictationAudio:
             let effect = retentionPrompts.confirmEffect(for: .dictationAudio)
             if effect != .none {
@@ -526,6 +567,8 @@ private extension StorageSettingsPage {
             Text(pendingCaptureLibraryChoice?.promptMessage ?? "")
         case .meetingAudio:
             Text(retentionPrompts.pendingMeeting.map(StorageConfirmationPolicy.meetingAudioMessage(for:)) ?? "")
+        case .failedMeetingAudio:
+            Text(StorageConfirmationPolicy.failedMeetingWarning)
         case .dictationAudio:
             Text(retentionPrompts.pendingDictation.map(StorageConfirmationPolicy.dictationAudioMessage(for:)) ?? "")
         case .freeUpSpace:

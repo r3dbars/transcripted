@@ -603,7 +603,7 @@ private final class ConfirmationNormalizationCache: @unchecked Sendable {
 }
 
 struct FocusedTextPasteConfirmation {
-    private let focusedElement: AXUIElement
+    let focusedElement: AXUIElement
     private let initialValue: String?
     private let replacedSelectionLength: Int
     private let initialSelectionRange: FocusedTextPasteConfirmationPolicy.SelectionRange?

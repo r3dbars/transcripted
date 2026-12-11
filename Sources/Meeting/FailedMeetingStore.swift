@@ -84,7 +84,7 @@ final class FailedMeetingStore {
             failureKind: "failed_meeting",
             retrySource: "failed_meeting_retry",
             surface: "home",
-            artifactRetained: true
+            artifactRetained: nil
         )
 
         // Utility like the job it waits on: a higher-priority waiter would
@@ -108,7 +108,7 @@ final class FailedMeetingStore {
                     result: "failed",
                     elapsedSeconds: CFAbsoluteTimeGetCurrent() - retryStartedAt,
                     surface: "home",
-                    artifactRetained: true,
+                    artifactRetained: nil,
                     retryOutcomeKind: MeetingFailureKind.modelNotLoaded.rawValue
                 )
                 return
@@ -124,19 +124,24 @@ final class FailedMeetingStore {
                 self.finishTimedOutFinalizationWithDiscard(id: id)
             }
             self.publishRefresh()
+            let retryDuration = CFAbsoluteTimeGetCurrent() - retryStartedAt
+            let outcome = MeetingFailureKind.retryOutcomeKind(
+                published: retryPublished,
+                retryCountBefore: retryCountBefore,
+                rowAfter: rowAfterRetry
+            )
+            let retained = await Task.detached(priority: .utility) {
+                MeetingFailureKind.retryArtifactRetained(published: retryPublished, rowAfter: rowAfterRetry)
+            }.value
             WorkflowRecoveryTelemetry.finished(
                 workflowKind: "meeting_transcription",
                 failureKind: "failed_meeting",
                 retrySource: "failed_meeting_retry",
                 result: retryPublished ? "success" : "failed",
-                elapsedSeconds: CFAbsoluteTimeGetCurrent() - retryStartedAt,
+                elapsedSeconds: retryDuration,
                 surface: "home",
-                artifactRetained: true,
-                retryOutcomeKind: MeetingFailureKind.retryOutcomeKind(
-                    published: retryPublished,
-                    retryCountBefore: retryCountBefore,
-                    rowAfter: rowAfterRetry
-                )
+                artifactRetained: retained,
+                retryOutcomeKind: outcome
             )
         }
         return true

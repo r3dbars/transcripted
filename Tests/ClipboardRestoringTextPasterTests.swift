@@ -11,6 +11,44 @@ import Foundation
 
 func testClipboardRestoringTextPaster() async {
     await MainActor.run {
+        runSuite("The final focus check after a clipboard snapshot still requires the field seen at Stop") {
+            let target = DictationPasteTarget(processIdentifier: 202, bundleIdentifier: nil)
+            let field = "first" as NSString
+            assertTrue(target.ownsFocusedElement(
+                focusedProcessIdentifier: 202, expectedField: field, focusedField: field
+            ))
+            assertFalse(target.ownsFocusedElement(
+                focusedProcessIdentifier: 202, expectedField: field, focusedField: "another composer" as NSString
+            ))
+            assertFalse(target.ownsFocusedElement(focusedProcessIdentifier: 202, expectedField: field))
+        }
+
+        runSuite("Stop accepts a deliberate app switch while recording and refuses a later destination") {
+            let initial = DictationPasteTarget(processIdentifier: 101, bundleIdentifier: "com.example.Start")
+            let stopped = DictationPasteTarget.atStop(frontmostPID: 202, ownPID: 303, previous: initial)
+            assertEqual(stopped?.processIdentifier, 202)
+            assertNil(stopped?.bundleIdentifier, "a changed app must not inherit the previous allow-list identity")
+            assertEqual(DictationPasteTarget.atStop(frontmostPID: 101, ownPID: 303, previous: initial), initial)
+            assertEqual(DictationPasteTarget.atStop(frontmostPID: 303, ownPID: 303, previous: initial), initial)
+            let missing = DictationPasteTarget.atStop(frontmostPID: nil, ownPID: 303, previous: initial)
+            assertNil(missing)
+
+            for pinned in [stopped, missing] {
+                let board = FakeClipboardPasteboard(initialString: "previous")
+                var dispatched = false
+                let outcome = ClipboardRestoringTextPaster().paste(
+                    "only for the intended app", target: pinned, requireTarget: true, activationWait: 0,
+                    pasteboard: board, accessibilityTrusted: { true }, requestAccessibilityTrust: {},
+                    pasteDispatcher: { dispatched = true; return true },
+                    confirmationSource: { NeutralFocusConfirmationSource() },
+                    targetMatchesFrontmost: { $0.matches(processIdentifier: 404, bundleIdentifier: "com.example.Chat") }
+                )
+                assertFalse(dispatched)
+                assertEqual(outcome.autoSendBlockReason, .targetChanged)
+                assertEqual(board.string(forType: .string), "only for the intended app")
+            }
+        }
+
         runSuite("ClipboardRestoringTextPaster.paste — dispatches after dictation text is on the pasteboard") {
             let pasteboard = FakeClipboardPasteboard(initialString: "synthetic existing clipboard")
             let paster = ClipboardRestoringTextPaster()

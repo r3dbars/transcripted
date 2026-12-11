@@ -1,30 +1,38 @@
 // MeetingTitlesLocalEndpointRow.swift
-// Settings > Meetings, under "Titles and summaries": send titles and
-// summaries to the person's own OpenAI-compatible server on this Mac instead
-// of the bundled model. Off by default. Loopback addresses only
-// (`MeetingTitlesLocalEndpoint.validate`); on any failure the bundled model
-// runs instead.
+// The custom server receives transcript turns only after the person
+// applies a valid loopback address and model.
 
 import SwiftUI
 
 struct MeetingTitlesLocalEndpointRow: View {
     @ObservedObject var controller: MeetingTitlesController = .shared
     @AppStorage(MeetingTitlesLocalEndpointPreferences.enabledKey) private var isOn = false
-    @AppStorage(MeetingTitlesLocalEndpointPreferences.urlKey) private var urlString = ""
-    @AppStorage(MeetingTitlesLocalEndpointPreferences.modelKey) private var model = ""
+    @State private var saved = MeetingTitlesLocalEndpointPreferences.saved()
+    @State private var draft = MeetingTitlesLocalEndpointPreferences.Draft(urlString: "", model: "")
 
     private static let title = "Use my own local model"
+    private static let disclosure = "Your server receives transcript text, speaker names and your summary instruction. Choose a server you trust to keep them on this Mac."
 
     private var validationMessage: String? {
-        if case .failure(let error) = MeetingTitlesLocalEndpoint.validate(urlString: urlString, model: model) {
-            return error.message
-        }
+        if case .failure(let error) = draft.validation { return error.message }
         return nil
+    }
+
+    private var statusMessage: String {
+        if draft == saved, let validationMessage { return validationMessage }
+        if draft == saved { return "New summaries use the saved server. The built-in model is the backup." }
+        let current = (try? saved.validation.get()) == nil ? "the built-in model" : "the saved server"
+        return [validationMessage, "Until you apply changes, meetings use \(current)."].compactMap { $0 }.joined(separator: " ")
     }
 
     var body: some View {
         if controller.isEnabled {
             content
+                .onAppear {
+                    saved = MeetingTitlesLocalEndpointPreferences.saved()
+                    draft = saved
+                }
+                .onChange(of: isOn) { _, _ in draft = saved }
         }
     }
 
@@ -36,7 +44,9 @@ struct MeetingTitlesLocalEndpointRow: View {
                     info: GeneralInfo(
                         title: Self.title,
                         message: """
-                        Send titles and summaries to an OpenAI-compatible server you already run on this Mac, like a local LLM runner. Only 127.0.0.1, ::1 and localhost are allowed, so transcripts never leave the Mac.
+                        Use an OpenAI-compatible server running on this Mac at 127.0.0.1, ::1 or localhost.
+
+                        \(Self.disclosure)
 
                         If your server fails, times out or gives a reply that can't be used, the built-in model does the meeting instead, so keep it downloaded.
                         """
@@ -52,19 +62,29 @@ struct MeetingTitlesLocalEndpointRow: View {
                     .accessibilityIdentifier("transcripted.settings.general.meeting-titles.local-endpoint")
             }
             if isOn {
+                Text(Self.disclosure)
+                    .font(LibraryTokens.meta)
+                    .foregroundStyle(LibraryTokens.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
-                    TextField("http://127.0.0.1:11434/v1", text: $urlString)
+                    TextField("http://127.0.0.1:11434/v1", text: $draft.urlString)
                         .textFieldStyle(.roundedBorder)
                         .accessibilityLabel(Text("Server address"))
                         .accessibilityIdentifier("transcripted.settings.general.meeting-titles.local-endpoint.url")
-                    TextField("Model name", text: $model)
+                    TextField("Model name", text: $draft.model)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 160)
                         .accessibilityLabel(Text("Model name"))
                         .accessibilityIdentifier("transcripted.settings.general.meeting-titles.local-endpoint.model")
+                    Button("Apply") {
+                        if draft.apply() { saved = draft }
+                    }
+                    .buttonStyle(.transcriptedQuiet)
+                    .disabled(draft == saved || validationMessage != nil)
+                    .accessibilityIdentifier("transcripted.settings.general.meeting-titles.local-endpoint.apply")
                 }
                 .autocorrectionDisabled()
-                Text(validationMessage ?? "Meetings use this server first, and the built-in model if it fails.")
+                Text(statusMessage)
                     .font(LibraryTokens.meta)
                     .foregroundStyle(validationMessage == nil ? LibraryTokens.ink2 : LibraryTokens.attention)
                     .fixedSize(horizontal: false, vertical: true)

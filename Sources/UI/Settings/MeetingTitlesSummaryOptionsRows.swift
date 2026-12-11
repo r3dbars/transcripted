@@ -38,7 +38,7 @@ struct MeetingTitlesSummaryOptionsRows: View {
                 title: "Summary instruction",
                 info: GeneralInfo(
                     title: "Summary instruction",
-                    message: "Optional. One or two sentences the on-device model follows when it writes the takeaway and summary, like \"Say what the meeting was about, not what it concluded.\" Leave it empty for the usual summary. It stays on this Mac."
+                    message: "Optional. One or two sentences the on-device model follows when it writes the takeaway and summary, like \"Say what the meeting was about, not what it concluded.\" Leave it empty for the usual summary. If you use your own local server, it receives this instruction too."
                 ),
                 automationIdentifier: "transcripted.settings.general.meeting-summary-instruction",
                 showsDivider: showsDivider

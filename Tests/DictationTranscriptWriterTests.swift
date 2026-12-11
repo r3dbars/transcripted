@@ -4,6 +4,54 @@
 import Foundation
 
 func testDictationTranscriptWriter() {
+    runSuite("An unreadable day preserves the old bytes and the stopped recording") {
+        let fm = FileManager.default
+        let root = temporaryDictationWriterTestRoot(fileManager: fm)
+        defer { try? fm.removeItem(at: root) }
+        let date = Date()
+        do {
+            guard let recovery = try DictationStoppedAudioRecoveryStore.persist(
+                samples16k: [0.1, -0.1], sessionID: UUID(), directory: root
+            ) else { return assertTrue(false, "missing recovery fixture") }
+            let day = DictationTranscriptWriter.dailyFileURL(for: date, in: root)
+            let original = Data("earlier entry".utf8)
+            try original.write(to: day)
+            try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: day.path)
+            let result = DictationStoppedAudioRecoveryStore.saveTranscriptAndRetire(
+                recovery: recovery, keepWindow: .off, dictationsFolder: root
+            ) { _ in
+                try DictationTranscriptWriter.save(
+                    text: "new entry", sourceApp: nil, delivery: .copied, createdAt: date, directory: root
+                )
+            }
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: day.path)
+            assertTrue(result.saved == nil, "a read error must fail the save")
+            assertEqual(try? Data(contentsOf: day), original)
+            assertTrue(fm.fileExists(atPath: recovery.url.path), "the WAV must remain recoverable")
+        } catch {
+            assertTrue(false, "could not arrange recovery fixture")
+        }
+    }
+
+    runSuite("A missing link target does not authorize replacing the day file") {
+        let fm = FileManager.default
+        let root = temporaryDictationWriterTestRoot(fileManager: fm)
+        defer { try? fm.removeItem(at: root) }
+        let date = Date()
+        let day = DictationTranscriptWriter.dailyFileURL(for: date, in: root)
+        do {
+            try fm.createDirectory(at: root, withIntermediateDirectories: true)
+            try fm.createSymbolicLink(atPath: day.path, withDestinationPath: "offline.md")
+            let saved = try? DictationTranscriptWriter.save(
+                text: "new entry", sourceApp: nil, delivery: .copied, createdAt: date, directory: root
+            )
+            assertTrue(saved == nil, "never replace an unavailable day")
+            assertEqual(try? fm.destinationOfSymbolicLink(atPath: day.path), "offline.md")
+        } catch {
+            assertTrue(false, "could not arrange unavailable day")
+        }
+    }
+
     runSuite("DictationTranscriptWriter.save — groups dictations by day") {
         let fm = FileManager.default
         let tempRoot = temporaryDictationWriterTestRoot(fileManager: fm)

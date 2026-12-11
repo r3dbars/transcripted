@@ -6,6 +6,8 @@ struct DictationTranscriptPersistenceResult: Sendable {
     let failureError: Error?
     let startedAt: CFAbsoluteTime
     let finishedAt: CFAbsoluteTime
+    /// Verified by the save worker so publication never stats a remote volume on main.
+    var artifactVerified = false
     /// Text committed, but the requested audio is still in its private checkpoint.
     /// Retrying this outcome must archive audio only, never append the text again.
     var pendingAudioRetention: DictationStoppedAudioRecovery? = nil

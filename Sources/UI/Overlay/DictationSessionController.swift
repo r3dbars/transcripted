@@ -123,6 +123,7 @@ class DictationSessionController: ObservableObject {
     }
 
     var sessionSourceApp: NSRunningApplication?
+    var sessionSourceAppName: String?
     var sessionPasteTarget: DictationPasteTarget?
     var startupTask: Task<Void, Never>?
     var streamingTask: Task<Void, Never>?
@@ -237,9 +238,7 @@ class DictationSessionController: ObservableObject {
         stoppedAudioRecoveryPreservationSessionID = nil
         stoppedAudioCheckpointSignal = nil
         interruptedRetainedAudio = nil
-        sessionSourceApp = sourceApp
-        sessionPasteTarget = DictationPasteTarget.capture(sourceApp: sourceApp)
-        primeAutoEnterTargetAccessibility()
+        setPasteDestination(sourceApp, target: DictationPasteTarget.capture(sourceApp: sourceApp), prime: true)
         sessionStartTime = requestStartedAt
         currentDictationTrigger = trigger
         currentDictationShortcutMode = shortcutMode

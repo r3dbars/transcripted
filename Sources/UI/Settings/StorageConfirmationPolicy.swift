@@ -10,6 +10,7 @@ import Foundation
 enum StorageConfirmationSlot: String, Equatable {
     case captureLibrary
     case meetingAudio
+    case failedMeetingAudio
     case dictationAudio
     case freeUpSpace
 }
@@ -17,6 +18,7 @@ enum StorageConfirmationSlot: String, Equatable {
 /// Which Storage confirmation states are currently set.
 struct StorageConfirmationStates: Equatable {
     var hasCaptureLibraryChoice: Bool = false
+    var pendingFailedWindow: AudioRetentionWindow? = nil
     var pendingMeetingAudioWindow: AudioRetentionWindow? = nil
     var pendingDictationAudioWindow: DictationAudioKeepWindow? = nil
     var wantsFreeUpSpace: Bool = false
@@ -32,6 +34,7 @@ enum StorageConfirmationPolicy {
     static func activeSlot(_ states: StorageConfirmationStates) -> StorageConfirmationSlot? {
         if states.hasCaptureLibraryChoice { return .captureLibrary }
         if states.pendingMeetingAudioWindow != nil { return .meetingAudio }
+        if states.pendingFailedWindow != nil { return .failedMeetingAudio }
         if states.pendingDictationAudioWindow != nil { return .dictationAudio }
         if states.wantsFreeUpSpace { return .freeUpSpace }
         return nil
@@ -45,6 +48,8 @@ enum StorageConfirmationPolicy {
             return states.pendingMeetingAudioWindow == .dontKeep
                 ? "Stop keeping meeting audio?"
                 : "Delete old meeting audio?"
+        case .failedMeetingAudio:
+            return "Keep failed recordings for 7 days?"
         case .dictationAudio:
             return states.pendingDictationAudioWindow == .off
                 ? "Delete kept dictation audio?"
@@ -54,13 +59,17 @@ enum StorageConfirmationPolicy {
         }
     }
 
+    static let failedMeetingWarning = "Starting next launch, failed recordings older than 7 days will be deleted instead of waiting 30 days. This may erase the only copy of a meeting with no transcript."
+
     /// Body copy for the meeting and dictation prompts. The capture-library and
     /// free-up-space prompts keep their own copy at the call site.
     static func meetingAudioMessage(for window: AudioRetentionWindow) -> String {
+        guard let days = window.days else { return "Meeting recordings stay, including failed recordings." }
+        let warning = "At launch, failed recordings older than \(days) days are deleted even if they have no transcript. This may erase the only copy."
         if window == .dontKeep {
-            return "Your transcripts and saved voices stay, and starred meetings keep their audio. A meeting's audio is deleted once its transcript is saved and its speakers are named, or after \(AudioRetentionWindow.dontKeepFallbackDays) days if they never are. Meetings that are already done lose theirs now."
+            return "Your transcripts and saved voices stay, and starred meetings keep their audio. A meeting's audio is deleted once its transcript is saved and its speakers are named, or after \(AudioRetentionWindow.dontKeepFallbackDays) days if they never are. Meetings that are already done lose theirs now. \(warning)"
         }
-        return "Your transcripts and saved voices stay, and starred meetings keep their audio. Meeting audio older than \(window.title) is deleted now, and again automatically from then on."
+        return "Your transcripts and saved voices stay, and starred meetings keep their audio. Meeting audio older than \(window.title) is deleted now, and again automatically from then on. \(warning)"
     }
 
     /// The agent search model can go only while no agent uses it.
@@ -127,8 +136,13 @@ enum StorageRetentionEffect: Equatable {
 /// audio" choices, each in its own slot. Foundation-pure so the pick → prompt →
 /// Delete/Cancel flow can be tested without SwiftUI.
 struct StorageRetentionPrompts: Equatable {
+    private(set) var pendingFailedWindow: AudioRetentionWindow?
     private(set) var pendingMeeting: AudioRetentionWindow?
     private(set) var pendingDictation: DictationAudioKeepWindow?
+
+    mutating func requestShortFailedWindow(_ current: AudioRetentionWindow) {
+        if current.days == 7 { pendingFailedWindow = current }
+    }
 
     /// A pick on the meeting row. A window that can delete audio waits for the
     /// prompt; any other change applies right away.
@@ -161,7 +175,7 @@ struct StorageRetentionPrompts: Equatable {
             return pendingMeeting.map(StorageRetentionEffect.applyMeeting) ?? .none
         case .dictationAudio:
             return pendingDictation.map(StorageRetentionEffect.applyDictation) ?? .none
-        case .captureLibrary, .freeUpSpace:
+        case .captureLibrary, .failedMeetingAudio, .freeUpSpace:
             return .none
         }
     }
@@ -171,6 +185,8 @@ struct StorageRetentionPrompts: Equatable {
         switch slot {
         case .meetingAudio:
             pendingMeeting = nil
+        case .failedMeetingAudio:
+            pendingFailedWindow = nil
         case .dictationAudio:
             pendingDictation = nil
         case .captureLibrary, .freeUpSpace:
@@ -182,6 +198,7 @@ struct StorageRetentionPrompts: Equatable {
     func states(hasCaptureLibraryChoice: Bool = false, wantsFreeUpSpace: Bool = false) -> StorageConfirmationStates {
         StorageConfirmationStates(
             hasCaptureLibraryChoice: hasCaptureLibraryChoice,
+            pendingFailedWindow: pendingFailedWindow,
             pendingMeetingAudioWindow: pendingMeeting,
             pendingDictationAudioWindow: pendingDictation,
             wantsFreeUpSpace: wantsFreeUpSpace

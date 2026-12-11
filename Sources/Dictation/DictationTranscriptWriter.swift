@@ -2,6 +2,7 @@
 // Persists completed dictations as markdown artifacts for later agent/context use.
 
 import AppKit
+import Darwin
 import Foundation
 #if canImport(TranscriptedCore)
 import TranscriptedCore
@@ -148,12 +149,7 @@ enum DictationTranscriptWriter {
             audioRelativePath: audioRelativePath
         )
 
-        if hasExistingContent(at: url) {
-            try appendSection(section, to: url)
-        } else {
-            let body = dayHeader + "\n\n" + section
-            try body.write(to: url, atomically: true, encoding: .utf8)
-        }
+        try appendSection(section, dayHeader: dayHeader, to: url)
 
         FileManager.default.restrictFileToOwnerOnly(at: url)
 
@@ -215,19 +211,40 @@ enum DictationTranscriptWriter {
         """
     }
 
-    private static func hasExistingContent(at url: URL) -> Bool {
-        guard let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
-              let size = values.fileSize else {
-            return false
+    /// Only a missing file permits creation. A failed lookup on an offline
+    /// library must never turn an existing day into a one-entry replacement.
+    private static func appendSection(_ section: String, dayHeader: String, to url: URL) throws {
+        var data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch CocoaError.fileReadNoSuchFile {
+            // Stage beside the destination so publishing is atomic. If a sync
+            // client created the day meanwhile, read and extend its version.
+            let staged = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).tmp")
+            let body = Data((dayHeader + "\n\n" + section).utf8)
+            try body.write(to: staged, options: .withoutOverwriting)
+            defer { try? FileManager.default.removeItem(at: staged) }
+            FileManager.default.restrictFileToOwnerOnly(at: staged)
+            if renamex_np(staged.path, url.path, UInt32(RENAME_EXCL)) == 0 { return }
+            let code = errno
+            if code == ENOTSUP || code == EOPNOTSUPP {
+                // Some external volumes lack exclusive rename. Never fall back
+                // to an unconditional replacement, even on those volumes.
+                do {
+                    try body.write(to: url, options: .withoutOverwriting)
+                    return
+                } catch CocoaError.fileWriteFileExists {
+                    // A concurrent creator won. Append to its file below.
+                }
+            } else if code != EEXIST {
+                throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+            }
+            data = try Data(contentsOf: url)
         }
-        return size > 0
-    }
 
-    private static func appendSection(_ section: String, to url: URL) throws {
-        var data = try Data(contentsOf: url)
-        let separator = data.suffix(2) == Data([0x0A, 0x0A]) ? "" : "\n\n"
-        guard let appended = (separator + section).data(using: .utf8) else { return }
-        data.append(appended)
+        if data.isEmpty { data = Data(dayHeader.utf8) }
+        if !data.suffix(2).elementsEqual([0x0A, 0x0A]) { data.append(contentsOf: [0x0A, 0x0A]) }
+        data.append(contentsOf: section.utf8)
         try TranscriptFileRewrite.write(data, to: url)
     }
 

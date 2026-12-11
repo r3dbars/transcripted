@@ -6,6 +6,22 @@
 import Foundation
 
 func testDictationAutoSendPreferences() {
+    runSuite("Auto Enter needs the same confirmed field even when the app stays frontmost") {
+        func matches(_ field: String?, pid: pid_t = 11) -> Bool {
+            DictationAutoSendPolicy.sameDestination(
+                targetPID: 11, focusedPID: pid, confirmedField: "composer" as NSString,
+                focusedField: field.map { $0 as NSString }
+            )
+        }
+        assertTrue(matches("composer"))
+        assertFalse(matches("other conversation"))
+        assertFalse(matches(nil))
+        assertFalse(matches("composer", pid: 12))
+        assertFalse(DictationAutoSendPolicy.sameDestination(
+            targetPID: 11, focusedPID: 11, confirmedField: nil, focusedField: "composer" as NSString
+        ))
+    }
+
     runSuite("DictationAutoSendPreferences — defaults, enable/disable, send key, and bundle ID normalization") {
         let (defaults, suiteName) = makeAutoSendDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }

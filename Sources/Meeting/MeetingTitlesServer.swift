@@ -84,7 +84,14 @@ final class MeetingTitlesLlamaServer: MeetingTitlesEngineHost, MeetingTitlesEngi
     private var port: Int?
     private var activeLockFD: Int32 = -1
     private let session: URLSession
+    private var startAdmission: (@Sendable () async -> Bool)?
     private var spawnAdmission: (@Sendable () async -> Bool)?
+
+    /// A cold start must first get the other helper to yield. This belongs
+    /// here because even a job routed to a custom server can fall back.
+    func setStartAdmission(_ admission: @escaping @Sendable () async -> Bool) {
+        lock.withLock { startAdmission = admission }
+    }
 
     /// Asked right before the child is spawned, after the bundle check, the
     /// orphan reap and the model's checksum (which can take a while on the
@@ -119,6 +126,11 @@ final class MeetingTitlesLlamaServer: MeetingTitlesEngineHost, MeetingTitlesEngi
         if let (child, port) = lock.withLock({ process.flatMap { child in port.map { (child, $0) } } }), child.isRunning,
            Self.holdsListeningSocket(pid: child.processIdentifier, port: port) {
             return self
+        }
+        if let admission = lock.withLock({ startAdmission }) {
+            try Task.checkCancellation()
+            guard await admission() else { throw MeetingTitlesEngineError.deferred }
+            try Task.checkCancellation()
         }
         await stop()
         let helperPath = configuration.helperURL.standardizedFileURL.path

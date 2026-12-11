@@ -145,15 +145,6 @@ enum TranscriptedConstants {
     /// to remove its partial scratch file. The copy stops within one chunk.
     static let importPreparationTerminationWait: TimeInterval = 5.0
 
-    /// Failed meeting audio is recoverable, but old unretried files should not grow forever.
-    /// This is the floor: a shorter user retention window never prunes failed audio sooner.
-    static let failedMeetingAudioRetentionDays = 30
-
-    /// Cap applied when the user chose "Never delete audio" (the default). The failed
-    /// queue is the only copy of an un-transcribed meeting, so it gets the longest
-    /// window, but never an unbounded one.
-    static let failedMeetingAudioRetentionCapDays = 90
-
     /// Max time wake recovery should wait for background model warmup.
     /// Hotkey recovery must finish even if a model load stalls after sleep.
     static let wakeRuntimeReadinessTimeout: TimeInterval = 30.0
