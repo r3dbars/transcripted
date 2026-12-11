@@ -232,7 +232,7 @@ struct TranscriptedSettingsView: View {
         }
         .onChange(of: meetingSession.lastSavedTranscriptURL) { _, newURL in
             refreshRecentCaptures(isLibraryChange: true)
-            if newURL != nil {
+            if case .some = newURL {
                 speakerPeopleModel.refresh()
             }
         }
