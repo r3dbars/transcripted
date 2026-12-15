@@ -57,23 +57,8 @@ final class MenuBarPopoverPresentation: NSObject {
         }
 
         if let screenRect, shownOnAnotherSpace || (!popover.isShown && !dismissedDuringPresentation) {
-            let panel = MenuBarPopoverAnchorPanel()
-            panel.styleMask = [.borderless, .nonactivatingPanel]
-            panel.isReleasedWhenClosed = false
-            panel.backgroundColor = .clear
-            panel.isOpaque = false
-            panel.hasShadow = false
-            // This contains only a clear positioning view, never capture text.
-            // Keep the menu's normal screenshot behavior unchanged.
-            panel.sharingType = .readOnly
-            panel.ignoresMouseEvents = true
-            panel.hidesOnDeactivate = false
-            // Above full-screen content; .statusBar sits below it.
-            panel.level = .screenSaver
-            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications, .stationary, .ignoresCycle]
-            panel.setFrame(screenRect, display: false)
-            let anchor = NSView(frame: NSRect(origin: .zero, size: screenRect.size))
-            panel.contentView = anchor
+            let panel = MenuBarPopoverAnchorPanel(screenRect: screenRect)
+            let anchor = panel.anchorView
             anchorWindow = panel
             sourceButton = button
             sourceRect = screenRect
@@ -218,11 +203,30 @@ final class MenuBarPopoverPresentation: NSObject {
 }
 
 /// A positioning surface, never an interactive or focusable application window.
+/// A popover shown from `anchorView` takes this panel's level, so it opens
+/// above another app's full-screen Space.
 @MainActor
-private final class MenuBarPopoverAnchorPanel: NSPanel {
-    init() {
+final class MenuBarPopoverAnchorPanel: NSPanel {
+    let anchorView: NSView
+
+    init(screenRect: NSRect) {
+        anchorView = NSView(frame: NSRect(origin: .zero, size: screenRect.size))
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         tabbingMode = .disallowed
+        isReleasedWhenClosed = false
+        backgroundColor = .clear
+        isOpaque = false
+        hasShadow = false
+        // This contains only a clear positioning view, never capture text.
+        // Keep the menu's normal screenshot behavior unchanged.
+        sharingType = .readOnly
+        ignoresMouseEvents = true
+        hidesOnDeactivate = false
+        // Above full-screen content; .statusBar sits below it.
+        level = .screenSaver
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications, .stationary, .ignoresCycle]
+        setFrame(screenRect, display: false)
+        contentView = anchorView
     }
 
     override var canBecomeKey: Bool { false }
