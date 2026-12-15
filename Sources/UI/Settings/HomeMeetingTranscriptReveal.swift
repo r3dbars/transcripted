@@ -156,8 +156,8 @@ struct HomeMeetingTranscriptReveal: View {
                     let cap = isShown ? Self.expandedMaxHeight : Self.compactMaxHeight
                     let needsExpand = measuredContentHeight > Self.compactMaxHeight + 8
                     ScrollView {
-                        HomeMeetingSelectableText(text: text) { heard in
-                            fallbackHeardWord = HomeMeetingHeardWord(heard: heard)
+                        HomeMeetingSelectableText(text: text) { selection in
+                            fallbackHeardWord = HomeMeetingHeardWord(heard: selection.word)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .popover(item: $fallbackHeardWord, arrowEdge: .bottom) { word in
@@ -495,8 +495,12 @@ struct HomeMeetingTranscriptLineRow: View, Equatable {
             }
 
             // AppKit text, so right-click shows "Fix spelling…" over the words.
-            HomeMeetingSelectableText(text: line.text, dimmed: !isActive) { heard in
-                heardWord = HomeMeetingHeardWord(heard: heard)
+            HomeMeetingSelectableText(text: line.text, dimmed: !isActive) { selection in
+                heardWord = HomeMeetingHeardWord(
+                    heard: selection.word,
+                    spot: MisheardWordSpot(lineIndex: index, lineTime: line.time, lineText: line.text, range: selection.range),
+                    names: knownPeople.map(\.displayName)
+                )
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

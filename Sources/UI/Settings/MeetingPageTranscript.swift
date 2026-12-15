@@ -265,8 +265,8 @@ struct MeetingPageTranscript<Header: View>: View {
                         .foregroundStyle(LibraryTokens.ink3)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    HomeMeetingSelectableText(text: text) { heard in
-                        fallbackHeardWord = HomeMeetingHeardWord(heard: heard)
+                    HomeMeetingSelectableText(text: text) { selection in
+                        fallbackHeardWord = HomeMeetingHeardWord(heard: selection.word)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .popover(item: $fallbackHeardWord, arrowEdge: .bottom) { word in

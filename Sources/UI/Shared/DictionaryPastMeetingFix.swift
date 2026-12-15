@@ -284,7 +284,8 @@ enum DictionaryPastMeetingFix {
         meetingsAt urls: [URL],
         backups: DictionaryPastMeetingBackupStore,
         now: Date = Date(),
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        isSameCapture: (URL, String) -> Bool = { _, _ in true }
     ) -> DictionaryPastMeetingFixReceipt {
         let id = UUID().uuidString
         var changes: [DictionaryPastMeetingFileChange] = []
@@ -295,6 +296,9 @@ enum DictionaryPastMeetingFix {
                 do {
                     let change: DictionaryPastMeetingFileChange? = try MeetingTranscriptFileUpdateSerializer.sync(protecting: [url]) { () throws -> DictionaryPastMeetingFileChange? in
                         let raw = try String(contentsOf: url, encoding: .utf8)
+                        // A different capture under a counted name is left
+                        // alone, and counted as skipped.
+                        guard isSameCapture(url, raw) else { throw DifferentCaptureError() }
                         let result = replacing(with: matcher, in: raw)
                         guard result.count > 0, result.markdown != raw else { return nil }
                         let backupFilename = try backups.writeBackup(raw, id: id, index: index, fileManager: fileManager)
@@ -555,6 +559,16 @@ enum DictionaryPastMeetingFix {
         in markdown: String,
         _ transform: (String) -> String?
     ) -> String {
+        forEachSpokenSegment(in: markdown) { segment, _ in transform(segment) }
+    }
+
+    /// The same walk; `startsTurn` is true for the first words of a turn (on
+    /// its timestamp line, or the first line after it).
+    @discardableResult
+    private static func forEachSpokenSegment(
+        in markdown: String,
+        _ transform: (_ segment: String, _ startsTurn: Bool) -> String?
+    ) -> String {
         var lines = markdown.components(separatedBy: "\n")
 
         guard lines.first?.trimmingCharacters(in: .whitespacesAndNewlines) == "---",
@@ -580,6 +594,7 @@ enum DictionaryPastMeetingFix {
         }
 
         var changed = false
+        var turnPending = false
         for index in lines.indices.dropFirst(heading + 1) {
             let line = lines[index]
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -596,7 +611,10 @@ enum DictionaryPastMeetingFix {
 
             let textStart = spokenTextStart(in: line)
             let segment = String(line[textStart...])
-            guard !segment.isEmpty, let replaced = transform(segment) else { continue }
+            let startsTurn = textStart != line.startIndex || turnPending
+            turnPending = textStart != line.startIndex && segment.allSatisfy(\.isWhitespace)
+            if turnPending { continue }
+            guard !segment.isEmpty, let replaced = transform(segment, startsTurn) else { continue }
             lines[index] = String(line[..<textStart]) + replaced
             changed = true
         }
@@ -683,5 +701,190 @@ enum DictionaryPastMeetingFix {
         let parts = value.split(separator: ":", omittingEmptySubsequences: false)
         guard parts.count == 2 || parts.count == 3 else { return false }
         return parts.allSatisfy { !$0.isEmpty && $0.allSatisfy(\.isNumber) }
+    }
+}
+
+/// A counted meeting's name now holds a different capture.
+private struct DifferentCaptureError: Error {}
+
+// MARK: - One spot
+
+extension DictionaryPastMeetingFix {
+    /// The `capture_id` in a saved meeting's frontmatter, or nil without one.
+    static func captureID(inMarkdown markdown: Substring) -> String? {
+        let lines = markdown.split(separator: "\n", omittingEmptySubsequences: false)
+        guard lines.first?.trimmingCharacters(in: .whitespaces) == "---" else { return nil }
+        for line in lines.dropFirst().prefix(80) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed == "---" { return nil }
+            guard trimmed.hasPrefix("capture_id:") else { continue }
+            let value = trimmed.dropFirst("capture_id:".count)
+                .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'")))
+            return value.isEmpty ? nil : value
+        }
+        return nil
+    }
+
+    /// Changes only `spot` in one saved meeting: the "Fix spelling…" popover
+    /// with "Add to Corrections" unticked. Backed up first and saved as a
+    /// receipt, so `undo` puts it back like any other fix. Serialized with
+    /// other transcript writes; the creation date is kept.
+    static func fixOneSpot(
+        _ fix: CustomDictionaryEntry,
+        at spot: MisheardWordSpot,
+        inMeetingAt url: URL,
+        backups: DictionaryPastMeetingBackupStore,
+        now: Date = Date(),
+        fileManager: FileManager = .default,
+        isSameCapture: (String) -> Bool = { _ in true }
+    ) -> MisheardWordFix.SpotOutcome {
+        let id = UUID().uuidString
+        do {
+            let change: DictionaryPastMeetingFileChange? = try MeetingTranscriptFileUpdateSerializer.sync(protecting: [url]) { () throws -> DictionaryPastMeetingFileChange? in
+                let raw = try String(contentsOf: url, encoding: .utf8)
+                guard isSameCapture(raw),
+                      let updated = replacingOneSpot(fix, at: spot, in: raw), updated != raw else { return nil }
+                let backupFilename = try backups.writeBackup(raw, id: id, index: 0, fileManager: fileManager)
+                try writePreservingCreationDate(updated, to: url, fileManager: fileManager)
+                return DictionaryPastMeetingFileChange(path: url.path, backupFilename: backupFilename, updatedSHA256: sha256(updated))
+            }
+            guard let change else {
+                backups.remove(id: id, fileManager: fileManager)
+                return .notFound
+            }
+            let receipt = DictionaryPastMeetingFixReceipt(
+                id: id, createdAt: now, spoken: fix.spoken, replacement: fix.replacement,
+                changes: [change], skippedCount: 0
+            )
+            // Undo still works this session if saving the receipt fails.
+            try? backups.save(receipt, fileManager: fileManager)
+            return .fixed(receipt)
+        } catch {
+            backups.remove(id: id, fileManager: fileManager)
+            return .busy
+        }
+    }
+
+    /// `markdown` with only the spot the person selected replaced, or nil when
+    /// that spot can't be found exactly: the row is gone or its text changed,
+    /// the selection isn't a whole match of the heard words, or the words sit
+    /// in a link or code. Same rules as every fix: only spoken text changes,
+    /// and no line is added or removed.
+    ///
+    /// The shown rows are lined up with the file's spoken lines (a row is one
+    /// or more lines joined by spaces) up to the selected row. If any row
+    /// before it doesn't line up exactly, nothing is changed, so a file the
+    /// two parsers read differently is refused, never fixed in the wrong place.
+    static func replacingOneSpot(
+        _ fix: CustomDictionaryEntry,
+        at spot: MisheardWordSpot,
+        in markdown: String
+    ) -> String? {
+        guard let regex = CustomDictionaryTextProcessor.matcher(for: fix.spoken) else { return nil }
+        let rows = HomeMeetingPreviewContent.make(from: markdown).transcriptLines
+        // A turn holding a fenced code block is left alone: its lines read
+        // as plain words one at a time.
+        guard rows.indices.contains(spot.lineIndex), rows[spot.lineIndex].text == spot.lineText,
+              rows[spot.lineIndex].time == spot.lineTime, !spot.lineText.contains("```"),
+              !spot.lineText.contains("~~~"),
+              isWholeMatch(regex, at: spot.range, in: spot.lineText) else { return nil }
+
+        // The file's spoken lines, and which of them start a turn.
+        var segments: [(text: String, startsTurn: Bool)] = []
+        forEachSpokenSegment(in: markdown) { segment, startsTurn in
+            segments.append((segment, startsTurn))
+            return nil
+        }
+        let words = segments.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+        // Each shown row is one turn: a line that starts a turn, then the
+        // lines after it, joined by spaces. Line them up to the selected row.
+        var next = 0
+        var rowSegments: [Int] = []
+        for rowIndex in 0...spot.lineIndex {
+            // Spoken text before the first turn isn't shown as a row.
+            if rowIndex == 0 {
+                while next < segments.count, !segments[next].startsTurn { next += 1 }
+            }
+            guard next < segments.count, segments[next].startsTurn else { return nil }
+            let row = rows[rowIndex].text
+            var joined = ""
+            var used: [Int] = []
+            while next < segments.count, joined != row, used.isEmpty || !segments[next].startsTurn {
+                let candidate = joined.isEmpty ? words[next] : joined + " " + words[next]
+                guard row.hasPrefix(candidate) else { break }
+                joined = candidate
+                used.append(next)
+                next += 1
+            }
+            guard joined == row else { return nil }
+            rowSegments = used
+        }
+
+        // The selection must sit inside one of the selected row's lines.
+        var offset = 0
+        var target: (segment: Int, range: NSRange)?
+        for index in rowSegments {
+            let length = (words[index] as NSString).length
+            if spot.range.location >= offset, NSMaxRange(spot.range) <= offset + length {
+                let lead = segments[index].text.prefix { $0.isWhitespace || $0.isNewline }.utf16.count
+                target = (index, NSRange(location: spot.range.location - offset + lead, length: spot.range.length))
+                break
+            }
+            offset += length + 1
+        }
+        guard let target else { return nil }
+        let text = segments[target.segment].text as NSString
+        // Code stays exactly as written, even when the selection only crosses it.
+        guard isWholeMatch(regex, at: target.range, in: text as String),
+              !text.substring(with: target.range).contains("`"),
+              !(text as String).contains("``"),
+              !isInsideLinkOrCode(target.range, in: text),
+              !isInsideMarkdownLink(target.range, in: text as String) else { return nil }
+
+        var seen = -1
+        var replaced = false
+        let rewritten = forEachSpokenSegment(in: markdown) { segment, _ in
+            seen += 1
+            guard seen == target.segment else { return nil }
+            replaced = true
+            return (segment as NSString).replacingCharacters(in: target.range, with: fix.replacement)
+        }
+        guard replaced else { return nil }
+
+        // The fix must stay spoken words: the same rows, the same lines, and
+        // only the selected row's text changed (a "#" or "---" at the start of
+        // a line would turn speech into Markdown structure).
+        let rowText = spot.lineText as NSString
+        let expected = rowText.replacingCharacters(in: spot.range, with: fix.replacement)
+        let after = HomeMeetingPreviewContent.make(from: rewritten).transcriptLines
+        guard after.count == rows.count,
+              after[spot.lineIndex].text == expected,
+              spokenSegments(in: rewritten).count == segments.count,
+              zip(rows, after).enumerated().allSatisfy({ $0.offset == spot.lineIndex || $0.element.0 == $0.element.1 })
+        else { return nil }
+        return rewritten
+    }
+
+    /// Markdown links (`[label](url)`) and wiki links (`[[Name]]`), label
+    /// included: their text is the link's, not something said.
+    private static func isInsideMarkdownLink(_ range: NSRange, in text: String) -> Bool {
+        let links = try? NSRegularExpression(pattern: #"\[\[[^\]]*\]\]|\[[^\]]*\]\([^)]*\)"#)
+        let all = NSRange(location: 0, length: (text as NSString).length)
+        return links?.matches(in: text, range: all).contains { NSIntersectionRange($0.range, range).length > 0 } ?? false
+    }
+
+    /// True when the heard words match exactly `range` of `text`, word
+    /// boundaries checked against the text around it. Checked at the range
+    /// itself, so "very very" in "very very very" counts from either word.
+    private static func isWholeMatch(_ regex: NSRegularExpression, at range: NSRange, in text: String) -> Bool {
+        let length = (text as NSString).length
+        guard range.location != NSNotFound, range.length > 0, NSMaxRange(range) <= length else { return false }
+        let match = regex.firstMatch(
+            in: text,
+            options: [.anchored, .withTransparentBounds],
+            range: NSRange(location: range.location, length: length - range.location)
+        )
+        return match?.range == range
     }
 }

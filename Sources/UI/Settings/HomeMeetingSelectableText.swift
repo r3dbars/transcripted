@@ -15,7 +15,7 @@ import SwiftUI
 struct HomeMeetingSelectableText: NSViewRepresentable {
     let text: String
     var dimmed: Bool = false
-    let onFixSpelling: (String) -> Void
+    let onFixSpelling: (MisheardWordFix.Selection) -> Void
 
     func makeNSView(context: Context) -> HomeMeetingTranscriptTextView {
         let view = HomeMeetingTranscriptTextView.make()
@@ -39,7 +39,7 @@ struct HomeMeetingSelectableText: NSViewRepresentable {
 }
 
 final class HomeMeetingTranscriptTextView: NSTextView {
-    var onFixSpelling: ((String) -> Void)?
+    var onFixSpelling: ((MisheardWordFix.Selection) -> Void)?
 
     /// The view owns its TextKit 1 stack. A layout manager only points back at
     /// its text storage, so a storage nobody keeps is freed at once and the
@@ -146,10 +146,10 @@ final class HomeMeetingTranscriptTextView: NSTextView {
         let menu = super.menu(for: menuEvent) ?? NSMenu()
         if selectedRange() != shown { setSelectedRange(shown) }
 
-        guard let target, let word = fixableWord(in: target) else { return menu }
+        guard let target, fixableSelection(in: target) != nil else { return menu }
         let item = NSMenuItem(title: Self.fixSpellingTitle, action: #selector(fixSpelling(_:)), keyEquivalent: "")
         item.target = self
-        item.representedObject = word
+        item.representedObject = NSValue(range: target)
         menu.insertItem(.separator(), at: 0)
         menu.insertItem(item, at: 0)
         return menu
@@ -191,12 +191,13 @@ final class HomeMeetingTranscriptTextView: NSTextView {
         ) ?? event
     }
 
-    /// The word "Fix spelling…" would act on for the current selection, or nil.
-    var fixableWord: String? { fixableWord(in: selectedRange()) }
+    /// The word or words "Fix spelling…" would act on for the current
+    /// selection, or nil.
+    var fixableWord: String? { fixableSelection(in: selectedRange())?.word }
 
-    private func fixableWord(in range: NSRange) -> String? {
+    private func fixableSelection(in range: NSRange) -> MisheardWordFix.Selection? {
         guard onFixSpelling != nil else { return nil }
-        return MisheardWordFix.heardWord(inLine: string, selectedRange: range)
+        return MisheardWordFix.heardSelection(inLine: string, selectedRange: range)
     }
 
     /// The index of the character whose glyph is under `point` (this view's
@@ -213,8 +214,9 @@ final class HomeMeetingTranscriptTextView: NSTextView {
     }
 
     @objc private func fixSpelling(_ sender: NSMenuItem) {
-        guard let word = sender.representedObject as? String else { return }
-        onFixSpelling?(word)
+        guard let range = (sender.representedObject as? NSValue)?.rangeValue,
+              let selection = fixableSelection(in: range) else { return }
+        onFixSpelling?(selection)
     }
 
     // MARK: Accessibility
@@ -229,8 +231,8 @@ final class HomeMeetingTranscriptTextView: NSTextView {
         var actions = super.accessibilityCustomActions() ?? []
         if fixableWord != nil {
             actions.append(NSAccessibilityCustomAction(name: Self.fixSpellingTitle) { [weak self] in
-                guard let self, let word = self.fixableWord else { return false }
-                self.onFixSpelling?(word)
+                guard let self, let selection = self.fixableSelection(in: self.selectedRange()) else { return false }
+                self.onFixSpelling?(selection)
                 return true
             })
         }
