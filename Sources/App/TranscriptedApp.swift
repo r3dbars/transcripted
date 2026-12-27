@@ -17,6 +17,9 @@ struct TranscriptedApp: App {
         // Set this before app startup creates logs, scratch files, or atomic-write
         // temp files so new app-owned files default to owner-only permissions.
         umask(0o077)
+        #if TRANSCRIPTED_OVERLAY_SMOKE
+        if ProcessInfo.processInfo.environment["TRANSCRIPTED_LAUNCH_HOLD"] == "1" { sleep(5) }
+        #endif
         // A write to a dead child's stdin raises SIGPIPE; ignore it so write()
         // returns EPIPE instead of killing the app (possibly mid-recording).
         ProcessSignals.ignoreSIGPIPE()
@@ -142,6 +145,13 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if TRANSCRIPTED_OVERLAY_SMOKE
         if LongMeetingPageBench.startIfRequested() { return }
+        #endif
+        #if TRANSCRIPTED_OVERLAY_SMOKE
+        let benchBegin = DispatchTime.now().uptimeNanoseconds
+        defer {
+            let ms = (DispatchTime.now().uptimeNanoseconds - benchBegin) / 1_000_000
+            FileHandle.standardOutput.write(Data("BENCH did_finish_launching_ms=\(ms)\n".utf8))
+        }
         #endif
         guard acquireSingleInstanceLock() else { return }
         _ = appState
