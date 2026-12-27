@@ -55,14 +55,14 @@ func testMeetingPromptDetector() async {
         }
 
         // Disabled gate suppresses stale mic callbacks.
-        detector.isMicInputPromptEnabled = { false }
+        detector.isAutoDetectEnabled = { false }
         detector.updateMicInputUsers(["us.zoom.xos"])
         await detector.waitUntilEvaluationsSettle()
         assertEqual(box.promptCount, 0)
         assertEqual(box.suppression?.reason, .micInputDisabled)
 
         // Own capture active suppresses ad-hoc prompt coarsely.
-        detector.isMicInputPromptEnabled = { true }
+        detector.isAutoDetectEnabled = { true }
         detector.ownCaptureActivity = { .meetingRecording }
         detector.updateMicInputUsers([])
         await detector.waitUntilEvaluationsSettle()
@@ -106,6 +106,86 @@ func testMeetingPromptDetector() async {
         assertEqual(outBox.promptCount, 1, "listen-only native Teams audio output prompts without mic")
         assertEqual(outBox.candidate?.provider, .teams)
         assertEqual(outBox.candidate?.reason, .audioOutput)
+    }
+
+    await runSuite("MeetingPromptDetector — Auto-detect calls off stops calendar and open-app reminders, keeps titles and split offers") {
+        let now = Date()
+
+        // A calendar meeting about to start.
+        let calendarDetector = makeIsolatedDetector(
+            calendarAccessGranted: { true },
+            calendarEventSnapshots: [makeCalendarSnapshot(id: "standup", provider: .zoom, startsIn: 30, now: now)],
+            refreshesCalendarEventSnapshots: false
+        )
+        let calendarBox = DetectorBox()
+        calendarDetector.onPromptRequest = { candidate in
+            calendarBox.candidate = candidate
+            calendarBox.promptCount += 1
+            return .presented
+        }
+        calendarDetector.isAutoDetectEnabled = { false }
+        await calendarDetector.evaluate()
+        assertEqual(calendarBox.promptCount, 0, "a calendar meeting must not remind while Auto-detect calls is off")
+        assertEqual(calendarDetector.currentSuggestedTranscriptTitle(now: now), "Design review", "a recording still takes the calendar title")
+
+        // While recording, the next calendar meeting is still offered as a split.
+        var offeredIDs: [String] = []
+        calendarDetector.shouldSkipPromptEvaluation = { true }
+        calendarDetector.onSplitRequest = { candidates in
+            offeredIDs = candidates.map(\.id)
+            return !candidates.isEmpty
+        }
+        await calendarDetector.evaluate()
+        assertEqual(offeredIDs, ["calendar:standup"], "split offers don't depend on Auto-detect calls")
+        assertEqual(calendarBox.promptCount, 0)
+
+        // Back on: the same meeting reminds, so the off state left no cooldown.
+        calendarDetector.shouldSkipPromptEvaluation = { false }
+        calendarDetector.isAutoDetectEnabled = { true }
+        await calendarDetector.evaluate()
+        assertEqual(calendarBox.promptCount, 1, "turning Auto-detect calls back on brings the calendar reminder back")
+        assertEqual(calendarBox.candidate?.source, .calendarEvent)
+
+        // Off then on again with that prompt unanswered: it comes back. After a Not now it doesn't.
+        calendarDetector.clearUnansweredPrompts()
+        await calendarDetector.evaluate()
+        assertEqual(calendarBox.promptCount, 2, "an unanswered reminder comes back after the switch goes off and on")
+        if let shown = calendarBox.candidate { _ = calendarDetector.dismiss(candidate: shown) }
+        calendarDetector.clearUnansweredPrompts()
+        await calendarDetector.evaluate()
+        assertEqual(calendarBox.promptCount, 2, "a Not now stays quiet through the switch going off and on")
+
+        // Webex open in front, with no calendar and no live call.
+        let appDetector = makeIsolatedDetector()
+        appDetector.runningBundleIDsProvider = { ["com.cisco.webexmeetingsapp"] }
+        appDetector.frontmostBundleIDProvider = { "com.cisco.webexmeetingsapp" }
+        let appBox = DetectorBox()
+        appDetector.onPromptRequest = { candidate in
+            appBox.candidate = candidate
+            appBox.promptCount += 1
+            return .presented
+        }
+        appDetector.isAutoDetectEnabled = { false }
+        await appDetector.evaluate()
+        assertEqual(appBox.promptCount, 0, "an open call app must not remind while Auto-detect calls is off")
+        appDetector.isAutoDetectEnabled = { true }
+        await appDetector.evaluate()
+        assertEqual(appBox.promptCount, 1, "the open-app reminder comes back with Auto-detect calls on")
+        assertEqual(appBox.candidate?.provider, .webex)
+
+        // An auto-start that fails after the switch went off doesn't fall back to a prompt.
+        var fallbackCount = 0
+        appDetector.onPromptFallback = { _ in
+            fallbackCount += 1
+            return .presented
+        }
+        let failedStart = makeCandidate(id: "mic:zoom", provider: .zoom, source: .runtimeApp, reason: .micInput, evidence: .nativeApp)
+        appDetector.isAutoDetectEnabled = { false }
+        appDetector.recoverFailedAutoStart(candidate: failedStart)
+        assertEqual(fallbackCount, 0, "a failed auto-start must not prompt while Auto-detect calls is off")
+        appDetector.isAutoDetectEnabled = { true }
+        appDetector.recoverFailedAutoStart(candidate: failedStart)
+        assertEqual(fallbackCount, 1, "a failed auto-start still falls back to the prompt when it's on")
     }
 
     await runSuite("MeetingPromptDetector — browser Meet tab prompts immediately while non-call sites stay quiet") {

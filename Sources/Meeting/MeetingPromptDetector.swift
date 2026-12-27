@@ -109,9 +109,10 @@ final class MeetingPromptDetector {
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
         return await RunningApplicationsReader.bundleIdentifier(of: app)
     }
-    /// Returns false when the Settings toggle is off. This keeps late monitor
-    /// callbacks quiet after the user disables auto call detection.
-    var isMicInputPromptEnabled: (() -> Bool)?
+    /// Returns false when Auto-detect calls is off in Settings. Then nothing
+    /// offers to record: not a live call, not a calendar meeting, not an open
+    /// call app. Calendar titles and split offers during a recording still work.
+    var isAutoDetectEnabled: (() -> Bool)?
     /// Bundle IDs of the running apps. Reads off the main thread, because a
     /// slow LaunchServices reply here froze the app for 5+ seconds in 1.1.66.
     var runningBundleIDsProvider: () async -> Set<String> = {
@@ -459,6 +460,10 @@ final class MeetingPromptDetector {
             // Deliver even an empty refresh so ended or removed events clear.
             if onSplitRequest(eligible) { return }
         }
+        // Auto-detect calls is off: no reminder to record, whatever raised it.
+        // Checked here, not before the calendar refresh above, because titles
+        // and split offers read the same events.
+        guard isAutoDetectEnabled?() != false else { return }
         // A browser's first title read is still running: it decides whether
         // that browser is the call, so present nothing until it lands (it
         // re-runs this). Otherwise a calendar or runtime prompt could win

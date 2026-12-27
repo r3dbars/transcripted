@@ -273,7 +273,7 @@ extension MeetingPromptDetector {
         // A disabled auto-detect toggle empties the signals artificially —
         // neither the funnel event nor the nudge should fire off the back of
         // the user turning detection off.
-        guard isMicInputPromptEnabled?() != false else { return }
+        guard isAutoDetectEnabled?() != false else { return }
         // Browser mic use that only ever showed a known non-call site (ChatGPT
         // voice, Loom) was not a call: no funnel event, no missed-call nudge.
         // Unless the user treated it as one (a prompt showed, or they
@@ -349,7 +349,7 @@ extension MeetingPromptDetector {
     func micInputCandidates(now: Date, frontmostBundleID: String?) -> [ScoredCandidate] {
         let signals = callSignals(frontmostBundleID: frontmostBundleID)
         guard !signals.isEmpty else { return [] }
-        guard isMicInputPromptEnabled?() != false else {
+        guard isAutoDetectEnabled?() != false else {
             signals.forEach {
                 recordSuppression(
                     candidate: micInputCandidate(for: $0.provider, reason: $0.reason, evidence: .none, now: now).candidate,

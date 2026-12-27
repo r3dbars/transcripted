@@ -1,9 +1,13 @@
 // Support/AutoCallDetectionPreferences.swift
-// Preference flag for ad-hoc call detection via mic activity.
+// Preference flag for Auto-detect calls: every offer to record a meeting.
 //
 // When enabled, MicActivityMonitor watches which process holds the microphone
 // input and the meeting-prompt detector offers to record when a call starts —
-// including a spontaneous Google Meet with no calendar invite.
+// including a spontaneous Google Meet with no calendar invite — when a calendar
+// meeting with a call link is about to start, or when Webex or FaceTime is open.
+//
+// When off, none of those reminders show. Calendar titles and split offers
+// during a recording don't depend on it.
 //
 // Default ON (product decision 2026-06-14). Everything
 // stays on-device — we read which app holds the mic (metadata), never audio —
@@ -150,8 +154,9 @@ enum AutoCallDetectionPreferences {
         }
     }
 
-    /// Whether mic-activity call detection runs. Defaults to true: until the user
-    /// first toggles it the key is absent, and absence means on.
+    /// Whether calls are detected and reminders to record show. Defaults to
+    /// true: until the user first toggles it the key is absent, and absence
+    /// means on.
     static func isEnabled(userDefaults: UserDefaults = .standard) -> Bool {
         if userDefaults === UserDefaults.standard {
             return standardCache.isEnabled()

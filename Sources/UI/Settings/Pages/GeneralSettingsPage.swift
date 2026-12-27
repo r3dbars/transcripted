@@ -116,10 +116,10 @@ struct GeneralSettingsPage<
                 GeneralToggleRow(
                     title: "Auto-detect calls",
                     isOn: $autoDetectCallsEnabled,
-                    help: autoDetectCallsEnabled ? "Offer to record detected calls." : "Only calendar and app detection.",
+                    help: autoDetectCallsEnabled ? "Offer to record calls and calendar meetings." : "No reminders to record.",
                     info: GeneralInfo(
                         title: "Auto-detect calls",
-                        message: "Offers to record when a call starts. Detection runs on this Mac."
+                        message: "Offers to record when a call starts, or when a calendar meeting with a call link is about to. Turn it off and those reminders stop. Your meetings still get their calendar titles. Detection runs on this Mac."
                     ),
                     automationIdentifier: "transcripted.settings.general.auto-detect-calls"
                 )
