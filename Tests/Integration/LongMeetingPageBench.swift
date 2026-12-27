@@ -219,7 +219,30 @@ enum LongMeetingPageBench {
             guard index < lines.count else { break }
             say("\(label) follow_playing line=\(index) on_screen=\(onScreen(index)) top=\(place(index))")
         }
+        // Open "Fix spelling…" on the playing line, then let the audio run on.
+        // The pop-up has to stay open instead of being scrolled away.
+        let now = Int(MeetingAudioPlayback.shared.currentPlaybackTime(for: audio)) / 6
+        let row = textViews(in: host).first { $0.string == lines[now].text && $0.visibleRect.height > 4 }
+        func popovers() -> Int { NSApp.windows.filter { $0.isVisible && $0.className.contains("Popover") }.count }
+        if let row, let word = MisheardWordFix.heardSelection(
+            inLine: row.string, selectedRange: (row.string as NSString).range(of: "the")
+        ) ?? MisheardWordFix.heardSelection(
+            inLine: row.string, selectedRange: (row.string as NSString).range(of: " ")
+        ) ?? firstWord(of: row.string) {
+            row.onFixSpelling?(word)
+            try? await Task.sleep(for: .seconds(2))
+            let opened = popovers()
+            try? await Task.sleep(for: .seconds(100))
+            say("\(label) popup opened=\(opened) still_open_after_100s=\(popovers()) line=\(now) line_on_screen=\(onScreen(now))")
+        } else {
+            say("\(label) popup could not be opened row=\(row != nil)")
+        }
         MeetingAudioPlayback.shared.stop()
+    }
+
+    private static func firstWord(of line: String) -> MisheardWordFix.Selection? {
+        let first = line.split(separator: " ").first.map(String.init) ?? ""
+        return MisheardWordFix.heardSelection(inLine: line, selectedRange: (line as NSString).range(of: first))
     }
 
     private static func run(lines: Int, withAccessibility: Bool) async {

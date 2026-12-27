@@ -592,7 +592,7 @@ if /usr/bin/python3 "$REPO_ROOT/scripts/ops/native-smoke-isolation.py"; then
         while kill -0 "$pid" 2>/dev/null; do
             sleep 1
             waited=$((waited + 1))
-            if [ "$waited" -ge 240 ]; then
+            if [ "$waited" -ge 330 ]; then
                 echo "BENCH lines=$1 limit=$2 ax=$3 stopped after 240 seconds"
                 pkill -KILL -f "$APP_BINARY" || true
                 break
