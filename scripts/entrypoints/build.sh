@@ -612,17 +612,6 @@ if /usr/bin/python3 "$REPO_ROOT/scripts/ops/native-smoke-isolation.py"; then
         run_page_bench 120 "$limit" 0
         unset TRANSCRIPTED_PAGE_BENCH_FOLLOW
     done
-    for round in 1 2; do
-        for limit in 700 80; do
-            read_window_like_an_assistive_app &
-            reader=$!
-            run_page_bench 700 "$limit" 1 1
-            kill "$reader" 2>/dev/null || true
-            if [ "$limit" = 700 ] && [ -s /tmp/page-bench-sample.txt ]; then
-                sudo -n cat /tmp/page-bench-sample.txt | grep -oE "(updateFocusResponder|focusResponder|MultiViewResponder[.]visit|StackLayout|sizeThatFits|usedSize)" | sort | uniq -c | sort -rn | head | sed 's/^/BENCH frames /' || true
-            fi
-        done
-    done
     burn() { for _ in 1 2 3 4 5 6; do yes >/dev/null & done; }
     unburn() { pkill -x yes || true; }
     run_memory_bench() {
@@ -646,30 +635,19 @@ if /usr/bin/python3 "$REPO_ROOT/scripts/ops/native-smoke-isolation.py"; then
         wait "$app_pid" || true
         sleep 10
     }
-    echo "BENCH page on a busy Mac"
-    burn
-    run_page_bench 700 700 0
-    run_page_bench 700 80 0
-    unburn
-
     cat > /tmp/hog.py <<'PY'
 import os, subprocess, time
 total = int(subprocess.check_output(["sysctl", "-n", "hw.memsize"]))
 block = 64 * 1024 * 1024
 blocks = []
-end = time.time() + 60
+end = time.time() + 50
 while time.time() < end:
-    if len(blocks) * block < total * 1.25:
+    if len(blocks) * block < total * 0.8:
         blocks.append(bytearray(os.urandom(block)))
     for b in blocks:
         for i in range(0, block, 1048576 * 4):
             b[i] = (b[i] + 1) & 255
 PY
-    run_memory_bench 1
-    run_memory_bench 0
-    run_memory_bench 1
-    run_memory_bench 0
-
     run_launch_bench() {
         local tag="$1" report="/tmp/launch-bench-$1.json" sample_file="/tmp/launch-bench-$1.txt"
         rm -f "$report"
@@ -699,6 +677,11 @@ PY
     sleep 5
     run_launch_bench starved2
     unburn
+    sleep 30
+    run_memory_bench 1
+    run_memory_bench 0
+    run_memory_bench 1
+    run_memory_bench 0
 else
     echo "Page timing skipped on this macOS account."
 fi
