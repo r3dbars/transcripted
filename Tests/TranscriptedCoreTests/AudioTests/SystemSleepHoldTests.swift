@@ -1,6 +1,7 @@
 import XCTest
 import AVFoundation
 import CoreAudio
+import QuartzCore
 @testable import TranscriptedCore
 
 /// Promise: a meeting left recording behind a closed lid waits for the real
@@ -78,5 +79,46 @@ final class SystemSleepHoldTests: XCTestCase {
         for _ in 0..<10 { now += 1; capture.drainForTesting() }
         XCTAssertGreaterThan(starts, 1, "A mic that stopped during sleep restarts after the wake")
         XCTAssertEqual(failures, 0)
+    }
+
+    /// Promise: the recording's own sleep hold also lasts through dark wakes,
+    /// ends on a Mac in use, and never drops a sleep that came in meanwhile.
+    func testRecordingHoldFollowsTheMacAndTheNewestSleep() throws {
+        let audio = try makeAudio()
+        let recording: UInt64 = 7
+        audio.markSystemSleepPending(for: recording)
+        let slept = CACurrentMediaTime()
+        func isPending(_ awake: TimeInterval, asleep: @autoclosure () -> Bool) -> Bool {
+            audio.isSystemSleepPending(for: recording, now: slept + awake, macLooksAsleep: asleep)
+        }
+
+        XCTAssertTrue(isPending(20, asleep: false), "Inside the limit")
+        for awake in stride(from: 40.0, through: 640, by: 40) {
+            XCTAssertTrue(isPending(awake, asleep: true), "Dark wakes, \(awake) s in")
+        }
+        XCTAssertFalse(audio.isSystemSleepPending(for: recording + 1), "Another recording")
+
+        // The lid shuts again while the Mac's screens are being checked.
+        func newSleep() -> Bool { audio.markSystemSleepPending(for: recording); return false }
+        XCTAssertTrue(isPending(700, asleep: newSleep()), "The newer sleep keeps its hold")
+
+        XCTAssertFalse(isPending(800, asleep: false), "Mac in use, wake notice missed")
+        XCTAssertFalse(isPending(801, asleep: true), "An ended hold stays ended")
+    }
+
+    private func makeAudio() throws -> Audio {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SystemSleepHoldTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        return Audio(paths: CoreStoragePaths(
+            transcripts: directory.appendingPathComponent("captures/meetings", isDirectory: true),
+            speakerDB: directory.appendingPathComponent("state/speakers.sqlite"),
+            statsDB: directory.appendingPathComponent("state/stats.sqlite"),
+            failedQueue: directory.appendingPathComponent("state/failed_transcriptions.json"),
+            speakerClips: directory.appendingPathComponent("tmp/recordings/speaker_clips", isDirectory: true),
+            audioCaptures: directory.appendingPathComponent("tmp/recordings", isDirectory: true),
+            logs: directory.appendingPathComponent("logs", isDirectory: true)
+        ))
     }
 }

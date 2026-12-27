@@ -45,8 +45,11 @@ extension Audio {
         isSystemSleepPending(for: recordingSessionGeneration)
     }
 
-    func isSystemSleepPending(for sessionGeneration: UInt64) -> Bool {
-        let now = CACurrentMediaTime()
+    func isSystemSleepPending(
+        for sessionGeneration: UInt64,
+        now: CFTimeInterval = CACurrentMediaTime(),
+        macLooksAsleep: () -> Bool = { MacSleepState.looksAsleep() }
+    ) -> Bool {
         let (current, sequence) = systemSleepPendingLock.withLock { (_systemSleepMark, _systemSleepSequence) }
         guard let mark = current, mark.sessionGeneration == sessionGeneration else {
             return false
@@ -57,7 +60,7 @@ extension Audio {
         let decision = SystemSleepHoldPolicy.decision(
             heldFor: now - mark.markedAt,
             limit: Self.systemSleepHoldAwakeLimit,
-            macLooksAsleep: { MacSleepState.looksAsleep() }
+            macLooksAsleep: macLooksAsleep
         )
         guard decision != .hold else { return true }
         let (isPending, settledHere) = systemSleepPendingLock.withLock { () -> (Bool, Bool) in
