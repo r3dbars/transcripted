@@ -60,6 +60,11 @@ extension Audio {
             macLooksAsleep: { MacSleepState.looksAsleep() }
         )
         guard decision != .hold else { return true }
+        // At most once per 30 s of awake time. A lid-close check reads these
+        // to tell a dark wake from a real one.
+        AppLogger.audio.info(decision == .holdAgain
+            ? "Mac still asleep; capture keeps waiting for the wake"
+            : "No wake notice came; capture recovers without it")
         return systemSleepPendingLock.withLock {
             // A newer sleep, or the wake recovery, settled it meanwhile.
             guard _systemSleepSequence == sequence, _systemSleepMark != nil else {
