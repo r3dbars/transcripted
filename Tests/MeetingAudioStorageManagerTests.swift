@@ -90,6 +90,14 @@ func testMeetingAudioStorageManager() async {
             let mic = archive.appendingPathComponent("microphone.wav")
             try writeFloatWAV(samples: Array(repeating: 0.1, count: 96_000), to: mic)
             try writeFloatWAV(samples: Array(repeating: 0.2, count: 96_000), to: archive.appendingPathComponent("system_audio.wav"))
+            // A crash mid-mix can leave a WAV behind; another mix may still be running.
+            let crashed = staging.appendingPathComponent(".playback-\(UUID().uuidString).wav")
+            let running = staging.appendingPathComponent(".playback-\(UUID().uuidString).wav")
+            try Data("crashed".utf8).write(to: crashed)
+            try Data("running".utf8).write(to: running)
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date().addingTimeInterval(-7 * 60 * 60)], ofItemAtPath: crashed.path
+            )
             let created = await MeetingAudioStorageManager.createPlaybackMixIfNeeded(
                 in: archive,
                 converter: ShortenedMeetingAudioConverter(shortSource: mic, shouldFail: true),
@@ -100,7 +108,8 @@ func testMeetingAudioStorageManager() async {
                 at: archive.appendingPathComponent("playback.wav"), fileManager: .default), "the WAV mix is kept and plays")
             assertEqual(try FileManager.default.contentsOfDirectory(atPath: archive.path).sorted(),
                 ["microphone.wav", "playback.wav", "system_audio.wav"], "no hidden leftovers in the library")
-            assertEqual(try FileManager.default.contentsOfDirectory(atPath: staging.path), [], "staging is left empty")
+            assertEqual(try FileManager.default.contentsOfDirectory(atPath: staging.path), [running.lastPathComponent],
+                "a crashed mix is cleaned up after six hours and a running one is left alone")
         } catch { assertTrue(false, "playback fallback fixture failed: \(error)") }
     }
 
