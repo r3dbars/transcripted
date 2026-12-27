@@ -379,12 +379,15 @@ struct MeetingPageTranscript<Header: View>: View {
 
     /// A lazy jump lands by guessed row heights. Once the rows around the
     /// line are drawn, look again and correct it, unless the reader has
-    /// scrolled away or the audio has moved on.
+    /// scrolled away or the audio has moved on. A busy Mac can need longer
+    /// to draw them, so a miss gets a few looks, each after a longer wait.
     private func settle(_ proxy: ScrollViewProxy, on index: Int) {
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(80))
-            guard !followPaused, activeLineIndex == index, needsFollowScroll(to: index) else { return }
-            scroll(proxy, to: index)
+            for wait in [80, 160, 320] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                guard !followPaused, activeLineIndex == index, needsFollowScroll(to: index) else { return }
+                scroll(proxy, to: index)
+            }
         }
     }
 }
