@@ -609,7 +609,9 @@ if /usr/bin/python3 "$REPO_ROOT/scripts/ops/native-smoke-isolation.py"; then
     export TRANSCRIPTED_PAGE_BENCH_FOLLOW=1
     run_page_bench 700 80 0
     run_page_bench 120 80 0
-    run_page_bench 60 80 0
+    for _ in 1 2 3 4 5 6; do yes >/dev/null & done
+    run_page_bench 700 80 0
+    pkill -x yes || true
     unset TRANSCRIPTED_PAGE_BENCH_FOLLOW
     for limit in 80 700; do
         read_window_like_an_assistive_app &
