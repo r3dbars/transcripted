@@ -612,6 +612,59 @@ if /usr/bin/python3 "$REPO_ROOT/scripts/ops/native-smoke-isolation.py"; then
         sudo -n cat /tmp/page-bench-sample.txt | grep -oE "(updateFocusResponder|focusResponder|MultiViewResponder[.]visit|StackLayout|LazyStack|sizeThatFits|AccessibilityNode[.a-zA-Z]*)" | sort | uniq -c | sort -rn | head -20 | sed 's/^/BENCH /' || true
         sudo -n head -400 /tmp/page-bench-sample.txt | cut -c1-200 | tail -330 || true
     fi
+
+    burn() { for _ in 1 2 3 4 5 6; do yes >/dev/null & done; }
+    unburn() { pkill -x yes || true; }
+    run_memory_bench() {
+        env HOME="$bench_home" CFFIXED_USER_HOME="$bench_home" TRANSCRIPTED_AUTOMATED_HARNESS=1 \
+            TRANSCRIPTED_DISABLE_RUNTIME_DIAGNOSTICS=1 \
+            TRANSCRIPTED_MEMORY_BENCH_SECONDS=75 TRANSCRIPTED_MEMORY_BENCH_OLD="$1" \
+            "$APP_BINARY" 2>/dev/null | grep '^BENCH' &
+        local app_pid=$!
+        sleep 5
+        for level in warn critical warn critical warn; do
+            sudo -n memory_pressure -S -l "$level" -s 1 >/dev/null 2>&1 || echo "BENCH simulate failed"
+        done
+        burn
+        sudo -n memory_pressure -l critical >/dev/null 2>&1 &
+        sleep 40
+        sudo -n pkill -x memory_pressure || true
+        unburn
+        wait "$app_pid" || true
+        sleep 10
+    }
+    run_memory_bench 1
+    run_memory_bench 0
+    run_memory_bench 1
+    run_memory_bench 0
+
+    run_launch_bench() {
+        local tag="$1" report="/tmp/launch-bench-$1.json" sample_file="/tmp/launch-bench-$1.txt"
+        rm -f "$report"
+        sudo -n sample Transcripted 12 1 -wait -mayDie -file "$sample_file" >/dev/null 2>&1 &
+        local sample_pid=$!
+        sleep 3
+        env HOME="$bench_home" CFFIXED_USER_HOME="$bench_home" TRANSCRIPTED_DISABLE_FILE_LOGGER=1 \
+            TRANSCRIPTED_DISABLE_RUNTIME_DIAGNOSTICS=1 TRANSCRIPTED_DISABLE_SINGLE_INSTANCE_GUARD=1 \
+            TRANSCRIPTED_LAUNCH_UI_SMOKE_REPORT="$report" "$APP_BINARY" >/dev/null 2>&1 &
+        local app_pid=$!
+        wait "$sample_pid" || true
+        kill "$app_pid" 2>/dev/null || true
+        wait "$app_pid" 2>/dev/null || true
+        echo "BENCH launch $tag $(grep -i 'launchToInteractiveMs' "$report" 2>/dev/null || echo no-report)"
+        sudo -n cat "$sample_file" 2>/dev/null | awk '/com.apple.main-thread/{on=1} on&&/^    [0-9]+ Thread_/&&!/main-thread/{exit} on' \
+            | grep -E "in Transcripted\)|applicationDidFinish|mach_msg|TCC" | awk '{for(i=1;i<=NF;i++) if($i ~ /^[0-9]+$/){n=$i;break} if(n>=8) print}' | cut -c1-230 | head -90 | sed "s/^/LAUNCH $tag /" || true
+    }
+    run_launch_bench calm1
+    run_launch_bench calm2
+    burn
+    run_launch_bench busy1
+    sudo -n memory_pressure -l warn >/dev/null 2>&1 &
+    sleep 15
+    run_launch_bench starved1
+    run_launch_bench starved2
+    sudo -n pkill -x memory_pressure || true
+    unburn
 else
     echo "Page timing skipped on this macOS account."
 fi

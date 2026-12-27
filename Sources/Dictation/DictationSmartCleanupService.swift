@@ -121,8 +121,13 @@ final class DictationSmartCleanupService {
     /// With nothing warm, warming or about to warm, this returns before the
     /// log line: its redaction runs on the main thread, and a Mac short on
     /// memory is where that shows up as a hang.
+    static var benchKeepsOldHandler = false
+    static var benchHandlerDone: ((Double) -> Void)?
+
     func stopForMemoryPressure() async {
-        guard engine.isWarm || activeWarmTask != nil || prewarmTimerPending else { return }
+        let benchBegin = DispatchTime.now().uptimeNanoseconds
+        defer { Self.benchHandlerDone?(Double(DispatchTime.now().uptimeNanoseconds - benchBegin) / 1_000_000) }
+        guard Self.benchKeepsOldHandler || engine.isWarm || activeWarmTask != nil || prewarmTimerPending else { return }
         logDiagnostic(
             level: "info",
             message: "Smart dictation cleanup stopping on memory pressure",

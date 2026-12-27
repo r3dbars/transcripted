@@ -82,6 +82,14 @@ enum LongMeetingPageBench {
 
     static func startIfRequested() -> Bool {
         let environment = ProcessInfo.processInfo.environment
+        if let seconds = Double(environment["TRANSCRIPTED_MEMORY_BENCH_SECONDS"] ?? "") {
+            let old = environment["TRANSCRIPTED_MEMORY_BENCH_OLD"] == "1"
+            Task { @MainActor in
+                await runMemory(seconds: seconds, old: old)
+                exit(0)
+            }
+            return true
+        }
         guard let rawLines = environment["TRANSCRIPTED_PAGE_BENCH_LINES"], let lines = Int(rawLines) else { return false }
         if let rawLimit = environment["TRANSCRIPTED_PAGE_BENCH_LIMIT"], let limit = Int(rawLimit) {
             MeetingPagePresentation.eagerLineLimit = limit
@@ -92,6 +100,22 @@ enum LongMeetingPageBench {
             exit(0)
         }
         return true
+    }
+
+    /// The real low-memory handler, driven by the system's own pressure
+    /// events, with the old behavior or the fixed one.
+    private static func runMemory(seconds: Double, old: Bool) async {
+        let label = "memory handler=\(old ? "old" : "fixed")"
+        var durations: [Double] = []
+        DictationSmartCleanupService.benchKeepsOldHandler = old
+        DictationSmartCleanupService.benchHandlerDone = { durations.append($0) }
+        DictationSmartCleanupService.shared.launch()
+        let meter = MainStallMeter()
+        meter.start()
+        say("\(label) ready")
+        try? await Task.sleep(for: .seconds(seconds))
+        let slowest = durations.max() ?? 0
+        say("\(label) events=\(durations.count) slowest_handler_ms=\(String(format: "%.2f", slowest)) total_handler_ms=\(String(format: "%.2f", durations.reduce(0, +))) longest_main_stall_ms=\(Int(meter.longestMilliseconds()))")
     }
 
     private static func say(_ text: String) {
