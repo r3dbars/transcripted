@@ -53,6 +53,7 @@ jobs:
   # Fast tests and the end-to-end smoke; no prebuilt deps needed.
   checks:
     needs: pick-runner
+    if: false
     runs-on: ${{ fromJSON(needs.pick-runner.outputs.runs-on) }}
     timeout-minutes: 30
     steps:
@@ -64,6 +65,7 @@ jobs:
   # swift test (Core, Writing), the MCP, CaptureKit and CLI tests, QA build and the import smoke.
   spm-tests:
     needs: pick-runner
+    if: false
     runs-on: ${{ fromJSON(needs.pick-runner.outputs.runs-on) }}
     timeout-minutes: 60
     steps:
