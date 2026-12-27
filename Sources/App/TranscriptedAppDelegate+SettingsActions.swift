@@ -218,6 +218,9 @@ extension TranscriptedAppDelegate {
             meetingPromptDetector.updateAudioOutputUsers([])
             meetingPromptDetector.updateBrowserOutputUsers([])
             meetingPromptDetector.updateCameraInUse(false)
+            // A reminder already on the island goes too, without counting as
+            // a Not now.
+            capturePillController.dismiss(notify: false)
         }
     }
 

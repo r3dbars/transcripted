@@ -408,7 +408,7 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
             }
             return .none
         }
-        meetingPromptDetector.isMicInputPromptEnabled = {
+        meetingPromptDetector.isAutoDetectEnabled = {
             AutoCallDetectionPreferences.isEnabled()
         }
         configureCallActivityMonitors()
