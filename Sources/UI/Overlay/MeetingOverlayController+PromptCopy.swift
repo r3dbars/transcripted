@@ -72,19 +72,9 @@ extension MeetingOverlayController {
     func audioRouteWarningPromptDisplay(
         outcome: MeetingRouteWarning
     ) -> PromptDisplay {
-        let detail: String
-        switch outcome {
-        case .switchedToBuiltIn:
-            detail = "Switched to the Mac's mic. Sound still plays in your headphones."
-        case .builtInUnavailable, .switchFailed:
-            detail = "Pick the Mac's mic in System Settings."
-        case .notNeeded:
-            detail = "Still recording."
-        }
-
-        return PromptDisplay(
-            title: "Bluetooth mic is dropping out",
-            detail: detail,
+        PromptDisplay(
+            title: MeetingRouteWarningCopy.title(for: outcome),
+            detail: MeetingRouteWarningCopy.detail(for: outcome),
             countdownText: "",
             secondaryTitle: NotchIslandDropButtons.dismissTitle,
             secondaryAccessibilityLabel: "Keep recording with the current audio input",

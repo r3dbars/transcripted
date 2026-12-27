@@ -57,6 +57,9 @@ final class MeetingCaptureBridge: ObservableObject {
     /// One-shot per recording: set only after Core detects a real Bluetooth
     /// mic route outage and performs its bounded stabilization decision.
     @Published private(set) var routeStabilityWarningOutcome: CaptureRouteStabilizationOutcome?
+    /// True from a start that kept call audio without the mic until the mic
+    /// delivers its first frame. The mic watchdog keeps retrying meanwhile.
+    @Published private(set) var isWaitingForFirstMicAudio: Bool = false
 
     var onUnexpectedRecordingComplete: ((CaptureStopResult) -> Void)?
     /// One stable recovery seam for completions that arrive after their
@@ -194,6 +197,7 @@ final class MeetingCaptureBridge: ObservableObject {
         startFailureStage = .unknown
         micAttenuationCueObserved = false
         routeStabilityWarningOutcome = nil
+        isWaitingForFirstMicAudio = false
 
         // Apply the user's microphone-processing choice before each recording.
         // Read once at start; mid-session changes don't take effect until the
@@ -257,14 +261,13 @@ final class MeetingCaptureBridge: ObservableObject {
                     isRecording: self.audio.isRecording,
                     micStreaming: self.audio.micAudioStreaming,
                     systemStreaming: self.audio.systemAudioStreaming,
-                    selectedInputIsBluetooth: MeetingStartMicFallbackPolicy.isBluetoothDeviceClass(
-                        self.audio.createPipelineDiagnosticsSnapshot().inputDeviceClass
-                    ),
-                    requiresSystemAudio: self.pendingStartRequiresSystemAudio
+                    requiresSystemAudio: self.pendingStartRequiresSystemAudio,
+                    usesPinnedMicrophone: self.audio.isRecordingThroughPinnedMicrophone
                 ) {
                     AppLogger.audioMic.warning(
-                        "Meeting start kept system audio while the Bluetooth microphone was still settling"
+                        "Meeting start kept system audio while the microphone had not delivered audio yet"
                     )
+                    self.isWaitingForFirstMicAudio = true
                     for continuation in waiters {
                         continuation.resume(returning: true)
                     }
@@ -729,10 +732,19 @@ final class MeetingCaptureBridge: ObservableObject {
         sinkStartAttemptTriggers(from: audio.$systemAudioFileURL)
         // Either tap can install (file URL assigned, isRecording true) yet
         // never stream. Re-evaluate readiness when each first buffer arrives
-        // so a one-sided recording stays `.waiting` and fails the start
-        // deadline instead of being reported as recording.
+        // so a one-sided recording stays `.waiting` until the start deadline
+        // decides: call audio alone is kept with a warning, a mic without
+        // call audio fails the start.
         sinkStartAttemptTriggers(from: audio.$micAudioStreaming)
         sinkStartAttemptTriggers(from: audio.$systemAudioStreaming)
+
+        audio.$micAudioStreaming
+            .filter { $0 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.isWaitingForFirstMicAudio = false
+            }
+            .store(in: &cancellables)
     }
 
     private func currentStopResult(didTimeOut: Bool = false) -> CaptureStopResult {

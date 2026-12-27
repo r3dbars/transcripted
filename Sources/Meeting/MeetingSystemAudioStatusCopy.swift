@@ -331,12 +331,43 @@ enum MeetingSystemAudioDegradationCopy {
     }
 }
 
-/// Result of the one bounded input-route stabilization attempt, as the
-/// overlay sees it. Same four outcomes as Core's
-/// `CaptureRouteStabilizationOutcome`, owned here so UI modules don't name it.
+/// A live microphone warning, as the overlay sees it. The first four are
+/// Core's `CaptureRouteStabilizationOutcome` (the one bounded input-route
+/// stabilization attempt), owned here so UI modules don't name it.
 enum MeetingRouteWarning: Equatable {
     case notNeeded
     case switchedToBuiltIn
     case builtInUnavailable
     case switchFailed
+    /// The meeting started on call audio alone because the mic had not
+    /// delivered a frame by the start deadline. Capture keeps retrying it,
+    /// and the warning goes away on its own once the mic is heard.
+    case micNotHeardAtStart
+
+    /// `warning_kind` on `meeting_capture_route_warning_shown`.
+    var telemetryKind: String {
+        self == .micNotHeardAtStart ? "mic_not_heard_at_start" : "bluetooth_route_unstable"
+    }
+}
+
+/// Words for the microphone warning. Short: the pill shows one detail line.
+enum MeetingRouteWarningCopy {
+    static func title(for warning: MeetingRouteWarning) -> String {
+        warning == .micNotHeardAtStart
+            ? "Your mic isn't coming through"
+            : "Bluetooth mic is dropping out"
+    }
+
+    static func detail(for warning: MeetingRouteWarning) -> String {
+        switch warning {
+        case .micNotHeardAtStart:
+            return "Still trying it. Call audio keeps recording."
+        case .switchedToBuiltIn:
+            return "Switched to the Mac's mic. Sound still plays in your headphones."
+        case .builtInUnavailable, .switchFailed:
+            return "Pick the Mac's mic in System Settings."
+        case .notNeeded:
+            return "Still recording."
+        }
+    }
 }

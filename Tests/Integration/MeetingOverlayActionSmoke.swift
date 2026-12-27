@@ -220,6 +220,15 @@ enum MeetingOverlayActionSmoke {
         await drain()
         expect(session.isRecording, "Dispatched route Stop rechecked the warning")
         session.audioRouteWarning = nil
+        session.refreshMicNotHeardWarning(isWaitingForFirstMicAudio: true)
+        await renderPrompt(.route(session.activeRecordingIdentity!, .micNotHeardAtStart))
+        expect(button("Stop", in: view) != nil, "A meeting that started without its mic says so")
+        session.refreshMicNotHeardWarning(isWaitingForFirstMicAudio: false)
+        expect(session.audioRouteWarning == nil, "The missing-mic warning cleared once the mic arrived")
+        session.audioRouteWarning = .switchFailed
+        session.refreshMicNotHeardWarning(isWaitingForFirstMicAudio: false)
+        expect(session.audioRouteWarning == .switchFailed, "An arriving mic left the Bluetooth warning alone")
+        session.audioRouteWarning = nil
         let inactivity = MeetingAudioInactivityWarning(inactiveDuration: 300, countdownSeconds: 12)
         session.audioInactivityWarning = inactivity
         await renderPrompt(.inactivity(session.activeRecordingIdentity!, inactivity))

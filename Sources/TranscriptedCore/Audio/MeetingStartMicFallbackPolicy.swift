@@ -1,6 +1,6 @@
 import Foundation
 
-/// Pure start-path decisions for a meeting mic that is Bluetooth and not ready.
+/// Pure start-path decisions for a meeting mic that is not ready.
 ///
 /// The capture engine still builds the graph and waits for the first frame.
 /// These rules only say when to settle, retry a device lookup, or keep a
@@ -15,10 +15,6 @@ public enum MeetingStartMicFallbackPolicy {
     public static func isBluetoothInput(transportRawValue: String) -> Bool {
         transportRawValue == MeetingAudioTransport.bluetooth.rawValue
             || transportRawValue == MeetingAudioTransport.bluetoothLE.rawValue
-    }
-
-    public static func isBluetoothDeviceClass(_ deviceClass: String) -> Bool {
-        deviceClass == "bluetooth"
     }
 
     /// Retry the built-in/USB fallback lookup once when the first pass found
@@ -39,21 +35,29 @@ public enum MeetingStartMicFallbackPolicy {
     }
 
     /// The outer start deadline fired, but capture is already running with
-    /// system audio and a Bluetooth mic that has not delivered a frame yet.
-    /// Keep the meeting and let the existing mic watchdog keep trying,
-    /// instead of tearing down call audio.
+    /// system audio and a mic that has not delivered a frame yet. Keep the
+    /// meeting and let the existing mic watchdog keep trying, instead of
+    /// tearing down call audio.
+    ///
+    /// Any mic, not only Bluetooth: built-in and USB mics also stay quiet
+    /// through a whole start during some calls (APPLE-MACOS-20), and a mic
+    /// lost later in a meeting never ends it either (`MicWatchdogGiveUpPolicy`).
+    /// The host must tell the user the mic isn't coming through.
+    ///
+    /// Not on the pinned recorder: it only pads holes after its first frame,
+    /// so a mic that arrives late would sit early against the call track.
     public static func shouldAdmitSystemAudioFirst(
         isRecording: Bool,
         micStreaming: Bool,
         systemStreaming: Bool,
-        selectedInputIsBluetooth: Bool,
-        requiresSystemAudio: Bool
+        requiresSystemAudio: Bool,
+        usesPinnedMicrophone: Bool
     ) -> Bool {
         isRecording
             && requiresSystemAudio
             && systemStreaming
             && !micStreaming
-            && selectedInputIsBluetooth
+            && !usesPinnedMicrophone
     }
 }
 
