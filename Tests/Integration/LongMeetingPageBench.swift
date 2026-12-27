@@ -1,0 +1,227 @@
+// Timing only, on a throwaway branch: opens the real meeting page with a
+// made-up transcript and reports the longest time the main thread was stuck.
+import AppKit
+import SwiftUI
+import TranscriptedCore
+
+/// Pings the main thread from the side and keeps the longest wait.
+final class MainStallMeter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var longest: Double = 0
+
+    func start() {
+        let thread = Thread { [self] in
+            while true {
+                let begin = DispatchTime.now().uptimeNanoseconds
+                let answered = DispatchSemaphore(value: 0)
+                DispatchQueue.main.async { answered.signal() }
+                answered.wait()
+                let waited = Double(DispatchTime.now().uptimeNanoseconds - begin) / 1_000_000
+                lock.lock()
+                longest = max(longest, waited)
+                lock.unlock()
+                Thread.sleep(forTimeInterval: 0.005)
+            }
+        }
+        thread.start()
+    }
+
+    func reset() {
+        lock.lock()
+        longest = 0
+        lock.unlock()
+    }
+
+    func longestMilliseconds() -> Double {
+        lock.lock()
+        defer { lock.unlock() }
+        return longest
+    }
+}
+
+@MainActor
+private final class BenchModel: ObservableObject {
+    @Published var preview: HomeMeetingPreview?
+    @Published var isCopied = false
+}
+
+private struct BenchShell: View {
+    @ObservedObject var model: BenchModel
+    let item: RecentMeetingItem
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                MeetingPage(
+                    item: item,
+                    preview: model.preview,
+                    isCopied: model.isCopied,
+                    menuItems: [],
+                    knownPeople: [],
+                    savedSpeakerIDs: [],
+                    knownPeopleByLowercasedName: [:],
+                    knownPeopleVersion: 1,
+                    onBack: {},
+                    onEscape: {},
+                    onCopy: {},
+                    onWhoSpoke: {},
+                    onAssignSpeakers: { _, _ in }
+                )
+            }
+            .padding(.horizontal, 28)
+            .frame(maxWidth: 860, alignment: .leading)
+        }
+        .scrollDisabled(true)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+@MainActor
+enum LongMeetingPageBench {
+    private static var window: NSWindow?
+
+    static func startIfRequested() -> Bool {
+        let environment = ProcessInfo.processInfo.environment
+        guard let rawLines = environment["TRANSCRIPTED_PAGE_BENCH_LINES"], let lines = Int(rawLines) else { return false }
+        if let rawLimit = environment["TRANSCRIPTED_PAGE_BENCH_LIMIT"], let limit = Int(rawLimit) {
+            MeetingPagePresentation.eagerLineLimit = limit
+        }
+        let withAccessibility = environment["TRANSCRIPTED_PAGE_BENCH_AX"] == "1"
+        Task { @MainActor in
+            await run(lines: lines, withAccessibility: withAccessibility)
+            exit(0)
+        }
+        return true
+    }
+
+    private static func say(_ text: String) {
+        FileHandle.standardOutput.write(Data("BENCH \(text)\n".utf8))
+    }
+
+    private static func markdown(lines: Int) -> String {
+        let words = ("the plan for next week is to finish the draft and send it around so everyone can read it "
+            + "before the call then pick the two parts that matter most and leave the rest for later").split(separator: " ")
+        let speakers = ["Mic/You", "System/Speaker 1", "System/Speaker 2"]
+        var out = ["---", "title: Made up meeting", "---", "", "## Full Transcript", ""]
+        for index in 0..<lines {
+            let seconds = index * 6
+            let count = 8 + (index * 7) % 26
+            let text = (0..<count).map { String(words[($0 + index) % words.count]) }.joined(separator: " ")
+            out.append(String(format: "[%d:%02d] [%@] %@.", seconds / 60, seconds % 60, speakers[index % 3], text))
+            out.append("")
+        }
+        return out.joined(separator: "\n")
+    }
+
+    /// Asks for every element the way an assistive app does, so SwiftUI builds
+    /// its accessibility nodes.
+    private static func walk(_ element: Any, count: inout Int, depth: Int = 0) {
+        count += 1
+        guard depth < 80, let node = element as? NSAccessibilityProtocol else { return }
+        for child in node.accessibilityChildren() ?? [] {
+            walk(child, count: &count, depth: depth + 1)
+        }
+    }
+
+    private static func textViews(in view: NSView) -> [HomeMeetingTranscriptTextView] {
+        var found: [HomeMeetingTranscriptTextView] = []
+        if let text = view as? HomeMeetingTranscriptTextView { found.append(text) }
+        for child in view.subviews { found += textViews(in: child) }
+        return found
+    }
+
+    private static func innerScrollView(in view: NSView) -> NSScrollView? {
+        var best: NSScrollView?
+        func visit(_ view: NSView) {
+            if let scroll = view as? NSScrollView {
+                let height = scroll.documentView?.frame.height ?? 0
+                if height > (best?.documentView?.frame.height ?? 0) { best = scroll }
+            }
+            view.subviews.forEach(visit)
+        }
+        visit(view)
+        return best
+    }
+
+    private static func startSample() {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+        process.arguments = ["-n", "/usr/bin/sample", "\(getpid())", "10", "5", "-mayDie", "-file", "/tmp/page-bench-sample.txt"]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try? process.run()
+    }
+
+    private static func run(lines: Int, withAccessibility: Bool) async {
+        let folder = FileManager.default.temporaryDirectory
+        let item = RecentMeetingItem(
+            title: "Made up meeting",
+            date: Date(),
+            startDate: nil,
+            endDate: nil,
+            transcriptURL: folder.appendingPathComponent("made-up-meeting.md"),
+            audio: MeetingAudioAttachment(directoryURL: folder, urls: [folder.appendingPathComponent("made-up.m4a")]),
+            speakerStatus: .ready
+        )
+        let preview = HomeMeetingPreview(item: item, markdown: markdown(lines: lines))
+        let model = BenchModel()
+        let host = NSHostingView(rootView: BenchShell(model: model, item: item))
+        let window = NSWindow(
+            contentRect: NSRect(x: 80, y: 80, width: 960, height: 760),
+            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        Self.window = window
+        NSApp.setActivationPolicy(.regular)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        try? await Task.sleep(for: .seconds(2))
+
+        let meter = MainStallMeter()
+        meter.start()
+        let label = "lines=\(preview.content.transcriptLines.count) limit=\(MeetingPagePresentation.eagerLineLimit) ax=\(withAccessibility)"
+        func step(_ name: String, seconds: Double, _ action: () -> Void) async {
+            meter.reset()
+            action()
+            try? await Task.sleep(for: .seconds(seconds))
+            say("\(label) step=\(name) longest_stall_ms=\(Int(meter.longestMilliseconds()))")
+        }
+
+        if withAccessibility {
+            var before = 0
+            walk(host, count: &before)
+        }
+        await step("open", seconds: 4) { model.preview = preview }
+        let rows = textViews(in: host)
+        say("\(label) rows_drawn=\(rows.count)")
+        if withAccessibility {
+            var elements = 0
+            let begin = DispatchTime.now().uptimeNanoseconds
+            walk(host, count: &elements)
+            say("\(label) ax_elements=\(elements) ax_walk_ms=\((DispatchTime.now().uptimeNanoseconds - begin) / 1_000_000)")
+            try? await Task.sleep(for: .seconds(2))
+        }
+        if ProcessInfo.processInfo.environment["TRANSCRIPTED_PAGE_BENCH_SAMPLE"] == "1" {
+            startSample()
+            try? await Task.sleep(for: .seconds(1))
+        }
+        for (index, place) in [0, 1, 2].enumerated() where place < rows.count {
+            await step("click_line_\(index + 1)", seconds: 2) { _ = window.makeFirstResponder(rows[place]) }
+        }
+        await step("redraw", seconds: 2) { model.isCopied.toggle() }
+        if let scroll = innerScrollView(in: host), let document = scroll.documentView {
+            for part in [0.25, 0.5, 0.75, 1.0] {
+                await step("scroll_\(Int(part * 100))", seconds: 2) {
+                    let y = max(0, document.frame.height - scroll.contentView.bounds.height) * part
+                    scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+                    scroll.reflectScrolledClipView(scroll.contentView)
+                }
+            }
+        } else {
+            say("\(label) no scroll view found")
+        }
+        await step("close", seconds: 2) { model.preview = nil }
+        say("\(label) done")
+    }
+}

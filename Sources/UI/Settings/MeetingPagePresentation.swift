@@ -80,7 +80,7 @@ enum MeetingPagePresentation {
     /// exact positions. Longer transcripts lay out lazily and jump instead.
     /// Keep this small: AppKit walks every laid-out row when focus updates,
     /// and hundreds of selectable rows can hold the main thread for seconds.
-    static let eagerLineLimit = 80
+    nonisolated(unsafe) static var eagerLineLimit = 80
 
     static func laysOutEagerly(lineCount: Int) -> Bool {
         lineCount <= eagerLineLimit

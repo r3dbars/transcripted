@@ -511,7 +511,7 @@ swiftc \
     -num-threads "$SWIFTC_NUM_THREADS" \
     -o "$STAGED_APP_BINARY" \
     "${APP_SWIFTC_LINK_ARGS[@]}" \
-    -D TRANSCRIPTED_OVERLAY_SMOKE Tests/Integration/MeetingOverlayActionSmoke.swift \
+    -D TRANSCRIPTED_OVERLAY_SMOKE Tests/Integration/MeetingOverlayActionSmoke.swift Tests/Integration/LongMeetingPageBench.swift \
     "${APP_SOURCE_FILES[@]}" \
     "${APP_SWIFTC_TAIL_ARGS[@]}" \
     2>&1
@@ -577,6 +577,44 @@ if [ "$LAUNCH_SMOKE_RAN" = "1" ] && [ -s "$LAUNCH_UI_SMOKE_REPORT" ]; then
 fi
 
 scripts/ops/performance-budget.rb "${PERFORMANCE_BUDGET_ARGS[@]}"
+
+echo "Long meeting page timing (throwaway branch)..."
+if /usr/bin/python3 "$REPO_ROOT/scripts/ops/native-smoke-isolation.py"; then
+    bench_home="$(mktemp -d /tmp/transcripted-page-bench.XXXXXX)"
+    run_page_bench() {
+        local pid waited=0
+        env HOME="$bench_home" CFFIXED_USER_HOME="$bench_home" TRANSCRIPTED_AUTOMATED_HARNESS=1 \
+            TRANSCRIPTED_DISABLE_FILE_LOGGER=1 TRANSCRIPTED_DISABLE_RUNTIME_DIAGNOSTICS=1 \
+            TRANSCRIPTED_PAGE_BENCH_LINES="$1" TRANSCRIPTED_PAGE_BENCH_LIMIT="$2" \
+            TRANSCRIPTED_PAGE_BENCH_AX="$3" TRANSCRIPTED_PAGE_BENCH_SAMPLE="${4:-0}" \
+            "$APP_BINARY" 2>/dev/null | grep '^BENCH' &
+        pid=$!
+        while kill -0 "$pid" 2>/dev/null; do
+            sleep 1
+            waited=$((waited + 1))
+            if [ "$waited" -ge 240 ]; then
+                echo "BENCH lines=$1 limit=$2 ax=$3 stopped after 240 seconds"
+                pkill -KILL -f "$APP_BINARY" || true
+                break
+            fi
+        done
+        wait "$pid" 2>/dev/null || true
+    }
+    for lines in 100 300 700; do
+        run_page_bench "$lines" 700 0
+        run_page_bench "$lines" 80 0
+        run_page_bench "$lines" 700 1
+        run_page_bench "$lines" 80 1
+    done
+    run_page_bench 700 700 1 1
+    if [ -s /tmp/page-bench-sample.txt ]; then
+        echo "BENCH sample frames"
+        sudo -n cat /tmp/page-bench-sample.txt | grep -oE "(updateFocusResponder|focusResponder|MultiViewResponder[.]visit|StackLayout|LazyStack|sizeThatFits|AccessibilityNode[.a-zA-Z]*)" | sort | uniq -c | sort -rn | head -20 | sed 's/^/BENCH /' || true
+        sudo -n head -400 /tmp/page-bench-sample.txt | cut -c1-200 | tail -330 || true
+    fi
+else
+    echo "Page timing skipped on this macOS account."
+fi
 
 echo "Build complete!"
 if [ "$OPEN_APP_AFTER_BUILD" = "1" ]; then

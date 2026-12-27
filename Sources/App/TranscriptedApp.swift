@@ -140,6 +140,9 @@ class TranscriptedAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegat
     )
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if TRANSCRIPTED_OVERLAY_SMOKE
+        if LongMeetingPageBench.startIfRequested() { return }
+        #endif
         guard acquireSingleInstanceLock() else { return }
         _ = appState
         // Read before anything else runs: the launch Apple event is only
