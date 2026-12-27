@@ -152,7 +152,10 @@ The meetings capture folder contains user-facing artifacts:
 
 After a successful transcript save, app-managed retained `.wav` audio is
 converted to `.m4a` and the original `.wav` is removed only after conversion
-succeeds. The Storage settings page controls whether retained audio is deleted
+succeeds. The combined playback mix is built uncompressed in the system temp
+folder (`TranscriptedPlaybackMix/`), so only its finished `playback.m4a` reaches
+the capture library; `playback.wav` appears there only if compression failed.
+The Storage settings page controls whether retained audio is deleted
 after 7 days, 30 days, or never, or not kept at all. "Don't keep" deletes a
 meeting's audio as soon as its transcript is saved and final and its speakers
 are named (no voice still waiting on the Speakers page, or the call skipped
