@@ -606,6 +606,12 @@ if /usr/bin/python3 "$REPO_ROOT/scripts/ops/native-smoke-isolation.py"; then
             sleep 1
         done
     }
+    for limit in 700 80; do
+        export TRANSCRIPTED_PAGE_BENCH_FOLLOW=1
+        run_page_bench 700 "$limit" 0
+        run_page_bench 120 "$limit" 0
+        unset TRANSCRIPTED_PAGE_BENCH_FOLLOW
+    done
     for round in 1 2; do
         for limit in 700 80; do
             read_window_like_an_assistive_app &

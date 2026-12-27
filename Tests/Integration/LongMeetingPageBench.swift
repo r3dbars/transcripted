@@ -176,6 +176,43 @@ enum LongMeetingPageBench {
         try? process.run()
     }
 
+    /// 70 minutes of silence, so the player has something real to play.
+    private static func writeSilence(to url: URL) throws {
+        let rate: UInt32 = 8_000
+        let count = rate * 4_200
+        var wav = Data()
+        func add<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { wav.append(contentsOf: $0) } }
+        wav.append(Data("RIFF".utf8)); add(UInt32(36 + count)); wav.append(Data("WAVEfmt ".utf8))
+        add(UInt32(16)); add(UInt16(1)); add(UInt16(1)); add(rate); add(rate); add(UInt16(1)); add(UInt16(8))
+        wav.append(Data("data".utf8)); add(count); wav.append(Data(repeating: 128, count: Int(count)))
+        try wav.write(to: url)
+    }
+
+    /// Clicks times near and far, and checks the spoken line is on screen.
+    private static func checkFollowing(
+        preview: HomeMeetingPreview, model: BenchModel, host: NSView, audio: MeetingAudioAttachment, label: String
+    ) async {
+        do { try writeSilence(to: audio.urls[0]) } catch { say("\(label) follow could not write audio") }
+        model.preview = preview
+        try? await Task.sleep(for: .seconds(6))
+        let lines = preview.content.transcriptLines
+        func onScreen(_ index: Int) -> Bool {
+            textViews(in: host).contains { $0.string == lines[index].text && $0.visibleRect.height > 4 }
+        }
+        for index in [3, 20, 350, 351, 690, 60, 500] where index < lines.count {
+            MeetingAudioPlayback.shared.play(audio, from: Double(index * 6) + 0.5, rowSourceStem: nil)
+            try? await Task.sleep(for: .seconds(2))
+            say("\(label) follow line=\(index) on_screen=\(onScreen(index)) playing=\(MeetingAudioPlayback.shared.isPlaying) at=\(Int(MeetingAudioPlayback.shared.currentPlaybackTime(for: audio)))")
+        }
+        for _ in 0..<5 {
+            try? await Task.sleep(for: .seconds(6))
+            let index = Int(MeetingAudioPlayback.shared.currentPlaybackTime(for: audio)) / 6
+            guard index < lines.count else { break }
+            say("\(label) follow_playing line=\(index) on_screen=\(onScreen(index))")
+        }
+        MeetingAudioPlayback.shared.stop()
+    }
+
     private static func run(lines: Int, withAccessibility: Bool) async {
         let folder = FileManager.default.temporaryDirectory
         let item = RecentMeetingItem(
@@ -184,7 +221,7 @@ enum LongMeetingPageBench {
             startDate: nil,
             endDate: nil,
             transcriptURL: folder.appendingPathComponent("made-up-meeting.md"),
-            audio: MeetingAudioAttachment(directoryURL: folder, urls: [folder.appendingPathComponent("made-up.m4a")]),
+            audio: MeetingAudioAttachment(directoryURL: folder, urls: [folder.appendingPathComponent("made-up.wav")]),
             speakerStatus: .ready
         )
         let preview = HomeMeetingPreview(item: item, markdown: markdown(lines: lines))
@@ -210,6 +247,11 @@ enum LongMeetingPageBench {
             action()
             try? await Task.sleep(for: .seconds(seconds))
             say("\(label) step=\(name) longest_stall_ms=\(Int(meter.longestMilliseconds()))")
+        }
+
+        if ProcessInfo.processInfo.environment["TRANSCRIPTED_PAGE_BENCH_FOLLOW"] == "1", let audio = item.audio {
+            await checkFollowing(preview: preview, model: model, host: host, audio: audio, label: label)
+            return
         }
 
         if withAccessibility {
