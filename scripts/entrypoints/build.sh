@@ -673,9 +673,12 @@ PY
     python3 /tmp/hog.py &
     sleep 25
     run_launch_bench starved1
-    python3 /tmp/hog.py &
+    pkill -KILL -f /tmp/hog.py || true
     sleep 5
+    python3 /tmp/hog.py &
+    sleep 12
     run_launch_bench starved2
+    pkill -KILL -f /tmp/hog.py || true
     unburn
     sleep 30
     run_memory_bench 1
