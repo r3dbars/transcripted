@@ -119,6 +119,16 @@ extension MeetingSessionController {
             }
             .store(in: &cancellables)
 
+        // Clears the warning when the mic arrives. A start that needs the
+        // warning raises it itself, once the state is `.recording`.
+        capture.$isWaitingForFirstMicAudio
+            .removeDuplicates()
+            .filter { !$0 }
+            .sink { [weak self] isWaiting in
+                self?.refreshMicNotHeardWarning(isWaitingForFirstMicAudio: isWaiting)
+            }
+            .store(in: &cancellables)
+
         capture.$systemAudioStatus
             .removeDuplicates()
             .sink { [weak self] status in

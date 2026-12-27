@@ -82,7 +82,7 @@ final class MeetingSessionController: ObservableObject {
     @Published var audioInactivityWarning: MeetingAudioInactivityWarning?
     @Published var isMicBoostPromptVisible = false
     @Published var meetingSplitOffer: MeetingSplitOffer?
-    @Published var audioRouteWarning: CaptureRouteStabilizationOutcome?
+    @Published var audioRouteWarning: MeetingRouteWarning?
     @Published var systemAudioDegradationWarning: MeetingSystemAudioDegradationWarning?
     /// Typed or observed System Audio Recording denial (never a silent probe).
     private(set) var systemAudioPermissionRecoveryNeeded = false
