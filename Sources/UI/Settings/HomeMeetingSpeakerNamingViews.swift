@@ -12,6 +12,7 @@ struct QuietMeetingSpeakerLabel: View {
     /// inline "Name text" lines).
     var columnWidth: CGFloat? = 116
     let onAssign: (HomeMeetingSpeakerAssignment, @escaping (Bool) -> Void) -> Void
+    var onPickerOpened: () -> Void = {}
 
     init(
         identity: HomeMeetingSpeakerIdentity,
@@ -32,13 +33,15 @@ struct QuietMeetingSpeakerLabel: View {
         knownPeopleProvider: @escaping () -> [SpeakerNameChoice],
         isSavedPerson: Bool,
         columnWidth: CGFloat? = 116,
-        onAssign: @escaping (HomeMeetingSpeakerAssignment, @escaping (Bool) -> Void) -> Void
+        onAssign: @escaping (HomeMeetingSpeakerAssignment, @escaping (Bool) -> Void) -> Void,
+        onPickerOpened: @escaping () -> Void = {}
     ) {
         self.identity = identity
         self.knownPeopleProvider = knownPeopleProvider
         self.isSavedPerson = isSavedPerson
         self.columnWidth = columnWidth
         self.onAssign = onAssign
+        self.onPickerOpened = onPickerOpened
     }
 
     @State private var showsPicker = false
@@ -84,6 +87,9 @@ struct QuietMeetingSpeakerLabel: View {
         .accessibilityIdentifier("transcripted.home.expansion.speaker.\(identity.stableID)")
         .frame(width: columnWidth, alignment: .leading)
         .fixedSize(horizontal: columnWidth == nil, vertical: false)
+        .onChange(of: showsPicker) { _, isOpen in
+            if isOpen { onPickerOpened() }
+        }
         .popover(isPresented: $showsPicker, arrowEdge: .bottom) {
             HomeMeetingSpeakerPicker(
                 identity: identity,
