@@ -413,6 +413,8 @@ struct HomeMeetingTranscriptLineRow: View, Equatable {
     let knownPeopleVersion: UInt64?
     let onPlayRequested: () -> Void
     let onAssign: (HomeMeetingSpeakerAssignment, @escaping (Bool) -> Void) -> Void
+    /// "Fix spelling…" or the speaker picker opened on this row.
+    var onPopoverOpened: () -> Void = {}
 
     @State private var isHovering = false
     @State private var heardWord: HomeMeetingHeardWord?
@@ -490,7 +492,8 @@ struct HomeMeetingTranscriptLineRow: View, Equatable {
                     knownPeopleProvider: { knownPeople },
                     isSavedPerson: isSavedPerson,
                     columnWidth: nameColumnWidth,
-                    onAssign: onAssign
+                    onAssign: onAssign,
+                    onPickerOpened: onPopoverOpened
                 )
             }
 
@@ -512,6 +515,9 @@ struct HomeMeetingTranscriptLineRow: View, Equatable {
         )
         .popover(item: $heardWord, arrowEdge: .bottom) { word in
             HomeMeetingFixSpellingPopover(word: word, transcriptURL: transcriptURL) { heardWord = nil }
+        }
+        .onChange(of: heardWord != nil) { _, isOpen in
+            if isOpen { onPopoverOpened() }
         }
     }
 

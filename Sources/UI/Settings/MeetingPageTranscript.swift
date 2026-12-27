@@ -23,6 +23,9 @@ struct MeetingPageLineID: Hashable {
 @MainActor
 final class MeetingPageFollowGeometry {
     var lineFrames: [Int: ClosedRange<CGFloat>] = [:]
+    /// Lines a lazy stack has drawn right now. It can move a line it no
+    /// longer draws, so only a drawn line's frame says where it is.
+    var drawnLines: Set<Int> = []
     var visibleRect: CGRect = .zero
 }
 
@@ -189,7 +192,6 @@ struct MeetingPageTranscript<Header: View>: View {
         }
         .onChange(of: timed.identity) { _, _ in refreshPlayheadLine() }
         .onChange(of: preview?.content.transcriptLines.count, initial: true) { _, _ in
-            followGeometry.lineFrames = [:]
             speakerColumnWidth = HomeMeetingTranscriptLineRow.speakerColumnWidth(
                 for: content?.transcriptLines ?? [], maximum: 156
             )
@@ -327,7 +329,10 @@ struct MeetingPageTranscript<Header: View>: View {
                 onPlayRequested: { followPaused = false },
                 onAssign: { assignment, completion in
                     onAssignSpeakers([assignment], completion)
-                }
+                },
+                // Following would scroll this row away, and a lazy stack that
+                // stops drawing it takes the popover and its text along.
+                onPopoverOpened: { if !laysOutEagerly, isAudioActiveHere { followPaused = true } }
             )
             .equatable()
             .onGeometryChange(for: CGRect.self) { proxy in
@@ -335,9 +340,8 @@ struct MeetingPageTranscript<Header: View>: View {
             } action: { frame in
                 geometry.lineFrames[index] = frame.minY...frame.maxY
             }
-            // A lazy stack moves lines it no longer draws, so an old frame
-            // would say a line is in view when it isn't.
-            .onDisappear { geometry.lineFrames[index] = nil }
+            .onAppear { geometry.drawnLines.insert(index) }
+            .onDisappear { geometry.drawnLines.remove(index) }
         }
     }
 
@@ -346,8 +350,7 @@ struct MeetingPageTranscript<Header: View>: View {
     private func follow(_ proxy: ScrollViewProxy, to index: Int, from oldIndex: Int?, force: Bool) {
         guard force || needsFollowScroll(to: index) else { return }
         // Only a drawn line has a place to glide to.
-        let isDrawn = laysOutEagerly || followGeometry.lineFrames[index] != nil
-        if reduceMotion || !isDrawn || Page.scrollIsJump(from: oldIndex, to: index) {
+        if reduceMotion || !isDrawn(index) || Page.scrollIsJump(from: oldIndex, to: index) {
             scroll(proxy, to: index)
             if !laysOutEagerly { settle(proxy, on: index) }
         } else {
@@ -355,8 +358,12 @@ struct MeetingPageTranscript<Header: View>: View {
         }
     }
 
+    private func isDrawn(_ index: Int) -> Bool {
+        laysOutEagerly || followGeometry.drawnLines.contains(index)
+    }
+
     private func needsFollowScroll(to index: Int) -> Bool {
-        let frame = followGeometry.lineFrames[index]
+        let frame = isDrawn(index) ? followGeometry.lineFrames[index] : nil
         let visible = followGeometry.visibleRect
         return Page.needsFollowScroll(
             lineTop: frame.map { Double($0.lowerBound) },
