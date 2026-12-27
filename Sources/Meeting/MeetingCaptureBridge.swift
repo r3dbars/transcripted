@@ -39,6 +39,8 @@ final class MeetingCaptureBridge: ObservableObject {
     /// Which of Core's own stop paths ended the recording, as a telemetry
     /// category; nil when no Core-side stop was recorded.
     var internalStopCause: String? { audio.internalStopCause?.rawValue }
+    /// True from the Mac going to sleep until capture recovers after the wake.
+    var isHoldingForSystemSleep: Bool { audio.isHoldingForSystemSleep }
     /// Live: another app has been playing for a while but the system-audio
     /// tap hears only silence, even after reconnecting.
     var systemAudioNotHearingPlayback: Bool { audio.isSystemAudioNotHearingPlayback }

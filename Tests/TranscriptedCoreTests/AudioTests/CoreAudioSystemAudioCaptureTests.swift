@@ -38,7 +38,7 @@ final class CoreAudioSystemAudioCaptureTests: XCTestCase {
         var format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: false)!
         var now: TimeInterval = 100
         var starts = 0, prepares = 0, stops = 0
-        var rejectStart = false, otherAudioPlaying = false
+        var rejectStart = false, otherAudioPlaying = false, macLooksAsleep = false
 
         func makeCapture() -> CoreAudioSystemAudioCapture {
             CoreAudioSystemAudioCapture(hardwareHooks: .init(
@@ -50,7 +50,7 @@ final class CoreAudioSystemAudioCaptureTests: XCTestCase {
                 stop: { self.stops += 1 },
                 currentFormat: { self.format },
                 otherAudioIsPlaying: { self.otherAudioPlaying }
-            ), clock: { self.now })
+            ), clock: { self.now }, macLooksAsleep: { self.macLooksAsleep })
         }
 
         func buffer(frames: AVAudioFrameCount = 8, signal: Float = 0) -> AVAudioPCMBuffer {
@@ -495,6 +495,50 @@ final class CoreAudioSystemAudioCaptureTests: XCTestCase {
 
         tick(capture, hal, count: 1, signal: 0.25)
         XCTAssertFalse(capture.didLosePlayback, "A wake rebuild is not proof the call was lost")
+    }
+
+    func testDarkWakesNeverSpendTheWakeRebuildBudget() throws {
+        let hal = HAL(), capture = hal.makeCapture()
+        var frames = 0, messages: [String?] = []
+        let sub = capture.errorMessagePublisher.sink { messages.append($0) }
+        defer { withExtendedLifetime(sub) {}; capture.stopSync() }
+
+        try capture.start { frames += Int($0.frameLength) }
+        capture.prepareForSystemSleep()
+
+        // Lid shut: awake time adds up over several dark wakes, and the audio
+        // hardware refuses to start.
+        hal.macLooksAsleep = true
+        hal.rejectStart = true
+        for _ in 0..<600 { hal.now += 1; capture.drainForTesting() }
+        XCTAssertEqual(hal.starts, 1, "Nothing is rebuilt while the lid is shut")
+        XCTAssertEqual(capture.diagnostics.rebuildRetries, 0)
+        XCTAssertFalse(messages.contains { $0?.contains("failed") == true })
+
+        // Lid open: the wake notice brings system audio back.
+        hal.macLooksAsleep = false
+        hal.rejectStart = false
+        capture.recoverAfterSystemWake(); capture.drainForTesting()
+        XCTAssertEqual(hal.starts, 2)
+        tick(capture, hal, count: 1, step: 0.1)
+        XCTAssertEqual(frames, 8)
+    }
+
+    func testMissedWakeNoticeStillRecoversOnceTheMacIsInUse() throws {
+        let hal = HAL(), capture = hal.makeCapture()
+        defer { capture.stopSync() }
+
+        try capture.start { _ in }
+        capture.prepareForSystemSleep()
+        hal.macLooksAsleep = true
+        for _ in 0..<100 { hal.now += 1; capture.drainForTesting() }
+        XCTAssertEqual(hal.starts, 1)
+
+        hal.macLooksAsleep = false
+        for _ in 0...Int(CoreAudioSystemAudioCapture.sleepPendingAwakeLimit) where hal.starts == 1 {
+            hal.now += 1; capture.drainForTesting()
+        }
+        XCTAssertEqual(hal.starts, 2, "A lost wake notice can't leave system audio off for the meeting")
     }
 
     func testWakeDuringPendingReconnectKeepsWriteHoldBalanced() throws {

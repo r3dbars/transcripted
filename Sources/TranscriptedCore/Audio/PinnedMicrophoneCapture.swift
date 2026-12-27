@@ -105,6 +105,7 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
     let configuration: Configuration
     let hardwareHooks: HardwareHooks?
     private let clock: () -> TimeInterval
+    private let macLooksAsleep: () -> Bool
 
     private var pinnedDeviceID: AudioDeviceID
     /// The device the live IOProc and listeners belong to. Differs from
@@ -182,6 +183,7 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
         self.configuration = configuration
         hardwareHooks = nil
         clock = PinnedMicrophoneBufferRing.hostSecondsNow
+        macLooksAsleep = { MacSleepState.looksAsleep() }
         queue.setSpecific(key: queueKey, value: true)
     }
 
@@ -189,13 +191,15 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
         deviceID: AudioDeviceID,
         configuration: Configuration = Configuration(),
         hardwareHooks: HardwareHooks,
-        clock: @escaping () -> TimeInterval
+        clock: @escaping () -> TimeInterval,
+        macLooksAsleep: @escaping () -> Bool = { false }
     ) {
         pinnedDeviceID = deviceID
         snapshotDeviceID = deviceID
         self.configuration = configuration
         self.hardwareHooks = hardwareHooks
         self.clock = clock
+        self.macLooksAsleep = macLooksAsleep
         queue.setSpecific(key: queueKey, value: true)
     }
 
@@ -437,10 +441,18 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
     /// recording, so sleep-pending expires after `sleepPendingAwakeLimitSeconds`.
     private func recoveryDeferred(at now: TimeInterval) -> Bool {
         if let since = sleepPendingSince {
-            if now - since > Self.sleepPendingAwakeLimitSeconds {
-                sleepPendingSince = nil
-            } else {
+            switch SystemSleepHoldPolicy.decision(
+                heldFor: now - since,
+                limit: Self.sleepPendingAwakeLimitSeconds,
+                macLooksAsleep: macLooksAsleep
+            ) {
+            case .hold:
                 return true
+            case .holdAgain:
+                sleepPendingSince = now
+                return true
+            case .release:
+                sleepPendingSince = nil
             }
         }
         if let until = wakeGraceUntil {

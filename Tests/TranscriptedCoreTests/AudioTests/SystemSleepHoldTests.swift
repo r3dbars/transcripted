@@ -1,0 +1,82 @@
+import XCTest
+import AVFoundation
+import CoreAudio
+@testable import TranscriptedCore
+
+/// Promise: a meeting left recording behind a closed lid waits for the real
+/// wake. Dark wakes don't spend the recovery budget that ends a recording.
+final class SystemSleepHoldTests: XCTestCase {
+    private typealias Display = MacSleepState.Display
+
+    func testClosedLidWithoutAnotherScreenLooksAsleep() {
+        XCTAssertTrue(MacSleepState.looksAsleep(displays: [], lidClosed: true))
+        XCTAssertTrue(MacSleepState.looksAsleep(
+            displays: [Display(isBuiltIn: true, isAsleep: false)], lidClosed: true
+        ), "The lid's own screen can't be in use while it is shut")
+        XCTAssertTrue(MacSleepState.looksAsleep(
+            displays: [Display(isBuiltIn: false, isAsleep: true)], lidClosed: true
+        ))
+        XCTAssertTrue(MacSleepState.looksAsleep(
+            displays: [Display(isBuiltIn: true, isAsleep: true)], lidClosed: false
+        ))
+    }
+
+    func testMacInUseLooksAwake() {
+        XCTAssertFalse(MacSleepState.looksAsleep(
+            displays: [Display(isBuiltIn: true, isAsleep: false)], lidClosed: false
+        ))
+        XCTAssertFalse(MacSleepState.looksAsleep(
+            displays: [Display(isBuiltIn: false, isAsleep: false)], lidClosed: true
+        ), "Closed lid on an external screen")
+        XCTAssertFalse(MacSleepState.looksAsleep(displays: [], lidClosed: false), "Headless Mac")
+    }
+
+    func testHoldOnlyEndsPastTheLimitOnAMacInUse() {
+        func decision(_ awake: TimeInterval, asleep: Bool) -> SystemSleepHoldPolicy.Decision {
+            SystemSleepHoldPolicy.decision(heldFor: awake, limit: 30, macLooksAsleep: { asleep })
+        }
+        XCTAssertEqual(decision(30, asleep: false), .hold)
+        XCTAssertEqual(decision(31, asleep: true), .holdAgain)
+        XCTAssertEqual(decision(31, asleep: false), .release)
+    }
+
+    func testPinnedMicrophoneWaitsOutDarkWakes() throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        var now: TimeInterval = 100, starts = 0, asleep = false
+        var failures = 0
+        let capture = PinnedMicrophoneCapture(
+            deviceID: 1,
+            hardwareHooks: .init(
+                prepare: { _ in format },
+                start: { _ in
+                    starts += 1
+                    if asleep { throw NSError(domain: "HALTest", code: 1) }
+                },
+                stop: {},
+                currentFormat: { _ in format },
+                isAlive: { _ in true }
+            ),
+            clock: { now },
+            macLooksAsleep: { asleep }
+        )
+        defer { capture.stop() }
+        _ = try capture.prepare()
+        try capture.start(
+            bufferCallback: { _ in },
+            eventHandler: { if case .failed = $0 { failures += 1 } }
+        )
+        XCTAssertEqual(starts, 1)
+
+        capture.prepareForSystemSleep()
+        asleep = true
+        for _ in 0..<600 { now += 1; capture.drainForTesting() }
+        XCTAssertEqual(starts, 1, "Nothing is rebuilt while the lid is shut")
+        XCTAssertEqual(failures, 0)
+
+        asleep = false
+        capture.recoverAfterSystemWake()
+        for _ in 0..<10 { now += 1; capture.drainForTesting() }
+        XCTAssertGreaterThan(starts, 1, "A mic that stopped during sleep restarts after the wake")
+        XCTAssertEqual(failures, 0)
+    }
+}

@@ -111,6 +111,7 @@ public final class CoreAudioSystemAudioCapture: SystemAudioCaptureEngine, @unche
     let hardwareHooks: HardwareHooks?
     let defaultOutputListenerHooks: DefaultOutputListenerHooks?
     let clock: () -> TimeInterval
+    let macLooksAsleep: () -> Bool
     /// Off-by-default per-second and route diagnostics (`CaptureTelemetry.swift`).
     let telemetryEnabled: Bool
     var signalTelemetry: CaptureSignalTelemetry?
@@ -128,14 +129,17 @@ public final class CoreAudioSystemAudioCapture: SystemAudioCaptureEngine, @unche
         hardwareHooks = nil
         defaultOutputListenerHooks = nil
         clock = { ProcessInfo.processInfo.systemUptime }
+        macLooksAsleep = { MacSleepState.looksAsleep() }
         telemetryEnabled = CaptureTelemetryPreferences.isEnabled()
         queue.setSpecific(key: queueKey, value: true)
     }
     init(hardwareHooks: HardwareHooks, clock: @escaping () -> TimeInterval, telemetryEnabled: Bool = false,
-         defaultOutputListenerHooks: DefaultOutputListenerHooks? = nil) {
+         defaultOutputListenerHooks: DefaultOutputListenerHooks? = nil,
+         macLooksAsleep: @escaping () -> Bool = { false }) {
         self.hardwareHooks = hardwareHooks
         self.defaultOutputListenerHooks = defaultOutputListenerHooks
         self.clock = clock
+        self.macLooksAsleep = macLooksAsleep
         self.telemetryEnabled = telemetryEnabled
         queue.setSpecific(key: queueKey, value: true)
     }
@@ -385,10 +389,7 @@ public final class CoreAudioSystemAudioCapture: SystemAudioCaptureEngine, @unche
             }
             // `clock` only counts awake time. If no wake notice ever comes,
             // rebuild anyway rather than leave system audio off for the meeting.
-            if let since = sleepPendingSince, clock() - since > Self.sleepPendingAwakeLimit {
-                sleepPendingSince = nil
-                recover(.systemWake)
-            }
+            if sleepHoldExpired(at: clock()) { recover(.systemWake) }
             return
         }
         guard running, let ring, let tapFormat else { return }
@@ -455,9 +456,7 @@ public final class CoreAudioSystemAudioCapture: SystemAudioCaptureEngine, @unche
         // `clock` is system uptime, which stops while the Mac is asleep, so
         // only awake time counts: a sleep that never reaches a wake cannot
         // switch off stall recovery for the rest of the meeting.
-        if let since = sleepPendingSince, now - since > Self.sleepPendingAwakeLimit {
-            sleepPendingSince = nil
-        }
+        _ = sleepHoldExpired(at: now)
         // Zero PCM is valid. Absent callbacks recover. A silent wake tap
         // retries the rebuild instead of burning the one stall reconnect.
         if now - lastBuffer > 3, sleepPendingSince == nil {

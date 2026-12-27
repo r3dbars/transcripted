@@ -656,9 +656,13 @@ enum MeetingAudioInactivityRecoveryPolicy {
     static func warning(
         from warning: MeetingAudioInactivityWarning,
         durationSeconds: TimeInterval,
-        diagnostics: [String: String]
+        diagnostics: [String: String],
+        macIsAsleep: Bool = false
     ) -> MeetingAudioInactivityWarning {
-        let kind = warningKind(
+        // A sleeping Mac explains the silence, so it is not a sign of a bad
+        // route: a meeting left behind a closed lid ends and saves like any
+        // other quiet one instead of picking up again hours later.
+        let kind = macIsAsleep ? .noAudio : warningKind(
             durationSeconds: durationSeconds,
             diagnostics: diagnostics
         )

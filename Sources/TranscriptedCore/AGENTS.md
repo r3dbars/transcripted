@@ -18,6 +18,7 @@ The meeting transcription library: capture (mic + system audio), the pipeline an
 - Mic selection never changes the macOS input or output setting, never pins a Bluetooth headset or a closed MacBook's lid mic (it records silence without failing), and swaps a silent mic only when it's the lid mic with the lid closed, so a deliberately muted mic keeps recording.
 - A lost or failing mic never ends a meeting while system audio is still capturing: mic write failures and watchdog give-up (`MicWatchdogGiveUpPolicy`) keep recording and retry. Register recovery segments before their first frame so Stop keeps them.
 - Silence on a quiet Mac is not a failure. Don't restart the system tap on amplitude silence; rebuilds are bounded and only while another process plays audio, because extra rebuilds cut real call audio.
+- A closed MacBook keeps waking itself (dark wakes) with its audio hardware off and no wake notice, so awake time alone never proves a wake. Anything that ends a sleep hold goes through `SystemSleepHoldPolicy`.
 
 ## Audio you might delete
 

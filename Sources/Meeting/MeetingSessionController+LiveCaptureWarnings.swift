@@ -314,7 +314,8 @@ extension MeetingSessionController {
             let presentedWarning = MeetingAudioInactivityRecoveryPolicy.warning(
                 from: warning,
                 durationSeconds: recordingDuration,
-                diagnostics: diagnostics
+                diagnostics: diagnostics,
+                macIsAsleep: capture.isHoldingForSystemSleep
             )
             let displayed = MeetingRecordingWarningOwner.displayed(callEnd: audioInactivityWarning, silence: presentedWarning)
             guard displayed != audioInactivityWarning else { return }

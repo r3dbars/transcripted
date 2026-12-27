@@ -9,7 +9,8 @@ import Synchronization
 // observers that record the gap and kick recovery after wake.
 extension Audio {
     /// Awake time a sleep mark may hold mic recovery without its wake
-    /// recovery running. `CACurrentMediaTime` stops while the Mac sleeps.
+    /// recovery running, on a Mac in use (`SystemSleepHoldPolicy`).
+    /// `CACurrentMediaTime` stops while the Mac sleeps.
     static let systemSleepHoldAwakeLimit: CFTimeInterval = 30
 
     func markSystemSleepPending(for sessionGeneration: UInt64) {
@@ -39,20 +40,38 @@ extension Audio {
         return true
     }
 
+    /// True while this recording waits for the Mac to wake up.
+    public var isHoldingForSystemSleep: Bool {
+        isSystemSleepPending(for: recordingSessionGeneration)
+    }
+
     func isSystemSleepPending(for sessionGeneration: UInt64) -> Bool {
         let now = CACurrentMediaTime()
-        systemSleepPendingLock.lock()
-        defer { systemSleepPendingLock.unlock() }
-        guard let mark = _systemSleepMark, mark.sessionGeneration == sessionGeneration else {
+        let (current, sequence) = systemSleepPendingLock.withLock { (_systemSleepMark, _systemSleepSequence) }
+        guard let mark = current, mark.sessionGeneration == sessionGeneration else {
             return false
         }
         // A will-sleep whose wake never arrives must not switch mic recovery
-        // off for the rest of the meeting.
-        guard now - mark.markedAt <= Self.systemSleepHoldAwakeLimit else {
-            _systemSleepMark = nil
-            return false
+        // off for the rest of the meeting. The display check stays outside
+        // the lock: it asks the window server.
+        let decision = SystemSleepHoldPolicy.decision(
+            heldFor: now - mark.markedAt,
+            limit: Self.systemSleepHoldAwakeLimit,
+            macLooksAsleep: { MacSleepState.looksAsleep() }
+        )
+        guard decision != .hold else { return true }
+        return systemSleepPendingLock.withLock {
+            // A newer sleep, or the wake recovery, settled it meanwhile.
+            guard _systemSleepSequence == sequence, _systemSleepMark != nil else {
+                return _systemSleepMark?.sessionGeneration == sessionGeneration
+            }
+            guard decision == .holdAgain else {
+                _systemSleepMark = nil
+                return false
+            }
+            _systemSleepMark = SystemSleepMark(sessionGeneration: sessionGeneration, markedAt: now)
+            return true
         }
-        return true
     }
 
     func installWorkspaceSleepWakeObservers() {
