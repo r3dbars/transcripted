@@ -195,6 +195,16 @@ extension MeetingPromptDetector {
         learnedBackoff.reset()
     }
 
+    /// Turning Auto-detect calls off takes down a prompt nobody answered.
+    /// Drop its pending window, so turning it back on can show that prompt
+    /// again. A Not now or a Record keeps its own quiet.
+    func clearUnansweredPrompts() {
+        for id in Array(pendingUntil.keys) where cooldownReasons[id] == "prompt_pending" {
+            pendingUntil[id] = nil
+            cooldownReasons[id] = nil
+        }
+    }
+
     /// Stop or Discard on an auto-started recording: stay quiet for the
     /// providers in this session until it ends. Does not stamp an 8-hour
     /// runtime suppress on every provider.

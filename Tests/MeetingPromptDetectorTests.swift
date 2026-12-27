@@ -146,6 +146,15 @@ func testMeetingPromptDetector() async {
         assertEqual(calendarBox.promptCount, 1, "turning Auto-detect calls back on brings the calendar reminder back")
         assertEqual(calendarBox.candidate?.source, .calendarEvent)
 
+        // Off then on again with that prompt unanswered: it comes back. After a Not now it doesn't.
+        calendarDetector.clearUnansweredPrompts()
+        await calendarDetector.evaluate()
+        assertEqual(calendarBox.promptCount, 2, "an unanswered reminder comes back after the switch goes off and on")
+        if let shown = calendarBox.candidate { _ = calendarDetector.dismiss(candidate: shown) }
+        calendarDetector.clearUnansweredPrompts()
+        await calendarDetector.evaluate()
+        assertEqual(calendarBox.promptCount, 2, "a Not now stays quiet through the switch going off and on")
+
         // Webex open in front, with no calendar and no live call.
         let appDetector = makeIsolatedDetector()
         appDetector.runningBundleIDsProvider = { ["com.cisco.webexmeetingsapp"] }

@@ -224,6 +224,7 @@ extension TranscriptedAppDelegate {
             // A reminder already on the island goes too, without counting as
             // a Not now.
             capturePillController.dismiss(notify: false)
+            meetingPromptDetector.clearUnansweredPrompts()
         }
     }
 
