@@ -60,23 +60,27 @@ extension Audio {
             macLooksAsleep: { MacSleepState.looksAsleep() }
         )
         guard decision != .hold else { return true }
-        // At most once per 30 s of awake time. A lid-close check reads these
-        // to tell a dark wake from a real one.
-        AppLogger.audio.info(decision == .holdAgain
-            ? "Mac still asleep; capture keeps waiting for the wake"
-            : "No wake notice came; capture recovers without it")
-        return systemSleepPendingLock.withLock {
-            // A newer sleep, or the wake recovery, settled it meanwhile.
-            guard _systemSleepSequence == sequence, _systemSleepMark != nil else {
-                return _systemSleepMark?.sessionGeneration == sessionGeneration
+        let (isPending, settledHere) = systemSleepPendingLock.withLock { () -> (Bool, Bool) in
+            // A newer sleep, the wake recovery, or another caller settled it
+            // meanwhile.
+            guard _systemSleepSequence == sequence, _systemSleepMark?.markedAt == mark.markedAt else {
+                return (_systemSleepMark?.sessionGeneration == sessionGeneration, false)
             }
             guard decision == .holdAgain else {
                 _systemSleepMark = nil
-                return false
+                return (false, true)
             }
             _systemSleepMark = SystemSleepMark(sessionGeneration: sessionGeneration, markedAt: now)
-            return true
+            return (true, true)
         }
+        // Only the caller that settled it logs, so a lid-close check can trust
+        // these to tell a dark wake from a missed wake notice.
+        if settledHere {
+            AppLogger.audio.info(isPending
+                ? "Mac still asleep; capture keeps waiting for the wake"
+                : "No wake notice came; capture recovers without it")
+        }
+        return isPending
     }
 
     func installWorkspaceSleepWakeObservers() {
