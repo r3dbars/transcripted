@@ -310,6 +310,9 @@ extension MeetingSessionController {
             )
         }
         transition(to: .recording, reason: "capture_start_confirmed")
+        if capture.isWaitingForFirstMicAudio {
+            refreshMicNotHeardWarning(isWaitingForFirstMicAudio: true)
+        }
         armCallEndDetection(callFamilies: callFamilies, detectedPrompt: trigger == .detectedPrompt,
                             candidate: detectedCallCandidate)
         refreshSystemAudioSignalVerification(shouldWarn: startDecision.systemAudioPermissionCheckWasInconclusive)
@@ -458,7 +461,8 @@ extension MeetingSessionController {
         if files.systemURL == nil {
             finalizedHealthInfo = finalizedHealthInfo.markingSystemAudioMissing()
         }
-        if files.micURL == nil, files.systemURL != nil {
+        // A mic that never delivered a frame still leaves an empty file.
+        if files.micURL == nil || capture.isWaitingForFirstMicAudio, files.systemURL != nil {
             finalizedHealthInfo = finalizedHealthInfo.markingMicrophoneAudioUnusable()
         }
         activeRecordingTrigger = .unknown

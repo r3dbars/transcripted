@@ -14,6 +14,12 @@ force-installed by Sparkle so existing users recover from a regression.
 ## Post-1.1.50 Rollup (see GitHub Releases for per-version notes)
 
 ### Fixed
+- A meeting now starts even when the mic sends nothing for the first 12
+  seconds, as long as call audio is running. That already worked for Bluetooth
+  mics; built-in and USB mics gave up instead. (Recording the Mac's own mic
+  while a Bluetooth headset is the macOS input still gives up.) Transcripted
+  says the mic isn't coming through, keeps trying it, and clears the warning
+  once it's heard.
 - A meeting no longer ends just because mic audio stops saving for a moment.
   When ten mic writes in a row fail, Transcripted reopens the mic on a fresh
   file segment (up to twice per meeting) and keeps recording. If it still

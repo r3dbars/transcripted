@@ -182,12 +182,10 @@ extension MeetingSessionController {
 
     /// Route-stabilization warning changes for UI subscribers (emits the
     /// current value on subscribe, like `$audioRouteWarning`).
-    var currentRouteWarning: MeetingRouteWarning? { audioRouteWarning.map(MeetingRouteWarning.init) }
+    var currentRouteWarning: MeetingRouteWarning? { audioRouteWarning }
 
     var routeWarningPublisher: AnyPublisher<MeetingRouteWarning?, Never> {
-        $audioRouteWarning
-            .map { $0.map(MeetingRouteWarning.init) }
-            .eraseToAnyPublisher()
+        $audioRouteWarning.eraseToAnyPublisher()
     }
 }
 

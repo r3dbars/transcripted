@@ -66,7 +66,7 @@ extension MeetingSessionController {
         DiagnosticsTrail.record(
             engine: "meeting",
             event: "meeting_capture_route_warning_dismissed",
-            message: "Meeting Bluetooth route warning dismissed",
+            message: "Meeting microphone warning dismissed",
             context: baseDiagnosticsContext(
                 extra: [
                     "duration_ms": "\(Int(recordingDuration * 1000))"
@@ -78,20 +78,36 @@ extension MeetingSessionController {
     func handleRouteStabilityWarning(
         _ outcome: CaptureRouteStabilizationOutcome
     ) {
+        showAudioRouteWarning(MeetingRouteWarning(outcome), stabilizationOutcome: outcome)
+    }
+
+    /// The meeting just started on call audio alone, or its mic arrived.
+    func refreshMicNotHeardWarning(isWaitingForFirstMicAudio: Bool) {
+        if isWaitingForFirstMicAudio {
+            showAudioRouteWarning(.micNotHeardAtStart)
+        } else if audioRouteWarning == .micNotHeardAtStart {
+            audioRouteWarning = nil
+        }
+    }
+
+    private func showAudioRouteWarning(
+        _ warning: MeetingRouteWarning,
+        stabilizationOutcome: CaptureRouteStabilizationOutcome? = nil
+    ) {
         // Audio inactivity and mic-boost prompts belong to the overlay; they
         // leave the session state as .recording. The route outcome is latched
         // here and the overlay restores its priority after those prompts.
         guard case .recording = state else { return }
         guard audioRouteWarning == nil else { return }
-        audioRouteWarning = outcome
+        audioRouteWarning = warning
 
         let snapshot = capture.pipelineDiagnosticsSnapshot()
         let properties = meetingCaptureAnalyticsProperties(snapshot: snapshot).merging(
             [
                 "duration_bucket": AnalyticsReporter.durationBucket(seconds: recordingDuration),
-                "stabilization_outcome": outcome.rawValue,
+                "stabilization_outcome": stabilizationOutcome?.rawValue ?? snapshot.stabilizationOutcome,
                 "trigger": activeRecordingTrigger.rawValue,
-                "warning_kind": "bluetooth_route_unstable",
+                "warning_kind": warning.telemetryKind,
             ],
             uniquingKeysWith: { _, new in new }
         )
@@ -99,7 +115,7 @@ extension MeetingSessionController {
             level: .warning,
             engine: "meeting",
             event: "meeting_capture_route_warning_shown",
-            message: "Meeting Bluetooth route instability detected",
+            message: "Meeting microphone warning shown",
             context: baseDiagnosticsContext(extra: properties)
         )
         AnalyticsReporter.track(
