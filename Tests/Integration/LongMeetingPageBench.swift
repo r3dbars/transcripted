@@ -196,19 +196,28 @@ enum LongMeetingPageBench {
         model.preview = preview
         try? await Task.sleep(for: .seconds(6))
         let lines = preview.content.transcriptLines
+        let meter = MainStallMeter()
+        meter.start()
+        func place(_ index: Int) -> String {
+            guard let row = textViews(in: host).first(where: { $0.string == lines[index].text && $0.visibleRect.height > 4 }),
+                  let window = host.window else { return "none" }
+            let top = window.contentLayoutRect.height - row.convert(row.bounds, to: nil).maxY
+            return "\(Int(top)) of \(Int(window.contentLayoutRect.height))"
+        }
         func onScreen(_ index: Int) -> Bool {
             textViews(in: host).contains { $0.string == lines[index].text && $0.visibleRect.height > 4 }
         }
         for index in [3, 20, 350, 351, 690, 60, 500] where index < lines.count {
+            meter.reset()
             MeetingAudioPlayback.shared.play(audio, from: Double(index * 6) + 0.5, rowSourceStem: nil)
             try? await Task.sleep(for: .seconds(2))
-            say("\(label) follow line=\(index) on_screen=\(onScreen(index)) playing=\(MeetingAudioPlayback.shared.isPlaying) at=\(Int(MeetingAudioPlayback.shared.currentPlaybackTime(for: audio)))")
+            say("\(label) follow line=\(index) on_screen=\(onScreen(index)) top=\(place(index)) longest_stall_ms=\(Int(meter.longestMilliseconds())) playing=\(MeetingAudioPlayback.shared.isPlaying) at=\(Int(MeetingAudioPlayback.shared.currentPlaybackTime(for: audio)))")
         }
         for _ in 0..<5 {
             try? await Task.sleep(for: .seconds(6))
             let index = Int(MeetingAudioPlayback.shared.currentPlaybackTime(for: audio)) / 6
             guard index < lines.count else { break }
-            say("\(label) follow_playing line=\(index) on_screen=\(onScreen(index))")
+            say("\(label) follow_playing line=\(index) on_screen=\(onScreen(index)) top=\(place(index))")
         }
         MeetingAudioPlayback.shared.stop()
     }

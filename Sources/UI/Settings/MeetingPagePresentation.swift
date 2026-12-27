@@ -77,9 +77,12 @@ enum MeetingPagePresentation {
     }
 
     /// Up to this many lines are laid out at once, so following scrolls to
-    /// exact positions. Longer transcripts lay out lazily and jump instead.
-    /// Keep this small: AppKit walks every laid-out row when focus updates,
-    /// and hundreds of selectable rows can hold the main thread for seconds.
+    /// exact positions. Longer transcripts lay out lazily, so a far jump lands
+    /// by guessed heights and is corrected once the lines there are drawn.
+    /// Keep this small. Every row is measured on the main thread, and SwiftUI
+    /// walks every laid-out row when accessibility focus updates. On a CI Mac,
+    /// opening 700 rows held the main thread for 4 s, and for 40 s while an
+    /// assistive app read the window. Drawn lazily, both took under 0.3 s.
     nonisolated(unsafe) static var eagerLineLimit = 80
 
     static func laysOutEagerly(lineCount: Int) -> Bool {

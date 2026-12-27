@@ -606,11 +606,18 @@ if /usr/bin/python3 "$REPO_ROOT/scripts/ops/native-smoke-isolation.py"; then
             sleep 1
         done
     }
-    for limit in 700 80; do
-        export TRANSCRIPTED_PAGE_BENCH_FOLLOW=1
-        run_page_bench 700 "$limit" 0
-        run_page_bench 120 "$limit" 0
-        unset TRANSCRIPTED_PAGE_BENCH_FOLLOW
+    export TRANSCRIPTED_PAGE_BENCH_FOLLOW=1
+    run_page_bench 700 80 0
+    run_page_bench 120 80 0
+    run_page_bench 60 80 0
+    run_page_bench 1500 80 0
+    run_page_bench 700 700 0
+    unset TRANSCRIPTED_PAGE_BENCH_FOLLOW
+    for limit in 80 700; do
+        read_window_like_an_assistive_app &
+        reader=$!
+        run_page_bench 700 "$limit" 1
+        kill "$reader" 2>/dev/null || true
     done
     burn() { for _ in 1 2 3 4 5 6; do yes >/dev/null & done; }
     unburn() { pkill -x yes || true; }
@@ -666,25 +673,14 @@ PY
         sudo -n cat "$sample_file" 2>/dev/null | awk '/com.apple.main-thread/{on=1} on&&/^    [0-9]+ Thread_/&&!/main-thread/{exit} on' \
             | grep -E "in Transcripted\)|applicationDidFinish|mach_msg|TCC" | awk '{for(i=1;i<=NF;i++) if($i ~ /^[0-9]+$/){n=$i;break} if(n>=8) print}' | cut -c1-230 | head -150 | sed "s/^/LAUNCH $tag /" || true
     }
-    run_launch_bench calm1
-    run_launch_bench calm2
     burn
-    run_launch_bench busy1
     python3 /tmp/hog.py &
     sleep 25
     run_launch_bench starved1
     pkill -KILL -f /tmp/hog.py || true
-    sleep 5
-    python3 /tmp/hog.py &
-    sleep 12
-    run_launch_bench starved2
-    pkill -KILL -f /tmp/hog.py || true
     unburn
-    sleep 30
-    run_memory_bench 1
-    run_memory_bench 0
-    run_memory_bench 1
-    run_memory_bench 0
+    sudo -n ls -la /tmp/launch-bench-starved1.txt || true
+    sudo -n head -220 /tmp/launch-bench-starved1.txt | cut -c1-200 | sed 's/^/RAW /' || true
 else
     echo "Page timing skipped on this macOS account."
 fi

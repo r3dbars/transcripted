@@ -10,7 +10,9 @@ import TranscriptedCore
 // shift on every line. Scrolling by hand stops following until "Follow
 // along", Play, a clicked time, a skip or a scrub brings it back.
 
-/// A line's scroll id on the page, apart from the list's row ids.
+/// A line's scroll id on the page, apart from the list's row ids. It is also
+/// the `ForEach` id: a lazy stack can only scroll to a line it hasn't drawn
+/// yet by the `ForEach` id, never by an `.id()` on the row.
 struct MeetingPageLineID: Hashable {
     let index: Int
 }
@@ -305,7 +307,8 @@ struct MeetingPageTranscript<Header: View>: View {
                 .map(MeetingAudioPlayback.clockText)
         )
         let geometry = followGeometry
-        return ForEach(all.indices, id: \.self) { index in
+        return ForEach(all.indices.map(MeetingPageLineID.init(index:)), id: \.self) { lineID in
+            let index = lineID.index
             let line = all[index]
             HomeMeetingTranscriptLineRow(
                 meetingID: item.id,
@@ -327,36 +330,54 @@ struct MeetingPageTranscript<Header: View>: View {
                 }
             )
             .equatable()
-            .id(MeetingPageLineID(index: index))
             .onGeometryChange(for: CGRect.self) { proxy in
                 proxy.frame(in: .named(Self.contentSpace))
             } action: { frame in
                 geometry.lineFrames[index] = frame.minY...frame.maxY
             }
+            // A lazy stack moves lines it no longer draws, so an old frame
+            // would say a line is in view when it isn't.
+            .onDisappear { geometry.lineFrames[index] = nil }
         }
     }
 
     /// Brings the spoken line back into the reading band. Unforced follows
     /// leave a line that's already comfortably in view alone.
     private func follow(_ proxy: ScrollViewProxy, to index: Int, from oldIndex: Int?, force: Bool) {
-        if !force {
-            let frame = followGeometry.lineFrames[index]
-            let visible = followGeometry.visibleRect
-            guard Page.needsFollowScroll(
-                lineTop: frame.map { Double($0.lowerBound) },
-                lineBottom: frame.map { Double($0.upperBound) },
-                visibleTop: Double(visible.minY),
-                visibleHeight: Double(visible.height)
-            ) else { return }
-        }
-        let target = MeetingPageLineID(index: index)
-        let anchor = UnitPoint(x: 0, y: Page.followAnchorFraction)
-        if reduceMotion || !laysOutEagerly || Page.scrollIsJump(from: oldIndex, to: index) {
-            proxy.scrollTo(target, anchor: anchor)
+        guard force || needsFollowScroll(to: index) else { return }
+        // Only a drawn line has a place to glide to.
+        let isDrawn = laysOutEagerly || followGeometry.lineFrames[index] != nil
+        if reduceMotion || !isDrawn || Page.scrollIsJump(from: oldIndex, to: index) {
+            scroll(proxy, to: index)
+            if !laysOutEagerly { settle(proxy, on: index) }
         } else {
-            withAnimation(.smooth(duration: 0.5)) {
-                proxy.scrollTo(target, anchor: anchor)
-            }
+            withAnimation(.smooth(duration: 0.5)) { scroll(proxy, to: index) }
+        }
+    }
+
+    private func needsFollowScroll(to index: Int) -> Bool {
+        let frame = followGeometry.lineFrames[index]
+        let visible = followGeometry.visibleRect
+        return Page.needsFollowScroll(
+            lineTop: frame.map { Double($0.lowerBound) },
+            lineBottom: frame.map { Double($0.upperBound) },
+            visibleTop: Double(visible.minY),
+            visibleHeight: Double(visible.height)
+        )
+    }
+
+    private func scroll(_ proxy: ScrollViewProxy, to index: Int) {
+        proxy.scrollTo(MeetingPageLineID(index: index), anchor: UnitPoint(x: 0, y: Page.followAnchorFraction))
+    }
+
+    /// A lazy jump lands by guessed row heights. Once the rows around the
+    /// line are drawn, look again and correct it, unless the reader has
+    /// scrolled away or the audio has moved on.
+    private func settle(_ proxy: ScrollViewProxy, on index: Int) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(80))
+            guard !followPaused, activeLineIndex == index, needsFollowScroll(to: index) else { return }
+            scroll(proxy, to: index)
         }
     }
 }
