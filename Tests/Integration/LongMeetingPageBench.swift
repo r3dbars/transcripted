@@ -213,7 +213,7 @@ enum LongMeetingPageBench {
             try? await Task.sleep(for: .seconds(2))
             say("\(label) follow line=\(index) on_screen=\(onScreen(index)) top=\(place(index)) longest_stall_ms=\(Int(meter.longestMilliseconds())) playing=\(MeetingAudioPlayback.shared.isPlaying) at=\(Int(MeetingAudioPlayback.shared.currentPlaybackTime(for: audio)))")
         }
-        for _ in 0..<5 {
+        for _ in 0..<11 {
             try? await Task.sleep(for: .seconds(6))
             let index = Int(MeetingAudioPlayback.shared.currentPlaybackTime(for: audio)) / 6
             guard index < lines.count else { break }
