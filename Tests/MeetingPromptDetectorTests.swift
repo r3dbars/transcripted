@@ -163,6 +163,20 @@ func testMeetingPromptDetector() async {
         await appDetector.evaluate()
         assertEqual(appBox.promptCount, 1, "the open-app reminder comes back with Auto-detect calls on")
         assertEqual(appBox.candidate?.provider, .webex)
+
+        // An auto-start that fails after the switch went off doesn't fall back to a prompt.
+        var fallbackCount = 0
+        appDetector.onPromptFallback = { _ in
+            fallbackCount += 1
+            return .presented
+        }
+        let failedStart = makeCandidate(id: "mic:zoom", provider: .zoom, source: .runtimeApp, reason: .micInput, evidence: .nativeApp)
+        appDetector.isAutoDetectEnabled = { false }
+        appDetector.recoverFailedAutoStart(candidate: failedStart)
+        assertEqual(fallbackCount, 0, "a failed auto-start must not prompt while Auto-detect calls is off")
+        appDetector.isAutoDetectEnabled = { true }
+        appDetector.recoverFailedAutoStart(candidate: failedStart)
+        assertEqual(fallbackCount, 1, "a failed auto-start still falls back to the prompt when it's on")
     }
 
     await runSuite("MeetingPromptDetector — browser Meet tab prompts immediately while non-call sites stay quiet") {

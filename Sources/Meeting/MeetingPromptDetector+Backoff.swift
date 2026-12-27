@@ -460,6 +460,8 @@ extension MeetingPromptDetector {
         // quiet and the call's earlier recording state. Clearing them here
         // would wipe an earlier Not now, or a recording this call already had
         // (which keeps auto-start off), along with the failed start's own.
+        // Auto-detect calls went off while the start was under way.
+        guard isAutoDetectEnabled?() != false else { return }
         switch onPromptFallback?(candidate) ?? .skipped {
         case .presented:
             pendingUntil[candidate.id] = now.addingTimeInterval(pendingCooldown)

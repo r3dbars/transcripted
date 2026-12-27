@@ -206,6 +206,9 @@ extension TranscriptedAppDelegate {
             // prompt the app learned to stop showing after repeated Not nows.
             if lastAppliedAutoCallDetectionEnabled == false {
                 meetingPromptDetector.resetLearnedBackoff()
+                // A calendar meeting may be starting right now; don't leave
+                // it to the slow poll.
+                meetingPromptDetector.scheduleEvaluation()
             }
             micActivityMonitor.start()
             cameraActivityMonitor.start()
