@@ -673,14 +673,6 @@ PY
         sudo -n cat "$sample_file" 2>/dev/null | awk '/com.apple.main-thread/{on=1} on&&/^    [0-9]+ Thread_/&&!/main-thread/{exit} on' \
             | grep -E "in Transcripted\)|applicationDidFinish|mach_msg|TCC" | awk '{for(i=1;i<=NF;i++) if($i ~ /^[0-9]+$/){n=$i;break} if(n>=8) print}' | cut -c1-230 | head -150 | sed "s/^/LAUNCH $tag /" || true
     }
-    burn
-    python3 /tmp/hog.py &
-    sleep 25
-    run_launch_bench starved1
-    pkill -KILL -f /tmp/hog.py || true
-    unburn
-    sudo -n ls -la /tmp/launch-bench-starved1.txt || true
-    sudo -n head -220 /tmp/launch-bench-starved1.txt | cut -c1-200 | sed 's/^/RAW /' || true
 else
     echo "Page timing skipped on this macOS account."
 fi

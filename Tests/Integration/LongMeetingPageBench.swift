@@ -179,7 +179,7 @@ enum LongMeetingPageBench {
     /// 70 minutes of silence, so the player has something real to play.
     private static func writeSilence(to url: URL) throws {
         let rate: UInt32 = 8_000
-        let count = rate * 4_200
+        let count = rate * 9_600
         var wav = Data()
         func add<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { wav.append(contentsOf: $0) } }
         wav.append(Data("RIFF".utf8)); add(UInt32(36 + count)); wav.append(Data("WAVEfmt ".utf8))
@@ -207,7 +207,7 @@ enum LongMeetingPageBench {
         func onScreen(_ index: Int) -> Bool {
             textViews(in: host).contains { $0.string == lines[index].text && $0.visibleRect.height > 4 }
         }
-        for index in [3, 20, 350, 351, 690, 60, 500] where index < lines.count {
+        for index in [3, 20, 350, 351, 356, 690, 60, 500, 1400, 5] where index < lines.count {
             meter.reset()
             MeetingAudioPlayback.shared.play(audio, from: Double(index * 6) + 0.5, rowSourceStem: nil)
             try? await Task.sleep(for: .seconds(2))
