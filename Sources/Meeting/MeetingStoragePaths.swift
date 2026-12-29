@@ -32,19 +32,13 @@ enum MeetingStoragePaths {
         return url
     }
 
-    /// Where a failed meeting's finished audio goes. Nil when the chosen
-    /// library is offline, unlike `audioArchiveFolder`, which falls back.
-    static var failedAudioPromotionRoot: URL? {
-        speakerReviewTranscriptsFolder?.appendingPathComponent("audio", isDirectory: true)
-    }
-
     static var pendingAudioRoot: URL {
         FileManager.default.transcriptedAppSupportRootURL
             .appendingPathComponent("tmp/pending-meeting-audio", isDirectory: true)
     }
 
     // Inside the failed queue's allowed audioCaptures root. The queue owns
-    // these files until its M4A URLs have been persisted.
+    // these files until a retry saves the meeting or the row goes away.
     static var failedAudioRoot: URL {
         FileManager.default.transcriptedAppSupportRootURL
             .appendingPathComponent("tmp/recordings/failed", isDirectory: true)
@@ -54,7 +48,14 @@ enum MeetingStoragePaths {
         var status = stat()
         guard lstat(root.path, &status) == 0, status.st_mode & S_IFMT == S_IFDIR,
               lstat(transcript.path, &status) == 0, status.st_mode & S_IFMT == S_IFREG,
-              let values = try? TranscriptFrontmatter.readValues(from: transcript),
+              let values = try? TranscriptFrontmatter.readValues(from: transcript) else { return nil }
+        return pendingAudioDirectory(forMeeting: values, root: root)
+    }
+
+    /// For a caller that already read the frontmatter, and knows it could.
+    static func pendingAudioDirectory(forMeeting values: [String: String], root: URL = pendingAudioRoot) -> URL? {
+        var status = stat()
+        guard lstat(root.path, &status) == 0, status.st_mode & S_IFMT == S_IFDIR,
               values["capture_type"]?.lowercased() == "meeting",
               let id = TranscriptFrontmatter.captureID(in: values) else { return nil }
         let directory = root.appendingPathComponent(id.uuidString, isDirectory: true)
@@ -62,38 +63,16 @@ enum MeetingStoragePaths {
         return directory
     }
 
-    /// A regular file whose contents can't be read right now: offline in a
-    /// synced folder, or no permission. Its ID and star are unknown.
-    static func isUnreadableFile(_ url: URL) -> Bool {
-        var status = stat()
-        guard lstat(url.path, &status) == 0, status.st_mode & S_IFMT == S_IFREG else { return false }
-        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-        guard descriptor >= 0 else { return true }
-        defer { close(descriptor) }
-        // As far as any header is read: a synced file can have its first
-        // block on this Mac and fail on the next.
-        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
-        var total = 0
-        while total < 1024 * 1024 {
-            let count = read(descriptor, &buffer, buffer.count)
-            if count < 0, errno == EINTR { continue }
-            guard count >= 0 else { return true }
-            if count == 0 { break }
-            total += count
-        }
-        return false
-    }
-
     /// Sync apps name a conflicted copy by adding to the original's name.
     /// Used only for a transcript whose ID can't be read, so one unreadable
     /// file holds up its own meeting and not the whole library.
     static func mayBeCopies(_ first: URL, _ second: URL) -> Bool {
-        // Two copies of a removed original share only the part before the
-        // app's addition: "Meeting (Mac conflicted copy)", "Meeting.sync-conflict-…".
-        let names = [first, second].map { url in
-            let name = url.deletingPathExtension().lastPathComponent.lowercased()
-            let addition = [" (", ".sync-conflict"].compactMap { name.range(of: $0, options: .backwards)?.lowerBound }.min()
-            return String(name[..<(addition ?? name.endIndex)])
+        // Two copies of a removed original share only the part before the app's
+        // addition: "(Mac conflicted copy)", ".sync-conflict-…" or a number.
+        let addition = #"( \(.*|\.sync-conflict.*|[ -]\d+)$"#
+        let names = [first, second].map {
+            $0.deletingPathExtension().lastPathComponent.lowercased()
+                .replacingOccurrences(of: addition, with: "", options: .regularExpression)
         }
         return names[0].hasPrefix(names[1]) || names[1].hasPrefix(names[0])
     }

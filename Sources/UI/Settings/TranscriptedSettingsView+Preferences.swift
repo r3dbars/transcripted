@@ -333,11 +333,12 @@ extension TranscriptedSettingsView {
     func copyCapturesThenSwitchLibrary(_ choice: PendingCaptureLibraryChoice) {
         guard !captureLibraryMigrationInProgress else { return }
         captureLibraryMigrationInProgress = true
-        captureLibraryMigrationStatus = "Copying captures…"
+        captureLibraryMigrationStatus = "Finishing meeting audio, then copying captures…"
         captureLibraryMigrationStatusDetails = nil
 
         Task.detached(priority: .utility) {
-            await MeetingAudioStorageManager.beginLibraryMigration()
+            let unfinished = await MeetingAudioStorageManager.beginLibraryCopy(
+                from: FileManager.meetingsDirectory(in: choice.currentLibrary))
             var retired: URL?
             defer { MeetingAudioStorageManager.setLibraryMigrationActive(false, retiring: retired) }
             let planner = CaptureLibraryMigrationPlanner()
@@ -352,6 +353,7 @@ extension TranscriptedSettingsView {
                     captureLibraryMigrationInProgress = false
                     captureLibraryMigrationStatus = captureLibraryCopySummary(
                         result,
+                        unfinishedAudioCount: unfinished,
                         destinationDescription: choice.destinationDescription
                     )
                     return applyCaptureLibraryChoice(choice.preferenceURL)
@@ -381,7 +383,7 @@ extension TranscriptedSettingsView {
         trackSettingsAction("move_capture_library", page: .general)
 
         Task.detached(priority: .utility) {
-            await MeetingAudioStorageManager.beginLibraryMigration()
+            MeetingAudioStorageManager.setLibraryMigrationActive(true)
             var retired: URL?
             defer { MeetingAudioStorageManager.setLibraryMigrationActive(false, retiring: retired) }
             let planner = CaptureLibraryMigrationPlanner()
@@ -431,11 +433,15 @@ extension TranscriptedSettingsView {
 
     private func captureLibraryCopySummary(
         _ result: CaptureLibraryMigrationResult,
+        unfinishedAudioCount: Int,
         destinationDescription: String
     ) -> String {
         var summary = "Copied \(result.copiedCount) item\(result.copiedCount == 1 ? "" : "s") to the \(destinationDescription). Originals stay in the old folder."
         if result.skippedExistingCount > 0 {
             summary += " Skipped \(result.skippedExistingCount) that already existed at the destination."
+        }
+        if unfinishedAudioCount > 0 {
+            summary += " The audio of \(unfinishedAudioCount) meeting\(unfinishedAudioCount == 1 ? "" : "s") wasn't ready to copy, so only the \(destinationDescription) will have it."
         }
         return summary
     }

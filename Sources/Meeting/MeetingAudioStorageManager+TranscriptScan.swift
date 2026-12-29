@@ -66,12 +66,17 @@ extension MeetingAudioStorageManager {
         var list = TranscriptList()
         for transcript in files where transcript.pathExtension == "md" {
             if stopOnCancellation, Task.isCancelled { return nil }
-            guard let info = transcriptInfo(forAudioDirectory: MeetingArtifactRenamer.audioDirectoryURL(for: transcript),
-                                            meetingsFolder: meetingsFolder, fileManager: fileManager) else {
+            let info: TranscriptInfo?
+            do {
+                info = try readTranscriptInfo(at: transcript)
+            } catch {
+                list.unreadable.append(transcript)
+                continue
+            }
+            guard let info else {
                 // lstat, so a broken link someone keeps here doesn't look moved.
                 var status = stat()
                 guard lstat(transcript.path, &status) == 0 else { return nil }
-                if MeetingStoragePaths.isUnreadableFile(transcript) { list.unreadable.append(transcript) }
                 continue
             }
             list.byID[info.captureID, default: []].append((url: transcript, info: info))
@@ -156,8 +161,14 @@ extension MeetingAudioStorageManager {
         guard name.hasSuffix("_audio") else { return nil }
         let stem = String(name.dropLast("_audio".count))
         let transcriptURL = meetingsFolder.appendingPathComponent(stem).appendingPathExtension("md")
-        guard fileManager.fileExists(atPath: transcriptURL.path),
-              let raw = previewRegularFileString(at: transcriptURL),
+        guard fileManager.fileExists(atPath: transcriptURL.path) else { return nil }
+        return try? readTranscriptInfo(at: transcriptURL)
+    }
+
+    /// Nil for anything that isn't an app-owned meeting. Throws when a regular
+    /// file's contents can't be read, so its ID and star are unknown.
+    private static func readTranscriptInfo(at transcriptURL: URL) throws -> TranscriptInfo? {
+        guard let raw = try previewRegularFileString(at: transcriptURL),
               let values = transcriptedMeetingFrontmatterValues(raw),
               let captureID = TranscriptFrontmatter.captureID(in: values) else {
             return nil
@@ -170,12 +181,15 @@ extension MeetingAudioStorageManager {
         )
     }
 
-    private static func previewRegularFileString(at url: URL) -> String? {
-        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-        guard fd >= 0 else { return nil }
-        defer { close(fd) }
-
+    private static func previewRegularFileString(at url: URL) throws -> String? {
         var st = stat()
+        guard lstat(url.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return nil }
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else {
+            if errno == ENOENT || errno == ELOOP { return nil }
+            throw CocoaError(.fileReadUnknown)
+        }
+        defer { close(fd) }
         guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return nil }
 
         let readTarget = min(Int(st.st_size), frontmatterPreviewByteLimit)
@@ -199,7 +213,7 @@ extension MeetingAudioStorageManager {
             }
             return total
         }
-        guard bytesRead >= 0 else { return nil }
+        guard bytesRead >= 0 else { throw CocoaError(.fileReadUnknown) }
         return String(decoding: bytes.prefix(bytesRead), as: UTF8.self)
     }
 

@@ -343,6 +343,7 @@ func testMeetingAudioStorageManager() async {
         assertTrue(related("Meeting", "Meeting 2"), "numbered copy")
         assertTrue(related("Meeting (Mac conflicted copy)", "Meeting (Laptop conflicted copy)"), "two copies")
         assertTrue(related("Meeting.sync-conflict-20261229-AB", "Meeting.sync-conflict-20261228-CD"), "two dated copies")
+        assertTrue(related("Meeting 2", "Meeting 3"), "two numbered copies")
         assertFalse(related("2026-12-29 Standup", "2026-12-29 Planning"), "same day, different meetings")
     }
 
@@ -374,95 +375,39 @@ func testMeetingAudioStorageManager() async {
         } catch { assertTrue(false, "unreadable copy fixture failed: \(error)") }
     }
 
-    await runSuite("A refused failed-meeting promotion removes nothing behind a symlink") {
-        let fm = FileManager.default
-        let root = makeMeetingAudioStorageTestDirectory()
-        defer { try? fm.removeItem(at: root) }
-        do {
-            let staging = root.appendingPathComponent("pending", isDirectory: true)
-            let mic = makeFailedMeetingAudioDirectory(in: staging).appendingPathComponent("microphone.wav")
-            try writeFloatWAV(samples: Array(repeating: 0.1, count: 96_000), to: mic)
-            let outside = makeFailedMeetingAudioDirectory(in: root.appendingPathComponent("outside", isDirectory: true))
-            let library = root.appendingPathComponent("audio", isDirectory: true)
-            try fm.createSymbolicLink(at: library, withDestinationURL: outside.deletingLastPathComponent())
-            let result = await MeetingAudioStorageManager.compressFailedTranscriptionAudio(
-                candidates: [.init(id: UUID(), micAudioURL: mic, systemAudioURL: nil)],
-                audioArchiveRoot: library, pendingRoot: staging
-            ) { _ in
-                assertTrue(false, "never publish through a link")
-                return true
-            }
-            assertEqual(result.updatedEntries, 0, "the row keeps its private track")
-            assertTrue(fm.fileExists(atPath: mic.path), "the original stays")
-            assertTrue(fm.fileExists(atPath: outside.path), "someone else's empty folder stays")
-        } catch { assertTrue(false, "linked promotion fixture failed: \(error)") }
-    }
-
-    await runSuite("A library copy never carries off half of a failed meeting") {
+    await runSuite("Copying a library finishes its private audio first, so both copies have it") {
         let fm = FileManager.default
         do {
-            // Copied while a track is still encoding, then while the finished
-            // pair waits on a queue that refuses it.
-            for duringEncoding in [true, false] {
+            for converts in [true, false] {
                 let root = makeMeetingAudioStorageTestDirectory()
                 defer { try? fm.removeItem(at: root) }
                 let old = root.appendingPathComponent("old", isDirectory: true)
                 let new = root.appendingPathComponent("new", isDirectory: true)
-                let library = old.appendingPathComponent("meetings/audio", isDirectory: true)
-                try fm.createDirectory(at: library, withIntermediateDirectories: true)
-                _ = try makeTranscript(named: "Meeting", in: old.appendingPathComponent("meetings"), ageDays: 1)
-                let mic = makeFailedMeetingAudioDirectory(in: root.appendingPathComponent("pending", isDirectory: true))
-                    .appendingPathComponent("microphone.wav")
-                let system = mic.deletingLastPathComponent().appendingPathComponent("system_audio.wav")
-                for url in [mic, system] { try writeFloatWAV(samples: Array(repeating: 0.1, count: 96_000), to: url) }
-                let pair = FailedMeetingAudioCompressionCandidate(id: UUID(), micAudioURL: mic, systemAudioURL: system)
-                let converter: MeetingAudioFileConverting = duringEncoding
-                    ? CopyLibraryBeforeSystemTrack(old: old, new: new) : AVFoundationMeetingAudioConverter()
-                var copying: Task<Void, Never>?
-                let result = await MeetingAudioStorageManager.compressFailedTranscriptionAudio(
-                    candidates: [pair], audioArchiveRoot: library,
-                    pendingRoot: root.appendingPathComponent("pending", isDirectory: true), converter: converter
-                ) { _ in
-                    assertFalse(duringEncoding, "a library that was just left gets nothing")
-                    copying = Task.detached { await copyTestLibrary(from: old, to: new) }
-                    while MeetingTranscriptFileUpdateSerializer.sync({ MeetingAudioStorageManager.migrations }) == 0 {
-                        await Task.yield()
-                    }
-                    return false
+                let meetings = old.appendingPathComponent("meetings", isDirectory: true)
+                try fm.createDirectory(at: meetings, withIntermediateDirectories: true)
+                let transcript = try makeTranscript(named: "Meeting", in: meetings, ageDays: 10)
+                let values = try TranscriptFrontmatter.readValues(from: transcript) ?? [:]
+                guard let id = TranscriptFrontmatter.captureID(in: values) else { throw CocoaError(.fileReadCorruptFile) }
+                let staging = root.appendingPathComponent("private", isDirectory: true)
+                let mic = staging.appendingPathComponent("\(id.uuidString)/microphone.wav")
+                try fm.createDirectory(at: mic.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try writeFloatWAV(samples: Array(repeating: 0.1, count: 96_000), to: mic)
+                let converter: MeetingAudioFileConverting = converts
+                    ? AVFoundationMeetingAudioConverter() : ShortenedMeetingAudioConverter(shortSource: mic, shouldFail: true)
+                let unfinished = await MeetingAudioStorageManager.beginLibraryCopy(
+                    from: meetings, pendingRoot: staging, converter: converter,
+                    playbackMixStagingDirectory: root.appendingPathComponent("mix", isDirectory: true))
+                let planner = CaptureLibraryMigrationPlanner()
+                _ = try planner.copy(planner.makePlan(from: old, to: new))
+                MeetingAudioStorageManager.setLibraryMigrationActive(false, retiring: old)
+                assertEqual(unfinished, converts ? 0 : 1, "says when a recording couldn't be finished")
+                for library in [old, new] {
+                    assertEqual(fm.fileExists(atPath: library.appendingPathComponent("meetings/audio/Meeting_audio/microphone.m4a").path),
+                        converts, "converts \(converts): \(library.lastPathComponent) library")
                 }
-                await copying?.value
-                assertEqual(result.updatedEntries, 0, "the retry row keeps its private tracks")
-                assertTrue(fm.fileExists(atPath: mic.path) && fm.fileExists(atPath: system.path), "both originals survive")
-                assertTrue(fm.fileExists(atPath: new.appendingPathComponent("meetings/Meeting.md").path), "control: the copy ran")
-                for folder in [library, new.appendingPathComponent("meetings/audio")] {
-                    assertEqual((try? fm.contentsOfDirectory(atPath: folder.path)) ?? [], [], "no stray track in either library")
-                }
+                assertEqual(fm.fileExists(atPath: mic.path), !converts, "an unfinished recording stays private")
             }
         } catch { assertTrue(false, "library copy fixture failed: \(error)") }
-    }
-
-    await runSuite("Failed-meeting audio stays private while the chosen library is offline") {
-        let root = makeMeetingAudioStorageTestDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        do {
-            let staging = root.appendingPathComponent("pending", isDirectory: true)
-            let library = root.appendingPathComponent("library", isDirectory: true)
-            let mic = makeFailedMeetingAudioDirectory(in: staging).appendingPathComponent("microphone.wav")
-            try writeFloatWAV(samples: Array(repeating: 0.1, count: 96_000), to: mic)
-            for current in [nil, root.appendingPathComponent("other", isDirectory: true)] {
-                let result = await MeetingAudioStorageManager.compressFailedTranscriptionAudio(
-                    candidates: [.init(id: UUID(), micAudioURL: mic, systemAudioURL: nil)],
-                    audioArchiveRoot: library, pendingRoot: staging, currentArchiveRoot: { current }
-                ) { _ in
-                    assertTrue(false, "never repoint a row into a library that isn't the chosen one")
-                    return true
-                }
-                assertEqual(result.updatedEntries, 0, "the row waits")
-                assertEqual(try FileManager.default.contentsOfDirectory(atPath: mic.deletingLastPathComponent().path),
-                    ["microphone.wav"], "the original stays and no temp file is left")
-                assertFalse(FileManager.default.fileExists(atPath: library.path), "nothing is written to the library")
-            }
-        } catch { assertTrue(false, "offline library fixture failed: \(error)") }
     }
 
     await runSuite("Transcribe again and playback follow a track that converts after Home scanned it") {
@@ -497,39 +442,30 @@ func testMeetingAudioStorageManager() async {
         } catch { assertTrue(false, "converted track fixture failed: \(error)") }
     }
 
-    await runSuite("Failed queue keeps private WAV until the promoted URL is durable") {
+    await runSuite("Failed meetings compress in private storage and never enter the library") {
+        let fm = FileManager.default
         let root = makeMeetingAudioStorageTestDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { try? fm.removeItem(at: root) }
         do {
             let staging = root.appendingPathComponent("pending", isDirectory: true)
             let library = root.appendingPathComponent("library", isDirectory: true)
             let source = makeFailedMeetingAudioDirectory(in: staging).appendingPathComponent("microphone.wav")
-            try writeFloatWAV(samples: Array(repeating: 0.1, count: 96_000), to: source)
-            let id = UUID()
             let system = source.deletingLastPathComponent().appendingPathComponent("system_audio.wav")
-            try writeFloatWAV(samples: Array(repeating: 0.2, count: 96_000), to: system)
-            let pair = FailedMeetingAudioCompressionCandidate(id: id, micAudioURL: source, systemAudioURL: system)
-            _ = await MeetingAudioStorageManager.compressFailedTranscriptionAudio(
-                candidates: [pair], audioArchiveRoot: library, pendingRoot: staging, converter: FailSystemTrack()
-            ) { _ in
-                assertTrue(false, "never commit a split retry row")
-                return false
-            }
-            assertTrue(FileManager.default.fileExists(atPath: source.path) && FileManager.default.fileExists(atPath: system.path),
-                "one failed conversion keeps both retry inputs")
+            for url in [source, system] { try writeFloatWAV(samples: Array(repeating: 0.1, count: 96_000), to: url) }
+            let pair = FailedMeetingAudioCompressionCandidate(id: UUID(), micAudioURL: source, systemAudioURL: system)
             for commit in [false, true] {
                 let result = await MeetingAudioStorageManager.compressFailedTranscriptionAudio(
-                    candidates: [pair],
-                    audioArchiveRoot: library, pendingRoot: staging
+                    candidates: [pair], audioArchiveRoot: library, pendingRoot: staging
                 ) { update in
-                    assertTrue(FileManager.default.fileExists(atPath: source.path), "source survives until commit")
-                    assertTrue(update.micAudioURL.path.hasPrefix(library.path + "/"), "published under library")
-                    assertEqual(update.micAudioURL.lastPathComponent, "microphone.m4a", "only finished AAC")
+                    assertTrue(fm.fileExists(atPath: source.path), "source survives until commit")
+                    assertEqual(update.micAudioURL, source.deletingPathExtension().appendingPathExtension("m4a"), "beside the source")
                     return commit
                 }
                 assertEqual(result.updatedEntries, commit ? 1 : 0, "queue commit controls retirement")
-                assertEqual(FileManager.default.fileExists(atPath: source.path), !commit, "uncommitted WAV stays")
+                assertEqual(try fm.contentsOfDirectory(atPath: source.deletingLastPathComponent().path).sorted(),
+                    commit ? ["microphone.m4a", "system_audio.m4a"] : ["microphone.wav", "system_audio.wav"], "commit \(commit)")
             }
+            assertFalse(fm.fileExists(atPath: library.path), "the library isn't touched")
         } catch { assertTrue(false, "failed queue fixture failed: \(error)") }
     }
 
@@ -750,13 +686,6 @@ private final class RenameAfterListing: FileManager, @unchecked Sendable {
     }
 }
 
-private struct FailSystemTrack: MeetingAudioFileConverting {
-    func convertWAVToM4A(sourceURL: URL, destinationURL: URL) async throws {
-        if sourceURL.lastPathComponent == "system_audio.wav" { throw MeetingAudioStorageError.conversionFailed }
-        try await AVFoundationMeetingAudioConverter().convertWAVToM4A(sourceURL: sourceURL, destinationURL: destinationURL)
-    }
-}
-
 private struct ShortenedMeetingAudioConverter: MeetingAudioFileConverting {
     let shortSource: URL
     let shouldFail: Bool
@@ -765,27 +694,6 @@ private struct ShortenedMeetingAudioConverter: MeetingAudioFileConverting {
         if shouldFail { throw MeetingAudioStorageError.conversionFailed }
         try await AVFoundationMeetingAudioConverter().convertWAVToM4A(sourceURL: shortSource, destinationURL: destinationURL)
     }
-}
-
-/// Copies the library between the two tracks, like Settings does.
-private struct CopyLibraryBeforeSystemTrack: MeetingAudioFileConverting {
-    let old: URL
-    let new: URL
-
-    func convertWAVToM4A(sourceURL: URL, destinationURL: URL) async throws {
-        if sourceURL.lastPathComponent == "system_audio.wav" { await copyTestLibrary(from: old, to: new) }
-        try await AVFoundationMeetingAudioConverter().convertWAVToM4A(sourceURL: sourceURL, destinationURL: destinationURL)
-    }
-}
-
-private func copyTestLibrary(from old: URL, to new: URL) async {
-    await MeetingAudioStorageManager.beginLibraryMigration()
-    defer { MeetingAudioStorageManager.setLibraryMigrationActive(false, retiring: old) }
-    let library = old.appendingPathComponent("meetings/audio", isDirectory: true)
-    assertEqual((try? FileManager.default.contentsOfDirectory(atPath: library.path)) ?? ["unreadable"], [],
-        "the copy starts only after a failed meeting is fully in or fully out")
-    let planner = CaptureLibraryMigrationPlanner()
-    _ = try? planner.copy(planner.makePlan(from: old, to: new))
 }
 
 private final class RecordingPlaybackMixer: MeetingAudioPlaybackMixing {

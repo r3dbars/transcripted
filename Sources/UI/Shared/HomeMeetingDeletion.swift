@@ -166,15 +166,19 @@ enum HomeMeetingDeletion {
 
         var metadataSidecarURLs = OrderedURLSet()
         for transcriptURL in transcriptURLs.urls {
-            // Without its ID, its private audio would stay behind for good.
-            if MeetingStoragePaths.isUnreadableFile(transcriptURL),
-               privateAudioMayBeWaiting(fileManager: fileManager) {
-                throw HomeMeetingDeletionError.libraryUnreadable
+            let values: [String: String]?
+            do {
+                values = try TranscriptFrontmatter.readValues(from: transcriptURL)
+            } catch {
+                // Without its ID, its private audio would stay behind for good.
+                if privateAudioMayBeWaiting(fileManager: fileManager) { throw HomeMeetingDeletionError.libraryUnreadable }
+                values = nil
             }
             // A sync app's conflicted copy shares the ID and the private audio.
             // Whichever one stays keeps it.
-            if let pending = MeetingStoragePaths.pendingAudioDirectory(for: transcriptURL),
-               try !anotherTranscriptSharesID(with: transcriptURL, excluding: transcriptURLs.urls, fileManager: fileManager) {
+            if let values, let id = TranscriptFrontmatter.captureID(in: values),
+               let pending = MeetingStoragePaths.pendingAudioDirectory(forMeeting: values),
+               try !anotherTranscript(besides: transcriptURL, hasID: id, excluding: transcriptURLs.urls, fileManager: fileManager) {
                 audioDirectoryURLs.insert(pending)
             }
             if let sidecarURL = ownedMetadataSidecarURL(for: transcriptURL, fileManager: fileManager) {
@@ -224,26 +228,29 @@ enum HomeMeetingDeletion {
 
     /// Throws when that can't be told, rather than trash a recording another
     /// transcript may still need.
-    private static func anotherTranscriptSharesID(
-        with transcriptURL: URL,
+    private static func anotherTranscript(
+        besides transcriptURL: URL,
+        hasID id: UUID,
         excluding deleted: [URL],
         fileManager: FileManager
     ) throws -> Bool {
-        guard let id = appOwnedMeetingTranscriptValues(transcriptURL).flatMap(TranscriptFrontmatter.captureID(in:)) else {
-            return false
-        }
         let deletedPaths = Set(deleted.map(canonicalPath))
         guard let siblings = try? fileManager.contentsOfDirectory(
             at: transcriptURL.deletingLastPathComponent(), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
         ) else { throw HomeMeetingDeletionError.libraryUnreadable }
         for url in siblings where url.pathExtension == "md" && !deletedPaths.contains(canonicalPath(url)) {
-            let values = isRegularFile(url, fileManager: fileManager) ? appOwnedMeetingTranscriptValues(url) : nil
-            if values.flatMap(TranscriptFrontmatter.captureID(in:)) == id { return true }
-            // Renamed since the listing: it may be the one that needs the audio.
-            // The same goes for a likely copy that can't be read.
-            if values == nil, (try? fileManager.attributesOfItem(atPath: url.path)) == nil
-                || (MeetingStoragePaths.isUnreadableFile(url) && MeetingStoragePaths.mayBeCopies(url, transcriptURL)) {
+            guard let type = (try? fileManager.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType else {
+                // Renamed since the listing: it may be the one that needs the audio.
                 throw HomeMeetingDeletionError.libraryUnreadable
+            }
+            guard type == .typeRegular else { continue }
+            do {
+                if let values = try TranscriptFrontmatter.readValues(from: url), values["capture_type"]?.lowercased() == "meeting",
+                   TranscriptFrontmatter.captureID(in: values) == id { return true }
+            } catch where MeetingStoragePaths.mayBeCopies(url, transcriptURL) {
+                throw HomeMeetingDeletionError.libraryUnreadable
+            } catch {
+                continue // Unreadable, but another meeting's by its name.
             }
         }
         return false

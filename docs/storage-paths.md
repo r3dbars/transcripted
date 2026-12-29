@@ -166,7 +166,8 @@ Compression runs beside the private WAVs. The playback mix is built in
 to the library. On another volume, a hidden M4A copy is checked before its
 final rename. Transcripted checks duration, channels and the decodable tail
 before retiring a WAV. A failed or interrupted export leaves the private WAV
-for the next launch. Pending tracks have no scratch expiry.
+for the next launch. Pending tracks have no scratch expiry. Copying a library
+finishes them first, so both copies have the audio.
 
 The Storage settings page controls whether retained audio is deleted
 after 7 days, 30 days, or never, or not kept at all. "Don't keep" deletes a
@@ -194,10 +195,8 @@ On launch, Transcripted also performs best-effort compression for existing
 retained audio folders that already have matching Markdown transcripts,
 including older in-library WAVs. Failed meetings keep retry tracks under
 `~/Library/Application Support/Transcripted/tmp/recordings/failed/Failed_*_audio/`.
-Both tracks are published together, and they stay private while the library is
-being copied or the chosen one is offline.
-The queue switches to the finished M4As in the library before the private
-WAVs are removed. Orphaned audio without a saved
+They're compressed there, and the queue switches to the M4As before the WAVs are
+removed. Audio reaches the library when a retry saves the meeting. Orphaned audio without a saved
 transcript or failed-queue entry is left alone instead of guessing ownership.
 
 App-owned meeting state is stored separately under:

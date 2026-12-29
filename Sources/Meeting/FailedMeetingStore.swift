@@ -627,37 +627,26 @@ final class FailedMeetingStore {
         guard !candidates.isEmpty else { return }
 
         failedAudioCompressionNeedsReschedule = false
+        let audioArchiveRoot = MeetingStoragePaths.audioArchiveFolder
         failedAudioCompressionTask = Task { [weak self] in
-            // Nil while the chosen library is offline. Never promote into the
-            // default one instead: the row would vanish once the drive is back.
-            let audioArchiveRoot = await Task.detached(priority: .utility) {
-                MeetingStoragePaths.failedAudioPromotionRoot
-            }.value
-            if let audioArchiveRoot {
-                _ = await MeetingAudioStorageManager.compressFailedTranscriptionAudio(
-                    candidates: candidates,
-                    audioArchiveRoot: audioArchiveRoot,
-                    pendingRoot: MeetingStoragePaths.failedAudioRoot,
-                    currentArchiveRoot: { MeetingStoragePaths.failedAudioPromotionRoot },
-                    persistUpdate: { [weak self] update in
-                        await MainActor.run {
-                            guard let self,
-                                  !self.retryingFailedMeetingIDs.contains(update.id),
-                                  let original = candidates.first(where: { $0.id == update.id }),
-                                  let current = self.failedManager.failedTranscriptions.first(where: { $0.id == update.id }),
-                                  original.micAudioURL == current.micAudioURL,
-                                  original.systemAudioURL == current.systemAudioURL else {
-                                return false
-                            }
-                            return self.failedManager.updateFailedTranscriptionAudio(
-                                id: update.id,
-                                micAudioURL: update.micAudioURL,
-                                systemAudioURL: update.systemAudioURL
-                            )
+            _ = await MeetingAudioStorageManager.compressFailedTranscriptionAudio(
+                candidates: candidates,
+                audioArchiveRoot: audioArchiveRoot,
+                pendingRoot: MeetingStoragePaths.failedAudioRoot,
+                persistUpdate: { [weak self] update in
+                    await MainActor.run {
+                        guard let self,
+                              !self.retryingFailedMeetingIDs.contains(update.id) else {
+                            return false
                         }
+                        return self.failedManager.updateFailedTranscriptionAudio(
+                            id: update.id,
+                            micAudioURL: update.micAudioURL,
+                            systemAudioURL: update.systemAudioURL
+                        )
                     }
-                )
-            }
+                }
+            )
             await MainActor.run { [weak self] in
                 let shouldReschedule = self?.failedAudioCompressionNeedsReschedule == true
                 self?.failedAudioCompressionTask = nil
