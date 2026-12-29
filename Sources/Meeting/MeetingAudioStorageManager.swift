@@ -390,7 +390,7 @@ enum MeetingAudioStorageManager {
 
         var removedAny = false
         for file in files where isManagedRetainedAudioFile(file, fileManager: fileManager)
-            || isImportedRecordingPayload(file) || isTranscriptedTemporaryAudioFileName(file) {
+            || isImportedRecordingPayload(file) || MeetingStoragePaths.isTemporaryAudioFileName(file) {
             do {
                 try fileManager.removeItem(at: file)
                 removedAny = true
@@ -736,10 +736,12 @@ enum MeetingAudioStorageManager {
             defer { endFailedPromotion() }
 
             var published: [URL] = []
+            var createdFolders: [URL] = []
             var didPersist = false
             do {
                 for promotion in promotions.values {
-                    try installFailedAudio(promotion, audioArchiveRoot: audioArchiveRoot, fileManager: fileManager, validator: validator)
+                    try installFailedAudio(promotion, audioArchiveRoot: audioArchiveRoot, createdFolders: &createdFolders,
+                                           fileManager: fileManager, validator: validator)
                     if promotion.encodedURL != nil { published.append(promotion.destinationURL) }
                 }
                 // Cancelled during a slow copy: roll back like a refused update.
@@ -763,10 +765,7 @@ enum MeetingAudioStorageManager {
                 updatedEntries += 1
             } else {
                 for url in published { try? fileManager.removeItem(at: url) }
-                for promotion in promotions.values {
-                    // Only when empty: a WAV that already lived here stays.
-                    _ = rmdir(promotion.destinationURL.deletingLastPathComponent().path)
-                }
+                for folder in createdFolders { _ = rmdir(folder.path) }
             }
         }
 
@@ -952,16 +951,19 @@ enum MeetingAudioStorageManager {
     private static func installFailedAudio(
         _ promotion: FailedAudioPromotion,
         audioArchiveRoot: URL,
+        createdFolders: inout [URL],
         fileManager: FileManager,
         validator: MeetingAudioFileValidating
     ) throws {
         let directory = promotion.destinationURL.deletingLastPathComponent()
         for folder in [audioArchiveRoot, directory] {
+            let existed = fileManager.fileExists(atPath: folder.path)
             try fileManager.createDirectory(at: folder, withIntermediateDirectories: true,
                                             attributes: [.posixPermissions: 0o700])
             guard isSafeNonSymlinkDirectory(folder, fileManager: fileManager) else {
                 throw CocoaError(.fileWriteFileExists)
             }
+            if !existed, folder == directory { createdFolders.append(folder) }
         }
         if let encoded = promotion.encodedURL {
             try publishM4A(encoded, to: promotion.destinationURL, replacing: promotion.sourceURL,
@@ -1011,27 +1013,13 @@ enum MeetingAudioStorageManager {
         minimumAge: TimeInterval,
         fileManager: FileManager
     ) -> Bool {
-        guard isTranscriptedTemporaryAudioFileName(url) else { return false }
+        guard MeetingStoragePaths.isTemporaryAudioFileName(url) else { return false }
         guard !isSymbolicLink(url, fileManager: fileManager) else { return false }
         let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey])
         guard values?.isRegularFile == true, let modified = values?.contentModificationDate else {
             return false
         }
         return now.timeIntervalSince(modified) >= max(0, minimumAge)
-    }
-
-    private static func isTranscriptedTemporaryAudioFileName(_ url: URL) -> Bool {
-        guard ["m4a", "wav"].contains(where: { url.pathExtension.localizedCaseInsensitiveCompare($0) == .orderedSame }) else {
-            return false
-        }
-        let hiddenStem = url.deletingPathExtension().lastPathComponent
-        guard hiddenStem.hasPrefix(".") else { return false }
-        let stem = String(hiddenStem.dropFirst())
-        guard stem.count > 37 else { return false }
-        let separatorIndex = stem.index(stem.endIndex, offsetBy: -37)
-        guard stem[separatorIndex] == "-" else { return false }
-        let uuidString = String(stem.suffix(36))
-        return UUID(uuidString: uuidString) != nil
     }
 
     static func isSafeNonSymlinkDirectory(_ url: URL, fileManager: FileManager) -> Bool {

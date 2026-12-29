@@ -201,9 +201,8 @@ enum HomeMeetingDeletion {
             (try? fileManager.attributesOfItem(atPath: $0.path))?[.type] as? FileAttributeType == .typeDirectory
         }
         // Finder's own file and an interrupted copy's hidden one don't count.
-        let holdsOtherFiles = (try? fileManager.contentsOfDirectory(atPath: audio.directoryURL.path))?.contains {
-            $0 != ".DS_Store" && !($0.hasPrefix(".") && ["wav", "m4a"].contains(($0 as NSString).pathExtension))
-        } ?? true
+        let holdsOtherFiles = (try? fileManager.contentsOfDirectory(at: audio.directoryURL, includingPropertiesForKeys: nil))?
+            .contains { $0.lastPathComponent != ".DS_Store" && !MeetingStoragePaths.isTemporaryAudioFileName($0) } ?? true
         guard holdsAudio || (isPlainFolder && !holdsOtherFiles) else { return }
         audioDirectoryURLs.insert(audio.directoryURL)
     }

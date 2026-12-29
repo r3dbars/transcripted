@@ -62,6 +62,22 @@ enum MeetingStoragePaths {
         return directory
     }
 
+    /// `.<name>-<UUID>.wav` or `.m4a`: the app's own unfinished audio, and
+    /// nobody else's hidden files.
+    static func isTemporaryAudioFileName(_ url: URL) -> Bool {
+        guard ["m4a", "wav"].contains(where: { url.pathExtension.localizedCaseInsensitiveCompare($0) == .orderedSame }) else {
+            return false
+        }
+        let hiddenStem = url.deletingPathExtension().lastPathComponent
+        guard hiddenStem.hasPrefix(".") else { return false }
+        let stem = String(hiddenStem.dropFirst())
+        guard stem.count > 37 else { return false }
+        let separatorIndex = stem.index(stem.endIndex, offsetBy: -37)
+        guard stem[separatorIndex] == "-" else { return false }
+        let uuidString = String(stem.suffix(36))
+        return UUID(uuidString: uuidString) != nil
+    }
+
     static var stateFolder: URL {
         FileManager.default.transcriptedStateDir
     }

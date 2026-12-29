@@ -78,7 +78,7 @@ func testHomeMeetingDeletion() {
         }
     }
     runSuite("Deleting a meeting takes its empty audio folder but not one with someone's files") {
-        for holdsNotes in [true, false] {
+        for (file, stays) in [("notes.txt", true), (".personal.wav", true), (".microphone-\(UUID().uuidString).m4a", false), (nil, false)] as [(String?, Bool)] {
             withTemporaryHomeMeetingDeletionLibrary { root in
                 let transcript = root.appendingPathComponent("Meeting.md")
                 try writeDeletionMeeting(title: "Synthetic", transcriptURL: transcript)
@@ -89,10 +89,10 @@ func testHomeMeetingDeletion() {
                 try Data([1]).write(to: pending.appendingPathComponent("microphone.wav"))
                 let folder = root.appendingPathComponent("audio/Meeting_audio", isDirectory: true)
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                if holdsNotes { try Data([1]).write(to: folder.appendingPathComponent("notes.txt")) }
+                if let file { try Data([1]).write(to: folder.appendingPathComponent(file)) }
                 let fm = try FixtureTrashFileManager(meetingsRoot: root, pending: pending)
                 _ = try HomeMeetingDeletion.trash(deletionItem(transcript), fileManager: fm)
-                assertEqual(fm.fileExists(atPath: folder.path), holdsNotes, "only an empty folder goes")
+                assertEqual(fm.fileExists(atPath: folder.path), stays, "folder holding \(file ?? "nothing")")
                 assertFalse(fm.fileExists(atPath: pending.path), "the private audio goes to Trash")
             }
         }

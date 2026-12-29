@@ -43,7 +43,7 @@ extension MeetingAudioStorageManager {
 
     /// Every meeting transcript in the folder, by ID. More than one per ID
     /// means a sync app left a conflicted copy. Nil when the folder can't be
-    /// read or the task was cancelled, never a partial list.
+    /// read, a file moved meanwhile or the task was cancelled, never a partial list.
     static func transcriptsByCaptureID(
         in meetingsFolder: URL,
         fileManager: FileManager,
@@ -56,7 +56,10 @@ extension MeetingAudioStorageManager {
         for transcript in files where transcript.pathExtension == "md" {
             if stopOnCancellation, Task.isCancelled { return nil }
             guard let info = transcriptInfo(forAudioDirectory: MeetingArtifactRenamer.audioDirectoryURL(for: transcript),
-                                            meetingsFolder: meetingsFolder, fileManager: fileManager) else { continue }
+                                            meetingsFolder: meetingsFolder, fileManager: fileManager) else {
+                guard fileManager.fileExists(atPath: transcript.path) else { return nil }
+                continue
+            }
             matches[info.captureID, default: []].append((url: transcript, info: info))
         }
         return matches

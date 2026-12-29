@@ -66,8 +66,13 @@ extension MeetingAudioArchiveResolver {
         fileManager: FileManager = .default
     ) -> MeetingRetranscriptionInput? {
         let input = attachment(forTranscript: transcriptURL, fileManager: fileManager)?.retranscriptionInput ?? scanned
-        guard let systemURL = OwnFileResolver.resolveExistingFile(candidateURLs: [input.systemURL]) else { return nil }
-        let micURL = input.micURL.flatMap { OwnFileResolver.resolveExistingFile(candidateURLs: [$0]) }
+        // A track can still convert into the library after the lookup above.
+        let archive = archiveDirectory(forTranscript: transcriptURL)
+        func resolve(_ url: URL) -> URL? {
+            OwnFileResolver.resolveExistingFile(candidateURLs: [url, archive.appendingPathComponent(url.lastPathComponent)])
+        }
+        guard let systemURL = resolve(input.systemURL) else { return nil }
+        let micURL = input.micURL.flatMap(resolve)
         // The mix carries both sides on its own.
         let isMix = systemURL.deletingPathExtension().lastPathComponent == playbackStem
         guard micURL != nil || isMix || (input.micURL == nil && scanned.micURL == nil) else { return nil }

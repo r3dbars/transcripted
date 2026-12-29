@@ -189,7 +189,8 @@ func testMeetingAudioStorageManager() async {
             try fm.createDirectory(at: pending, withIntermediateDirectories: true)
             try Data([1]).write(to: pending.appendingPathComponent("microphone.wav"))
             try fm.createSymbolicLink(at: root.appendingPathComponent("audio"), withDestinationURL: outside)
-            _ = await MeetingAudioStorageManager.processSavedTranscript(at: transcript, retentionWindow: .never, pendingRoot: staging)
+            _ = await MeetingAudioStorageManager.processSavedTranscript(at: transcript, retentionWindow: .never, pendingRoot: staging,
+                playbackMixStagingDirectory: staging.appendingPathComponent("mix", isDirectory: true))
             assertEqual(try fm.contentsOfDirectory(atPath: outside.path), [], "nothing is written outside the library")
             // Someone else's folder can hold a file that looks like our M4A.
             let mic = pending.appendingPathComponent("microphone.wav")
@@ -197,7 +198,8 @@ func testMeetingAudioStorageManager() async {
             let lookalike = outside.appendingPathComponent("Meeting_audio/microphone.m4a")
             try fm.createDirectory(at: lookalike.deletingLastPathComponent(), withIntermediateDirectories: true)
             try await AVFoundationMeetingAudioConverter().convertWAVToM4A(sourceURL: mic, destinationURL: lookalike)
-            _ = await MeetingAudioStorageManager.processSavedTranscript(at: transcript, retentionWindow: .never, pendingRoot: staging)
+            _ = await MeetingAudioStorageManager.processSavedTranscript(at: transcript, retentionWindow: .never, pendingRoot: staging,
+                playbackMixStagingDirectory: staging.appendingPathComponent("mix", isDirectory: true))
             assertTrue(fm.fileExists(atPath: mic.path), "a lookalike behind a link can't retire the private WAV")
             _ = MeetingAudioStorageManager.pruneRetainedAudio(in: root, retentionWindow: .dontKeep, pendingRoot: staging)
             assertTrue(fm.fileExists(atPath: lookalike.path), "retention doesn't follow the link either")
@@ -271,7 +273,8 @@ func testMeetingAudioStorageManager() async {
             let moved = new.appendingPathComponent("Meeting.md")
             try fm.copyItem(at: transcript, to: moved)
             _ = await MeetingAudioStorageManager.processExistingRetainedAudio(
-                in: new, retentionWindow: .never, pendingRoot: staging)
+                in: new, retentionWindow: .never, pendingRoot: staging,
+                playbackMixStagingDirectory: staging.appendingPathComponent("mix", isDirectory: true))
             assertTrue(fm.fileExists(atPath: MeetingArtifactRenamer.audioDirectoryURL(for: moved)
                 .appendingPathComponent("microphone.m4a").path), "the new library gets the audio")
             assertFalse(fm.fileExists(atPath: mic.path), "and only then is the private WAV retired")
@@ -296,7 +299,8 @@ func testMeetingAudioStorageManager() async {
             try writeFloatWAV(samples: Array(repeating: 0.1, count: 96_000), to: mic)
 
             _ = await MeetingAudioStorageManager.processSavedTranscript(
-                at: copy, retentionWindow: .never, pendingRoot: staging)
+                at: copy, retentionWindow: .never, pendingRoot: staging,
+                playbackMixStagingDirectory: staging.appendingPathComponent("mix", isDirectory: true))
             assertTrue(fm.fileExists(atPath: mic.path), "saving over the copy doesn't take the original's audio")
             assertFalse(fm.fileExists(atPath: MeetingArtifactRenamer.audioDirectoryURL(for: copy).path),
                 "or publish it under the copy's name")
@@ -304,7 +308,8 @@ func testMeetingAudioStorageManager() async {
             let converted = MeetingArtifactRenamer.audioDirectoryURL(for: original).appendingPathComponent("microphone.m4a")
             for pass in 1...2 {
                 _ = await MeetingAudioStorageManager.processExistingRetainedAudio(
-                    in: root, retentionWindow: .dontKeep, pendingRoot: staging)
+                    in: root, retentionWindow: .dontKeep, pendingRoot: staging,
+                playbackMixStagingDirectory: staging.appendingPathComponent("mix", isDirectory: true))
                 assertTrue(fm.fileExists(atPath: converted.path), "pass \(pass): the star still protects the converted audio")
             }
             assertFalse(fm.fileExists(atPath: mic.path), "control: the private copy was retired")
@@ -312,6 +317,44 @@ func testMeetingAudioStorageManager() async {
             _ = MeetingAudioStorageManager.pruneRetainedAudio(in: root, retentionWindow: .dontKeep, pendingRoot: staging)
             assertFalse(fm.fileExists(atPath: converted.path), "without a star the setting applies again")
         } catch { assertTrue(false, "starred copy fixture failed: \(error)") }
+    }
+
+    runSuite("A transcript renamed while the library is listed gives no list, not a partial one") {
+        let root = makeMeetingAudioStorageTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        do {
+            _ = try makeTranscript(named: "Meeting", in: root, ageDays: 10)
+            let copy = try makeTranscript(named: "Copy", in: root, ageDays: 10)
+            let fm = RenameAfterListing(copy)
+            assertTrue(MeetingAudioStorageManager.transcriptsByCaptureID(in: root, fileManager: fm) == nil,
+                "a star on the renamed one could be missed")
+            assertEqual(MeetingAudioStorageManager.transcriptsByCaptureID(in: root, fileManager: fm)?.count, 2,
+                "control: the next pass sees both")
+        } catch { assertTrue(false, "renamed transcript fixture failed: \(error)") }
+    }
+
+    await runSuite("A refused failed-meeting promotion removes nothing behind a symlink") {
+        let fm = FileManager.default
+        let root = makeMeetingAudioStorageTestDirectory()
+        defer { try? fm.removeItem(at: root) }
+        do {
+            let staging = root.appendingPathComponent("pending", isDirectory: true)
+            let mic = makeFailedMeetingAudioDirectory(in: staging).appendingPathComponent("microphone.wav")
+            try writeFloatWAV(samples: Array(repeating: 0.1, count: 96_000), to: mic)
+            let outside = makeFailedMeetingAudioDirectory(in: root.appendingPathComponent("outside", isDirectory: true))
+            let library = root.appendingPathComponent("audio", isDirectory: true)
+            try fm.createSymbolicLink(at: library, withDestinationURL: outside.deletingLastPathComponent())
+            let result = await MeetingAudioStorageManager.compressFailedTranscriptionAudio(
+                candidates: [.init(id: UUID(), micAudioURL: mic, systemAudioURL: nil)],
+                audioArchiveRoot: library, pendingRoot: staging
+            ) { _ in
+                assertTrue(false, "never publish through a link")
+                return true
+            }
+            assertEqual(result.updatedEntries, 0, "the row keeps its private track")
+            assertTrue(fm.fileExists(atPath: mic.path), "the original stays")
+            assertTrue(fm.fileExists(atPath: outside.path), "someone else's empty folder stays")
+        } catch { assertTrue(false, "linked promotion fixture failed: \(error)") }
     }
 
     await runSuite("A library copy never carries off half of a failed meeting") {
@@ -642,6 +685,27 @@ func testMeetingAudioStorageManager() async {
 
         assertEqual(removed, 0, "plain markdown should not qualify a folder for retention cleanup")
         assertTrue(FileManager.default.fileExists(atPath: userAudio.path), "user audio should stay")
+    }
+}
+
+/// Renames a transcript right after the folder is first listed.
+private final class RenameAfterListing: FileManager, @unchecked Sendable {
+    private var pending: URL?
+
+    init(_ url: URL) {
+        pending = url
+        super.init()
+    }
+
+    override func contentsOfDirectory(
+        at url: URL, includingPropertiesForKeys keys: [URLResourceKey]?, options mask: DirectoryEnumerationOptions = []
+    ) throws -> [URL] {
+        let files = try super.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: mask)
+        if let file = pending {
+            pending = nil
+            try moveItem(at: file, to: file.deletingLastPathComponent().appendingPathComponent("Renamed.md"))
+        }
+        return files
     }
 }
 

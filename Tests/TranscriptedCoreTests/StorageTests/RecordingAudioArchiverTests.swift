@@ -48,6 +48,25 @@ final class RecordingAudioArchiverTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: older), Data([1]))
     }
 
+    func testRefusesToWriteThroughALinkedPrivateFolder() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let outside = root.appendingPathComponent("outside", isDirectory: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let mic = root.appendingPathComponent("mic.wav")
+        try Data([1]).write(to: mic)
+        let pendingRoot = root.appendingPathComponent("private", isDirectory: true)
+        try fm.createSymbolicLink(at: pendingRoot, withDestinationURL: outside)
+        XCTAssertThrowsError(try RecordingAudioArchiver.archive(
+            micURL: mic, systemURL: nil, transcriptURL: root.appendingPathComponent("meeting.md"),
+            archiveRoot: root.appendingPathComponent("audio"),
+            pendingDirectory: pendingRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        ))
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: outside.path), [])
+        XCTAssertTrue(fm.fileExists(atPath: mic.path))
+    }
+
     /// Retention and stale cleanup only remove names they know are ours, so an
     /// interrupted copy must use one: `.<stem>-<UUID>.wav`.
     func testInterruptedCopyUsesARemovableTemporaryName() throws {

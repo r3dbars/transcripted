@@ -31,7 +31,13 @@ enum RecordingAudioArchiver {
         func destination(_ source: URL, stem: String) throws -> URL {
             let ext = fileExtension(for: source)
             if let pendingDirectory, ext.lowercased() == "wav" {
-                try createPrivateDirectory(at: pendingDirectory, fileManager: fileManager)
+                // Playback, conversion and retention refuse a linked folder,
+                // so audio written through one would never be found again.
+                for folder in [pendingDirectory.deletingLastPathComponent(), pendingDirectory] {
+                    let existing = try? fileManager.attributesOfItem(atPath: folder.path)[.type] as? FileAttributeType
+                    guard existing == nil || existing == .typeDirectory else { throw CocoaError(.fileWriteFileExists) }
+                    try createPrivateDirectory(at: folder, fileManager: fileManager)
+                }
                 return pendingDirectory.appendingPathComponent(stem).appendingPathExtension("wav")
             }
             return directory.appendingPathComponent(stem).appendingPathExtension(ext)
