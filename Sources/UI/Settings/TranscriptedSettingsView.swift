@@ -391,24 +391,25 @@ struct TranscriptedSettingsView: View {
             return
         }
 
-        // Re-resolve paths that may have moved since scanning.
-        let micURL = input.micURL.flatMap { OwnFileResolver.resolveExistingFile(candidateURLs: [$0]) }
-        guard let systemURL = OwnFileResolver.resolveExistingFile(candidateURLs: [input.systemURL]) else {
-            presentHomeActionFailure(
-                title: "Couldn't transcribe meeting again",
-                message: SettingsArtifactMessage.meetingRetainedAudioNotFound,
-                retry: {
-                    handleRetranscribeMeeting(item, languageSelection: languageSelection)
-                }
-            )
-            return
-        }
-
         trackSettingsAction("retranscribe_saved_meeting", page: .home)
         Task { @MainActor in
+            let transcriptURL = item.transcriptURL
+            let current = await Task.detached(priority: .userInitiated) {
+                MeetingAudioArchiveResolver.currentRetranscriptionInput(forTranscript: transcriptURL, scanned: input)
+            }.value
+            guard let current else {
+                presentHomeActionFailure(
+                    title: "Couldn't transcribe meeting again",
+                    message: SettingsArtifactMessage.meetingRetainedAudioNotFound,
+                    retry: {
+                        handleRetranscribeMeeting(item, languageSelection: languageSelection)
+                    }
+                )
+                return
+            }
             let didStart = await meetingSession.retranscribeSavedMeeting(
-                micAudioURL: micURL,
-                systemAudioURL: systemURL,
+                micAudioURL: current.micURL,
+                systemAudioURL: current.systemURL,
                 title: item.title,
                 transcriptURL: item.transcriptURL,
                 recordingDate: item.startDate ?? item.date,

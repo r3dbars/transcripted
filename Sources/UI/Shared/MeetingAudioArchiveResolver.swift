@@ -227,24 +227,38 @@ enum MeetingAudioArchiveResolver {
         in directoryURL: URL,
         fileManager: FileManager
     ) -> MeetingAudioAttachment? {
+        // Private tracks belong to the transcript ID, so they are found even
+        // when a sync app or library move dropped the empty library folder.
+        // List them first: conversion publishes the M4A before it removes the
+        // WAV, so a track that moves meanwhile shows up twice, never not at all.
+        let transcript = directoryURL.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent(String(directoryURL.lastPathComponent.dropLast("_audio".count)))
+            .appendingPathExtension("md")
+        var privateTracks: [URL] = []
+        if let pending = MeetingStoragePaths.pendingAudioDirectory(for: transcript),
+           let tracks = try? fileManager.contentsOfDirectory(at: pending, includingPropertiesForKeys: nil) {
+            privateTracks = tracks.filter { url in
+                var status = stat()
+                return url.pathExtension == "wav" && lstat(url.path, &status) == 0 && status.st_mode & S_IFMT == S_IFREG
+            }
+        }
+
+        var regularFiles: [URL] = []
         var isDirectory: ObjCBool = false
-        guard fileManager.fileExists(atPath: directoryURL.path, isDirectory: &isDirectory),
-              isDirectory.boolValue else {
-            return nil
+        if fileManager.fileExists(atPath: directoryURL.path, isDirectory: &isDirectory) {
+            guard isDirectory.boolValue, let files = try? fileManager.contentsOfDirectory(
+                at: directoryURL,
+                includingPropertiesForKeys: [.isRegularFileKey],
+                options: [.skipsHiddenFiles]
+            ) else {
+                return nil
+            }
+            regularFiles = files.filter { url in
+                let values = try? url.resourceValues(forKeys: [.isRegularFileKey])
+                return values?.isRegularFile == true
+            }
         }
-
-        guard let files = try? fileManager.contentsOfDirectory(
-            at: directoryURL,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return nil
-        }
-
-        let regularFiles = files.filter { url in
-            let values = try? url.resourceValues(forKeys: [.isRegularFileKey])
-            return values?.isRegularFile == true
-        }
+        regularFiles += privateTracks
 
         let systemURL = firstAudioFile(named: systemStem, in: regularFiles)
         let microphoneURL = firstAudioFile(named: microphoneStem, in: regularFiles)

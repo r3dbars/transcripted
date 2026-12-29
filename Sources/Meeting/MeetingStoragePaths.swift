@@ -2,6 +2,9 @@
 // Split meeting storage between relocatable user captures and app-owned state.
 
 import Foundation
+#if canImport(TranscriptedCore)
+import TranscriptedCore
+#endif
 
 enum MeetingStoragePaths {
 
@@ -27,6 +30,67 @@ enum MeetingStoragePaths {
         let url = root.appendingPathComponent("audio", isDirectory: true)
         FileManager.default.ensurePrivateDirectory(at: url, context: "meeting audio archive")
         return url
+    }
+
+    static var pendingAudioRoot: URL {
+        FileManager.default.transcriptedAppSupportRootURL
+            .appendingPathComponent("tmp/pending-meeting-audio", isDirectory: true)
+    }
+
+    // Inside the failed queue's allowed audioCaptures root. The queue owns
+    // these files until a retry saves the meeting or the row goes away.
+    static var failedAudioRoot: URL {
+        FileManager.default.transcriptedAppSupportRootURL
+            .appendingPathComponent("tmp/recordings/failed", isDirectory: true)
+    }
+
+    static func pendingAudioDirectory(for transcript: URL, root: URL = pendingAudioRoot) -> URL? {
+        var status = stat()
+        guard lstat(root.path, &status) == 0, status.st_mode & S_IFMT == S_IFDIR,
+              lstat(transcript.path, &status) == 0, status.st_mode & S_IFMT == S_IFREG,
+              let values = try? TranscriptFrontmatter.readValues(from: transcript) else { return nil }
+        return pendingAudioDirectory(forMeeting: values, root: root)
+    }
+
+    /// For a caller that already read the frontmatter, and knows it could.
+    static func pendingAudioDirectory(forMeeting values: [String: String], root: URL = pendingAudioRoot) -> URL? {
+        var status = stat()
+        guard lstat(root.path, &status) == 0, status.st_mode & S_IFMT == S_IFDIR,
+              values["capture_type"]?.lowercased() == "meeting",
+              let id = TranscriptFrontmatter.captureID(in: values) else { return nil }
+        let directory = root.appendingPathComponent(id.uuidString, isDirectory: true)
+        guard lstat(directory.path, &status) == 0, status.st_mode & S_IFMT == S_IFDIR else { return nil }
+        return directory
+    }
+
+    /// Sync apps name a conflicted copy by adding to the original's name.
+    /// Used only for a transcript whose ID can't be read, so one unreadable
+    /// file holds up its own meeting and not the whole library.
+    static func mayBeCopies(_ first: URL, _ second: URL) -> Bool {
+        // Two copies of a removed original share only the part before the app's
+        // addition: "(Mac conflicted copy)", ".sync-conflict-…" or a number.
+        let addition = #"( \(.*|\.sync-conflict.*|[ -]\d+)$"#
+        let names = [first, second].map {
+            $0.deletingPathExtension().lastPathComponent.lowercased()
+                .replacingOccurrences(of: addition, with: "", options: .regularExpression)
+        }
+        return names[0].hasPrefix(names[1]) || names[1].hasPrefix(names[0])
+    }
+
+    /// `.<name>-<UUID>.wav` or `.m4a`: the app's own unfinished audio, and
+    /// nobody else's hidden files.
+    static func isTemporaryAudioFileName(_ url: URL) -> Bool {
+        guard ["m4a", "wav"].contains(where: { url.pathExtension.localizedCaseInsensitiveCompare($0) == .orderedSame }) else {
+            return false
+        }
+        let hiddenStem = url.deletingPathExtension().lastPathComponent
+        guard hiddenStem.hasPrefix(".") else { return false }
+        let stem = String(hiddenStem.dropFirst())
+        guard stem.count > 37 else { return false }
+        let separatorIndex = stem.index(stem.endIndex, offsetBy: -37)
+        guard stem[separatorIndex] == "-" else { return false }
+        let uuidString = String(stem.suffix(36))
+        return UUID(uuidString: uuidString) != nil
     }
 
     static var stateFolder: URL {

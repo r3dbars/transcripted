@@ -632,6 +632,7 @@ final class FailedMeetingStore {
             _ = await MeetingAudioStorageManager.compressFailedTranscriptionAudio(
                 candidates: candidates,
                 audioArchiveRoot: audioArchiveRoot,
+                pendingRoot: MeetingStoragePaths.failedAudioRoot,
                 persistUpdate: { [weak self] update in
                     await MainActor.run {
                         guard let self,

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(TranscriptedCore)
+import TranscriptedCore
+#endif
 
 /// Which kept file and source a Meetings play request opens: recompressed
 /// and moved files, the open-vs-conversion race, and the source a transcript
@@ -10,16 +13,22 @@ enum MeetingAudioPlaybackLoadingPolicy {
     }
 
     /// Compression can publish the M4A and remove the WAV between resolution and open.
-    static func openRetainedFile<T>(for url: URL, using open: (URL) throws -> T) -> T? {
+    /// A private WAV's M4A lands in `archive`, the meeting's library folder.
+    static func openRetainedFile<T>(for url: URL, archive: URL? = nil, using open: (URL) throws -> T) -> T? {
         let playable = playableURL(for: url)
         guard !Task.isCancelled else { return nil }
         if let file = try? open(playable) { return file }
         guard !Task.isCancelled, playable.pathExtension.lowercased() == "wav" else { return nil }
-        let promoted = playable.deletingPathExtension().appendingPathExtension("m4a")
-        guard !FileManager.default.fileExists(atPath: playable.path),
-              (try? promoted.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
-              !Task.isCancelled else { return nil }
-        return try? open(promoted)
+        guard !FileManager.default.fileExists(atPath: playable.path) else { return nil }
+        let name = playable.deletingPathExtension().appendingPathExtension("m4a").lastPathComponent
+        for folder in [playable.deletingLastPathComponent(), archive].compactMap({ $0 }) {
+            let promoted = folder.appendingPathComponent(name)
+            guard !Task.isCancelled else { return nil }
+            guard (try? promoted.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+                  let file = try? open(promoted) else { continue }
+            return file
+        }
+        return nil
     }
 
     /// Choice ids are "<file stem>:<path>"; the stem names the source.
@@ -46,5 +55,37 @@ enum MeetingAudioPlaybackLoadingPolicy {
         }
         // Source-aware controls should not silently switch from System to Mic.
         return [preferredChoice]
+    }
+}
+
+extension MeetingAudioArchiveResolver {
+    /// "Transcribe again" inputs from disk now, not from the last scan: the
+    /// tracks move from private storage to the library while they convert.
+    /// Nil when a side the row had is missing, so a meeting is never
+    /// transcribed again from the other people's audio alone.
+    static func currentRetranscriptionInput(
+        forTranscript transcriptURL: URL,
+        scanned: MeetingRetranscriptionInput,
+        fileManager: FileManager = .default
+    ) -> MeetingRetranscriptionInput? {
+        let input = attachment(forTranscript: transcriptURL, fileManager: fileManager)?.retranscriptionInput ?? scanned
+        // A track can still convert into the library after the lookup above.
+        let archive = archiveDirectory(forTranscript: transcriptURL)
+        func resolve(_ url: URL) -> URL? {
+            OwnFileResolver.resolveExistingFile(candidateURLs: [url, archive.appendingPathComponent(url.lastPathComponent)])
+        }
+        guard let systemURL = resolve(input.systemURL) else { return nil }
+        let micURL = input.micURL.flatMap(resolve)
+        // The mix carries both sides on its own.
+        let isMix = systemURL.deletingPathExtension().lastPathComponent == playbackStem
+        guard micURL != nil || isMix || (input.micURL == nil && scanned.micURL == nil) else { return nil }
+        // With only the other people's track left, transcribing again would
+        // erase this person's words. A conflicted copy can end up here when the
+        // mic went to the original's folder.
+        if micURL == nil, systemURL.deletingPathExtension().lastPathComponent == systemStem {
+            guard let markdown = try? String(contentsOf: transcriptURL, encoding: .utf8),
+                  !TranscriptFrontmatterDialogue.bracketedLines(in: markdown).contains("] [Mic/") else { return nil }
+        }
+        return MeetingRetranscriptionInput(micURL: micURL, systemURL: systemURL)
     }
 }
