@@ -8,14 +8,21 @@ import Carbon
 import SwiftUI
 
 /// Which shortcut a key row records.
-enum ShortcutRecordingTarget: CaseIterable {
+enum ShortcutRecordingTarget: Hashable {
     case dictation
     case meeting
+    /// A shortcut the mic button presses in other apps. Transcripted never
+    /// listens for it, so any keys will do.
+    case micButton(MicButtonTaps)
+
+    /// The ones Transcripted listens for, which can't share keys.
+    static let live: [ShortcutRecordingTarget] = [.dictation, .meeting]
 
     var name: String {
         switch self {
         case .dictation: return "Dictation key"
         case .meeting: return "Meetings"
+        case .micButton: return "Mic button"
         }
     }
 
@@ -24,13 +31,17 @@ enum ShortcutRecordingTarget: CaseIterable {
         switch self {
         case .dictation: return "Dictation key"
         case .meeting: return "Meetings key"
+        case let .micButton(taps): return MicButtonSettingsCopy.title(taps)
         }
     }
 
-    var binding: PhysicalDictationTriggerBinding {
+    @MainActor var binding: PhysicalDictationTriggerBinding {
         switch self {
         case .dictation: return PhysicalDictationTriggerPreferences.pushToTalkBinding()
         case .meeting: return PhysicalDictationTriggerPreferences.meetingBinding()
+        case let .micButton(taps):
+            if case let .shortcut(binding) = MicButtonController.shared.commands[taps] { return binding }
+            return defaultBinding
         }
     }
 
@@ -38,16 +49,18 @@ enum ShortcutRecordingTarget: CaseIterable {
         switch self {
         case .dictation: return PhysicalDictationTriggerPreferences.defaultPushToTalkBinding
         case .meeting: return PhysicalDictationTriggerPreferences.defaultMeetingBinding
+        case .micButton: return MicButtonCommand.skydiveShortcut
         }
     }
 
-    func save(_ binding: PhysicalDictationTriggerBinding) {
+    @MainActor func save(_ binding: PhysicalDictationTriggerBinding) {
         switch self {
         case .dictation:
             // A key the user picked replaces the "moved to Right Option" note.
             if binding != defaultBinding { DictationShortcutUpgrade.dismissMovedToRightOptionNotice() }
             PhysicalDictationTriggerPreferences.savePushToTalk(binding)
         case .meeting: PhysicalDictationTriggerPreferences.saveMeeting(binding)
+        case let .micButton(taps): MicButtonController.shared.setCommand(.shortcut(binding), for: taps)
         }
     }
 }
@@ -169,7 +182,8 @@ final class ShortcutRecorderModel: ObservableObject {
             // system-wide by the event tap (a ⌘V paste-last binding turns every
             // paste on the Mac into Transcripted's popup). Refuse it, say why,
             // and keep listening for an acceptable chord.
-            if let reason = PhysicalDictationTriggerPreferences.recordingRejectionReason(for: candidate) {
+            if ShortcutRecordingTarget.live.contains(target),
+               let reason = PhysicalDictationTriggerPreferences.recordingRejectionReason(for: candidate) {
                 NSSound.beep()
                 self.rejectionHint = reason
                 return nil
@@ -247,7 +261,9 @@ final class ShortcutRecorderModel: ObservableObject {
     /// The dictation key counts even while dictation shortcuts are off, so
     /// turning them back on can't bring a clash back.
     private func duplicateReason(for binding: PhysicalDictationTriggerBinding, target: ShortcutRecordingTarget) -> String? {
-        let others = ShortcutRecordingTarget.allCases
+        // Keys the mic button presses never reach Transcripted's own shortcuts.
+        guard ShortcutRecordingTarget.live.contains(target) else { return nil }
+        let others = ShortcutRecordingTarget.live
             .filter { $0 != target }
             .map { (name: $0.name, binding: $0.binding) }
         return PhysicalDictationTriggerPreferences.duplicateReason(for: binding, otherShortcuts: others)
@@ -286,20 +302,7 @@ struct ShortcutKeyRow<Footer: View>: View {
                     .accessibilityLabel(Text("Reset \(target.rowTitle)"))
                 }
 
-                Button {
-                    recorder.toggleRecording(target)
-                } label: {
-                    Text(recorder.displayText(for: target))
-                        .font(TextRole.label.font())
-                        .foregroundStyle(isRecording ? LibraryTokens.attention : LibraryTokens.ink)
-                        .frame(minWidth: 72)
-                }
-                .controlSize(.regular)
-                .buttonStyle(.transcriptedSecondary)
-                .help(isRecording ? "Press the new shortcut, or Esc to cancel." : "Click, then press a new shortcut.")
-                .accessibilityLabel(Text(target.rowTitle))
-                .accessibilityValue(Text(recorder.displayText(for: target)))
-                .accessibilityIdentifier(automationIdentifier)
+                ShortcutRecordButton(target: target, automationIdentifier: automationIdentifier, recorder: recorder)
             }
 
             if let hint = recorder.hint(for: target) {
@@ -317,6 +320,31 @@ struct ShortcutKeyRow<Footer: View>: View {
         .frame(minHeight: 44)
         .overlay(alignment: .bottom) { Divider() }
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// The keycap that shows a shortcut and records a new one when clicked.
+struct ShortcutRecordButton: View {
+    let target: ShortcutRecordingTarget
+    let automationIdentifier: String
+    @ObservedObject var recorder: ShortcutRecorderModel
+
+    var body: some View {
+        let isRecording = recorder.recordingTarget == target
+        Button {
+            recorder.toggleRecording(target)
+        } label: {
+            Text(recorder.displayText(for: target))
+                .font(TextRole.label.font())
+                .foregroundStyle(isRecording ? LibraryTokens.attention : LibraryTokens.ink)
+                .frame(minWidth: 72)
+        }
+        .controlSize(.regular)
+        .buttonStyle(.transcriptedSecondary)
+        .help(isRecording ? "Press the new shortcut, or Esc to cancel." : "Click, then press a new shortcut.")
+        .accessibilityLabel(Text(target.rowTitle))
+        .accessibilityValue(Text(recorder.displayText(for: target)))
+        .accessibilityIdentifier(automationIdentifier)
     }
 }
 

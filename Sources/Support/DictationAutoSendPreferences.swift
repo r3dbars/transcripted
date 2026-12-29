@@ -59,11 +59,21 @@ struct DictationAutoSendRequestDecision: Equatable {
     let expected: Bool
     let key: DictationAutoSendKey
     let blockReason: DictationAutoSendBlockReason
+    var fromMicButton = false
 
     static let notEvaluated = DictationAutoSendRequestDecision(
         expected: false,
         key: .enter,
         blockReason: .notEvaluated
+    )
+
+    /// The mic button asked for this one take to be sent, whatever Auto Enter's
+    /// settings say.
+    static let askedByMicButton = DictationAutoSendRequestDecision(
+        expected: true,
+        key: .enter,
+        blockReason: .none,
+        fromMicButton: true
     )
 
     /// Auto Enter presses Return only after a confirmed paste, so a take that
@@ -300,7 +310,8 @@ extension DictationAutoSendTelemetry {
 @MainActor
 final class DictationAutoSender {
     func send(
-        _ key: DictationAutoSendKey, target: DictationPasteTarget?, confirmedField: AXUIElement?
+        _ key: DictationAutoSendKey, target: DictationPasteTarget?, confirmedField: AXUIElement?,
+        fromMicButton: Bool = false
     ) -> DictationAutoSendOutcome {
         guard AXIsProcessTrusted() else {
             return .failed(.accessibilityMissing)
@@ -317,6 +328,10 @@ final class DictationAutoSender {
                 confirmedField: confirmedField, focusedField: focused
               ), target.matchesCurrentFrontmostApp() else {
             return .failed(.targetChanged)
+        }
+
+        if fromMicButton {
+            return MicButtonKeystroke.postReturn() ? .sent(.enter) : .failed(.eventCreationFailed)
         }
 
         guard let keyDown = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Return), keyDown: true),

@@ -17,6 +17,10 @@ class DictationSessionController: ObservableObject {
             } else {
                 processActivity.release()
                 processActivityLabel.sessionEnded()
+                // A take that ended without pasting leaves nothing to send, and
+                // a later retry of it must not press Return.
+                micButtonFollowUp = nil
+                lastTakeEndedAt = ProcessInfo.processInfo.systemUptime
                 DictationAudioMuffler.shared.micClosed()
             }
         }
@@ -166,6 +170,14 @@ class DictationSessionController: ObservableObject {
     }
     var queuedDictationStart: QueuedDictationStart?
     var queuedDictationStartTask: Task<Void, Never>?
+    /// System uptime, to tell a mic-button press during a take from one after.
+    var lastTakeEndedAt: TimeInterval = 0
+    /// Key and mouse presses up to and including the last ⌘V sent.
+    var inputCountAtPaste: UInt32 = 0
+    /// The last take that was pasted, so the mic button can undo it.
+    var lastDeliveredTake: DictationDeliveredTake?
+    /// What a mic-button tap asked for once this take's words are in.
+    var micButtonFollowUp: MicButtonFollowUp?
     /// Shut while Quit waits for a take to finish, so a press then can't
     /// queue a new recording during shutdown.
     var queuedStartGate = DictationQueuedStartGate()
@@ -392,6 +404,8 @@ class DictationSessionController: ObservableObject {
             AppSoundPlayer.shared.play(.dictationCancelled)
         }
         overlayController.hide()
+        // Pasted but cancelled before the end: taps still being counted for it do nothing.
+        if lastDeliveredTake?.sessionID == currentDictationSessionID { lastDeliveredTake = nil }
         isDictating = false
         appState.runtimeDiagnostics.clearSession(kind: "dictation", outcome: "cancelled")
         appState.logger.log("DICTATION | cancelled")

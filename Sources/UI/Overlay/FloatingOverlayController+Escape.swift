@@ -25,7 +25,8 @@ extension FloatingOverlayController {
         }
     }
 
-    private func handleEscapeKey() {
+    /// Also the mic button's triple tap while a take is recording.
+    func handleEscapeKey() {
         guard state == .starting || state == .loading || state == .listening || state == .drafting else { return }
         if state == .drafting, !errorMessage.isEmpty {
             dismissError()

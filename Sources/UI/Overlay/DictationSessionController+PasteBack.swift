@@ -130,12 +130,17 @@ extension DictationSessionController {
     /// Electron apps hide their text fields from Accessibility until asked,
     /// and Auto Enter needs a paste proven there. Asked at the start of the
     /// take only, so the tree is built before paste-back reads the focus.
-    /// Once per process, and only for apps on the Auto Enter allow-list.
+    /// Once per process, and only for apps on the Auto Enter allow-list unless
+    /// the mic button can send.
     func primeAutoEnterTargetAccessibility() {
+        // The mic button's send works in any app, so it needs the proof there too.
+        let micButtonSends = MicButtonController.shared.canSend
+        var allowedBundleIDs = DictationAutoSendPreferences.allowedBundleIDs()
+        if micButtonSends, let bundleID = sessionPasteTarget?.bundleIdentifier { allowedBundleIDs.insert(bundleID) }
         accessibilityPrimer.prime(
             sessionPasteTarget,
-            autoEnterEnabled: DictationAutoSendPreferences.isEnabled(),
-            allowedBundleIDs: DictationAutoSendPreferences.allowedBundleIDs()
+            autoEnterEnabled: micButtonSends || DictationAutoSendPreferences.isEnabled(),
+            allowedBundleIDs: allowedBundleIDs
         )
     }
 
@@ -162,7 +167,9 @@ extension DictationSessionController {
             allowedBundleIDs: DictationAutoSendPreferences.allowedBundleIDs()
         )
         let sessionID = currentDictationSessionID
+        applyMicButtonSendRequest(sessionID: sessionID)
         let trigger = currentDictationTrigger
+        inputCountAtPaste = Self.inputCount
         let outcome = textPaster.paste(
             text,
             target: sessionPasteTarget,
@@ -174,7 +181,11 @@ extension DictationSessionController {
                 Self.recordLateConfirmation(diagnostic, sessionID: sessionID, trigger: trigger)
             },
             onConfirmedField: onConfirmedField,
-            onDispatched: { [weak self] in self?.pasteAwaitingConfirmationSessionID = sessionID }
+            onDispatched: { [weak self] in
+                self?.pasteAwaitingConfirmationSessionID = sessionID
+                // Our own ⌘V counts as a key press.
+                self?.inputCountAtPaste &+= 1
+            }
         )
         pasteAwaitingConfirmationSessionID = nil
         recordPasteAttemptOutcome(outcome, attempt: "initial")
@@ -319,7 +330,9 @@ extension DictationSessionController {
         confirmedField: AXUIElement?,
         sessionID: UUID
     ) async -> DictationAutoSendOutcome {
-        guard autoSendRequestDecision.expected,
+        // The button can also ask while the paste is being confirmed.
+        applyMicButtonSendRequest(sessionID: sessionID)
+        guard autoSendRequestDecision.expected, !micButtonWantsUndo(sessionID: sessionID),
               pasteOutcome.allowsAutoSend else {
             return .disabled
         }
@@ -337,7 +350,11 @@ extension DictationSessionController {
         // Esc during paste confirmation kept the take but never sends it.
         guard DictationEscapeCancelPolicy.allowsAutoEnter(
             sessionID: sessionID, escKeptSessionID: escKeptSessionID
-        ) else { return .disabled }
-        return autoSender.send(autoSendRequestDecision.key, target: sessionPasteTarget, confirmedField: confirmedField)
+        ), !micButtonWantsUndo(sessionID: sessionID) else { return .disabled }
+        applyMicButtonSendRequest(sessionID: sessionID)
+        return autoSender.send(
+            autoSendRequestDecision.key, target: sessionPasteTarget, confirmedField: confirmedField,
+            fromMicButton: autoSendRequestDecision.fromMicButton
+        )
     }
 }

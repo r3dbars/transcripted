@@ -325,6 +325,9 @@ final class PhysicalShortcutDetector: @unchecked Sendable { // tap thread + main
             return Unmanaged.passUnretained(event)
         }
 
+        // Not the user's typing either, so it mustn't break up a held chord.
+        if MicButtonKeystroke.isOurs(event) { return Unmanaged.passUnretained(event) }
+
         switch type {
         case .keyDown:
             let keyCode = UInt32(event.getIntegerValueField(.keyboardEventKeycode))

@@ -137,6 +137,7 @@ brew install --cask transcripted
 Transcripted only asks for the macOS permissions needed for what you use:
 
 - **Dictation:** Microphone + Accessibility (for shortcuts and pasting into apps)
+- **Wireless mic button (optional):** Input Monitoring
 - **Meetings:** adds System Audio Recording (to capture the other side of calls)
 - **Meeting reminders (optional):** Calendar
 

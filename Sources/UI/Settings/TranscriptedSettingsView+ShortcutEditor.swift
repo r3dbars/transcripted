@@ -73,12 +73,14 @@ extension TranscriptedSettingsView {
         ) {}
     }
 
-    /// Advanced › Dictation keeps the switch while shortcuts are on.
+    /// Advanced › Dictation keeps the switch while shortcuts are on, and the
+    /// mic button either way.
     @ViewBuilder
     var generalKeyboardShortcutsAdvancedEditor: some View {
         if dictationShortcutsEnabled {
             keyboardShortcutsToggle
         }
+        MicButtonSettingsRows(recorder: shortcutRecorder) { trackSettingsAction($0, page: .general) }
     }
 
     /// One-time after upgrading from before 1.1.70, when the one dictation
