@@ -15,6 +15,50 @@ func testDictationInputDeviceSelectionPolicy() {
     let speakers = device(6, "MacBook Pro Speakers", .builtIn, inputChannels: 0, uid: "speakers")
     let loopback = device(7, "BlackHole 2ch", .virtual, inputChannels: 2, uid: "blackhole")
 
+    runSuite("Dictation Bluetooth start retries follow the selected mic") {
+        var failures = DictationBluetoothStartFailures()
+        func failed(_ input: DictationAudioDevice?) -> Bool {
+            failures.shouldStop(input: input, currentInput: input, failure: .audioEngineStartFailed)
+        }
+        let other = device(8, "Headset", .bluetoothLE)
+        assertFalse(failed(airPodsInput))
+        assertFalse(failed(airPodsInput))
+        assertFalse(failures.shouldStop(input: airPodsInput, currentInput: airPodsInput, failure: nil),
+                    "a deferred start isn't a failed open")
+        assertFalse(failed(airPodsInput))
+        assertFalse(failed(airPodsInput))
+        assertFalse(failures.shouldStop(input: other, currentInput: airPodsInput, failure: .audioEngineStartTimedOut),
+                    "a route switch during an open resets the count")
+        assertFalse(failed(airPodsInput))
+        assertFalse(failed(airPodsInput))
+        assertFalse(failed(other), "a new headset gets its own retries")
+        assertFalse(failed(other))
+        assertTrue(failed(other), "stop after the post-recovery retry")
+        for input in [macMic, usbMic, loopback, device(9, "Aggregate", .aggregate), nil] {
+            for _ in 0..<4 {
+                assertFalse(failed(input))
+            }
+            assertFalse(failed(airPodsInput))
+            assertFalse(failed(airPodsInput))
+        }
+    }
+
+    runSuite("Dictation microphone timeout gives a hint for the actual input") {
+        func message(_ route: [String: String]) -> String {
+            DictationMicrophoneTimeoutPresentationPolicy.message(
+                deviceName: "", startAttempts: 3, inputFormatReady: true, routeContext: route
+            )
+        }
+        assertEqual(message(["selected_input_class": "bluetooth"]),
+                    "Bluetooth mic didn't start. Reconnect it or choose another mic.")
+        assertEqual(message(["default_input_class": "bluetooth", "default_output_class": "bluetooth",
+                             "selected_input_class": "built_in", "selection_overrode_default": "true",
+                             "selection_reason": "preferredBuiltInForBluetoothHeadset"]),
+                    "Built-in mic unavailable. Choose another input.")
+        assertEqual(message(["selected_input_class": "external", "default_output_class": "bluetooth"]),
+                    "Mic didn't start. Try again or choose another input.")
+    }
+
     runSuite("DictationInputDeviceSelectionPolicy — AirPods default picks MacBook mic over display mic") {
         let followedByDefault = DictationInputDeviceSelectionPolicy.selection(
             defaultInput: airPodsInput,
