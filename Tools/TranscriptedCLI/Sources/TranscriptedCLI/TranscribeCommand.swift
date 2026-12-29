@@ -100,7 +100,7 @@ struct Transcribe: AsyncParsableCommand {
             // Fresh decoder state per file.
             let decoderLayers = await manager.decoderLayerCount
             var decoderState = try TdtDecoderState(decoderLayers: decoderLayers)
-            let result = try await manager.transcribe(samples, decoderState: &decoderState)
+            let result = try await manager.transcribeWithEdgeRecovery(samples, decoderState: &decoderState)
             let elapsed = Date().timeIntervalSince(startedAt)
 
             let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -284,7 +284,7 @@ enum TranscribeModelResolver {
         }
 
         // Match the app's long-form defaults (see ParakeetModelLifecycle).
-        let manager = AsrManager(config: ASRConfig(melChunkContext: true, seamGapRepair: false))
+        let manager = AsrManager()
         try await manager.loadModels(models)
         return manager
     }
