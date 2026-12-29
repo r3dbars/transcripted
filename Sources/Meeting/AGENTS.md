@@ -20,7 +20,7 @@ The app side of meetings: live capture through Core, call detection and prompts,
 - A live stop with mic audio but no system file still saves the mic-only transcript (`system_audio_missing`), not a failed-queue item.
 - Retry stays offered until it's proven hopeless. Never hide it on an unproven verdict: `FailedMeetingUsableAudio.unknown` stays optimistic, since hiding it strands recoverable audio.
 - Accidental-start and low-speech skips apply only to live recordings with clean capture health. Imports, retries and unknown lengths never take those paths. Low-speech measures speech from the audio, never from STT output, and any read error keeps the meeting.
-- Successful recordings are copied into the capture library before scratch cleanup. Failed live ones copy their audio there too, and scratch stays for retry.
+- Retained WAVs get a private durable copy before scratch cleanup. Only validated M4As go to the library. Failed meetings keep their private tracks until the retry queue commits the new URLs.
 - Import recovery: only a journal record with no commit proof replays transcription. A committed record with uncertain cleanup moves its audio to the failed queue; never transcribe it twice or drop it.
 - Boost Mic must not present or apply anything once stop, cancel or termination teardown has begun.
 - Mic-only recordings write a silent system track at the mic's sample rate and length at stop, so review, re-transcribe and retry still see two tracks. Home playback takes its rate from that track.

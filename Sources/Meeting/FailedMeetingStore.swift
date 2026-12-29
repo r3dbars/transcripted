@@ -632,10 +632,15 @@ final class FailedMeetingStore {
             _ = await MeetingAudioStorageManager.compressFailedTranscriptionAudio(
                 candidates: candidates,
                 audioArchiveRoot: audioArchiveRoot,
+                pendingRoot: MeetingStoragePaths.failedAudioRoot,
                 persistUpdate: { [weak self] update in
                     await MainActor.run {
                         guard let self,
-                              !self.retryingFailedMeetingIDs.contains(update.id) else {
+                              !self.retryingFailedMeetingIDs.contains(update.id),
+                              let original = candidates.first(where: { $0.id == update.id }),
+                              let current = self.failedManager.failedTranscriptions.first(where: { $0.id == update.id }),
+                              original.micAudioURL == current.micAudioURL,
+                              original.systemAudioURL == current.systemAudioURL else {
                             return false
                         }
                         return self.failedManager.updateFailedTranscriptionAudio(

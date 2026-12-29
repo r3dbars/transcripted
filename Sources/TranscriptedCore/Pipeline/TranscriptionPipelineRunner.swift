@@ -408,6 +408,7 @@ extension TranscriptionTaskManager {
 
             let archiveOutcome = archiveRecordingAudio
                 ? await archiveRecordingAudioIfConfigured(
+                    transcriptID: transcriptId,
                     micURL: micURL,
                     systemURL: savedAudio.includesSystemAudio ? systemURL : nil,
                     savedURL: savedURL

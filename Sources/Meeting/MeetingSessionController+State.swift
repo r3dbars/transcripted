@@ -487,7 +487,8 @@ final class MeetingSessionController: ObservableObject {
             speakerStore: speakerDatabase,
             speakerClipsDirectory: storagePaths.speakerClips,
             cleanupDirectories: [storagePaths.audioCaptures, storagePaths.speakerClips],
-            retainedAudioDirectoryProvider: { MeetingStoragePaths.audioArchiveFolder },
+            pendingAudioRoot: MeetingStoragePaths.pendingAudioRoot,
+            retainedAudioDirectoryProvider: { MeetingStoragePaths.failedAudioRoot },
             transcriptDirectoryProvider: { MeetingStoragePaths.speakerReviewTranscriptsFolder },
             // Obsidian metadata was retired with the Draft-era toggle
             // (docs/capture-format.md), but the bundle id never changed, so

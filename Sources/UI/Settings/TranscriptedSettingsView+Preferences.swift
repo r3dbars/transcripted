@@ -337,6 +337,8 @@ extension TranscriptedSettingsView {
         captureLibraryMigrationStatusDetails = nil
 
         Task.detached(priority: .utility) {
+            MeetingAudioStorageManager.setLibraryMigrationActive(true)
+            defer { MeetingAudioStorageManager.setLibraryMigrationActive(false) }
             let planner = CaptureLibraryMigrationPlanner()
             let plan = planner.makePlan(from: choice.currentLibrary, to: choice.newLibrary)
             do {
@@ -377,6 +379,8 @@ extension TranscriptedSettingsView {
         trackSettingsAction("move_capture_library", page: .general)
 
         Task.detached(priority: .utility) {
+            MeetingAudioStorageManager.setLibraryMigrationActive(true)
+            defer { MeetingAudioStorageManager.setLibraryMigrationActive(false) }
             let planner = CaptureLibraryMigrationPlanner()
             let plan = planner.makePlan(from: choice.currentLibrary, to: choice.newLibrary)
             let copyResult: CaptureLibraryMigrationResult

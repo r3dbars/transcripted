@@ -85,7 +85,8 @@ enum HomeMeetingDeletion {
                 )
                 let plan = plan(for: item, fileManager: fileManager, includeDuplicates: false)
                 let urls = plan.trashedURLs
-                guard urls.allSatisfy({ canonicalPath($0).hasPrefix(root + "/") }) else {
+                let pending = MeetingStoragePaths.pendingAudioDirectory(for: current)
+                guard urls.allSatisfy({ canonicalPath($0).hasPrefix(root + "/") || $0 == pending }) else {
                     throw HomeMeetingDeletionError.transcriptUnavailable
                 }
                 return try MeetingTranscriptFileUpdateSerializer.sync(protecting: plan.transcriptURLs) {
@@ -162,6 +163,9 @@ enum HomeMeetingDeletion {
 
         var metadataSidecarURLs = OrderedURLSet()
         for transcriptURL in transcriptURLs.urls {
+            if let pending = MeetingStoragePaths.pendingAudioDirectory(for: transcriptURL) {
+                audioDirectoryURLs.insert(pending)
+            }
             if let sidecarURL = ownedMetadataSidecarURL(for: transcriptURL, fileManager: fileManager) {
                 metadataSidecarURLs.insert(sidecarURL)
             }

@@ -2,6 +2,9 @@
 // Split meeting storage between relocatable user captures and app-owned state.
 
 import Foundation
+#if canImport(TranscriptedCore)
+import TranscriptedCore
+#endif
 
 enum MeetingStoragePaths {
 
@@ -27,6 +30,30 @@ enum MeetingStoragePaths {
         let url = root.appendingPathComponent("audio", isDirectory: true)
         FileManager.default.ensurePrivateDirectory(at: url, context: "meeting audio archive")
         return url
+    }
+
+    static var pendingAudioRoot: URL {
+        FileManager.default.transcriptedAppSupportRootURL
+            .appendingPathComponent("tmp/pending-meeting-audio", isDirectory: true)
+    }
+
+    // Inside the failed queue's allowed audioCaptures root. The queue owns
+    // these files until its M4A URLs have been persisted.
+    static var failedAudioRoot: URL {
+        FileManager.default.transcriptedAppSupportRootURL
+            .appendingPathComponent("tmp/recordings/failed", isDirectory: true)
+    }
+
+    static func pendingAudioDirectory(for transcript: URL, root: URL = pendingAudioRoot) -> URL? {
+        var status = stat()
+        guard lstat(root.path, &status) == 0, status.st_mode & S_IFMT == S_IFDIR,
+              lstat(transcript.path, &status) == 0, status.st_mode & S_IFMT == S_IFREG,
+              let values = try? TranscriptFrontmatter.readValues(from: transcript),
+              values["capture_type"]?.lowercased() == "meeting",
+              let id = TranscriptFrontmatter.captureID(in: values) else { return nil }
+        let directory = root.appendingPathComponent(id.uuidString, isDirectory: true)
+        guard lstat(directory.path, &status) == 0, status.st_mode & S_IFMT == S_IFDIR else { return nil }
+        return directory
     }
 
     static var stateFolder: URL {

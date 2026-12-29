@@ -12,6 +12,7 @@ enum RecordingAudioArchiver {
         systemURL: URL?,
         transcriptURL: URL,
         archiveRoot: URL,
+        pendingDirectory: URL? = nil,
         fileManager: FileManager = .default
     ) throws -> RetainedRecordingAudio {
         guard micURL != nil || systemURL != nil else {
@@ -25,6 +26,17 @@ enum RecordingAudioArchiver {
         let directoryAlreadyExisted = fileManager.fileExists(atPath: directory.path)
         try createPrivateDirectory(at: directory, fileManager: fileManager)
 
+        // Keep the library folder as the rename/migration anchor. Pending
+        // WAVs follow the transcript ID, independent of its current stem.
+        func destination(_ source: URL, stem: String) throws -> URL {
+            let ext = fileExtension(for: source)
+            if let pendingDirectory, ext.lowercased() == "wav" {
+                try createPrivateDirectory(at: pendingDirectory, fileManager: fileManager)
+                return pendingDirectory.appendingPathComponent(stem).appendingPathExtension("wav")
+            }
+            return directory.appendingPathComponent(stem).appendingPathExtension(ext)
+        }
+
         var firstCopyError: Error?
         let archivedMicURL: URL?
         if let micURL {
@@ -35,7 +47,7 @@ enum RecordingAudioArchiver {
             do {
                 archivedMicURL = try copyAudioFile(
                     from: micURL,
-                    to: directory.appendingPathComponent(micStem).appendingPathExtension(fileExtension(for: micURL)),
+                    to: destination(micURL, stem: micStem),
                     fileManager: fileManager
                 )
             } catch {
@@ -52,7 +64,7 @@ enum RecordingAudioArchiver {
             do {
                 archivedSystemURL = try copyAudioFile(
                     from: systemURL,
-                    to: directory.appendingPathComponent(systemStem).appendingPathExtension(fileExtension(for: systemURL)),
+                    to: destination(systemURL, stem: systemStem),
                     fileManager: fileManager
                 )
             } catch {
@@ -90,13 +102,17 @@ enum RecordingAudioArchiver {
         fileManager: FileManager
     ) throws -> URL {
         let finalURL = uniqueURL(for: destinationURL, fileManager: fileManager)
-        try fileManager.copyItem(at: sourceURL, to: finalURL)
-        fileManager.restrictToOwnerOnly(atPath: finalURL.path)
+        // A quit during a cross-volume copy must not expose a partial track.
+        let temporary = finalURL.deletingLastPathComponent().appendingPathComponent(".copy-\(UUID())")
+        defer { try? fileManager.removeItem(at: temporary) }
+        try fileManager.copyItem(at: sourceURL, to: temporary)
+        try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temporary.path)
+        try fileManager.moveItem(at: temporary, to: finalURL)
         return finalURL
     }
 
     private static func createPrivateDirectory(at url: URL, fileManager: FileManager) throws {
-        try fileManager.createDirectory(at: url, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         fileManager.restrictDirectoryToOwnerOnly(atPath: url.path)
     }
 

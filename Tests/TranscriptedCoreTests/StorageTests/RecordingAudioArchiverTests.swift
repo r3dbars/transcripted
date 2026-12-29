@@ -1,0 +1,30 @@
+import XCTest
+@testable import TranscriptedCore
+
+final class RecordingAudioArchiverTests: XCTestCase {
+    func testStagesBothWAVsOutsideLibraryBeforeScratchCleanup() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let mic = root.appendingPathComponent("mic.WAV")
+        let system = root.appendingPathComponent("system.wav")
+        try Data([1]).write(to: mic)
+        try Data([2]).write(to: system)
+        let pending = root.appendingPathComponent("private/\(UUID())", isDirectory: true)
+        let archive = try RecordingAudioArchiver.archive(
+            micURL: mic, systemURL: system, transcriptURL: root.appendingPathComponent("meeting.md"),
+            archiveRoot: root.appendingPathComponent("library/audio"), pendingDirectory: pending
+        )
+        try fm.removeItem(at: mic)
+        try fm.removeItem(at: system)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: archive.directory.path), [])
+        XCTAssertEqual(archive.micURL, pending.appendingPathComponent("microphone.wav"))
+        XCTAssertEqual(archive.systemURL, pending.appendingPathComponent("system_audio.wav"))
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(archive.micURL)), Data([1]))
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(archive.systemURL)), Data([2]))
+        for url in [archive.micURL, archive.systemURL].compactMap({ $0 }) {
+            XCTAssertEqual(try fm.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int, 0o600)
+        }
+    }
+}

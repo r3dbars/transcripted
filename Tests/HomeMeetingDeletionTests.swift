@@ -9,18 +9,31 @@ func testHomeMeetingDeletion() {
             try writeDeletionMeeting(title: "Same title", transcriptURL: original)
             try writeDeletionMeeting(title: "Same title", transcriptURL: other)
             let id = UUID(uuidString: try TranscriptFrontmatter.readValues(from: original)!["transcript_id"]!)!
+            guard let container = ProcessInfo.processInfo.environment["TRANSCRIPTED_CONTAINER_DIR"],
+                  !container.isEmpty,
+                  MeetingStoragePaths.pendingAudioRoot.standardizedFileURL.path.hasPrefix(
+                    URL(fileURLWithPath: container).standardizedFileURL.path + "/") else {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            let pending = MeetingStoragePaths.pendingAudioRoot.appendingPathComponent(id.uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: pending) }
+            let track = pending.appendingPathComponent("microphone.wav")
+            try Data([1]).write(to: track)
             try FileManager.default.moveItem(at: original, to: renamed)
             let audio = try writeDeletionAudio(for: renamed, systemBytes: "same", micBytes: "same")
             let otherAudio = try writeDeletionAudio(for: other, systemBytes: "same", micBytes: "same")
-            let fm = try FixtureTrashFileManager(meetingsRoot: root)
+            let fm = try FixtureTrashFileManager(meetingsRoot: root, pending: pending)
             let payload = try HomeMeetingDeletion.trashReviewedRecording(
                 transcriptURL: original, transcriptID: id, meetingsRoot: root, fileManager: fm)
             defer { HomeMeetingDeletion.restore(payload, fileManager: fm) }
+            assertFalse(fm.fileExists(atPath: track.path), "pending WAV moves to Trash")
             assertFalse(FileManager.default.fileExists(atPath: renamed.path), "renamed selected transcript moves to Trash")
             assertFalse(FileManager.default.fileExists(atPath: audio.path), "its audio moves to Trash")
             assertTrue(FileManager.default.fileExists(atPath: other.path), "matching sibling survives")
             assertTrue(FileManager.default.fileExists(atPath: otherAudio.path), "sibling audio survives")
             HomeMeetingDeletion.restore(payload, fileManager: fm)
+            assertTrue(fm.fileExists(atPath: track.path), "undo restores pending WAV")
             assertTrue(FileManager.default.fileExists(atPath: renamed.path), "Trash recovery restores transcript")
             assertTrue(FileManager.default.fileExists(atPath: audio.path), "Trash recovery restores audio")
         }
@@ -50,7 +63,10 @@ private final class FixtureTrashFileManager: FileManager, @unchecked Sendable {
     private let rootPath: String
     private let trashDirectory: URL
 
-    init(meetingsRoot: URL) throws {
+    private let pending: URL?
+
+    init(meetingsRoot: URL, pending: URL? = nil) throws {
+        self.pending = pending
         let root = meetingsRoot.deletingLastPathComponent()
         rootPath = root.standardizedFileURL.resolvingSymlinksInPath().path
         trashDirectory = root.appendingPathComponent("fixture-trash", isDirectory: true)
@@ -62,7 +78,7 @@ private final class FixtureTrashFileManager: FileManager, @unchecked Sendable {
         at url: URL,
         resultingItemURL outResultingURL: AutoreleasingUnsafeMutablePointer<NSURL?>?
     ) throws {
-        guard url.standardizedFileURL.resolvingSymlinksInPath().path.hasPrefix(rootPath + "/") else {
+        guard url == pending || url.standardizedFileURL.resolvingSymlinksInPath().path.hasPrefix(rootPath + "/") else {
             throw CocoaError(.fileWriteNoPermission)
         }
         let destination = trashDirectory.appendingPathComponent(UUID().uuidString)

@@ -241,9 +241,20 @@ enum MeetingAudioArchiveResolver {
             return nil
         }
 
-        let regularFiles = files.filter { url in
+        var regularFiles = files.filter { url in
             let values = try? url.resourceValues(forKeys: [.isRegularFileKey])
             return values?.isRegularFile == true
+        }
+
+        let transcript = directoryURL.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent(String(directoryURL.lastPathComponent.dropLast("_audio".count)))
+            .appendingPathExtension("md")
+        if let pending = MeetingStoragePaths.pendingAudioDirectory(for: transcript),
+           let tracks = try? fileManager.contentsOfDirectory(at: pending, includingPropertiesForKeys: nil) {
+            regularFiles += tracks.filter { url in
+                var status = stat()
+                return url.pathExtension == "wav" && lstat(url.path, &status) == 0 && status.st_mode & S_IFMT == S_IFREG
+            }
         }
 
         let systemURL = firstAudioFile(named: systemStem, in: regularFiles)
