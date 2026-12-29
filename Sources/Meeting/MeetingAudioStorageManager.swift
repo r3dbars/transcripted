@@ -18,7 +18,7 @@ enum MeetingAudioStorageManager {
     // exports before that snapshot, so only a fresh pass retires private WAVs.
     // All access is under the transcript serializer, off the main actor.
     nonisolated(unsafe) private static var migrationGeneration = 0
-    nonisolated(unsafe) private static var migrations = 0
+    nonisolated(unsafe) private(set) static var migrations = 0
 
     /// Libraries whose captures were copied elsewhere since launch. A pass
     /// that started there must not publish into it or delete private audio
@@ -94,11 +94,14 @@ enum MeetingAudioStorageManager {
         }
 
         func commit(_ action: () throws -> Void) throws {
+            let archive = MeetingArtifactRenamer.audioDirectoryURL(for: transcript)
             try MeetingTranscriptFileUpdateSerializer.sync(protecting: [transcript]) {
+                // A link at either level leads to files that aren't this meeting's.
                 guard mayRetirePrivateAudio(for: transcript.deletingLastPathComponent()),
                       generation == migrationGeneration,
                       MeetingStoragePaths.pendingAudioDirectory(for: transcript, root: directory.deletingLastPathComponent()) == directory,
-                      isSafeNonSymlinkDirectory(MeetingArtifactRenamer.audioDirectoryURL(for: transcript), fileManager: .default)
+                      isSafeNonSymlinkDirectory(archive.deletingLastPathComponent(), fileManager: .default),
+                      isSafeNonSymlinkDirectory(archive, fileManager: .default)
                 else { throw CocoaError(.fileNoSuchFile) }
                 try action()
             }
@@ -336,9 +339,12 @@ enum MeetingAudioStorageManager {
                       let current = transcriptInfo(forAudioDirectory: directory,
                         meetingsFolder: meetingsFolder, fileManager: fileManager),
                       current.captureID == scanned.captureID, !current.isStarred,
-                      !sameMeeting.contains(where: { match in
-                          transcriptInfo(forAudioDirectory: MeetingArtifactRenamer.audioDirectoryURL(for: match.url),
-                                         meetingsFolder: meetingsFolder, fileManager: fileManager)?.isStarred == true
+                      // One that was renamed since the list was read may be
+                      // starred under its new name, so wait for the next pass.
+                      sameMeeting.allSatisfy({ match in
+                          let info = transcriptInfo(forAudioDirectory: MeetingArtifactRenamer.audioDirectoryURL(for: match.url),
+                                                    meetingsFolder: meetingsFolder, fileManager: fileManager)
+                          return info?.captureID == current.captureID && info?.isStarred == false
                       }) else { return false }
                 let window = retentionWindow ?? retentionWindowProvider()
                 guard let days = window.days,
@@ -736,11 +742,14 @@ enum MeetingAudioStorageManager {
                     try installFailedAudio(promotion, audioArchiveRoot: audioArchiveRoot, fileManager: fileManager, validator: validator)
                     if promotion.encodedURL != nil { published.append(promotion.destinationURL) }
                 }
-                didPersist = await persistUpdate(FailedMeetingAudioCompressionUpdate(
-                    id: candidate.id,
-                    micAudioURL: promotions[candidate.micAudioURL]?.destinationURL ?? candidate.micAudioURL,
-                    systemAudioURL: candidate.systemAudioURL.map { promotions[$0]?.destinationURL ?? $0 }
-                ))
+                // Cancelled during a slow copy: roll back like a refused update.
+                if !Task.isCancelled {
+                    didPersist = await persistUpdate(FailedMeetingAudioCompressionUpdate(
+                        id: candidate.id,
+                        micAudioURL: promotions[candidate.micAudioURL]?.destinationURL ?? candidate.micAudioURL,
+                        systemAudioURL: candidate.systemAudioURL.map { promotions[$0]?.destinationURL ?? $0 }
+                    ))
+                }
             } catch {
                 reportMaintenanceFailure("failed_audio_compress", error)
             }

@@ -48,6 +48,7 @@ enum RecordingAudioArchiver {
                 archivedMicURL = try copyAudioFile(
                     from: micURL,
                     to: destination(micURL, stem: micStem),
+                    library: directory,
                     fileManager: fileManager
                 )
             } catch {
@@ -65,6 +66,7 @@ enum RecordingAudioArchiver {
                 archivedSystemURL = try copyAudioFile(
                     from: systemURL,
                     to: destination(systemURL, stem: systemStem),
+                    library: directory,
                     fileManager: fileManager
                 )
             } catch {
@@ -99,9 +101,10 @@ enum RecordingAudioArchiver {
     private static func copyAudioFile(
         from sourceURL: URL,
         to destinationURL: URL,
+        library: URL,
         fileManager: FileManager
     ) throws -> URL {
-        let finalURL = uniqueURL(for: destinationURL, fileManager: fileManager)
+        let finalURL = uniqueURL(for: destinationURL, library: library, fileManager: fileManager)
         // A quit during a cross-volume copy must not expose a partial track.
         // Named like the app's other temporary audio, whatever the source
         // format, so stale cleanup and retention both remove a leftover.
@@ -124,8 +127,15 @@ enum RecordingAudioArchiver {
         return ext.isEmpty ? "wav" : ext
     }
 
-    private static func uniqueURL(for url: URL, fileManager: FileManager) -> URL {
-        guard fileManager.fileExists(atPath: url.path) else { return url }
+    /// A private WAV converts to `<name>.m4a` in the library folder, so its
+    /// name must be free there too: an older recording's WAV would convert to
+    /// the same file, and one of the two would be lost.
+    private static func uniqueURL(for url: URL, library: URL, fileManager: FileManager) -> URL {
+        func isTaken(_ url: URL) -> Bool {
+            fileManager.fileExists(atPath: url.path)
+                || fileManager.fileExists(atPath: library.appendingPathComponent(url.lastPathComponent).path)
+        }
+        guard isTaken(url) else { return url }
 
         let directory = url.deletingLastPathComponent()
         let stem = url.deletingPathExtension().lastPathComponent
@@ -136,7 +146,7 @@ enum RecordingAudioArchiver {
             let candidate = directory
                 .appendingPathComponent("\(stem)-\(suffix)")
                 .appendingPathExtension(ext)
-            if !fileManager.fileExists(atPath: candidate.path) {
+            if !isTaken(candidate) {
                 return candidate
             }
             suffix += 1

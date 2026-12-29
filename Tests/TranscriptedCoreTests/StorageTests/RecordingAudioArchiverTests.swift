@@ -28,6 +28,26 @@ final class RecordingAudioArchiverTests: XCTestCase {
         }
     }
 
+    /// Both would convert to `microphone.m4a` in the same folder.
+    func testPrivateTrackAvoidsAnOlderRecordingsNameInTheLibrary() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let library = root.appendingPathComponent("audio/meeting_audio", isDirectory: true)
+        try fm.createDirectory(at: library, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let older = library.appendingPathComponent("microphone.wav")
+        try Data([1]).write(to: older)
+        let mic = root.appendingPathComponent("mic.wav")
+        try Data([2]).write(to: mic)
+        let archive = try RecordingAudioArchiver.archive(
+            micURL: mic, systemURL: nil, transcriptURL: root.appendingPathComponent("meeting.md"),
+            archiveRoot: root.appendingPathComponent("audio"), pendingDirectory: root.appendingPathComponent("private")
+        )
+        XCTAssertEqual(archive.micURL?.lastPathComponent, "microphone-2.wav")
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(archive.micURL)), Data([2]))
+        XCTAssertEqual(try Data(contentsOf: older), Data([1]))
+    }
+
     /// Retention and stale cleanup only remove names they know are ours, so an
     /// interrupted copy must use one: `.<stem>-<UUID>.wav`.
     func testInterruptedCopyUsesARemovableTemporaryName() throws {

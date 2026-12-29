@@ -172,7 +172,7 @@ func testMeetingAudioStorageManager() async {
         } catch { assertTrue(false, "missing archive retention fixture failed: \(error)") }
     }
 
-    runSuite("A missing archive folder is never restored through a symlink") {
+    await runSuite("A missing archive folder is never restored through a symlink") {
         let fm = FileManager.default
         let root = makeMeetingAudioStorageTestDirectory()
         let outside = makeMeetingAudioStorageTestDirectory()
@@ -189,8 +189,18 @@ func testMeetingAudioStorageManager() async {
             try fm.createDirectory(at: pending, withIntermediateDirectories: true)
             try Data([1]).write(to: pending.appendingPathComponent("microphone.wav"))
             try fm.createSymbolicLink(at: root.appendingPathComponent("audio"), withDestinationURL: outside)
-            _ = MeetingAudioStorageManager.pruneRetainedAudio(in: root, retentionWindow: .dontKeep, pendingRoot: staging)
+            _ = await MeetingAudioStorageManager.processSavedTranscript(at: transcript, retentionWindow: .never, pendingRoot: staging)
             assertEqual(try fm.contentsOfDirectory(atPath: outside.path), [], "nothing is written outside the library")
+            // Someone else's folder can hold a file that looks like our M4A.
+            let mic = pending.appendingPathComponent("microphone.wav")
+            try writeFloatWAV(samples: Array(repeating: 0.1, count: 96_000), to: mic)
+            let lookalike = outside.appendingPathComponent("Meeting_audio/microphone.m4a")
+            try fm.createDirectory(at: lookalike.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try await AVFoundationMeetingAudioConverter().convertWAVToM4A(sourceURL: mic, destinationURL: lookalike)
+            _ = await MeetingAudioStorageManager.processSavedTranscript(at: transcript, retentionWindow: .never, pendingRoot: staging)
+            assertTrue(fm.fileExists(atPath: mic.path), "a lookalike behind a link can't retire the private WAV")
+            _ = MeetingAudioStorageManager.pruneRetainedAudio(in: root, retentionWindow: .dontKeep, pendingRoot: staging)
+            assertTrue(fm.fileExists(atPath: lookalike.path), "retention doesn't follow the link either")
             assertFalse(fm.fileExists(atPath: pending.path), "the private WAV still follows the setting")
         } catch { assertTrue(false, "symlinked audio folder fixture failed: \(error)") }
     }
@@ -331,7 +341,9 @@ func testMeetingAudioStorageManager() async {
                 ) { _ in
                     assertFalse(duringEncoding, "a library that was just left gets nothing")
                     copying = Task.detached { await copyTestLibrary(from: old, to: new) }
-                    try? await Task.sleep(nanoseconds: 50_000_000) // a chance to copy too early
+                    while MeetingTranscriptFileUpdateSerializer.sync({ MeetingAudioStorageManager.migrations }) == 0 {
+                        await Task.yield()
+                    }
                     return false
                 }
                 await copying?.value
@@ -664,6 +676,9 @@ private struct CopyLibraryBeforeSystemTrack: MeetingAudioFileConverting {
 private func copyTestLibrary(from old: URL, to new: URL) async {
     await MeetingAudioStorageManager.beginLibraryMigration()
     defer { MeetingAudioStorageManager.setLibraryMigrationActive(false, retiring: old) }
+    let library = old.appendingPathComponent("meetings/audio", isDirectory: true)
+    assertEqual((try? FileManager.default.contentsOfDirectory(atPath: library.path)) ?? ["unreadable"], [],
+        "the copy starts only after a failed meeting is fully in or fully out")
     let planner = CaptureLibraryMigrationPlanner()
     _ = try? planner.copy(planner.makePlan(from: old, to: new))
 }

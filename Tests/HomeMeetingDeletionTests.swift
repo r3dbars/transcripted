@@ -77,6 +77,26 @@ func testHomeMeetingDeletion() {
             }
         }
     }
+    runSuite("Deleting a meeting takes its empty audio folder but not one with someone's files") {
+        for holdsNotes in [true, false] {
+            withTemporaryHomeMeetingDeletionLibrary { root in
+                let transcript = root.appendingPathComponent("Meeting.md")
+                try writeDeletionMeeting(title: "Synthetic", transcriptURL: transcript)
+                let id = UUID(uuidString: try TranscriptFrontmatter.readValues(from: transcript)!["transcript_id"]!)!
+                let pending = try isolatedPendingAudioRoot().appendingPathComponent(id.uuidString, isDirectory: true)
+                try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: true)
+                defer { try? FileManager.default.removeItem(at: pending) }
+                try Data([1]).write(to: pending.appendingPathComponent("microphone.wav"))
+                let folder = root.appendingPathComponent("audio/Meeting_audio", isDirectory: true)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                if holdsNotes { try Data([1]).write(to: folder.appendingPathComponent("notes.txt")) }
+                let fm = try FixtureTrashFileManager(meetingsRoot: root, pending: pending)
+                _ = try HomeMeetingDeletion.trash(deletionItem(transcript), fileManager: fm)
+                assertEqual(fm.fileExists(atPath: folder.path), holdsNotes, "only an empty folder goes")
+                assertFalse(fm.fileExists(atPath: pending.path), "the private audio goes to Trash")
+            }
+        }
+    }
     runSuite("Review deletion refuses a replaced identity and a path outside its library") {
         withTemporaryHomeMeetingDeletionLibrary { root in
             let target = root.appendingPathComponent("Selected.md")

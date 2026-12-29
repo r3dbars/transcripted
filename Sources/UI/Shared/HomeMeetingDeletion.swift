@@ -185,7 +185,8 @@ enum HomeMeetingDeletion {
 
     /// Private tracks play without a library folder, so the folder may be
     /// missing, or a symlink to something that isn't ours. Trash it only when
-    /// it holds this meeting's audio, or no link led to it.
+    /// it holds this meeting's audio, or is the empty folder conversion will
+    /// publish into and no link led to it.
     private static func insertAudioDirectory(
         of audio: MeetingAudioAttachment,
         into audioDirectoryURLs: inout OrderedURLSet,
@@ -199,7 +200,11 @@ enum HomeMeetingDeletion {
         let isPlainFolder = [audio.directoryURL.deletingLastPathComponent(), audio.directoryURL].allSatisfy {
             (try? fileManager.attributesOfItem(atPath: $0.path))?[.type] as? FileAttributeType == .typeDirectory
         }
-        guard holdsAudio || isPlainFolder else { return }
+        // Finder's own file and an interrupted copy's hidden one don't count.
+        let holdsOtherFiles = (try? fileManager.contentsOfDirectory(atPath: audio.directoryURL.path))?.contains {
+            $0 != ".DS_Store" && !($0.hasPrefix(".") && ["wav", "m4a"].contains(($0 as NSString).pathExtension))
+        } ?? true
+        guard holdsAudio || (isPlainFolder && !holdsOtherFiles) else { return }
         audioDirectoryURLs.insert(audio.directoryURL)
     }
 
