@@ -106,6 +106,7 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
     let hardwareHooks: HardwareHooks?
     private let clock: () -> TimeInterval
     private let macLooksAsleep: () -> Bool
+    private let screensAreOff: () -> Bool
 
     private var pinnedDeviceID: AudioDeviceID
     /// The device the live IOProc and listeners belong to. Differs from
@@ -184,6 +185,7 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
         hardwareHooks = nil
         clock = PinnedMicrophoneBufferRing.hostSecondsNow
         macLooksAsleep = { MacSleepState.looksAsleep() }
+        screensAreOff = { MacSleepState.screensAreOff() }
         queue.setSpecific(key: queueKey, value: true)
     }
 
@@ -192,7 +194,8 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
         configuration: Configuration = Configuration(),
         hardwareHooks: HardwareHooks,
         clock: @escaping () -> TimeInterval,
-        macLooksAsleep: @escaping () -> Bool = { false }
+        macLooksAsleep: @escaping () -> Bool = { false },
+        screensAreOff: (() -> Bool)? = nil
     ) {
         pinnedDeviceID = deviceID
         snapshotDeviceID = deviceID
@@ -200,6 +203,7 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
         self.hardwareHooks = hardwareHooks
         self.clock = clock
         self.macLooksAsleep = macLooksAsleep
+        self.screensAreOff = screensAreOff ?? macLooksAsleep
         queue.setSpecific(key: queueKey, value: true)
     }
 
@@ -734,6 +738,13 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
                 return
             }
             guard rebuildRetryAttempt < Self.rebuildRetryDelays.count else {
+                // No screen is lit: this may be a dark wake with the lid
+                // open. Wait for the wake again instead of failing the mic.
+                if screensAreOff() {
+                    rebuildRetryAttempt = 0
+                    rebuildRetryAt = clock() + Self.rebuildRetryDelays[0]
+                    return
+                }
                 fail("The microphone could not be restarted.")
                 return
             }

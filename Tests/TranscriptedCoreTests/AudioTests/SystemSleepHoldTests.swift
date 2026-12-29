@@ -17,9 +17,12 @@ final class SystemSleepHoldTests: XCTestCase {
         XCTAssertTrue(MacSleepState.looksAsleep(
             displays: [Display(isBuiltIn: false, isAsleep: true)], lidClosed: true
         ))
-        XCTAssertTrue(MacSleepState.looksAsleep(
+        XCTAssertTrue(MacSleepState.screensAreOff(
             displays: [Display(isBuiltIn: true, isAsleep: true)], lidClosed: false
         ))
+        XCTAssertFalse(MacSleepState.looksAsleep(
+            displays: [Display(isBuiltIn: true, isAsleep: true)], lidClosed: false
+        ), "Lid open with sleeping screens: a missed wake notice must still recover")
     }
 
     func testMacInUseLooksAwake() {

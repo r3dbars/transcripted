@@ -112,6 +112,9 @@ public final class CoreAudioSystemAudioCapture: SystemAudioCaptureEngine, @unche
     let defaultOutputListenerHooks: DefaultOutputListenerHooks?
     let clock: () -> TimeInterval
     let macLooksAsleep: () -> Bool
+    /// No screen is lit. A failed wake rebuild then waits for the wake
+    /// instead of spending retries that would end system audio.
+    let screensAreOff: () -> Bool
     /// Off-by-default per-second and route diagnostics (`CaptureTelemetry.swift`).
     let telemetryEnabled: Bool
     var signalTelemetry: CaptureSignalTelemetry?
@@ -130,16 +133,19 @@ public final class CoreAudioSystemAudioCapture: SystemAudioCaptureEngine, @unche
         defaultOutputListenerHooks = nil
         clock = { ProcessInfo.processInfo.systemUptime }
         macLooksAsleep = { MacSleepState.looksAsleep() }
+        screensAreOff = { MacSleepState.screensAreOff() }
         telemetryEnabled = CaptureTelemetryPreferences.isEnabled()
         queue.setSpecific(key: queueKey, value: true)
     }
     init(hardwareHooks: HardwareHooks, clock: @escaping () -> TimeInterval, telemetryEnabled: Bool = false,
          defaultOutputListenerHooks: DefaultOutputListenerHooks? = nil,
-         macLooksAsleep: @escaping () -> Bool = { false }) {
+         macLooksAsleep: @escaping () -> Bool = { false },
+         screensAreOff: (() -> Bool)? = nil) {
         self.hardwareHooks = hardwareHooks
         self.defaultOutputListenerHooks = defaultOutputListenerHooks
         self.clock = clock
         self.macLooksAsleep = macLooksAsleep
+        self.screensAreOff = screensAreOff ?? macLooksAsleep
         self.telemetryEnabled = telemetryEnabled
         queue.setSpecific(key: queueKey, value: true)
     }

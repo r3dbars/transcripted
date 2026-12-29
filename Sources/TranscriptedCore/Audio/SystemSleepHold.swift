@@ -6,24 +6,38 @@ import Foundation
 /// A closed MacBook keeps waking itself for background work (a "dark wake").
 /// macOS posts no wake notice for it and the audio hardware stays off, but the
 /// app runs and awake time adds up. Rebuilding capture then can only fail.
-enum MacSleepState {
+public enum MacSleepState {
     struct Display: Equatable {
         let isBuiltIn: Bool
         let isAsleep: Bool
     }
 
+    /// True when the lid is shut and no other screen is lit. With the lid
+    /// open, screens that went to sleep don't count: the Mac can be awake
+    /// with its displays off, and a missed wake notice must not hold capture
+    /// forever. A dark wake with the lid open reads as awake here; a wake
+    /// rebuild that then fails while no screen is lit waits again instead of
+    /// spending its retries (`screensAreOff`).
+    static func looksAsleep(displays: [Display], lidClosed: Bool) -> Bool {
+        lidClosed && screensAreOff(displays: displays, lidClosed: lidClosed)
+    }
+
     /// True when no screen is in use: all of them are off, or the lid is shut
     /// and nothing else is lit. A Mac with no display at all and no closed lid
     /// (a headless mini) reads as awake.
-    static func looksAsleep(displays: [Display], lidClosed: Bool) -> Bool {
+    static func screensAreOff(displays: [Display], lidClosed: Bool) -> Bool {
         let hasScreenInUse = displays.contains { display in
             !display.isAsleep && !(lidClosed && display.isBuiltIn)
         }
         return !hasScreenInUse && (lidClosed || !displays.isEmpty)
     }
 
-    static func looksAsleep() -> Bool {
+    public static func looksAsleep() -> Bool {
         looksAsleep(displays: onlineDisplays(), lidClosed: MacLidState.isClosed())
+    }
+
+    static func screensAreOff() -> Bool {
+        screensAreOff(displays: onlineDisplays(), lidClosed: MacLidState.isClosed())
     }
 
     private static func onlineDisplays() -> [Display] {
