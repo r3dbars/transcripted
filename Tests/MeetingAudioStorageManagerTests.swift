@@ -476,6 +476,12 @@ func testMeetingAudioStorageManager() async {
             }
             assertTrue(MeetingAudioArchiveResolver.currentRetranscriptionInput(forTranscript: copy, scanned: half) == nil,
                 "a freshly scanned copy can't be transcribed again from one side")
+            let imported = pending.appendingPathComponent("recording.wav")
+            try fm.copyItem(at: system, to: imported)
+            let importInput = MeetingRetranscriptionInput(micURL: nil, systemURL: imported)
+            assertEqual(MeetingAudioArchiveResolver.currentRetranscriptionInput(forTranscript: copy, scanned: importInput)?
+                .systemURL.lastPathComponent, "recording.wav", "an import holds every voice in one private file")
+            try fm.removeItem(at: imported)
             let copyArchive = makeAudioDirectory(for: copy)
             try fm.copyItem(at: system, to: copyArchive.appendingPathComponent("system_audio.wav"))
             try fm.removeItem(at: system)
