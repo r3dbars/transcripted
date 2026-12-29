@@ -57,7 +57,9 @@ extension MeetingAudioStorageManager {
             if stopOnCancellation, Task.isCancelled { return nil }
             guard let info = transcriptInfo(forAudioDirectory: MeetingArtifactRenamer.audioDirectoryURL(for: transcript),
                                             meetingsFolder: meetingsFolder, fileManager: fileManager) else {
-                guard fileManager.fileExists(atPath: transcript.path) else { return nil }
+                // lstat, so a broken link someone keeps here doesn't look moved.
+                var status = stat()
+                guard lstat(transcript.path, &status) == 0 else { return nil }
                 continue
             }
             matches[info.captureID, default: []].append((url: transcript, info: info))

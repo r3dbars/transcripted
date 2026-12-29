@@ -63,6 +63,11 @@ final class RecordingAudioArchiverTests: XCTestCase {
             archiveRoot: root.appendingPathComponent("audio"),
             pendingDirectory: pendingRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
         ))
+        // Failed meetings keep theirs straight in a private root.
+        XCTAssertThrowsError(try RecordingAudioArchiver.archive(
+            micURL: mic, systemURL: nil, transcriptURL: root.appendingPathComponent("meeting.md"),
+            archiveRoot: pendingRoot, archiveRootIsPrivate: true
+        ))
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: outside.path), [])
         XCTAssertTrue(fm.fileExists(atPath: mic.path))
     }

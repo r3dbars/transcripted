@@ -607,6 +607,7 @@ extension TranscriptionTaskManager {
                 systemURL: systemURL,
                 transcriptURL: transcriptURL,
                 archiveRoot: archiveRoot,
+                archiveRootIsPrivate: true,
                 fileManager: FailedAudioArchiveThreadProbe.fileManager()
             )
             AppLogger.pipeline.info("Retained failed meeting audio files", [

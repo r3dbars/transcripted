@@ -45,6 +45,13 @@ func testHomeMeetingDeletion() {
             let track = pending.appendingPathComponent("microphone.wav")
             try Data([1]).write(to: track)
             let fm = try FixtureTrashFileManager(meetingsRoot: root, pending: pending)
+            fm.unreadable = root
+            do {
+                _ = try HomeMeetingDeletion.trash(deletionItem(copy), fileManager: fm)
+                assertTrue(false, "an unreadable library can't show who else needs the audio")
+            } catch HomeMeetingDeletionError.libraryUnreadable { }
+            assertTrue(fm.fileExists(atPath: copy.path) && fm.fileExists(atPath: track.path), "so nothing is deleted")
+            fm.unreadable = nil
             _ = try HomeMeetingDeletion.trash(deletionItem(copy), fileManager: fm)
             assertFalse(fm.fileExists(atPath: copy.path), "the chosen copy goes")
             assertTrue(fm.fileExists(atPath: original.path), "the original isn't mistaken for a duplicate recording")
@@ -130,6 +137,15 @@ private final class FixtureTrashFileManager: FileManager, @unchecked Sendable {
     private let trashDirectory: URL
 
     private let pending: URL?
+    /// A folder whose listing fails, like a network library that dropped out.
+    var unreadable: URL?
+
+    override func contentsOfDirectory(
+        at url: URL, includingPropertiesForKeys keys: [URLResourceKey]?, options mask: DirectoryEnumerationOptions = []
+    ) throws -> [URL] {
+        if url.standardizedFileURL.path == unreadable?.standardizedFileURL.path { throw CocoaError(.fileReadUnknown) }
+        return try super.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: mask)
+    }
 
     init(meetingsRoot: URL, pending: URL? = nil) throws {
         self.pending = pending

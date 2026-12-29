@@ -13,6 +13,7 @@ enum RecordingAudioArchiver {
         transcriptURL: URL,
         archiveRoot: URL,
         pendingDirectory: URL? = nil,
+        archiveRootIsPrivate: Bool = false,
         fileManager: FileManager = .default
     ) throws -> RetainedRecordingAudio {
         guard micURL != nil || systemURL != nil else {
@@ -24,6 +25,8 @@ enum RecordingAudioArchiver {
             isDirectory: true
         )
         let directoryAlreadyExisted = fileManager.fileExists(atPath: directory.path)
+        // A library's own `audio` folder may be a link; private storage never is.
+        if archiveRootIsPrivate { try createUnlinkedDirectory(at: archiveRoot, fileManager: fileManager) }
         try createPrivateDirectory(at: directory, fileManager: fileManager)
 
         // Keep the library folder as the rename/migration anchor. Pending
@@ -31,12 +34,8 @@ enum RecordingAudioArchiver {
         func destination(_ source: URL, stem: String) throws -> URL {
             let ext = fileExtension(for: source)
             if let pendingDirectory, ext.lowercased() == "wav" {
-                // Playback, conversion and retention refuse a linked folder,
-                // so audio written through one would never be found again.
                 for folder in [pendingDirectory.deletingLastPathComponent(), pendingDirectory] {
-                    let existing = try? fileManager.attributesOfItem(atPath: folder.path)[.type] as? FileAttributeType
-                    guard existing == nil || existing == .typeDirectory else { throw CocoaError(.fileWriteFileExists) }
-                    try createPrivateDirectory(at: folder, fileManager: fileManager)
+                    try createUnlinkedDirectory(at: folder, fileManager: fileManager)
                 }
                 return pendingDirectory.appendingPathComponent(stem).appendingPathExtension("wav")
             }
@@ -121,6 +120,14 @@ enum RecordingAudioArchiver {
         try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temporary.path)
         try fileManager.moveItem(at: temporary, to: finalURL)
         return finalURL
+    }
+
+    /// Playback, conversion and retention refuse a linked private folder, so
+    /// audio written through one would never be found again.
+    private static func createUnlinkedDirectory(at url: URL, fileManager: FileManager) throws {
+        let existing = try? fileManager.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType
+        guard existing == nil || existing == .typeDirectory else { throw CocoaError(.fileWriteFileExists) }
+        try createPrivateDirectory(at: url, fileManager: fileManager)
     }
 
     private static func createPrivateDirectory(at url: URL, fileManager: FileManager) throws {

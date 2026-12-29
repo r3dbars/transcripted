@@ -325,11 +325,13 @@ func testMeetingAudioStorageManager() async {
         do {
             _ = try makeTranscript(named: "Meeting", in: root, ageDays: 10)
             let copy = try makeTranscript(named: "Copy", in: root, ageDays: 10)
+            try FileManager.default.createSymbolicLink(
+                at: root.appendingPathComponent("broken.md"), withDestinationURL: root.appendingPathComponent("gone.md"))
             let fm = RenameAfterListing(copy)
             assertTrue(MeetingAudioStorageManager.transcriptsByCaptureID(in: root, fileManager: fm) == nil,
                 "a star on the renamed one could be missed")
             assertEqual(MeetingAudioStorageManager.transcriptsByCaptureID(in: root, fileManager: fm)?.count, 2,
-                "control: the next pass sees both")
+                "the next pass sees both, whatever a broken link points at")
         } catch { assertTrue(false, "renamed transcript fixture failed: \(error)") }
     }
 
