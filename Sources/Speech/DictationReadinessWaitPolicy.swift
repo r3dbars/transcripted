@@ -13,6 +13,30 @@ enum DictationReadinessWaitAction: Equatable {
     case startRecoveryRecording
 }
 
+/// Allow two opens and a retry after the normal forced recovery. A ready
+/// format alone doesn't mean the headset can actually start recording.
+struct DictationBluetoothStartFailures {
+    private var lastInput: DictationAudioDevice?
+    private var failures = 0
+
+    mutating func shouldStop(
+        input: DictationAudioDevice?,
+        currentInput: DictationAudioDevice?,
+        failure: ParakeetStartRecordingFailureReason?
+    ) -> Bool {
+        // A deferred open has no failure reason. Never charge a new route
+        // for an attempt that was in flight during the switch.
+        guard failure != nil, let input, input == currentInput,
+              DictationInputDeviceSelectionPolicy.deviceClass(for: input) == "bluetooth" else {
+            self = Self()
+            return false
+        }
+        failures = lastInput == input ? failures + 1 : 1
+        lastInput = input
+        return failures >= 3
+    }
+}
+
 struct DictationReadinessWaitPolicy {
     private static let refreshesBeforeRecoveryStart = 4
     private static let startFailuresBeforeForcedRecovery = 2

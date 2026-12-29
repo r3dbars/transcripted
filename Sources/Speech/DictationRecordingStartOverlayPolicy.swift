@@ -145,6 +145,10 @@ struct DictationMicrophoneTimeoutPresentationPolicy {
             return "Built-in mic unavailable. Choose another input."
         }
 
+        if (routeContext["selected_input_class"] ?? routeContext["input_device_class"]) == "bluetooth" {
+            return "Bluetooth mic didn't start. Reconnect it or choose another mic."
+        }
+
         if startAttempts > 0, inputFormatReady {
             return "Mic didn't start. Try again or choose another input."
         }
