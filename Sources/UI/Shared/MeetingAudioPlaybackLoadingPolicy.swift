@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(TranscriptedCore)
+import TranscriptedCore
+#endif
 
 /// Which kept file and source a Meetings play request opens: recompressed
 /// and moved files, the open-vs-conversion race, and the source a transcript
@@ -76,13 +79,13 @@ extension MeetingAudioArchiveResolver {
         // The mix carries both sides on its own.
         let isMix = systemURL.deletingPathExtension().lastPathComponent == playbackStem
         guard micURL != nil || isMix || (input.micURL == nil && scanned.micURL == nil) else { return nil }
-        // A private system track with no mic may be half of a meeting whose mic was
-        // already converted into another copy's folder. A meeting that really
-        // has no mic works again once this track reaches the library.
-        func folder(_ url: URL) -> String { url.standardizedFileURL.resolvingSymlinksInPath().path }
-        let isPrivate = folder(systemURL.deletingLastPathComponent().deletingLastPathComponent()) == folder(MeetingStoragePaths.pendingAudioRoot)
-        let isSystemTrack = systemURL.deletingPathExtension().lastPathComponent == systemStem
-        guard micURL != nil || !isPrivate || !isSystemTrack else { return nil }
+        // With only the other people's track left, transcribing again would
+        // erase this person's words. A conflicted copy can end up here when the
+        // mic went to the original's folder.
+        if micURL == nil, systemURL.deletingPathExtension().lastPathComponent == systemStem {
+            guard let markdown = try? String(contentsOf: transcriptURL, encoding: .utf8),
+                  !TranscriptFrontmatterDialogue.bracketedLines(in: markdown).contains("] [Mic/") else { return nil }
+        }
         return MeetingRetranscriptionInput(micURL: micURL, systemURL: systemURL)
     }
 }

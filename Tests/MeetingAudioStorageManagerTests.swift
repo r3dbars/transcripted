@@ -485,8 +485,24 @@ func testMeetingAudioStorageManager() async {
             let copyArchive = makeAudioDirectory(for: copy)
             try fm.copyItem(at: system, to: copyArchive.appendingPathComponent("system_audio.wav"))
             try fm.removeItem(at: system)
-            assertTrue(MeetingAudioArchiveResolver.currentRetranscriptionInput(forTranscript: copy, scanned: half) != nil,
-                "a meeting saved with only system audio still can")
+            assertTrue(MeetingAudioArchiveResolver.currentRetranscriptionInput(forTranscript: copy, scanned: half) == nil,
+                "nor once that side reached its own folder")
+            // The saved v2 format keeps no utterance counts, only the rows.
+            for (row, allowed) in [("[00:00] **You:** Hello.", false), ("[00:00] **System/Speaker 1:** Hello.", true)] {
+                try """
+                ---
+                capture_id: "\(id.uuidString)"
+                capture_type: meeting
+                format_version: 2
+                ---
+
+                ## Transcript
+
+                \(row)
+                """.write(to: copy, atomically: true, encoding: .utf8)
+                assertEqual(MeetingAudioArchiveResolver.currentRetranscriptionInput(forTranscript: copy, scanned: half) != nil, allowed,
+                    "only a meeting without this person's words can use system audio alone: \(row)")
+            }
             try fm.removeItem(at: promoted)
             assertTrue(MeetingAudioArchiveResolver.currentRetranscriptionInput(forTranscript: transcript, scanned: scanned) == nil,
                 "a missing mic stops the request instead of dropping that side")
