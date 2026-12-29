@@ -7,6 +7,7 @@ import SwiftUI
 /// snapshot the page already loads, so opening the page scans nothing new.
 struct AgentSourcesSection: View {
     @ObservedObject var viewModel: SearchSettingsViewModel
+    @AppStorage(NotchIslandPreferences.sharesLiveTranscriptKey) private var liveSharingID: String?
 
     private var snapshotLoaded: Bool { viewModel.snapshot != nil }
     private var indexUnreadable: Bool { viewModel.snapshot == nil && viewModel.snapshotLoadErrorMessage != nil }
@@ -21,6 +22,14 @@ struct AgentSourcesSection: View {
                 writingCard
             }
             .fixedSize(horizontal: false, vertical: true)
+
+            if viewModel.hasLoadedSources, viewModel.sources.meetings,
+               liveSharingID.flatMap(UUID.init(uuidString:)) != nil {
+                Text("Agents can also read live meetings. Turning off Meetings turns off live sharing too.")
+                    .font(LibraryTokens.meta)
+                    .foregroundStyle(LibraryTokens.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             writingFollowUp
         }

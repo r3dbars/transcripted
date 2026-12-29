@@ -78,6 +78,7 @@ final class SearchSettingsViewModel: ObservableObject {
     let writingCardModel: WritingCaptureCardModel
     private let bridge: SearchIndexBridge
     private let supportRoot: URL
+    private let userDefaults: UserDefaults
 
     private var cancellables: Set<AnyCancellable> = []
     private var sourcesLoadTask: Task<Void, Never>?
@@ -99,12 +100,14 @@ final class SearchSettingsViewModel: ObservableObject {
         writingController: WritingController,
         modelController: AgentSearchModelController? = nil,
         bridge: SearchIndexBridge? = nil,
-        supportRoot: URL = FileManager.default.transcriptedAppSupportRootURL
+        supportRoot: URL = FileManager.default.transcriptedAppSupportRootURL,
+        userDefaults: UserDefaults = .standard
     ) {
         self.modelController = modelController ?? .shared
         self.writingCardModel = WritingCaptureCardModel.shared(for: writingController)
         self.bridge = bridge ?? SearchIndexBridge.forSupportRoot(supportRoot)
         self.supportRoot = supportRoot
+        self.userDefaults = userDefaults
         self.writingCaptureEnabled = writingCardModel.isEnabled
     }
 
@@ -313,6 +316,9 @@ final class SearchSettingsViewModel: ObservableObject {
     func setMeetingsEnabled(_ enabled: Bool) {
         guard hasLoadedSources else { return }
         guard sources.meetings != enabled else { return }
+        // Withdraw live access before the background save. Turning the source
+        // back on only restores saved meetings until the person opts in again.
+        if !enabled { NotchIslandPreferences.setSharesLiveTranscript(false, userDefaults: userDefaults) }
         sources.meetings = enabled
         persistSourcesAndUpdateUI(turnedOnKind: enabled ? "meeting" : nil)
     }
@@ -500,6 +506,17 @@ final class SearchSettingsViewModel: ObservableObject {
                 self.writingDeleteFailed = failed
             }
             .store(in: &cancellables)
+    }
+
+    /// The live switch in Advanced uses the same stricter check as the reader,
+    /// serialized behind any earlier edits in Agent.
+    static func liveMeetingsAllowed() async -> Bool {
+        await withCheckedContinuation { continuation in
+            sourcesSaveQueue.async {
+                let root = FileManager.default.transcriptedAppSupportRootURL
+                continuation.resume(returning: LiveTranscriptAccess.meetingsAllowed(root))
+            }
+        }
     }
 
     private func loadPersistedSources() {

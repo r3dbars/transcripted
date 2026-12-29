@@ -26,6 +26,7 @@ func registerToolHandlers(
             time: .live(),
             sources: sources(),
             dictionaryLocation: liveDictionaryLocation,
+            liveReader: LiveTranscriptReader.resolve(),
             activity: activity
         )
     }
@@ -35,8 +36,8 @@ func registerToolHandlers(
 /// `search_meetings` counts as the `search` call it now is. Only the live
 /// server passes the real `dictionaryLocation`; the default refuses, so a test
 /// that dispatches `add_dictionary_words` can never reach the app's dictionary.
-/// The same goes for `activity`: only the live server passes a recorder, so no
-/// test writes the user's agent activity log.
+/// Likewise only the live server passes a real activity recorder and live
+/// reader. Resolve the latter only for an allowed live_transcript request.
 func dispatchToolCall(
     params incoming: CallTool.Parameters,
     index: TranscriptIndex,
@@ -44,6 +45,7 @@ func dispatchToolCall(
     time: MCPTimeContext,
     sources: MCPSearchSourcesConfig = .allEnabled,
     dictionaryLocation: DictionaryLocationProvider = noDictionaryLocation,
+    liveReader: @autoclosure () -> LiveTranscriptReader? = nil,
     activity: AgentActivityRecording = NoAgentActivityRecorder()
 ) -> CallTool.Result {
     if let guidance = RemovedTools.guidance(for: incoming.name) {
@@ -73,6 +75,14 @@ func dispatchToolCall(
                     return turnedOff("Meetings are turned off in Transcripted › Agent.")
                 }
                 return try handleReadMeeting(params: params, meetingDirs: directories.meetingDirs, time: time)
+            case "live_transcript":
+                guard sources.meetings else {
+                    return turnedOff("Meetings are turned off in Transcripted › Agents.")
+                }
+                return handleLiveTranscript(
+                    params: params, reader: liveReader(), meetingsFolder: directories.meetingsDir,
+                    time: time, turnedOff: turnedOff
+                )
             case "list_dictations":
                 guard sources.dictations else {
                     return turnedOff("Dictations are turned off in Transcripted › Agent.")

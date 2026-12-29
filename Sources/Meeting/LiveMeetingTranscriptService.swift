@@ -25,9 +25,16 @@ final class LiveMeetingTranscriptService {
     private var lastDelivery: (enabled: Bool, epoch: UInt64)?
     private var captionsStatusWatch: AnyCancellable?
     private var captionsSetting = NotchIslandPreferences.showsLiveTranscript()
+    private var sharingID = NotchIslandPreferences.liveTranscriptSharingID()
+    private let publisher: LiveMeetingAgentPublisher? = AutomatedLaunchEnvironment.isActive()
+        ? nil : LiveMeetingAgentPublisher(root: { FileManager.default.transcriptedAppSupportRootURL })
     private var settingsObserver: NSObjectProtocol?
 
     private init() {
+        LiveMeetingCaptions.shared.onCaption = { [weak self] id, track, text, committed in
+            guard let self, self.sharingID != nil else { return }
+            self.publisher?.receive(recording: id, track: track, text: text, committed: committed)
+        }
         // Captions that fail to load stop needing audio.
         captionsStatusWatch = LiveMeetingCaptions.shared.$status
             .removeDuplicates()
@@ -48,7 +55,8 @@ final class LiveMeetingTranscriptService {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     let setting = NotchIslandPreferences.showsLiveTranscript()
-                    guard setting != self.captionsSetting else { return }
+                    guard setting != self.captionsSetting ||
+                          self.sharingID != NotchIslandPreferences.liveTranscriptSharingID() else { return }
                     self.captionsSetting = setting
                     self.refreshCaptions()
                     if setting {
@@ -90,9 +98,25 @@ final class LiveMeetingTranscriptService {
     /// for the recording in progress. Safe to call any time.
     func refreshCaptions() {
         let captions = LiveMeetingCaptions.shared
+        let grant = NotchIslandPreferences.liveTranscriptSharingID()
+        if sharingID != grant {
+            publisher?.revoke()
+            sharingID = grant
+            // A recognizer may hold seconds of audio queued before opt-in.
+            // Start fresh without publishing any prior turns or partials.
+            if grant != nil {
+                setDelivery(false)
+                previewEpoch &+= 1
+                captions.stop()
+            }
+        }
         let wanted = state == "recording" && NotchIslandPreferences.showsLiveTranscript()
         if wanted, let sessionID, captionsYield != nil {
-            captions.start(sessionID: sessionID, capturesSystemAudio: captionsCaptureSystemAudio,
+            if let grant {
+                publisher?.start(recording: sessionID, consent: grant, capturesSystemAudio: captionsCaptureSystemAudio)
+            }
+            captions.start(sessionID: sessionID, previewEpoch: previewEpoch,
+                           capturesSystemAudio: captionsCaptureSystemAudio,
                            shouldYield: captionsYieldFlag)
         } else if !wanted {
             captions.stop()
@@ -115,16 +139,28 @@ final class LiveMeetingTranscriptService {
 
     /// Live PCM flows while the island's live transcript wants it.
     private func updateDelivery() {
+        if state == "recording", LiveMeetingCaptions.shared.status == .unavailable, let sessionID {
+            publisher?.resolve(recording: sessionID, savedMeeting: nil)
+        }
         setDelivery(state == "recording" && LiveMeetingCaptions.shared.isActive)
     }
 
-    func finishCapture(sessionID: UUID) {
+    func finishCapture(sessionID: UUID, awaitingSave: Bool) {
         guard self.sessionID == sessionID else { return }
         setDelivery(false)
         LiveMeetingCaptions.shared.stop(sessionID: sessionID)
+        if awaitingSave {
+            publisher?.stop(recording: sessionID)
+        } else {
+            publisher?.resolve(recording: sessionID, savedMeeting: nil)
+        }
         captionsYieldWatch = nil
         captionsYield = nil
         state = "finished"
+    }
+
+    func resolve(sessionID: UUID, savedMeeting: StyledMeetingTranscript?) {
+        publisher?.resolve(recording: sessionID, savedMeeting: savedMeeting)
     }
 
     /// Invoked on Core's bounded live-delivery worker, not an audio callback.
@@ -133,6 +169,7 @@ final class LiveMeetingTranscriptService {
         let rate = buffer.format.sampleRate
         guard rate.isFinite, rate >= 8_000, rate <= 192_000 else { return }
         let resampled = AudioResampler.resample(samples, from: rate, to: 16_000)
-        LiveMeetingCaptions.inlet.offer(resampled, track: source == .microphone ? .microphone : .system)
+        LiveMeetingCaptions.inlet.offer(resampled, track: source == .microphone ? .microphone : .system,
+                                        previewEpoch: previewEpoch)
     }
 }

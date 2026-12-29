@@ -38,7 +38,7 @@ extension MeetingSessionController {
         isMicBoostPromptVisible = false
         let recordingSnapshot = makeRecordingStopSnapshot()
         finishAutoStartedRecording(cancelReason: reason)
-        clearActiveRecordingIdentity(keepingForStopTeardown: true)
+        clearActiveRecordingIdentity(.discard)
         // Discarded: the call-app names go with the audio.
         callSpeakerNames.discard(recordingStartedAt: recordingSnapshot.recordingStartedAt)
 

@@ -141,6 +141,17 @@ Quit Anyway); logout, restart and shutdown go ahead and lose that entry.
 
 ## Meetings
 
+With live sharing enabled, provisional words stay under
+`~/Library/Application Support/Transcripted/LiveMeetings.noindex/` (0700,
+files 0600). Each session has its own append-only text file and a small
+snapshot for drafts and progress. These files stay outside the capture
+library and search index. The session stays readable while the final
+transcript is being made. Once saved, only a reference to that meeting
+remains for follow-ups. The running app keeps up to 16 of these references
+until sharing is revoked or the app quits. Discard, failure or revocation removes the live
+text. A crash releases the session lock so reads stop immediately. The
+next launch removes abandoned files.
+
 Meeting captures live under:
 
 - root: `<capture-library>/meetings/`

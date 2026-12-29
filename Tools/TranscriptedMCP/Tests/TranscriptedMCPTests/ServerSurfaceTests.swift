@@ -22,6 +22,7 @@ final class ServerSurfaceTests: XCTestCase {
         let text = ServerInstructions.text
         for needle in [
             "search", "recent_context", "who_is", "speaker", "read_meeting", "status",
+            "live_transcript", "session_id", "cursor", "final_filename",
             "\"You\" is the user", "Speaker 2", "Quick notes", "match_quality", "missing_terms",
             "does not prove", "offset", "paraphrase",
         ] {
@@ -29,9 +30,9 @@ final class ServerSurfaceTests: XCTestCase {
         }
     }
 
-    func testToolNamesAreUnchanged() {
+    func testAdvertisedToolNames() {
         XCTAssertEqual(ToolCatalog.tools.map(\.name), [
-            "list_meetings", "read_meeting", "list_dictations", "read_dictation", "list_writing",
+            "list_meetings", "read_meeting", "live_transcript", "list_dictations", "read_dictation", "list_writing",
             "read_writing", "search", "recent_context", "who_is", "add_dictionary_words", "status",
         ])
     }

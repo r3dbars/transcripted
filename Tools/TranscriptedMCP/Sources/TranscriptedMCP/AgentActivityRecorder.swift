@@ -151,7 +151,7 @@ enum AgentActivityEntryBuilder {
         "list_meetings", "read_meeting", "list_dictations", "read_dictation",
         "list_writing", "read_writing", "search", "recent_context", "who_is",
     ]
-    private static let loggedTools: Set<String> = captureTools.union(["status", "add_dictionary_words"])
+    private static let loggedTools: Set<String> = captureTools.union(["status", "add_dictionary_words", "live_transcript"])
     private static let readTools: [String: String] = [
         "read_meeting": "meeting", "read_dictation": "dictation", "read_writing": "writing",
     ]

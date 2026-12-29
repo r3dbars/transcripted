@@ -4,7 +4,7 @@
   "display_name": "Transcripted",
   "version": "0.0.0",
   "description": "Search over the meetings, dictations and writing saved by the Transcripted Mac app, plus asking to add words to its custom dictionary (you approve them in the app).",
-  "long_description": "Transcripted is a free, open source Mac app that records meetings and dictation and saves them as local Markdown files. This extension lets Claude search and read those files: find what was said, who said it, decisions and action items. It runs on your Mac and only reads, except that it can ask to add words to your Transcripted custom dictionary; nothing is added until you press Add in the Transcripted app. It uploads nothing on its own: Claude sees only the search results and transcript text it asks for, the same way it sees anything else in your conversation. Audio never leaves your Mac. Install the Transcripted app first from https://transcripted.app so there is something to search.",
+  "long_description": "Transcripted is a free, open source Mac app that records meetings and dictation and saves them as local Markdown files. With live sharing enabled, Claude can also read provisional words during a meeting. This extension lets Claude search and read saved files: find what was said, who said it, decisions and action items. It runs on your Mac and only reads, except that it can ask to add words to your Transcripted custom dictionary; nothing is added until you press Add in the Transcripted app. It uploads nothing on its own: Claude sees only the search results and transcript text it asks for, the same way it sees anything else in your conversation. Audio never leaves your Mac. Install the Transcripted app first from https://transcripted.app so there is something to search.",
   "author": {
     "name": "r3dbars",
     "url": "https://github.com/r3dbars"
@@ -28,6 +28,7 @@
   "tools": [
     { "name": "list_meetings", "description": "List saved meetings, newest first, with speakers, duration and word count." },
     { "name": "read_meeting", "description": "Read a meeting transcript, paged for long meetings." },
+    { "name": "live_transcript", "description": "Read the provisional transcript of a shared meeting and follow it to its saved transcript." },
     { "name": "list_dictations", "description": "List dictation days with entry counts, apps and entry titles." },
     { "name": "read_dictation", "description": "Read a dictation day or a single entry." },
     { "name": "list_writing", "description": "List writing days with entry counts, apps and entry titles." },

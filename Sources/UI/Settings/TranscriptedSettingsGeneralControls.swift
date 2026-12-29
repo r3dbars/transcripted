@@ -262,24 +262,55 @@ struct MeetingMicMuteControlRow: View {
     }
 }
 
-/// Settings › Advanced › Meetings: "Live meeting words", off by default.
-/// While on, a recording meeting transcribes live on this Mac and the
-/// island's hover shows the rolling transcript.
-struct LiveMeetingWordsRow: View {
+struct LiveMeetingTranscriptionRows: View {
     @AppStorage(NotchIslandPreferences.showsLiveTranscriptKey)
     private var showsLiveTranscript = false
+    @AppStorage(NotchIslandPreferences.sharesLiveTranscriptKey)
+    private var sharingID: String?
+    @State private var meetingsEnabled = false
+
+    private var sharingHelp: String {
+        if !showsLiveTranscript { return "Turn on real-time meeting transcription first." }
+        if !meetingsEnabled { return "Turn on Meetings in Agents first." }
+        return "Any connected agent can read what’s been said so far and may send it to its provider."
+    }
 
     var body: some View {
         GeneralToggleRow(
-            title: "Live meeting words",
-            isOn: $showsLiveTranscript,
-            help: "Show a rolling live transcript in the notch while recording a meeting.",
+            title: "Real-time meeting transcription",
+            isOn: Binding(
+                get: { showsLiveTranscript },
+                set: { NotchIslandPreferences.setShowsLiveTranscript($0) }
+            ),
+            help: "Hover over the island to read and copy the call so far. Sharing with agents is optional.",
             info: GeneralInfo(
-                title: "Live meeting words",
-                message: "Hover the island during a meeting to read and copy what's been said so far. It runs on this Mac. The saved meeting is still transcribed again, with names, after you stop."
+                title: "Real-time meeting transcription",
+                message: "Read and copy the conversation while you record. This runs on your Mac and uses more battery. After you stop, Transcripted makes a fresh transcript with speaker names. Turning this off also turns off live sharing."
             ),
             automationIdentifier: "transcripted.settings.advanced.live-meeting-words"
         )
+
+        GeneralToggleRow(
+            title: "Allow connected agents to read live meetings",
+            isOn: Binding(
+                get: { showsLiveTranscript && meetingsEnabled && sharingID.flatMap(UUID.init(uuidString:)) != nil },
+                set: { NotchIslandPreferences.setSharesLiveTranscript($0 && meetingsEnabled) }
+            ),
+            help: sharingHelp,
+            info: GeneralInfo(
+                title: "Allow connected agents to read live meetings",
+                message: "With Meetings on in Agents, any connected agent can read the provisional transcript and may send it to its provider. This includes calls you later discard. Turning sharing off stops new reads. It can’t take back words already sent."
+            ),
+            automationIdentifier: "transcripted.settings.advanced.share-live-meetings",
+            isEnabled: showsLiveTranscript && meetingsEnabled
+        )
+        .help(sharingHelp)
+        .task(id: showsLiveTranscript) {
+            guard showsLiveTranscript else { return }
+            let allowed = await SearchSettingsViewModel.liveMeetingsAllowed()
+            guard !Task.isCancelled else { return }
+            meetingsEnabled = allowed
+        }
     }
 }
 

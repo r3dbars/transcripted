@@ -116,7 +116,7 @@ public struct AgentActivityEntry: Codable, Equatable, Sendable {
     /// The source a tool reads on its own, or nil for tools that span them.
     public static func source(ofTool tool: String) -> String? {
         switch tool {
-        case "list_meetings", "read_meeting", "who_is": return "meeting"
+        case "live_transcript", "list_meetings", "read_meeting", "who_is": return "meeting"
         case "list_dictations", "read_dictation": return "dictation"
         case "list_writing", "read_writing": return "writing"
         default: return nil

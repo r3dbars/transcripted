@@ -137,7 +137,7 @@ build_app_swiftc_args() {
     # These CaptureKit files are shared with the MCP helper and the CLI; the
     # app compiles the same files into its own module.
     local shared
-    for shared in CaptureLibraryPathSafety CustomDictionaryFormat CustomDictionaryRequests CustomDictionaryTransaction AgentActivityLog; do
+    for shared in CaptureLibraryPathSafety CustomDictionaryFormat CustomDictionaryRequests CustomDictionaryTransaction AgentActivityLog LiveTranscriptStorage; do
         APP_SOURCE_FILES+=("Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/$shared.swift")
     done
 

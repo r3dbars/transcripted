@@ -321,3 +321,46 @@ func frontmatterMeetingTitles(for filenames: [String], meetingDirs: [URL]) -> [S
     }
     return titles
 }
+
+// MARK: - live_transcript
+
+func handleLiveTranscript(
+    params: CallTool.Parameters, reader: LiveTranscriptReader?, meetingsFolder: URL,
+    time: MCPTimeContext, turnedOff: (String) -> CallTool.Result
+) -> CallTool.Result {
+    // A malformed continuation must never become a request for the current
+    // meeting. In particular, don't coerce a number or drop a blank ID.
+    do {
+        let arguments = params.arguments ?? [:]
+        let allowed = ToolCatalog.argumentNames(for: params.name) ?? []
+        guard arguments.keys.allSatisfy({ allowed.contains($0) || ToolArguments.isHostAdded($0) }) else {
+            throw ToolInputError("live_transcript accepts only session_id and cursor.")
+        }
+        func token(_ key: String) throws -> String? {
+            guard let value = arguments[key] else { return nil }
+            guard case .string(let text) = value, !ToolArguments.isNotGiven(value) else {
+                throw ToolInputError("\(key) must be a nonempty string from live_transcript.")
+            }
+            return text
+        }
+        let sessionID = try token("session_id")
+        let cursor = try token("cursor")
+        guard let reader else { throw LiveTranscriptError.disabled }
+        var page = try reader.read(meetingsFolder: meetingsFolder, sessionID: sessionID, cursor: cursor)
+        page.updatedAt = time.localTimestamp(page.updatedAt)
+        return textResult(String(decoding: try JSONEncoder.pretty.encode(page), as: UTF8.self))
+    } catch let error as ToolInputError {
+        return invalidInputResult(error)
+    } catch let error as LiveTranscriptError {
+        switch error {
+        case .disabled, .meetingsDisabled:
+            return turnedOff(error.localizedDescription)
+        case .invalidSession, .invalidCursor:
+            return invalidAgentCaptureQueryInputResult(error.localizedDescription)
+        default:
+            return emptyOrMissingAgentCaptureQueryResult(error.localizedDescription)
+        }
+    } catch {
+        return textResult("Couldn’t read the live transcript.", isError: true)
+    }
+}

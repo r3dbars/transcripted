@@ -26,17 +26,39 @@ enum NotchIslandPreferences {
         !toMuted || meetingMicMuteControlEnabled(userDefaults: userDefaults)
     }
 
-    /// "Live meeting words": a recording meeting transcribes live, on this
-    /// Mac, so hovering the island shows the conversation so far. Off by
-    /// default (unset reads false): it runs two streaming models for the
-    /// whole call. The saved transcript is unaffected.
-    static let showsLiveTranscriptKey = "notchIslandShowsLiveTranscript"
+    /// Local display keeps the original preference. Sharing needs a separate opt-in.
+    static let showsLiveTranscriptKey = LiveTranscriptAccess.captionsKey
+    static let sharesLiveTranscriptKey = LiveTranscriptAccess.sharingKey
 
     static func showsLiveTranscript(userDefaults: UserDefaults = .standard) -> Bool {
         userDefaults.bool(forKey: showsLiveTranscriptKey)
     }
 
     static func setShowsLiveTranscript(_ shows: Bool, userDefaults: UserDefaults = .standard) {
-        userDefaults.set(shows, forKey: showsLiveTranscriptKey)
+        if !shows || !showsLiveTranscript(userDefaults: userDefaults) {
+            setSharesLiveTranscript(false, userDefaults: userDefaults)
+        }
+        userDefaults.setIfChanged(shows, forKey: showsLiveTranscriptKey)
+    }
+
+    /// Each opt-in has its own ID so even a quick off-on can't restore access
+    /// to a previous transcript while the old files are being cleaned up.
+    static func liveTranscriptSharingID(userDefaults: UserDefaults = .standard) -> UUID? {
+        guard showsLiveTranscript(userDefaults: userDefaults),
+              let value = userDefaults.string(forKey: sharesLiveTranscriptKey) else { return nil }
+        return UUID(uuidString: value)
+    }
+
+    static func sharesLiveTranscript(userDefaults: UserDefaults = .standard) -> Bool {
+        liveTranscriptSharingID(userDefaults: userDefaults) != nil
+    }
+
+    static func setSharesLiveTranscript(_ shares: Bool, userDefaults: UserDefaults = .standard) {
+        guard shares, showsLiveTranscript(userDefaults: userDefaults) else {
+            userDefaults.removeObjectIfPresent(forKey: sharesLiveTranscriptKey)
+            return
+        }
+        guard !sharesLiveTranscript(userDefaults: userDefaults) else { return }
+        userDefaults.set(UUID().uuidString, forKey: sharesLiveTranscriptKey)
     }
 }

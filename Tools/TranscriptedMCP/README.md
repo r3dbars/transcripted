@@ -8,7 +8,7 @@ For Claude Desktop users, the best setup is inside the app:
 
 1. Open Transcripted.
 2. Open Settings.
-3. Go to `Agent`.
+3. Go to `Agents`.
 4. Click `Connect` on the Claude Desktop row.
 5. Restart Claude Desktop.
 
@@ -17,9 +17,9 @@ runs a local self-test.
 
 ## Tools
 
-The server exposes 11 tools, 10 of them read-only:
+The server exposes 12 tools, 11 of them read-only.
 
-- Meetings: `list_meetings`, `read_meeting`
+- Meetings: `list_meetings`, `read_meeting`, `live_transcript` (opt-in)
 - Dictations: `list_dictations`, `read_dictation`
 - Writing (opt-in): `list_writing`, `read_writing`
 - Cross-capture & lookup: `search` (meetings, dictations, and writing in one ranked list; plain questions or key words; with the search model installed it ranks by meaning plus a small bonus for the query's words, so reworded questions find their capture, and without it by word matching: any content word matches, items that hold more of them together, and rarer ones, rank higher; `match_quality`, `score`, `similarity` and `missing_terms` tell a real match from a partial one; `mode: "lexical"` is words only, `mode: "semantic"` meaning only), `recent_context`, `who_is` (named meeting speakers only), `status`
@@ -30,6 +30,23 @@ this is and which tool fits which question. Every tool has a title and is
 marked idempotent, non-destructive, and closed-world; every tool but
 `add_dictionary_words` is also marked read-only, so hosts can ask before it
 runs.
+
+## During a meeting
+
+Turn on **Real-time meeting transcription** and **Allow connected agents to
+read live meetings** in Transcripted. Meetings must also be enabled in Agents.
+Restart the connected client after installing a new helper.
+
+For “summarize the call so far”, call `live_transcript` with `{}`. Keep the
+returned `session_id` for follow-ups. Send it with the `cursor` for new
+`text`, paging while `has_more` is true. Replace `tentative` on each update
+and check `updated_at` for freshness. “You” and “Others” identify the mic
+and system tracks. Don't assume which person spoke.
+
+After recording stops, the same session remains readable while transcribing.
+When `status` is `final`, pass `final_filename` to `read_meeting`. If that
+meeting is unavailable, say so. Never substitute the newest saved meeting.
+Turning sharing off prevents new reads. A client may retain earlier replies.
 
 ## Adding dictionary words
 

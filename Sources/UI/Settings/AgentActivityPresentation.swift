@@ -99,6 +99,8 @@ enum AgentActivityPresentation {
             return listTitle("Listed writing", summary)
         case "read_meeting":
             return attempted ? "Tried to read a meeting" : "Read a meeting"
+        case "live_transcript":
+            return attempted ? "Tried to read a live transcript" : "Checked the live transcript"
         case "read_dictation":
             return attempted ? "Tried to read a dictation day" : "Read a dictation day"
         case "read_writing":
@@ -121,7 +123,7 @@ enum AgentActivityPresentation {
         if entry.failed { return "Didn't go through" }
         guard let total = entry.resultCount else { return nil }
         // A read's title already says what it read.
-        if entry.tool.hasPrefix("read_") { return nil }
+        if entry.tool.hasPrefix("read_") || entry.tool == "live_transcript" { return nil }
         guard total > 0 else {
             return entry.tool == "search" || entry.tool.hasPrefix("list_") || entry.tool == "recent_context" || entry.tool == "who_is"
                 ? "Nothing matched"
