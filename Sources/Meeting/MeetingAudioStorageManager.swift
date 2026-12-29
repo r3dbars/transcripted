@@ -41,7 +41,7 @@ enum MeetingAudioStorageManager {
             in: meetingsFolder, retentionWindow: .never, converter: converter,
             pendingRoot: pendingRoot, playbackMixStagingDirectory: playbackMixStagingDirectory)
         setLibraryMigrationActive(true)
-        return pendingOwners(in: meetingsFolder, pendingRoot: pendingRoot, fileManager: .default).count
+        return unfinishedMeetingCount(in: meetingsFolder, pendingRoot: pendingRoot, fileManager: .default)
     }
 
     /// `retiring` is the old library, passed once the app switched away from it.

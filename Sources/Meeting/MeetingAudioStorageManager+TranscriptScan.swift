@@ -43,6 +43,17 @@ extension MeetingAudioStorageManager {
         }
     }
 
+    /// Meetings in this folder that still have private audio, including any
+    /// that can't convert yet because a copy of them can't be read.
+    static func unfinishedMeetingCount(in meetingsFolder: URL, pendingRoot: URL, fileManager: FileManager) -> Int {
+        guard isSafeNonSymlinkDirectory(pendingRoot, fileManager: fileManager) else { return 0 }
+        let pendingIDs = Set(((try? fileManager.contentsOfDirectory(atPath: pendingRoot.path)) ?? [])
+            .compactMap(UUID.init(uuidString:)))
+        guard !pendingIDs.isEmpty else { return 0 }
+        guard let list = transcriptsByCaptureID(in: meetingsFolder, fileManager: fileManager) else { return pendingIDs.count }
+        return pendingIDs.filter { list.byID[$0] != nil }.count
+    }
+
     struct TranscriptList {
         var byID: [UUID: [(url: URL, info: TranscriptInfo)]] = [:]
         var unreadable: [URL] = []

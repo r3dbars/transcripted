@@ -246,6 +246,9 @@ func testMeetingAudioStorageManager() async {
             try? fm.removeItem(at: staging)
         }
         do {
+            // A retired library is compared with the current one, so stop here
+            // unless that is the test container's.
+            _ = try isolatedPendingAudioRoot()
             let meetings = old.appendingPathComponent("meetings", isDirectory: true)
             try fm.createDirectory(at: meetings, withIntermediateDirectories: true)
             let transcript = try makeTranscript(named: "Meeting", in: meetings, ageDays: 10)
@@ -408,6 +411,34 @@ func testMeetingAudioStorageManager() async {
                 assertEqual(fm.fileExists(atPath: mic.path), !converts, "an unfinished recording stays private")
             }
         } catch { assertTrue(false, "library copy fixture failed: \(error)") }
+    }
+
+    await runSuite("A library copy counts a meeting that waits on an unreadable copy") {
+        let fm = FileManager.default
+        let root = makeMeetingAudioStorageTestDirectory()
+        let staging = makeMeetingAudioStorageTestDirectory()
+        let copy = root.appendingPathComponent("Meeting 2.md")
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy.path)
+            try? fm.removeItem(at: root)
+            try? fm.removeItem(at: staging)
+        }
+        do {
+            let transcript = try makeTranscript(named: "Meeting", in: root, ageDays: 10)
+            let values = try TranscriptFrontmatter.readValues(from: transcript) ?? [:]
+            guard let id = TranscriptFrontmatter.captureID(in: values) else { throw CocoaError(.fileReadCorruptFile) }
+            try fm.copyItem(at: transcript, to: copy)
+            try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: copy.path)
+            let mic = staging.appendingPathComponent("\(id.uuidString)/microphone.wav")
+            try fm.createDirectory(at: mic.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try writeFloatWAV(samples: Array(repeating: 0.1, count: 96_000), to: mic)
+            let unfinished = await MeetingAudioStorageManager.beginLibraryCopy(
+                from: root, pendingRoot: staging,
+                playbackMixStagingDirectory: root.appendingPathComponent("mix", isDirectory: true))
+            MeetingAudioStorageManager.setLibraryMigrationActive(false)
+            assertEqual(unfinished, 1, "the waiting meeting is reported")
+            assertTrue(fm.fileExists(atPath: mic.path), "its audio stays private")
+        } catch { assertTrue(false, "unreadable copy fixture failed: \(error)") }
     }
 
     await runSuite("Transcribe again and playback follow a track that converts after Home scanned it") {
