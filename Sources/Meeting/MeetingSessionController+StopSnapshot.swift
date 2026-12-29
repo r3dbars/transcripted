@@ -66,6 +66,15 @@ extension MeetingSessionController {
     /// Snapshot capture health before the stop call, since the system-audio
     /// backend can clean up buffer counters before file-close completion resumes.
     func refreshSystemAudioSignalVerification(shouldWarn: Bool) {
+        if isRecording, let warning = systemAudioDegradationWarning,
+           warning.cause == .startFailure, warning.phase == .degraded {
+            if capture.hasObservedSystemAudioSignal {
+                systemAudioDegradationWarning = MeetingSystemAudioDegradationPolicy.reconcilingStartFailure(
+                    current: warning, signalObserved: true
+                )
+            }
+            return
+        }
         // Mic-only was the user's call at start; system-audio banners would
         // only repeat what they already chose.
         if activeRecordingIsMicOnlyByChoice {

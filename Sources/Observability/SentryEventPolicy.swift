@@ -321,6 +321,11 @@ struct SentryEventPolicy: Equatable {
             event: "recording_interrupted",
             summary: "Dictation recording was interrupted by audio device recovery."
         ),
+        "meeting.meeting_call_audio_start_failed": .init(
+            engine: "meeting",
+            event: "meeting_call_audio_start_failed",
+            summary: "Meeting started with only the microphone."
+        ),
         "meeting.meeting_start_failed": .init(
             engine: "meeting",
             event: "meeting_start_failed",

@@ -148,13 +148,13 @@ enum MeetingSystemAudioCheckAccessPolicy {
         switch (warning.cause, warning.phase) {
         case (.unverified, _):
             return true
-        case (.failure, .recovering), (.failure, .degraded):
+        case (.failure, .recovering), (.failure, .degraded), (.startFailure, .recovering), (.startFailure, .degraded):
             return true
         // This path only runs when macOS doesn't say access is on, and a tap
         // without access hears zeros: exactly what Check Access fixes.
         case (.unheardPlayback, .recovering), (.unheardPlayback, .degraded):
             return true
-        case (.failure, .recovered), (.unheardPlayback, .recovered), (.silence, _), (.interruption, _):
+        case (.startFailure, .recovered), (.failure, .recovered), (.unheardPlayback, .recovered), (.silence, _), (.interruption, _):
             return false
         }
     }
