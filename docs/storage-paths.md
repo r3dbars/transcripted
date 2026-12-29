@@ -154,7 +154,9 @@ Before scratch cleanup, Transcripted copies the separate WAV tracks to
 `~/Library/Application Support/Transcripted/tmp/pending-meeting-audio/<transcript_id>/`.
 Home can play these copies immediately. The empty `<stem>_audio/` folder
 follows the Markdown through renames and library moves. The ID links it to
-the private tracks even when its name changes. Retention and “Don't keep”
+the private tracks even when its name changes. If a sync app or library move
+drops that empty folder, Home still plays the tracks, and maintenance puts the
+folder back before it converts or prunes. Retention and “Don't keep”
 cover those tracks too.
 
 Compression runs beside the private WAVs. The playback mix is built in

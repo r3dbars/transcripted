@@ -59,7 +59,7 @@ enum MeetingAudioStorageManager {
         maintenanceFailureLock.unlock()
     }
 
-    private static func reportMaintenanceFailure(_ operation: String, _ error: Error) {
+    static func reportMaintenanceFailure(_ operation: String, _ error: Error) {
         maintenanceFailureLock.lock()
         let handler = maintenanceFailureHandler
         maintenanceFailureLock.unlock()
@@ -97,6 +97,9 @@ enum MeetingAudioStorageManager {
             pendingRoot: pendingRoot
         )
 
+        // Pruning restores missing folders only when a deletion could be due.
+        restoreMissingPendingArchives(in: meetingsFolder, pendingRoot: pendingRoot,
+                                      fileManager: fileManager, stopOnCancellation: true)
         let directories = audioArchiveDirectoriesWithTranscripts(
             in: meetingsFolder,
             fileManager: fileManager,
@@ -164,6 +167,8 @@ enum MeetingAudioStorageManager {
     ) async -> Bool {
         beginRetainedAudioMaintenance()
         defer { endRetainedAudioMaintenance() }
+        restoreMissingPendingArchives(in: transcriptURL.deletingLastPathComponent(),
+                                      pendingRoot: pendingRoot, fileManager: fileManager)
         let audioDirectory = MeetingArtifactRenamer.audioDirectoryURL(for: transcriptURL)
         let pending = PendingTracks(transcript: transcriptURL, root: pendingRoot)
         let didMix = await createPlaybackMixIfNeeded(
@@ -214,6 +219,8 @@ enum MeetingAudioStorageManager {
         guard (!stopOnCancellation || !Task.isCancelled),
               (retentionWindow ?? retentionWindowProvider()).days != nil else { return 0 }
 
+        restoreMissingPendingArchives(in: meetingsFolder, pendingRoot: pendingRoot,
+                                      fileManager: fileManager, stopOnCancellation: stopOnCancellation)
         let directories = audioArchiveDirectoriesWithTranscripts(
             in: meetingsFolder,
             fileManager: fileManager,

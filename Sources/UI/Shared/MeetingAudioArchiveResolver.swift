@@ -227,25 +227,24 @@ enum MeetingAudioArchiveResolver {
         in directoryURL: URL,
         fileManager: FileManager
     ) -> MeetingAudioAttachment? {
+        var regularFiles: [URL] = []
         var isDirectory: ObjCBool = false
-        guard fileManager.fileExists(atPath: directoryURL.path, isDirectory: &isDirectory),
-              isDirectory.boolValue else {
-            return nil
+        if fileManager.fileExists(atPath: directoryURL.path, isDirectory: &isDirectory) {
+            guard isDirectory.boolValue, let files = try? fileManager.contentsOfDirectory(
+                at: directoryURL,
+                includingPropertiesForKeys: [.isRegularFileKey],
+                options: [.skipsHiddenFiles]
+            ) else {
+                return nil
+            }
+            regularFiles = files.filter { url in
+                let values = try? url.resourceValues(forKeys: [.isRegularFileKey])
+                return values?.isRegularFile == true
+            }
         }
 
-        guard let files = try? fileManager.contentsOfDirectory(
-            at: directoryURL,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return nil
-        }
-
-        var regularFiles = files.filter { url in
-            let values = try? url.resourceValues(forKeys: [.isRegularFileKey])
-            return values?.isRegularFile == true
-        }
-
+        // A sync app or library move can drop the folder while it's empty.
+        // The private tracks belong to the transcript ID, so look anyway.
         let transcript = directoryURL.deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent(String(directoryURL.lastPathComponent.dropLast("_audio".count)))
             .appendingPathExtension("md")

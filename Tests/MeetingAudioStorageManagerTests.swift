@@ -39,21 +39,29 @@ func testMeetingAudioStorageManager() async {
         } catch { assertTrue(false, "pending publication fixture failed: \(error)") }
     }
 
+    runSuite("Pending audio fixtures refuse the real app folder") {
+        let real = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Transcripted", isDirectory: true)
+        let realPending = real.appendingPathComponent("tmp/pending-meeting-audio", isDirectory: true)
+        for container in [nil, "", "relative/container", "/private/tmp/elsewhere", real.path, "/"] {
+            assertTrue((try? isolatedPendingAudioRoot(realPending, container: container)) == nil,
+                "container \(container ?? "unset") must not allow a write to the real folder")
+        }
+        assertTrue((try? isolatedPendingAudioRoot()) != nil, "control: the test container is allowed")
+    }
+
     await runSuite("Private tracks play immediately and recover after failure, quit, rename and library move") {
         let fm = FileManager.default
         let root = makeMeetingAudioStorageTestDirectory()
         defer { try? fm.removeItem(at: root) }
         do {
-            guard ProcessInfo.processInfo.environment["TRANSCRIPTED_CONTAINER_DIR"] != nil else {
-                throw CocoaError(.fileWriteNoPermission)
-            }
             let library = root.appendingPathComponent("original", isDirectory: true)
             try fm.createDirectory(at: library, withIntermediateDirectories: true)
             let transcript = try makeTranscript(named: "Meeting", in: library, ageDays: 1)
             let archive = makeAudioDirectory(for: transcript)
             let values = try TranscriptFrontmatter.readValues(from: transcript) ?? [:]
             guard let id = TranscriptFrontmatter.captureID(in: values) else { throw CocoaError(.fileReadCorruptFile) }
-            let pending = MeetingStoragePaths.pendingAudioRoot.appendingPathComponent(id.uuidString, isDirectory: true)
+            let pending = try isolatedPendingAudioRoot().appendingPathComponent(id.uuidString, isDirectory: true)
             try fm.createDirectory(at: pending, withIntermediateDirectories: true)
             defer { try? fm.removeItem(at: pending) }
             let mic = pending.appendingPathComponent("microphone.wav")
@@ -94,6 +102,94 @@ func testMeetingAudioStorageManager() async {
                     0o600, "only the owner can read retained audio")
             }
         } catch { assertTrue(false, "private recovery fixture failed: \(error)") }
+    }
+
+    await runSuite("Private tracks survive a sync app or library move dropping the empty archive folder") {
+        let fm = FileManager.default
+        let root = makeMeetingAudioStorageTestDirectory()
+        defer { try? fm.removeItem(at: root) }
+        do {
+            let transcript = try makeTranscript(named: "Meeting", in: root, ageDays: 1)
+            let archive = MeetingArtifactRenamer.audioDirectoryURL(for: transcript)
+            // A sync app's copy has the same ID and must not take the audio.
+            let conflict = root.appendingPathComponent("Meeting (conflicted copy).md")
+            try fm.copyItem(at: transcript, to: conflict)
+            let values = try TranscriptFrontmatter.readValues(from: transcript) ?? [:]
+            guard let id = TranscriptFrontmatter.captureID(in: values) else { throw CocoaError(.fileReadCorruptFile) }
+            let pending = try isolatedPendingAudioRoot().appendingPathComponent(id.uuidString, isDirectory: true)
+            try fm.createDirectory(at: pending, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(at: pending) }
+            let mic = pending.appendingPathComponent("microphone.wav")
+            let system = pending.appendingPathComponent("system_audio.wav")
+            for url in [mic, system] { try writeFloatWAV(samples: Array(repeating: 0.1, count: 96_000), to: url) }
+            assertFalse(fm.fileExists(atPath: archive.deletingLastPathComponent().path), "control: the whole audio folder is gone")
+            assertEqual(MeetingAudioArchiveResolver.attachment(forTranscript: transcript)?.urls.count, 2,
+                "both tracks still play without the folder")
+            let staging = root.appendingPathComponent("mix", isDirectory: true)
+            _ = await MeetingAudioStorageManager.processExistingRetainedAudio(
+                in: root, retentionWindow: .never, playbackMixStagingDirectory: staging)
+            assertEqual(try fm.contentsOfDirectory(atPath: archive.path).sorted(),
+                ["microphone.m4a", "playback.m4a", "system_audio.m4a"], "launch puts the folder back and finishes conversion")
+            assertFalse(fm.fileExists(atPath: pending.path), "private copies retired after validation")
+            assertFalse(fm.fileExists(atPath: MeetingArtifactRenamer.audioDirectoryURL(for: conflict).path),
+                "the conflicted copy gets no folder")
+        } catch { assertTrue(false, "missing archive fixture failed: \(error)") }
+    }
+
+    runSuite("Retention still deletes private tracks when their archive folder is missing") {
+        let fm = FileManager.default
+        do {
+            for (window, age, starred, deletes) in [
+                (AudioRetentionWindow.dontKeep, 10, false, true), (.dontKeep, 10, true, false),
+                (.sevenDays, 10, false, true), (.sevenDays, 1, false, false), (.never, 10, false, false)
+            ] as [(AudioRetentionWindow, Int, Bool, Bool)] {
+                let root = makeMeetingAudioStorageTestDirectory()
+                defer { try? fm.removeItem(at: root) }
+                let transcript = try makeTranscript(named: "Meeting", in: root, ageDays: age)
+                if starred {
+                    let text = try String(contentsOf: transcript, encoding: .utf8)
+                    try text.replacingOccurrences(of: "capture_type: meeting", with: "capture_type: meeting\nstarred: true")
+                        .write(to: transcript, atomically: true, encoding: .utf8)
+                }
+                let values = try TranscriptFrontmatter.readValues(from: transcript) ?? [:]
+                assertEqual(MeetingStarFrontmatter.isStarred(values: values), starred, "control: star is read back")
+                guard let id = TranscriptFrontmatter.captureID(in: values) else { throw CocoaError(.fileReadCorruptFile) }
+                let staging = root.appendingPathComponent("private", isDirectory: true)
+                let pending = staging.appendingPathComponent(id.uuidString, isDirectory: true)
+                let unrelated = staging.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                for folder in [pending, unrelated] {
+                    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                    try Data([1]).write(to: folder.appendingPathComponent("microphone.wav"))
+                }
+                let count = MeetingAudioStorageManager.pruneRetainedAudio(in: root, retentionWindow: window, pendingRoot: staging)
+                assertEqual(count, deletes ? 1 : 0, "\(window), \(age) days, starred \(starred)")
+                assertEqual(fm.fileExists(atPath: pending.path), !deletes, "private WAV follows the retention setting")
+                assertTrue(fm.fileExists(atPath: unrelated.path), "another meeting's audio is left alone")
+                assertTrue(fm.fileExists(atPath: transcript.path), "retention never removes the transcript")
+            }
+        } catch { assertTrue(false, "missing archive retention fixture failed: \(error)") }
+    }
+
+    runSuite("A missing archive folder is never restored through a symlink") {
+        let fm = FileManager.default
+        let root = makeMeetingAudioStorageTestDirectory()
+        let outside = makeMeetingAudioStorageTestDirectory()
+        defer {
+            try? fm.removeItem(at: root)
+            try? fm.removeItem(at: outside)
+        }
+        do {
+            let transcript = try makeTranscript(named: "Meeting", in: root, ageDays: 10)
+            let values = try TranscriptFrontmatter.readValues(from: transcript) ?? [:]
+            guard let id = TranscriptFrontmatter.captureID(in: values) else { throw CocoaError(.fileReadCorruptFile) }
+            let staging = root.appendingPathComponent("private", isDirectory: true)
+            let pending = staging.appendingPathComponent(id.uuidString, isDirectory: true)
+            try fm.createDirectory(at: pending, withIntermediateDirectories: true)
+            try Data([1]).write(to: pending.appendingPathComponent("microphone.wav"))
+            try fm.createSymbolicLink(at: root.appendingPathComponent("audio"), withDestinationURL: outside)
+            _ = MeetingAudioStorageManager.pruneRetainedAudio(in: root, retentionWindow: .dontKeep, pendingRoot: staging)
+            assertEqual(try fm.contentsOfDirectory(atPath: outside.path), [], "nothing is written outside the library")
+        } catch { assertTrue(false, "symlinked audio folder fixture failed: \(error)") }
     }
 
     await runSuite("Failed queue keeps private WAV until the promoted URL is durable") {
@@ -354,6 +450,24 @@ private final class RecordingPlaybackMixer: MeetingAudioPlaybackMixing {
             microphoneURL: microphoneURL, systemURL: systemURL, destinationURL: destinationURL, fileManager: fileManager
         )
     }
+}
+
+/// The app's pending-audio folder, only when it sits inside the test container.
+/// An empty or relative `TRANSCRIPTED_CONTAINER_DIR` falls back to the real
+/// Application Support folder, so check where the path landed, not the variable.
+func isolatedPendingAudioRoot(
+    _ pendingRoot: URL = MeetingStoragePaths.pendingAudioRoot,
+    container: String? = ProcessInfo.processInfo.environment["TRANSCRIPTED_CONTAINER_DIR"]
+) throws -> URL {
+    func path(_ url: URL) -> String { url.standardizedFileURL.resolvingSymlinksInPath().path }
+    let realRoot = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/Transcripted", isDirectory: true)
+    guard let container, container.hasPrefix("/"),
+          path(pendingRoot).hasPrefix(path(URL(fileURLWithPath: container, isDirectory: true)) + "/"),
+          !path(pendingRoot).hasPrefix(path(realRoot) + "/") else {
+        throw CocoaError(.fileWriteNoPermission)
+    }
+    return pendingRoot
 }
 
 private func makeMeetingAudioStorageTestDirectory() -> URL {

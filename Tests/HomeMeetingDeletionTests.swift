@@ -9,13 +9,7 @@ func testHomeMeetingDeletion() {
             try writeDeletionMeeting(title: "Same title", transcriptURL: original)
             try writeDeletionMeeting(title: "Same title", transcriptURL: other)
             let id = UUID(uuidString: try TranscriptFrontmatter.readValues(from: original)!["transcript_id"]!)!
-            guard let container = ProcessInfo.processInfo.environment["TRANSCRIPTED_CONTAINER_DIR"],
-                  !container.isEmpty,
-                  MeetingStoragePaths.pendingAudioRoot.standardizedFileURL.path.hasPrefix(
-                    URL(fileURLWithPath: container).standardizedFileURL.path + "/") else {
-                throw CocoaError(.fileWriteNoPermission)
-            }
-            let pending = MeetingStoragePaths.pendingAudioRoot.appendingPathComponent(id.uuidString, isDirectory: true)
+            let pending = try isolatedPendingAudioRoot().appendingPathComponent(id.uuidString, isDirectory: true)
             try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: pending) }
             let track = pending.appendingPathComponent("microphone.wav")
