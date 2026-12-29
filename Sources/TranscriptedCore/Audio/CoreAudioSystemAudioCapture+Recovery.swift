@@ -110,6 +110,21 @@ extension CoreAudioSystemAudioCapture {
     /// Releases the hardware and schedules another rebuild of the same kind,
     /// or ends system audio once the retries are spent.
     func retryRebuild(_ trigger: RecoveryTrigger) {
+        // A wake rebuild that keeps failing with no screen lit is most likely
+        // a dark wake after the lid opened to sleep, or a Mac whose displays
+        // are off. Wait for the wake again instead of ending system audio.
+        if rebuildRetries >= Self.maxRebuildRetries, trigger == .systemWake || trigger == .silentAfterWake,
+           screensAreOff() {
+            destroyHardware()
+            releasedForSleep = true
+            pendingRebuildRetry = nil
+            rebuildRetries = 0
+            sleepPendingSince = clock()
+            awaitingFirstBuffer = nil
+            AppLogger.audioSystem.info("Wake rebuild failed with no screen lit; waiting for the wake again")
+            armReleasedTimer()
+            return
+        }
         guard rebuildRetries < Self.maxRebuildRetries else {
             fail("System audio failed - could not reconnect. Start a new recording.", reason: "reconnect_failed")
             return

@@ -105,6 +105,8 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
     let configuration: Configuration
     let hardwareHooks: HardwareHooks?
     private let clock: () -> TimeInterval
+    private let macLooksAsleep: () -> Bool
+    private let screensAreOff: () -> Bool
 
     private var pinnedDeviceID: AudioDeviceID
     /// The device the live IOProc and listeners belong to. Differs from
@@ -182,6 +184,8 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
         self.configuration = configuration
         hardwareHooks = nil
         clock = PinnedMicrophoneBufferRing.hostSecondsNow
+        macLooksAsleep = { MacSleepState.looksAsleep() }
+        screensAreOff = { MacSleepState.screensAreOff() }
         queue.setSpecific(key: queueKey, value: true)
     }
 
@@ -189,13 +193,17 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
         deviceID: AudioDeviceID,
         configuration: Configuration = Configuration(),
         hardwareHooks: HardwareHooks,
-        clock: @escaping () -> TimeInterval
+        clock: @escaping () -> TimeInterval,
+        macLooksAsleep: @escaping () -> Bool = { false },
+        screensAreOff: (() -> Bool)? = nil
     ) {
         pinnedDeviceID = deviceID
         snapshotDeviceID = deviceID
         self.configuration = configuration
         self.hardwareHooks = hardwareHooks
         self.clock = clock
+        self.macLooksAsleep = macLooksAsleep
+        self.screensAreOff = screensAreOff ?? macLooksAsleep
         queue.setSpecific(key: queueKey, value: true)
     }
 
@@ -437,10 +445,18 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
     /// recording, so sleep-pending expires after `sleepPendingAwakeLimitSeconds`.
     private func recoveryDeferred(at now: TimeInterval) -> Bool {
         if let since = sleepPendingSince {
-            if now - since > Self.sleepPendingAwakeLimitSeconds {
-                sleepPendingSince = nil
-            } else {
+            switch SystemSleepHoldPolicy.decision(
+                heldFor: now - since,
+                limit: Self.sleepPendingAwakeLimitSeconds,
+                macLooksAsleep: macLooksAsleep
+            ) {
+            case .hold:
                 return true
+            case .holdAgain:
+                sleepPendingSince = now
+                return true
+            case .release:
+                sleepPendingSince = nil
             }
         }
         if let until = wakeGraceUntil {
@@ -722,6 +738,13 @@ public final class PinnedMicrophoneCapture: @unchecked Sendable {
                 return
             }
             guard rebuildRetryAttempt < Self.rebuildRetryDelays.count else {
+                // No screen is lit: this may be a dark wake with the lid
+                // open. Wait for the wake again instead of failing the mic.
+                if screensAreOff() {
+                    rebuildRetryAttempt = 0
+                    rebuildRetryAt = clock() + Self.rebuildRetryDelays[0]
+                    return
+                }
                 fail("The microphone could not be restarted.")
                 return
             }

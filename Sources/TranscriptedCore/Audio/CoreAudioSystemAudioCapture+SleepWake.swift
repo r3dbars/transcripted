@@ -45,6 +45,26 @@ extension CoreAudioSystemAudioCapture {
         }
     }
 
+    /// Ends a sleep hold whose wake notice never came. Returns true when it
+    /// just did; a Mac that only looks awake keeps holding.
+    func sleepHoldExpired(at now: TimeInterval) -> Bool {
+        guard let since = sleepPendingSince else { return false }
+        switch SystemSleepHoldPolicy.decision(
+            heldFor: now - since,
+            limit: Self.sleepPendingAwakeLimit,
+            macLooksAsleep: macLooksAsleep
+        ) {
+        case .hold:
+            return false
+        case .holdAgain:
+            sleepPendingSince = now
+            return false
+        case .release:
+            sleepPendingSince = nil
+            return true
+        }
+    }
+
     private func releaseForSleep() {
         let releaseGeneration = generation
         // Keep the queued tail: it is audio from just before the sleep.

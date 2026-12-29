@@ -109,18 +109,26 @@ final class DictationSmartCleanupService {
         )
         source.setEventHandler { [weak self] in
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.logDiagnostic(
-                    level: "info",
-                    message: "Smart dictation cleanup stopping on memory pressure",
-                    metadata: ["outcome": "memory_pressure_stop"]
-                )
-                await self.stop()
+                await self?.stopForMemoryPressure()
             }
         }
         source.resume()
         memoryPressureSource = source
         observeStopTriggers()
+    }
+
+    /// Every user gets memory-pressure events, but few have a helper running.
+    /// With nothing warm, warming or about to warm, this returns before the
+    /// log line: its redaction runs on the main thread and took 12 to 47 ms on
+    /// a CI Mac that was short on memory, against 0.2 ms for returning here.
+    func stopForMemoryPressure() async {
+        guard engine.isWarm || activeWarmTask != nil || prewarmTimerPending else { return }
+        logDiagnostic(
+            level: "info",
+            message: "Smart dictation cleanup stopping on memory pressure",
+            metadata: ["outcome": "memory_pressure_stop"]
+        )
+        await stop()
     }
 
     /// Lets go of a warm helper (about 3 GB) as soon as nothing can use it:

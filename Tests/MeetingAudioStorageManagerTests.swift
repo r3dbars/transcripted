@@ -50,6 +50,82 @@ func testMeetingAudioStorageManager() async {
         } catch { assertTrue(false, "real codec fixture setup failed: \(error)") }
     }
 
+    await runSuite("MeetingAudioStorageManager builds the playback mix outside the capture library") {
+        let directory = makeMeetingAudioStorageTestDirectory()
+        let staging = makeMeetingAudioStorageTestDirectory().appendingPathComponent("staging", isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.removeItem(at: staging.deletingLastPathComponent())
+        }
+        do {
+            let transcript = try makeTranscript(named: "Synced", in: directory, ageDays: 1)
+            let archive = makeAudioDirectory(for: transcript)
+            try writeFloatWAV(samples: Array(repeating: 0.1, count: 96_000), to: archive.appendingPathComponent("microphone.wav"))
+            try writeFloatWAV(samples: Array(repeating: 0.2, count: 96_000), to: archive.appendingPathComponent("system_audio.wav"))
+            let mixer = RecordingPlaybackMixer()
+            let created = await MeetingAudioStorageManager.createPlaybackMixIfNeeded(
+                in: archive, playbackMixer: mixer, stagingDirectory: staging
+            )
+            assertTrue(created, "the mix should be created")
+            assertEqual(mixer.destinations.map { $0.deletingLastPathComponent().standardizedFileURL.path },
+                [staging.standardizedFileURL.path], "the uncompressed mix is written to staging, never the library")
+            assertTrue(FileManager.default.fileExists(atPath: archive.appendingPathComponent("playback.m4a").path),
+                "the finished M4A lands next to the meeting")
+            assertFalse(FileManager.default.fileExists(atPath: archive.appendingPathComponent("playback.wav").path),
+                "no uncompressed mix in the library")
+            assertEqual(try FileManager.default.contentsOfDirectory(atPath: staging.path), [], "staging is left empty")
+        } catch { assertTrue(false, "playback staging fixture failed: \(error)") }
+    }
+
+    await runSuite("MeetingAudioStorageManager keeps the WAV mix out of the library when compression fails") {
+        let directory = makeMeetingAudioStorageTestDirectory()
+        let staging = makeMeetingAudioStorageTestDirectory()
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.removeItem(at: staging)
+        }
+        do {
+            let transcript = try makeTranscript(named: "Fallback", in: directory, ageDays: 1)
+            let archive = makeAudioDirectory(for: transcript)
+            let mic = archive.appendingPathComponent("microphone.wav")
+            try writeFloatWAV(samples: Array(repeating: 0.1, count: 96_000), to: mic)
+            try writeFloatWAV(samples: Array(repeating: 0.2, count: 96_000), to: archive.appendingPathComponent("system_audio.wav"))
+            // A crash mid-mix can leave a WAV behind; another mix may still be running.
+            let crashed = staging.appendingPathComponent(".playback-\(UUID().uuidString).wav")
+            let running = staging.appendingPathComponent(".playback-\(UUID().uuidString).wav")
+            try Data("crashed".utf8).write(to: crashed)
+            try Data("running".utf8).write(to: running)
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date().addingTimeInterval(-7 * 60 * 60)], ofItemAtPath: crashed.path
+            )
+            let mixer = RecordingPlaybackMixer()
+            let created = await MeetingAudioStorageManager.createPlaybackMixIfNeeded(
+                in: archive,
+                converter: ShortenedMeetingAudioConverter(shortSource: mic, shouldFail: true),
+                playbackMixer: mixer,
+                stagingDirectory: staging
+            )
+            assertFalse(created, "no mix reached the library yet")
+            assertEqual(try FileManager.default.contentsOfDirectory(atPath: archive.path).sorted(),
+                ["microphone.wav", "system_audio.wav"], "no playback.wav and no hidden leftovers in the library")
+            let kept = try FileManager.default.contentsOfDirectory(atPath: staging.path).sorted()
+            assertEqual(kept.filter { $0.hasPrefix(".playback-kept-") }.count, 1, "the WAV mix waits in staging")
+            assertTrue(kept.contains(running.lastPathComponent), "a running mix is left alone")
+            assertFalse(kept.contains(crashed.lastPathComponent), "a crashed mix is cleaned up after six hours")
+
+            // Compression works on the next pass: the kept mix becomes playback.m4a.
+            let retried = await MeetingAudioStorageManager.createPlaybackMixIfNeeded(
+                in: archive, playbackMixer: mixer, stagingDirectory: staging
+            )
+            assertTrue(retried, "the kept mix is compressed on the next pass")
+            assertEqual(mixer.destinations.count, 1, "the kept mix is reused, not mixed again")
+            assertTrue(FileManager.default.fileExists(atPath: archive.appendingPathComponent("playback.m4a").path),
+                "the finished M4A lands next to the meeting")
+            assertEqual(try FileManager.default.contentsOfDirectory(atPath: staging.path), [running.lastPathComponent],
+                "the kept mix is removed once compressed")
+        } catch { assertTrue(false, "playback fallback fixture failed: \(error)") }
+    }
+
     await runSuite("MeetingAudioStorageManager does not promote shortened failed-queue audio") {
         let directory = makeMeetingAudioStorageTestDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -129,6 +205,17 @@ private struct ShortenedMeetingAudioConverter: MeetingAudioFileConverting {
     func convertWAVToM4A(sourceURL: URL, destinationURL: URL) async throws {
         if shouldFail { throw MeetingAudioStorageError.conversionFailed }
         try await AVFoundationMeetingAudioConverter().convertWAVToM4A(sourceURL: shortSource, destinationURL: destinationURL)
+    }
+}
+
+private final class RecordingPlaybackMixer: MeetingAudioPlaybackMixing {
+    private(set) var destinations = [URL]()
+
+    func createPlaybackWAV(microphoneURL: URL, systemURL: URL, destinationURL: URL, fileManager: FileManager) async throws {
+        destinations.append(destinationURL)
+        try await AVFoundationMeetingAudioPlaybackMixer().createPlaybackWAV(
+            microphoneURL: microphoneURL, systemURL: systemURL, destinationURL: destinationURL, fileManager: fileManager
+        )
     }
 }
 
