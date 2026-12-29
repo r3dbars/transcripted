@@ -467,6 +467,20 @@ func testMeetingAudioStorageManager() async {
             assertEqual(current?.systemURL.lastPathComponent, "system_audio.wav", "the other track is still private")
             let file = MeetingAudioPlaybackLoadingPolicy.openRetainedFile(for: mic, archive: archive) { try AVAudioFile(forReading: $0) }
             assertEqual(file?.url.lastPathComponent, "microphone.m4a", "playback opens the converted track")
+            // A conflicted copy shares the private track, but not the mic that
+            // moved to the original's folder.
+            let copy = root.appendingPathComponent("Meeting 2.md")
+            try fm.copyItem(at: transcript, to: copy)
+            guard let half = MeetingAudioArchiveResolver.attachment(forTranscript: copy)?.retranscriptionInput else {
+                throw CocoaError(.fileNoSuchFile)
+            }
+            assertTrue(MeetingAudioArchiveResolver.currentRetranscriptionInput(forTranscript: copy, scanned: half) == nil,
+                "a freshly scanned copy can't be transcribed again from one side")
+            let copyArchive = makeAudioDirectory(for: copy)
+            try fm.copyItem(at: system, to: copyArchive.appendingPathComponent("system_audio.wav"))
+            try fm.removeItem(at: system)
+            assertTrue(MeetingAudioArchiveResolver.currentRetranscriptionInput(forTranscript: copy, scanned: half) != nil,
+                "a meeting saved with only system audio still can")
             try fm.removeItem(at: promoted)
             assertTrue(MeetingAudioArchiveResolver.currentRetranscriptionInput(forTranscript: transcript, scanned: scanned) == nil,
                 "a missing mic stops the request instead of dropping that side")

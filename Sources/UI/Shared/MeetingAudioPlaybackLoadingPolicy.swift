@@ -76,6 +76,12 @@ extension MeetingAudioArchiveResolver {
         // The mix carries both sides on its own.
         let isMix = systemURL.deletingPathExtension().lastPathComponent == playbackStem
         guard micURL != nil || isMix || (input.micURL == nil && scanned.micURL == nil) else { return nil }
+        // A private track with no mic may be half of a meeting whose mic was
+        // already converted into another copy's folder. A meeting that really
+        // has no mic works again once this track reaches the library.
+        func folder(_ url: URL) -> String { url.standardizedFileURL.resolvingSymlinksInPath().path }
+        let isPrivate = folder(systemURL.deletingLastPathComponent().deletingLastPathComponent()) == folder(MeetingStoragePaths.pendingAudioRoot)
+        guard micURL != nil || !isPrivate else { return nil }
         return MeetingRetranscriptionInput(micURL: micURL, systemURL: systemURL)
     }
 }
