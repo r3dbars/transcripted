@@ -410,6 +410,7 @@ EOF
 FAST_TEST_SOURCES=(
     "Tests/FastTestApplicationHost.swift"
     "Tests/TestHelpers.swift"
+    "Tests/RuntimeDiagnosticsReporterStubs.swift"
     "$GENERATED_RUNNER"
 )
 
@@ -736,6 +737,7 @@ APP_SOURCES=(
     "Sources/TranscriptedCore/Logging/LogTailTrimmer.swift"
     "Sources/TranscriptedCore/Utilities/FilePermissions.swift"
     "Sources/Observability/RuntimeDiagnosticsStore.swift"
+    "Sources/Observability/RuntimeDiagnostics.swift"
     "Sources/Observability/RuntimeDiagnosticsContextWriter.swift"
     "Sources/Observability/RuntimeDiagnosticsMarkerWriter.swift"
     "Sources/Observability/UpdateFailureKind.swift"

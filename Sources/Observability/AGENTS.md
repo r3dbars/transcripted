@@ -33,7 +33,7 @@ Register the event in `Resources/analytics-events.psv` (the app reads it at runt
 
 - **`ReliabilityPacketRecorder` must get the raw entry** from `EventReporter.capture`, not the locally blanked copy. It allowlists and redacts on its own; feeding it the blanked copy shipped `[redacted-sensitive-value]` in support bundles.
 - `LocalObservabilityPayloadSanitizer.categoricalSafeKeys` escapes substring blanking for `events.jsonl` only. Add a key only when its value is an enum, boolean or number by construction. Sentry and analytics get no escape.
-- `RuntimeDiagnostics` writes only coarse state: no transcript text, audio, paths, device names, titles or speaker names. The launch marker, session stages and clean shutdown write synchronously so crash evidence is never a stage behind; only the heartbeat is queued.
+- `RuntimeDiagnostics` writes only coarse state: no transcript text, audio, paths, device names, titles or speaker names. Only launch and clean shutdown write synchronously. Queue session changes and heartbeats so capture never waits for disk. A crash can leave the last saved stage behind the live context.
 - **Never read permissions live from a telemetry path.** Use `TelemetryPermissionSnapshot`: the live reads can block on tccd and the preferences service, and telemetry is built on the main actor. Values are `unknown` until the first read lands, not `false`.
 
 ## Updates

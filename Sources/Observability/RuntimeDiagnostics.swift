@@ -14,10 +14,11 @@ final class RuntimeDiagnostics {
 
     init(
         markerURL: URL = RuntimeDiagnosticsStore.defaultMarkerURL(),
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        saveMarker: @escaping RuntimeDiagnosticsMarkerWriter.Save = { RuntimeDiagnosticsStore.save($0, to: $1) }
     ) {
         self.markerURL = markerURL
-        self.markerWriter = RuntimeDiagnosticsMarkerWriter(url: markerURL)
+        self.markerWriter = RuntimeDiagnosticsMarkerWriter(url: markerURL, save: saveMarker)
         self.isDisabled = environment["TRANSCRIPTED_DISABLE_RUNTIME_DIAGNOSTICS"] == "1"
     }
 
@@ -38,7 +39,7 @@ final class RuntimeDiagnostics {
             AnalyticsReporter.track("app_unclean_shutdown_detected", properties: context)
         }
 
-        marker = RuntimeDiagnosticsStore.makeLaunchMarker(
+        let launch = RuntimeDiagnosticsStore.makeLaunchMarker(
             appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown",
             buildVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown",
             buildChannel: AnalyticsRuntimeConfiguration.buildChannel(
@@ -47,7 +48,9 @@ final class RuntimeDiagnostics {
             buildRevision: TelemetryContext.currentBuildRevision,
             osMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion
         )
-        persist(event: "app_launched")
+        marker = launch
+        markerWriter.writeNow(launch)
+        publishContext(for: launch, now: launch.updatedAt)
         startHeartbeatTimer()
     }
 
@@ -206,36 +209,24 @@ final class RuntimeDiagnostics {
             refreshOpenScreen()
             return
         }
-        persist(event: "heartbeat", durably: false)
-    }
-
-    private func persist(event: String, durably: Bool = true) {
-        updateMarker(durably: durably) { marker in
-            marker.lastEvent = event
-            if event == "heartbeat" {
-                RuntimeDiagnosticsStore.clearInactiveSessionContextForHeartbeat(
-                    &marker,
-                    runtimeWorkActive: activeWorkProvider?() ?? false
-                )
-            }
+        updateMarker { marker in
+            marker.lastEvent = "heartbeat"
+            RuntimeDiagnosticsStore.clearInactiveSessionContextForHeartbeat(
+                &marker,
+                runtimeWorkActive: activeWorkProvider?() ?? false
+            )
         }
     }
 
-    /// Launch, stage and clean-shutdown markers are on disk before this
-    /// returns, as on main, so crash evidence is never a stage behind. Only
-    /// the periodic heartbeat goes to the marker queue (off main, in order,
-    /// latest wins); `writeNow` lands behind anything already queued.
-    private func updateMarker(durably: Bool = true, _ update: (inout RuntimeDiagnosticsMarker) -> Void) {
+    /// Publish the current state immediately. Session changes and heartbeats
+    /// can coalesce on disk so capture never waits for a marker save.
+    private func updateMarker(_ update: (inout RuntimeDiagnosticsMarker) -> Void) {
         guard var marker else { return }
         update(&marker)
         marker.cleanShutdown = false
         marker.updatedAt = Date()
         self.marker = marker
-        if durably {
-            markerWriter.writeNow(marker)
-        } else {
-            markerWriter.submit(marker)
-        }
+        markerWriter.submit(marker)
         publishContext(for: marker, now: marker.updatedAt)
     }
 
