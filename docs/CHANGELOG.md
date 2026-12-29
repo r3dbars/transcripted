@@ -26,6 +26,11 @@ force-installed by Sparkle so existing users recover from a regression.
   can't save mic audio but call audio is being saved, the meeting goes on
   with call audio; it only stops when nothing else is being saved. Stop
   reports now name the failing write code (`mic_write_status`).
+- Shutting a MacBook's lid during a meeting no longer ends it as a failed
+  recording. A closed Mac wakes itself now and then with its mic off, and
+  Transcripted used up its recovery attempts there. It now waits for the real
+  wake. A meeting left behind a closed lid ends by the usual "No sound" rule
+  and saves.
 - Meeting recording start no longer dies just because the selected or default
   mic is a Bluetooth headset that isn't ready yet. Transcripted waits a moment
   for the route to settle, retries the device list, uses a USB or built-in mic

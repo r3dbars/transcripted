@@ -260,7 +260,14 @@ extension MeetingSessionController {
             await stopRecording(reason: automatic ? .detectedCallEndTimeout : .detectedCallEndPrompt)
             return
         }
-        if automatic, !warning.automaticStopAllowed {
+        // Decide again now: the Mac may have woken, with its lid still shut on
+        // an external screen, since the warning started.
+        if automatic, !MeetingAudioInactivityRecoveryPolicy.warning(
+            from: warning,
+            durationSeconds: recordingDuration,
+            diagnostics: currentAudioInactivityDiagnostics(),
+            macIsAsleep: MacSleepState.looksAsleep()
+        ).automaticStopAllowed {
             let diagnostics = currentAudioInactivityDiagnostics()
             applyAudioInactivityEvent(audioInactivityDetector.dismissWarning())
             DiagnosticsTrail.record(
@@ -330,7 +337,8 @@ extension MeetingSessionController {
             let presentedWarning = MeetingAudioInactivityRecoveryPolicy.warning(
                 from: warning,
                 durationSeconds: recordingDuration,
-                diagnostics: diagnostics
+                diagnostics: diagnostics,
+                macIsAsleep: MacSleepState.looksAsleep()
             )
             let displayed = MeetingRecordingWarningOwner.displayed(callEnd: audioInactivityWarning, silence: presentedWarning)
             guard displayed != audioInactivityWarning else { return }
