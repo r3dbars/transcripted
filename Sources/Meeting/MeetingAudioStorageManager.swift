@@ -249,8 +249,9 @@ enum MeetingAudioStorageManager {
     /// Mixes the mic and system tracks into `playback.m4a`. The uncompressed
     /// mix is built in `stagingDirectory`, outside the capture library, and
     /// only the finished M4A lands next to the meeting. If compression fails,
-    /// the WAV is kept as `playback.wav` so the mix still plays, and the next
-    /// `compressWAVAudio` pass tries again.
+    /// the WAV waits in `stagingDirectory` and a later pass compresses it
+    /// again, so no `playback.wav` is written into the library. Meanwhile
+    /// playback uses the separate mic and system tracks.
     @discardableResult
     static func createPlaybackMixIfNeeded(
         in audioDirectory: URL,
@@ -287,28 +288,39 @@ enum MeetingAudioStorageManager {
             return false
         }
 
+        // One kept mix per meeting, named after its folder, so a later pass
+        // finds it and compresses it again instead of mixing once more.
+        let keptURL = stagingDirectory.appendingPathComponent(
+            ".playback-kept-\(Self.stagingKey(for: audioDirectory)).wav"
+        )
         let stagedName = ".playback-\(UUID().uuidString).wav"
-        let stagedURL = stagingDirectory.appendingPathComponent(stagedName)
-        defer { try? fileManager.removeItem(at: stagedURL) }
+        var stagedURL = stagingDirectory.appendingPathComponent(stagedName)
+        var stagedIsKept = false
+        defer { if !stagedIsKept { try? fileManager.removeItem(at: stagedURL) } }
 
-        do {
-            try fileManager.createDirectory(
-                at: stagingDirectory,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
-            )
-            try await playbackMixer.createPlaybackWAV(
-                microphoneURL: microphoneURL,
-                systemURL: systemURL,
-                destinationURL: stagedURL,
-                fileManager: fileManager
-            )
-            guard validator.isUsableAudioFile(at: stagedURL, fileManager: fileManager) else {
-                throw MeetingAudioStorageError.emptyConvertedFile
+        if validator.isUsableAudioFile(at: keptURL, fileManager: fileManager) {
+            stagedURL = keptURL
+            stagedIsKept = true
+        } else {
+            do {
+                try fileManager.createDirectory(
+                    at: stagingDirectory,
+                    withIntermediateDirectories: true,
+                    attributes: [.posixPermissions: 0o700]
+                )
+                try await playbackMixer.createPlaybackWAV(
+                    microphoneURL: microphoneURL,
+                    systemURL: systemURL,
+                    destinationURL: stagedURL,
+                    fileManager: fileManager
+                )
+                guard validator.isUsableAudioFile(at: stagedURL, fileManager: fileManager) else {
+                    throw MeetingAudioStorageError.emptyConvertedFile
+                }
+            } catch {
+                reportMaintenanceFailure("playback_mix", error)
+                return false
             }
-        } catch {
-            reportMaintenanceFailure("playback_mix", error)
-            return false
         }
 
         if case .converted = await convertWAVToM4AAtomically(
@@ -322,25 +334,44 @@ enum MeetingAudioStorageManager {
         ) {
             // An unusable leftover would otherwise outlive the good mix.
             try? fileManager.removeItem(at: playbackWAVURL)
+            if stagedIsKept { try? fileManager.removeItem(at: keptURL) }
             return true
         }
 
-        // The staging folder can be on another volume, where a move is a copy.
-        // Land under a hidden name first so playback.wav is never half written.
-        let landingURL = audioDirectory.appendingPathComponent(stagedName)
-        do {
-            try fileManager.moveItem(at: stagedURL, to: landingURL)
-            if fileManager.fileExists(atPath: playbackWAVURL.path) {
-                try fileManager.removeItem(at: playbackWAVURL)
+        // Compression failed. Keep the mix in the staging folder, never in the
+        // library, which may sync. The six-hour cleanup removes it if no later
+        // pass succeeds; the next pass then mixes again from the tracks.
+        if !stagedIsKept {
+            do {
+                if fileManager.fileExists(atPath: keptURL.path) {
+                    try fileManager.removeItem(at: keptURL)
+                }
+                try fileManager.moveItem(at: stagedURL, to: keptURL)
+                fileManager.restrictFileToOwnerOnly(at: keptURL)
+            } catch {
+                reportMaintenanceFailure("playback_mix", error)
             }
-            try fileManager.moveItem(at: landingURL, to: playbackWAVURL)
-            fileManager.restrictFileToOwnerOnly(at: playbackWAVURL)
-            return true
-        } catch {
-            reportMaintenanceFailure("playback_mix", error)
-            try? fileManager.removeItem(at: landingURL)
-            return false
         }
+        return false
+    }
+
+    /// A stable name suffix for a meeting's audio folder, shaped like the
+    /// UUID in `.playback-<UUID>.wav`, so the six-hour stale cleanup removes
+    /// a kept mix that no later pass compressed.
+    private static func stagingKey(for audioDirectory: URL) -> String {
+        func fnv(_ bytes: [UInt8], seed: UInt64) -> UInt64 {
+            var hash = seed
+            for byte in bytes {
+                hash ^= UInt64(byte)
+                hash = hash &* 0x0000_0100_0000_01b3
+            }
+            return hash
+        }
+        let path = Array(audioDirectory.standardizedFileURL.path.utf8)
+        let hex = String(format: "%016llx%016llx", fnv(path, seed: 0xcbf2_9ce4_8422_2325), fnv(path, seed: 0x8422_2325_cbf2_9ce4))
+        let c = Array(hex)
+        return String(c[0..<8]) + "-" + String(c[8..<12]) + "-" + String(c[12..<16]) + "-"
+            + String(c[16..<20]) + "-" + String(c[20..<32])
     }
 
     @discardableResult

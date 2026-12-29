@@ -77,7 +77,7 @@ func testMeetingAudioStorageManager() async {
         } catch { assertTrue(false, "playback staging fixture failed: \(error)") }
     }
 
-    await runSuite("MeetingAudioStorageManager keeps a playable WAV mix when compression fails") {
+    await runSuite("MeetingAudioStorageManager keeps the WAV mix out of the library when compression fails") {
         let directory = makeMeetingAudioStorageTestDirectory()
         let staging = makeMeetingAudioStorageTestDirectory()
         defer {
@@ -98,18 +98,31 @@ func testMeetingAudioStorageManager() async {
             try FileManager.default.setAttributes(
                 [.modificationDate: Date().addingTimeInterval(-7 * 60 * 60)], ofItemAtPath: crashed.path
             )
+            let mixer = RecordingPlaybackMixer()
             let created = await MeetingAudioStorageManager.createPlaybackMixIfNeeded(
                 in: archive,
                 converter: ShortenedMeetingAudioConverter(shortSource: mic, shouldFail: true),
+                playbackMixer: mixer,
                 stagingDirectory: staging
             )
-            assertTrue(created, "the mix still counts as created")
-            assertTrue(AVFoundationMeetingAudioValidator().isUsableAudioFile(
-                at: archive.appendingPathComponent("playback.wav"), fileManager: .default), "the WAV mix is kept and plays")
+            assertFalse(created, "no mix reached the library yet")
             assertEqual(try FileManager.default.contentsOfDirectory(atPath: archive.path).sorted(),
-                ["microphone.wav", "playback.wav", "system_audio.wav"], "no hidden leftovers in the library")
+                ["microphone.wav", "system_audio.wav"], "no playback.wav and no hidden leftovers in the library")
+            let kept = try FileManager.default.contentsOfDirectory(atPath: staging.path).sorted()
+            assertEqual(kept.filter { $0.hasPrefix(".playback-kept-") }.count, 1, "the WAV mix waits in staging")
+            assertTrue(kept.contains(running.lastPathComponent), "a running mix is left alone")
+            assertFalse(kept.contains(crashed.lastPathComponent), "a crashed mix is cleaned up after six hours")
+
+            // Compression works on the next pass: the kept mix becomes playback.m4a.
+            let retried = await MeetingAudioStorageManager.createPlaybackMixIfNeeded(
+                in: archive, playbackMixer: mixer, stagingDirectory: staging
+            )
+            assertTrue(retried, "the kept mix is compressed on the next pass")
+            assertEqual(mixer.destinations.count, 1, "the kept mix is reused, not mixed again")
+            assertTrue(FileManager.default.fileExists(atPath: archive.appendingPathComponent("playback.m4a").path),
+                "the finished M4A lands next to the meeting")
             assertEqual(try FileManager.default.contentsOfDirectory(atPath: staging.path), [running.lastPathComponent],
-                "a crashed mix is cleaned up after six hours and a running one is left alone")
+                "the kept mix is removed once compressed")
         } catch { assertTrue(false, "playback fallback fixture failed: \(error)") }
     }
 
