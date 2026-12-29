@@ -337,7 +337,7 @@ extension TranscriptedSettingsView {
         captureLibraryMigrationStatusDetails = nil
 
         Task.detached(priority: .utility) {
-            MeetingAudioStorageManager.setLibraryMigrationActive(true)
+            await MeetingAudioStorageManager.beginLibraryMigration()
             var retired: URL?
             defer { MeetingAudioStorageManager.setLibraryMigrationActive(false, retiring: retired) }
             let planner = CaptureLibraryMigrationPlanner()
@@ -381,7 +381,7 @@ extension TranscriptedSettingsView {
         trackSettingsAction("move_capture_library", page: .general)
 
         Task.detached(priority: .utility) {
-            MeetingAudioStorageManager.setLibraryMigrationActive(true)
+            await MeetingAudioStorageManager.beginLibraryMigration()
             var retired: URL?
             defer { MeetingAudioStorageManager.setLibraryMigrationActive(false, retiring: retired) }
             let planner = CaptureLibraryMigrationPlanner()

@@ -32,6 +32,12 @@ enum MeetingStoragePaths {
         return url
     }
 
+    /// Where a failed meeting's finished audio goes. Nil when the chosen
+    /// library is offline, unlike `audioArchiveFolder`, which falls back.
+    static var failedAudioPromotionRoot: URL? {
+        speakerReviewTranscriptsFolder?.appendingPathComponent("audio", isDirectory: true)
+    }
+
     static var pendingAudioRoot: URL {
         FileManager.default.transcriptedAppSupportRootURL
             .appendingPathComponent("tmp/pending-meeting-audio", isDirectory: true)

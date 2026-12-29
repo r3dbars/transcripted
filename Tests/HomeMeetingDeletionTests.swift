@@ -54,25 +54,27 @@ func testHomeMeetingDeletion() {
         }
     }
     runSuite("Deleting a meeting never trashes an unrelated folder behind a symlink") {
-        withTemporaryHomeMeetingDeletionLibrary { root in
-            let transcript = root.appendingPathComponent("Meeting.md")
-            try writeDeletionMeeting(title: "Synthetic", transcriptURL: transcript)
-            let id = UUID(uuidString: try TranscriptFrontmatter.readValues(from: transcript)!["transcript_id"]!)!
-            let pending = try isolatedPendingAudioRoot().appendingPathComponent(id.uuidString, isDirectory: true)
-            try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: true)
-            defer { try? FileManager.default.removeItem(at: pending) }
-            let track = pending.appendingPathComponent("microphone.wav")
-            try Data([1]).write(to: track)
-            // Beside the library but inside the fixture, so only the plan protects it.
-            let outside = root.deletingLastPathComponent().appendingPathComponent("outside", isDirectory: true)
-            let notes = outside.appendingPathComponent("Meeting_audio/notes.txt")
-            try FileManager.default.createDirectory(at: notes.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data([1]).write(to: notes)
-            try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("audio"), withDestinationURL: outside)
-            let fm = try FixtureTrashFileManager(meetingsRoot: root, pending: pending)
-            _ = try HomeMeetingDeletion.trash(deletionItem(transcript), fileManager: fm)
-            assertTrue(fm.fileExists(atPath: notes.path), "files that aren't the meeting's stay")
-            assertFalse(fm.fileExists(atPath: track.path), "its private audio still goes to Trash")
+        for parent in [{ $0.deletingLastPathComponent() }, { $0 }] as [(URL) -> URL] {
+            withTemporaryHomeMeetingDeletionLibrary { root in
+                let transcript = root.appendingPathComponent("Meeting.md")
+                try writeDeletionMeeting(title: "Synthetic", transcriptURL: transcript)
+                let id = UUID(uuidString: try TranscriptFrontmatter.readValues(from: transcript)!["transcript_id"]!)!
+                let pending = try isolatedPendingAudioRoot().appendingPathComponent(id.uuidString, isDirectory: true)
+                try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: true)
+                defer { try? FileManager.default.removeItem(at: pending) }
+                let track = pending.appendingPathComponent("microphone.wav")
+                try Data([1]).write(to: track)
+                // Beside the library or in it, but always inside the fixture, so only the plan protects it.
+                let outside = parent(root).appendingPathComponent("notes", isDirectory: true)
+                let notes = outside.appendingPathComponent("Meeting_audio/notes.txt")
+                try FileManager.default.createDirectory(at: notes.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data([1]).write(to: notes)
+                try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("audio"), withDestinationURL: outside)
+                let fm = try FixtureTrashFileManager(meetingsRoot: root, pending: pending)
+                _ = try HomeMeetingDeletion.trash(deletionItem(transcript), fileManager: fm)
+                assertTrue(fm.fileExists(atPath: notes.path), "files that aren't the meeting's stay")
+                assertFalse(fm.fileExists(atPath: track.path), "its private audio still goes to Trash")
+            }
         }
     }
     runSuite("Review deletion refuses a replaced identity and a path outside its library") {

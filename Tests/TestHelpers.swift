@@ -170,3 +170,21 @@ func loadJSONFixture<T: Decodable>(_ relativePath: String, as type: T.Type = T.s
         fatalError("Missing required fixture \(relativePath)")
     }
 }
+
+/// The app's pending-audio folder, only when it sits inside the test container.
+/// An empty or relative `TRANSCRIPTED_CONTAINER_DIR` falls back to the real
+/// Application Support folder, so check where the path landed, not the variable.
+func isolatedPendingAudioRoot(
+    _ pendingRoot: URL = MeetingStoragePaths.pendingAudioRoot,
+    container: String? = ProcessInfo.processInfo.environment["TRANSCRIPTED_CONTAINER_DIR"]
+) throws -> URL {
+    func path(_ url: URL) -> String { url.standardizedFileURL.resolvingSymlinksInPath().path }
+    let realRoot = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/Transcripted", isDirectory: true)
+    guard let container, container.hasPrefix("/"),
+          path(pendingRoot).hasPrefix(path(URL(fileURLWithPath: container, isDirectory: true)) + "/"),
+          !path(pendingRoot).hasPrefix(path(realRoot) + "/") else {
+        throw CocoaError(.fileWriteNoPermission)
+    }
+    return pendingRoot
+}

@@ -13,8 +13,6 @@ extension MeetingAudioStorageManager {
     struct PendingOwner {
         let transcript: URL
         let info: TranscriptInfo
-        /// Every transcript carrying the ID, the owner included.
-        let transcripts: [URL]
     }
 
     /// Owners by transcript ID. Reads transcripts only while something is pending.
@@ -29,19 +27,9 @@ extension MeetingAudioStorageManager {
         let pendingIDs = Set(((try? fileManager.contentsOfDirectory(atPath: pendingRoot.path)) ?? [])
             .compactMap(UUID.init(uuidString:)))
         guard !pendingIDs.isEmpty,
-              let files = try? fileManager.contentsOfDirectory(
-                at: meetingsFolder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
-              ) else { return [:] }
-
-        var matches: [UUID: [(url: URL, info: TranscriptInfo)]] = [:]
-        for transcript in files where transcript.pathExtension == "md" {
-            if stopOnCancellation, Task.isCancelled { return [:] }
-            guard let info = transcriptInfo(forAudioDirectory: MeetingArtifactRenamer.audioDirectoryURL(for: transcript),
-                                            meetingsFolder: meetingsFolder, fileManager: fileManager),
-                  pendingIDs.contains(info.captureID) else { continue }
-            matches[info.captureID, default: []].append((transcript, info))
-        }
-        return matches.compactMapValues { candidates in
+              let matches = transcriptsByCaptureID(in: meetingsFolder, fileManager: fileManager,
+                                                   stopOnCancellation: stopOnCancellation) else { return [:] }
+        return matches.filter { pendingIDs.contains($0.key) }.compactMapValues { candidates in
             // Sync apps add to the name, so the original is the shortest one
             // that doesn't call itself a conflict.
             func rank(_ url: URL) -> (Int, Int, String) {
@@ -49,8 +37,29 @@ extension MeetingAudioStorageManager {
                 return (name.localizedCaseInsensitiveContains("conflict") ? 1 : 0, name.count, name)
             }
             guard let owner = candidates.min(by: { rank($0.url) < rank($1.url) }) else { return nil }
-            return PendingOwner(transcript: owner.url, info: owner.info, transcripts: candidates.map(\.url))
+            return PendingOwner(transcript: owner.url, info: owner.info)
         }
+    }
+
+    /// Every meeting transcript in the folder, by ID. More than one per ID
+    /// means a sync app left a conflicted copy. Nil when the folder can't be
+    /// read or the task was cancelled, never a partial list.
+    static func transcriptsByCaptureID(
+        in meetingsFolder: URL,
+        fileManager: FileManager,
+        stopOnCancellation: Bool = false
+    ) -> [UUID: [(url: URL, info: TranscriptInfo)]]? {
+        guard let files = try? fileManager.contentsOfDirectory(
+            at: meetingsFolder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+        ) else { return nil }
+        var matches: [UUID: [(url: URL, info: TranscriptInfo)]] = [:]
+        for transcript in files where transcript.pathExtension == "md" {
+            if stopOnCancellation, Task.isCancelled { return nil }
+            guard let info = transcriptInfo(forAudioDirectory: MeetingArtifactRenamer.audioDirectoryURL(for: transcript),
+                                            meetingsFolder: meetingsFolder, fileManager: fileManager) else { continue }
+            matches[info.captureID, default: []].append((url: transcript, info: info))
+        }
+        return matches
     }
 
     /// Conversion publishes into the meeting's `<stem>_audio` folder. Sync

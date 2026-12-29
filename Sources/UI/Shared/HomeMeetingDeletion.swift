@@ -145,7 +145,7 @@ enum HomeMeetingDeletion {
         // Retained audio can be attached or recompressed after Home scanned the
         // row. Resolve it again while the deletion transaction owns the files.
         if let audio = MeetingAudioArchiveResolver.attachment(forTranscript: item.transcriptURL, fileManager: fileManager) {
-            insertAudioDirectory(of: audio, for: item.transcriptURL, into: &audioDirectoryURLs)
+            insertAudioDirectory(of: audio, into: &audioDirectoryURLs, fileManager: fileManager)
             audioAttachmentIDs.append(audio.id)
             if includeDuplicates && isAppOwnedMeetingTranscript(item.transcriptURL) {
                 for duplicate in duplicateRetainedAudioMeetings(
@@ -155,7 +155,7 @@ enum HomeMeetingDeletion {
                 ) {
                     transcriptURLs.insert(duplicate.transcriptURL)
                     insertOwnedSummary(for: duplicate.transcriptURL, into: &summaryURLs, fileManager: fileManager)
-                    insertAudioDirectory(of: duplicate.audio, for: duplicate.transcriptURL, into: &audioDirectoryURLs)
+                    insertAudioDirectory(of: duplicate.audio, into: &audioDirectoryURLs, fileManager: fileManager)
                     audioAttachmentIDs.append(duplicate.audio.id)
                 }
             }
@@ -185,17 +185,21 @@ enum HomeMeetingDeletion {
 
     /// Private tracks play without a library folder, so the folder may be
     /// missing, or a symlink to something that isn't ours. Trash it only when
-    /// it holds this meeting's audio or really sits inside the library.
+    /// it holds this meeting's audio, or no link led to it.
     private static func insertAudioDirectory(
         of audio: MeetingAudioAttachment,
-        for transcriptURL: URL,
-        into audioDirectoryURLs: inout OrderedURLSet
+        into audioDirectoryURLs: inout OrderedURLSet,
+        fileManager: FileManager
     ) {
         let directory = canonicalPath(audio.directoryURL)
         let holdsAudio = (audio.urls + audio.retranscriptionURLs).contains {
             canonicalPath($0.deletingLastPathComponent()) == directory
         }
-        guard holdsAudio || directory.hasPrefix(canonicalPath(transcriptURL.deletingLastPathComponent()) + "/") else { return }
+        // attributesOfItem describes a link itself, not what it points at.
+        let isPlainFolder = [audio.directoryURL.deletingLastPathComponent(), audio.directoryURL].allSatisfy {
+            (try? fileManager.attributesOfItem(atPath: $0.path))?[.type] as? FileAttributeType == .typeDirectory
+        }
+        guard holdsAudio || isPlainFolder else { return }
         audioDirectoryURLs.insert(audio.directoryURL)
     }
 
