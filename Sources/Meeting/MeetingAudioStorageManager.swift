@@ -317,7 +317,7 @@ enum MeetingAudioStorageManager {
 
         var removedCount = 0
         // Read once, and only when something is due.
-        lazy var transcriptsByID = transcriptsByCaptureID(
+        lazy var transcriptList = transcriptsByCaptureID(
             in: meetingsFolder, fileManager: fileManager, stopOnCancellation: stopOnCancellation)
         for (directory, scanned) in directories {
             if stopOnCancellation, Task.isCancelled { break }
@@ -330,7 +330,8 @@ enum MeetingAudioStorageManager {
             guard scanned.referenceDate < prefilterCutoff || earlyAnswers != nil else { continue }
             // A star on a conflicted copy keeps the recording too, wherever
             // conversion has put it. No list means no permission to delete.
-            guard let sameMeeting = transcriptsByID?[scanned.captureID] else { continue }
+            guard let list = transcriptList, let sameMeeting = list.byID[scanned.captureID],
+                  !sameMeeting.contains(where: { list.mayHaveUnreadableCopy(of: $0.url) }) else { continue }
             // Star changes, identity checks and deletion share the same queue.
             // The initial inventory is only a candidate list, never permission
             // to delete after a user has changed that transcript.

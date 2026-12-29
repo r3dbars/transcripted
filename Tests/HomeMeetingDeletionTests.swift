@@ -52,6 +52,16 @@ func testHomeMeetingDeletion() {
             } catch HomeMeetingDeletionError.libraryUnreadable { }
             assertTrue(fm.fileExists(atPath: copy.path) && fm.fileExists(atPath: track.path), "so nothing is deleted")
             fm.unreadable = nil
+            // Neither can a file that won't open, whichever one is deleted.
+            try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: original.path)
+            for chosen in [copy, original] {
+                do {
+                    _ = try HomeMeetingDeletion.trash(deletionItem(chosen), fileManager: fm)
+                    assertTrue(false, "deleting needs both transcripts readable")
+                } catch HomeMeetingDeletionError.libraryUnreadable { }
+            }
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: original.path)
+            assertTrue(fm.fileExists(atPath: copy.path) && fm.fileExists(atPath: track.path), "nothing moved")
             _ = try HomeMeetingDeletion.trash(deletionItem(copy), fileManager: fm)
             assertFalse(fm.fileExists(atPath: copy.path), "the chosen copy goes")
             assertTrue(fm.fileExists(atPath: original.path), "the original isn't mistaken for a duplicate recording")

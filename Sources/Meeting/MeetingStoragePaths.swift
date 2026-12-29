@@ -62,6 +62,26 @@ enum MeetingStoragePaths {
         return directory
     }
 
+    /// A regular file whose contents can't be read right now: offline in a
+    /// synced folder, or no permission. Its ID and star are unknown.
+    static func isUnreadableFile(_ url: URL) -> Bool {
+        var status = stat()
+        guard lstat(url.path, &status) == 0, status.st_mode & S_IFMT == S_IFREG else { return false }
+        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard descriptor >= 0 else { return true }
+        defer { close(descriptor) }
+        var byte: UInt8 = 0
+        return read(descriptor, &byte, 1) < 0
+    }
+
+    /// Sync apps name a conflicted copy by adding to the original's name.
+    /// Used only for a transcript whose ID can't be read, so one unreadable
+    /// file holds up its own meeting and not the whole library.
+    static func mayBeCopies(_ first: URL, _ second: URL) -> Bool {
+        let names = [first, second].map { $0.deletingPathExtension().lastPathComponent.lowercased() }
+        return names[0].hasPrefix(names[1]) || names[1].hasPrefix(names[0])
+    }
+
     /// `.<name>-<UUID>.wav` or `.m4a`: the app's own unfinished audio, and
     /// nobody else's hidden files.
     static func isTemporaryAudioFileName(_ url: URL) -> Bool {

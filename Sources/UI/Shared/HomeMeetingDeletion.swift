@@ -166,6 +166,11 @@ enum HomeMeetingDeletion {
 
         var metadataSidecarURLs = OrderedURLSet()
         for transcriptURL in transcriptURLs.urls {
+            // Without its ID, its private audio would stay behind for good.
+            if MeetingStoragePaths.isUnreadableFile(transcriptURL),
+               (try? fileManager.contentsOfDirectory(atPath: MeetingStoragePaths.pendingAudioRoot.path))?.isEmpty == false {
+                throw HomeMeetingDeletionError.libraryUnreadable
+            }
             // A sync app's conflicted copy shares the ID and the private audio.
             // Whichever one stays keeps it.
             if let pending = MeetingStoragePaths.pendingAudioDirectory(for: transcriptURL),
@@ -228,7 +233,9 @@ enum HomeMeetingDeletion {
             let values = isRegularFile(url, fileManager: fileManager) ? appOwnedMeetingTranscriptValues(url) : nil
             if values.flatMap(TranscriptFrontmatter.captureID(in:)) == id { return true }
             // Renamed since the listing: it may be the one that needs the audio.
-            if values == nil, (try? fileManager.attributesOfItem(atPath: url.path)) == nil {
+            // The same goes for a likely copy that can't be read.
+            if values == nil, (try? fileManager.attributesOfItem(atPath: url.path)) == nil
+                || (MeetingStoragePaths.isUnreadableFile(url) && MeetingStoragePaths.mayBeCopies(url, transcriptURL)) {
                 throw HomeMeetingDeletionError.libraryUnreadable
             }
         }

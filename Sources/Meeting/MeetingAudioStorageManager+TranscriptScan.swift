@@ -27,17 +27,28 @@ extension MeetingAudioStorageManager {
         let pendingIDs = Set(((try? fileManager.contentsOfDirectory(atPath: pendingRoot.path)) ?? [])
             .compactMap(UUID.init(uuidString:)))
         guard !pendingIDs.isEmpty,
-              let matches = transcriptsByCaptureID(in: meetingsFolder, fileManager: fileManager,
-                                                   stopOnCancellation: stopOnCancellation) else { return [:] }
-        return matches.filter { pendingIDs.contains($0.key) }.compactMapValues { candidates in
+              let list = transcriptsByCaptureID(in: meetingsFolder, fileManager: fileManager,
+                                                stopOnCancellation: stopOnCancellation) else { return [:] }
+        return list.byID.filter { pendingIDs.contains($0.key) }.compactMapValues { candidates in
             // Sync apps add to the name, so the original is the shortest one
             // that doesn't call itself a conflict.
             func rank(_ url: URL) -> (Int, Int, String) {
                 let name = url.lastPathComponent
                 return (name.localizedCaseInsensitiveContains("conflict") ? 1 : 0, name.count, name)
             }
-            guard let owner = candidates.min(by: { rank($0.url) < rank($1.url) }) else { return nil }
+            // An unreadable file may be the original, so nobody owns it yet.
+            guard let owner = candidates.min(by: { rank($0.url) < rank($1.url) }),
+                  !candidates.contains(where: { list.mayHaveUnreadableCopy(of: $0.url) }) else { return nil }
             return PendingOwner(transcript: owner.url, info: owner.info)
+        }
+    }
+
+    struct TranscriptList {
+        var byID: [UUID: [(url: URL, info: TranscriptInfo)]] = [:]
+        var unreadable: [URL] = []
+
+        func mayHaveUnreadableCopy(of transcript: URL) -> Bool {
+            unreadable.contains { MeetingStoragePaths.mayBeCopies($0, transcript) }
         }
     }
 
@@ -48,11 +59,11 @@ extension MeetingAudioStorageManager {
         in meetingsFolder: URL,
         fileManager: FileManager,
         stopOnCancellation: Bool = false
-    ) -> [UUID: [(url: URL, info: TranscriptInfo)]]? {
+    ) -> TranscriptList? {
         guard let files = try? fileManager.contentsOfDirectory(
             at: meetingsFolder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
         ) else { return nil }
-        var matches: [UUID: [(url: URL, info: TranscriptInfo)]] = [:]
+        var list = TranscriptList()
         for transcript in files where transcript.pathExtension == "md" {
             if stopOnCancellation, Task.isCancelled { return nil }
             guard let info = transcriptInfo(forAudioDirectory: MeetingArtifactRenamer.audioDirectoryURL(for: transcript),
@@ -60,11 +71,12 @@ extension MeetingAudioStorageManager {
                 // lstat, so a broken link someone keeps here doesn't look moved.
                 var status = stat()
                 guard lstat(transcript.path, &status) == 0 else { return nil }
+                if MeetingStoragePaths.isUnreadableFile(transcript) { list.unreadable.append(transcript) }
                 continue
             }
-            matches[info.captureID, default: []].append((url: transcript, info: info))
+            list.byID[info.captureID, default: []].append((url: transcript, info: info))
         }
-        return matches
+        return list
     }
 
     /// Conversion publishes into the meeting's `<stem>_audio` folder. Sync

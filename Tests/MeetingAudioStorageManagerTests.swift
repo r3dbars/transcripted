@@ -228,7 +228,7 @@ func testMeetingAudioStorageManager() async {
                 try Data([1]).write(to: pending.appendingPathComponent("microphone.wav"))
                 let owner = MeetingAudioStorageManager.pendingOwners(in: root, pendingRoot: staging, fileManager: fm)[id]
                 assertEqual(owner?.transcript.lastPathComponent, "Meeting.md", "the original owns the audio")
-                assertEqual(MeetingAudioStorageManager.transcriptsByCaptureID(in: root, fileManager: fm)?[id]?.count, 2,
+                assertEqual(MeetingAudioStorageManager.transcriptsByCaptureID(in: root, fileManager: fm)?.byID[id]?.count, 2,
                     "control: both transcripts share the ID")
                 _ = MeetingAudioStorageManager.pruneRetainedAudio(in: root, retentionWindow: .dontKeep, pendingRoot: staging)
                 assertEqual(fm.fileExists(atPath: pending.path), !deletes,
@@ -330,9 +330,37 @@ func testMeetingAudioStorageManager() async {
             let fm = RenameAfterListing(copy)
             assertTrue(MeetingAudioStorageManager.transcriptsByCaptureID(in: root, fileManager: fm) == nil,
                 "a star on the renamed one could be missed")
-            assertEqual(MeetingAudioStorageManager.transcriptsByCaptureID(in: root, fileManager: fm)?.count, 2,
+            assertEqual(MeetingAudioStorageManager.transcriptsByCaptureID(in: root, fileManager: fm)?.byID.count, 2,
                 "the next pass sees both, whatever a broken link points at")
         } catch { assertTrue(false, "renamed transcript fixture failed: \(error)") }
+    }
+
+    runSuite("An unreadable copy holds up its own meeting's cleanup, not the library's") {
+        let fm = FileManager.default
+        let root = makeMeetingAudioStorageTestDirectory()
+        defer { try? fm.removeItem(at: root) }
+        do {
+            let staging = root.appendingPathComponent("private", isDirectory: true)
+            var pending: [URL] = []
+            for name in ["Meeting", "Other"] {
+                let transcript = try makeTranscript(named: name, in: root, ageDays: 10)
+                let values = try TranscriptFrontmatter.readValues(from: transcript) ?? [:]
+                guard let id = TranscriptFrontmatter.captureID(in: values) else { throw CocoaError(.fileReadCorruptFile) }
+                let folder = staging.appendingPathComponent(id.uuidString, isDirectory: true)
+                try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                try Data([1]).write(to: folder.appendingPathComponent("microphone.wav"))
+                pending.append(folder)
+            }
+            let copy = root.appendingPathComponent("Meeting (conflicted copy).md")
+            try fm.copyItem(at: root.appendingPathComponent("Meeting.md"), to: copy)
+            try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: copy.path)
+            _ = MeetingAudioStorageManager.pruneRetainedAudio(in: root, retentionWindow: .dontKeep, pendingRoot: staging)
+            assertTrue(fm.fileExists(atPath: pending[0].path), "the unreadable copy may be starred")
+            assertFalse(fm.fileExists(atPath: pending[1].path), "other meetings still follow the setting")
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy.path)
+            _ = MeetingAudioStorageManager.pruneRetainedAudio(in: root, retentionWindow: .dontKeep, pendingRoot: staging)
+            assertFalse(fm.fileExists(atPath: pending[0].path), "once it reads as unstarred, the setting applies")
+        } catch { assertTrue(false, "unreadable copy fixture failed: \(error)") }
     }
 
     await runSuite("A refused failed-meeting promotion removes nothing behind a symlink") {
