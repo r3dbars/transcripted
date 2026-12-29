@@ -1,5 +1,25 @@
 # Transcripted CLI
 
+## Read a live meeting
+
+In Transcripted, turn on **Real-time meeting transcription** and **Allow
+connected agents to read live meetings**. Keep Meetings enabled in Agents.
+During a meeting, run:
+
+```sh
+transcripted-cli live
+transcripted-cli live --json
+transcripted-cli live --session-id "$session_id" --cursor "$cursor" --json
+```
+
+Use the returned `session_id` to keep following that meeting. The cursor
+advances through `text`. Continue while `has_more` is true and replace
+`tentative` on each update. Check `updated_at` for freshness. The words
+are provisional, and “You” and “Others” indicate the microphone and system
+audio tracks. The live transcript stays available during transcription.
+When `status` is `final`, use `transcripted-cli read-meeting "$final_filename"`
+with that reply's exact filename.
+
 ## Import a recording as a meeting
 
 `import-audio` is the headless equivalent of choosing an audio file: local

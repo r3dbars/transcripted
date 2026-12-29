@@ -10,10 +10,11 @@ enum ServerInstructions {
     static let maxCharacters = 1_500
 
     static let text = """
-    Transcripted: the user's own meetings, voice dictation and typed writing, saved on this Mac by the Transcripted app. Read-only except add_dictionary_words. Use it for what the user said, decided, promised or worked on ("what did I tell Dana").
+    Transcripted: the user's meetings, voice dictation and typed writing on this Mac. Read-only except add_dictionary_words.
+    - Call so far: live_transcript only. Keep session_id, page with cursor. You/Others are tracks. When final, read_meeting with final_filename only.
     - Topic: search (questions or key words).
     - Time window: recent_context, or list_meetings / list_dictations / list_writing with date ("today", "last week", "monday", YYYY-MM-DD).
-    - Person: who_is finds the meetings with them (then read_meeting), or search with the name in the query; search's speaker keeps only that person's own words; "You" is the user (the mic side).
+    - Person: who_is finds their meetings (then read_meeting). Search by name for mentions or filter by speaker for their words. "You" is the user.
     - Misheard names or jargon: add_dictionary_words, once the user OKs them (the app asks too).
     Read a capture before quoting; say when you paraphrase.
     "Speaker 2" is an unnamed voice, meaningful only in its meeting. "Quick notes" voice memos are saved as meetings.

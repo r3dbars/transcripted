@@ -379,7 +379,7 @@ extension MeetingSessionController {
         isMicBoostPromptVisible = false
         audioRouteWarning = nil
         finishAutoStartedRecording(stopReason: reason)
-        clearActiveRecordingIdentity(keepingForStopTeardown: true)
+        clearActiveRecordingIdentity(.stop)
 
         DiagnosticsTrail.record(
             engine: "meeting",
@@ -638,7 +638,12 @@ extension MeetingSessionController {
                 stopTimedOut: stopResult.didTimeOut
             )
         })
-        guard terminal == .continueToTranscription else { return nil }
+        guard terminal == .continueToTranscription else {
+            if let identity = recordingSnapshot.telemetryIdentity {
+                LiveMeetingTranscriptService.shared.resolve(sessionID: identity, savedMeeting: nil)
+            }
+            return nil
+        }
 
         if files.micURL == nil {
             DiagnosticsTrail.record(
@@ -675,6 +680,7 @@ extension MeetingSessionController {
         }
 
         let outcome = transcriptionQueue.enqueueTranscriptionJob(
+            liveSessionID: recordingSnapshot.telemetryIdentity,
             micURL: files.micURL,
             systemURL: files.systemURL,
             healthInfo: finalizedHealthInfo,

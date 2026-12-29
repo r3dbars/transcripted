@@ -42,6 +42,7 @@ private func v2Restyle(_ raw: String, in directory: URL) -> (url: URL, markdown:
     let url = directory.appendingPathComponent("Call_2026-11-26_19-58-41.md")
     try? raw.write(to: url, atomically: true, encoding: .utf8)
     let styled = MeetingTranscriptStyler.restyleTranscript(at: url)
+    assertEqual(styled.captureID, UUID(uuidString: v2CaptureID), "carry the saved meeting identity through rename")
     return (styled.url, (try? String(contentsOf: styled.url, encoding: .utf8)) ?? "")
 }
 

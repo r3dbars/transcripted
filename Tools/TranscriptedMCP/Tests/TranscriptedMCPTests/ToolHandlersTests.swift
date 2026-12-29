@@ -1,4 +1,5 @@
 import MCP
+import TranscriptedCaptureKit
 import XCTest
 @testable import transcripted_mcp
 
@@ -34,6 +35,75 @@ final class ToolHandlersTests: XCTestCase {
         index = nil
         removeTempDir(tempDir)
         super.tearDown()
+    }
+
+    func testLiveTranscriptPagesFollowTheSameMeetingWithoutLoggingContent() throws {
+        let session = UUID(), consent = UUID(), captureID = UUID()
+        let writer = LiveTranscriptWriter(supportRoot: tempDir)
+        defer { withExtendedLifetime(writer) {} }
+        try writer.begin(sessionID: session, consent: consent)
+        try writer.append(sessionID: session, text: "You: First turn.\n", tentative: "Others: Maybe")
+        let reader = LiveTranscriptReader(supportRoot: tempDir) { consent }
+        let directories = TranscriptedDataDirectories(meetingsDir: tempDir, dictationsDir: tempDir, indexDir: tempDir)
+        func live(_ arguments: [String: Value] = [:], enabled: Bool = true) -> CallTool.Result {
+            dispatchToolCall(
+                params: CallTool.Parameters(name: "live_transcript", arguments: arguments),
+                index: index, directories: directories, time: fixedTime,
+                sources: MCPSearchSourcesConfig(meetings: enabled), liveReader: reader
+            )
+        }
+
+        let first = live()
+        let page = try decode(LiveTranscriptPage.self, from: first)
+        XCTAssertEqual(UUID(uuidString: page.sessionID), session)
+        XCTAssertEqual(page.status, "recording")
+        XCTAssertTrue(page.note.contains("You") && page.note.contains("Others"))
+        XCTAssertTrue(page.text.contains("First turn"))
+        XCTAssertTrue(page.tentative.contains("Maybe"))
+        XCTAssertFalse(page.cursor.isEmpty)
+        XCTAssertFalse(page.updatedAt.isEmpty)
+        XCTAssertFalse(try resultText(first).contains(tempDir.path))
+        let continuation: [String: Value] = ["session_id": .string(page.sessionID), "cursor": .string(page.cursor)]
+        try writer.append(sessionID: session, text: "Others: Next turn.\n", tentative: "")
+        let next = live(continuation)
+        let delta = try decode(LiveTranscriptPage.self, from: next)
+        XCTAssertTrue(delta.text.contains("Next turn"))
+        XCTAssertFalse(delta.text.contains("First turn"))
+        XCTAssertTrue(delta.tentative.isEmpty)
+        XCTAssertTrue(try resultText(live(continuation, enabled: false)).contains("Meetings are turned off"))
+        XCTAssertTrue(telemetry.observations.isEmpty)
+
+        let activity = AgentActivityEntryBuilder.entry(
+            params: CallTool.Parameters(name: "live_transcript", arguments: continuation),
+            result: next, client: nil, at: fixedTime.now
+        )
+        XCTAssertTrue(AgentActivityEntryBuilder.isLogged(tool: activity.tool))
+        let log = String(decoding: try JSONEncoder().encode(activity), as: UTF8.self)
+        for secret in [page.sessionID, page.cursor, "Next turn"] {
+            XCTAssertFalse(log.contains(secret))
+        }
+
+        let invalidArguments: [[String: Value]] = [
+            ["session_id": .string(" ")], ["cursor": .int(0)], ["filename": .string("other")],
+        ]
+        for invalid in invalidArguments {
+            XCTAssertEqual(live(invalid).isError, true)
+        }
+
+        try writer.finish(sessionID: session)
+        XCTAssertEqual(try decode(LiveTranscriptPage.self, from: live(continuation)).status, "transcribing")
+        let saved = "---\ncapture_type: meeting\ncapture_id: \(captureID.uuidString)\n---\n\n## Full Transcript\n\nSaved words.\n"
+        try saved.write(to: tempDir.appendingPathComponent("Saved.md"), atomically: true, encoding: .utf8)
+        try writer.complete(sessionID: session, filename: "Saved.md", captureID: captureID)
+        let final = try decode(LiveTranscriptPage.self, from: live(continuation))
+        XCTAssertEqual(final.status, "final")
+        XCTAssertTrue(final.text.isEmpty && final.tentative.isEmpty)
+        let filename = try XCTUnwrap(final.finalFilename)
+        let read = try handleReadMeeting(
+            params: CallTool.Parameters(name: "read_meeting", arguments: ["filename": .string(filename)]),
+            meetingDirs: [tempDir], time: fixedTime
+        )
+        XCTAssertEqual(try resultText(read), saved)
     }
 
     // MARK: - read_meeting

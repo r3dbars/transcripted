@@ -16,6 +16,7 @@ struct TranscriptedCLI: AsyncParsableCommand {
             ContextRecent.self,
             ContextSearch.self,
             ReadMeeting.self,
+            Live.self,
             ListDictations.self,
             ReadDictation.self,
             ListWriting.self,

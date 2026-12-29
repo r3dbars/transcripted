@@ -248,6 +248,7 @@ extension MeetingSessionController {
     /// Cancel any in-progress pipeline. Does not cancel an active recording —
     /// use stopRecording() for that.
     func cancelActiveTranscription() {
+        transcriptionQueue.cancelLiveTranscripts()
         meetingActionIdentity = UUID()
         cancelSavedAudioPreparation()
         // An in-flight imported-audio copy is cancellable too. Cancelling the

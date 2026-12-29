@@ -13,7 +13,7 @@ enum SearchSettingsCopy {
     static let smartSearchInfoDetails = "Powered locally by Google EmbeddingGemma 2 (310 MB, Apache 2.0). Automatically indexes new captures in the background and sleeps when idle. Everything stays on this Mac."
     static let turnOffConfirmSubtitle = "Remove the 310 MB download? Search goes back to exact words."
 
-    static let preconnectReassurance = "Connect a tool to search your meetings and dictations locally on this Mac. Nothing leaves your computer."
+    static let preconnectReassurance = "Search runs on this Mac. A connected agent may send what it reads to its provider."
 
     static let writingConsentMessage = "Saves what you type as local Markdown so your AI can search it alongside meetings and dictations. Password managers and secure fields are never captured, and secrets are scrubbed before saving."
 

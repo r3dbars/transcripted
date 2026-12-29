@@ -305,7 +305,7 @@ struct AdvancedSettingsSection<
 
                 MeetingMicMuteControlRow()
 
-                LiveMeetingWordsRow()
+                LiveMeetingTranscriptionRows()
 
                 SkipEmptyMeetingsRow()
 

@@ -91,7 +91,7 @@ struct LiveMeetingCaptionLog: Equatable, Sendable {
         }
     }
 
-    private static func clean(_ text: String) -> String {
+    static func clean(_ text: String) -> String {
         text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
     }
 }

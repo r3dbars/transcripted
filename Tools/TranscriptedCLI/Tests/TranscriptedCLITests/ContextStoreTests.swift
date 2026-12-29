@@ -1,4 +1,5 @@
 import Darwin
+import TranscriptedCaptureKit
 import XCTest
 @testable import transcripted_cli
 
@@ -26,6 +27,56 @@ final class ContextStoreTests: XCTestCase {
         XCTAssertTrue(docJSON?.contains("\"markdown\" :") == true)
         XCTAssertFalse(docJSON?.contains("\"utterances\"") == true)
         XCTAssertFalse(docJSON?.contains("\"entries\"") == true)
+    }
+
+    func testLiveCommandPrintsTracksAndReadsOnlyNewWordsUntilMeetingsAreDisabled() throws {
+        try withDirs { meetingsDir, _, _ in
+            let root = meetingsDir.deletingLastPathComponent()
+            let session = UUID(), consent = UUID()
+            let reader = LiveTranscriptReader(supportRoot: root) { consent }
+            let writer = LiveTranscriptWriter(supportRoot: root)
+            defer { withExtendedLifetime(writer) {} }
+            try writer.begin(sessionID: session, consent: consent)
+            try writer.append(sessionID: session, text: "You: Initial words.\n", tentative: "Others: Perhaps")
+
+            func output(_ arguments: [String]) throws -> String {
+                try captureStandardOutput {
+                    try Live.parse(arguments).run(reader: reader, meetingsFolder: meetingsDir)
+                }
+            }
+            let text = try output([])
+            for word in ["recording", "Initial words", "Perhaps", "You", "Others", "Cursor"] {
+                XCTAssertTrue(text.contains(word), word)
+            }
+            let json = try output(["--json"])
+            XCTAssertFalse(json.contains(root.path))
+            let page = try JSONDecoder().decode(LiveTranscriptPage.self, from: Data(json.utf8))
+            XCTAssertEqual(UUID(uuidString: page.sessionID), session)
+            XCTAssertTrue(page.note.contains("You") && page.note.contains("Others"))
+            XCTAssertFalse(page.updatedAt.isEmpty)
+            XCTAssertFalse(page.cursor.isEmpty)
+
+            let continuation = ["--session-id", page.sessionID, "--cursor", page.cursor]
+            try writer.append(sessionID: session, text: "Others: Revised words.\n", tentative: "")
+            let next = try output(continuation)
+            XCTAssertTrue(next.contains("Revised words"))
+            XCTAssertFalse(next.contains("Initial words"))
+            XCTAssertFalse(next.contains("Perhaps"))
+            XCTAssertThrowsError(try output(["--session-id", "bad-id"]))
+            XCTAssertThrowsError(try output(["--cursor", "bad-cursor"]))
+            let captureID = UUID()
+            let saved = "---\ncapture_type: meeting\ncapture_id: \(captureID.uuidString)\n---\n\nSaved words.\n"
+            try saved.write(to: meetingsDir.appendingPathComponent("Exact.md"), atomically: true, encoding: .utf8)
+            try writer.finish(sessionID: session)
+            try writer.complete(sessionID: session, filename: "Exact.md", captureID: captureID)
+            let final = try output(continuation)
+            XCTAssertTrue(final.contains("Exact"))
+            XCTAssertFalse(final.contains("Revised words"))
+            try #"{"meetings":false}"#.write(
+                to: root.appendingPathComponent("mcp-search-config.json"), atomically: true, encoding: .utf8
+            )
+            XCTAssertThrowsError(try output(continuation))
+        }
     }
 
     func testReadMeetingAndDictationCommandsEmitJSONAndRawMarkdown() throws {

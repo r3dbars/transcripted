@@ -612,10 +612,12 @@ final class MeetingSessionController: ObservableObject {
         activeRecordingStartedAt = nil
     }
 
-    func clearActiveRecordingIdentity(keepingForStopTeardown: Bool = false) {
-        stoppingRecordingIdentity = keepingForStopTeardown ? activeRecordingIdentity : nil
+    enum CaptureEnd { case stop, discard, abandoned }
+
+    func clearActiveRecordingIdentity(_ end: CaptureEnd = .abandoned) {
+        stoppingRecordingIdentity = end == .abandoned ? nil : activeRecordingIdentity
         if let identity = activeRecordingIdentity {
-            LiveMeetingTranscriptService.shared.finishCapture(sessionID: identity)
+            LiveMeetingTranscriptService.shared.finishCapture(sessionID: identity, awaitingSave: end == .stop)
         }
         activeRecordingIdentity = nil
         finishAutoStartedRecording()

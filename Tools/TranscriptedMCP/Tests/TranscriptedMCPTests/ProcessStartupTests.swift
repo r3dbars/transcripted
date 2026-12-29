@@ -120,7 +120,7 @@ final class ProcessStartupTests: XCTestCase {
         XCTAssertEqual(
             tools.compactMap { $0["name"] as? String },
             [
-                "list_meetings", "read_meeting", "list_dictations", "read_dictation",
+                "list_meetings", "read_meeting", "live_transcript", "list_dictations", "read_dictation",
                 "list_writing", "read_writing", "search", "recent_context",
                 "who_is", "add_dictionary_words", "status",
             ]

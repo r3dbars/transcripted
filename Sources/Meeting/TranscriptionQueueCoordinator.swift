@@ -89,6 +89,7 @@ final class TranscriptionQueueCoordinator {
     var preparingQueuedTranscriptionJob: QueuedTranscriptionJob?
     var queuedTranscriptionStartTask: Task<Void, Never>?
     private var queuedRuntimeDiagnosticsJobIDs: Set<UUID> = []
+    private var liveTranscripts = LiveMeetingTranscriptJobs()
     private let importedQueueJournalDirectory = MeetingStoragePaths.importedTranscriptionQueueFolder
     private let importedAudioScratchDirectory = MeetingStoragePaths.recordingsScratch
 
@@ -115,6 +116,7 @@ final class TranscriptionQueueCoordinator {
     }
 
     func enqueueTranscriptionJob(
+        liveSessionID: UUID?,
         micURL: URL?,
         systemURL: URL?,
         healthInfo: RecordingHealthInfo,
@@ -159,7 +161,34 @@ final class TranscriptionQueueCoordinator {
             sourceApp: request.sourceApp
         )
 
+        liveTranscripts.enqueue(jobID: job.id, sessionID: liveSessionID)
         return enqueue(job)
+    }
+
+    /// Core publishes the URL (which starts a restyle) and the matching
+    /// pipeline status synchronously. Capture that task now: it can rename
+    /// the file, and another job may replace it before the rename finishes.
+    func finishSavedLiveTranscript() {
+        guard let identity = liveTranscripts.takeSaved(
+            origin: controller.taskManager.lastTranscriptSaveOrigin,
+            savedTaskID: controller.taskManager.lastSavedTranscriptTaskId
+        ) else { return }
+        let restyle = controller.savedTranscriptRestyleTask
+        Task(priority: .utility) { @MainActor in
+            let styled = await restyle?.value
+            LiveMeetingTranscriptService.shared.resolve(sessionID: identity, savedMeeting: styled)
+        }
+    }
+
+    func cancelLiveTranscripts() {
+        for identity in liveTranscripts.cancelAll() {
+            LiveMeetingTranscriptService.shared.resolve(sessionID: identity, savedMeeting: nil)
+        }
+    }
+
+    private func discardLiveTranscript(for jobID: UUID) {
+        guard let identity = liveTranscripts.remove(jobID: jobID) else { return }
+        LiveMeetingTranscriptService.shared.resolve(sessionID: identity, savedMeeting: nil)
     }
 
     func enqueueImportedAudioJob(
@@ -374,6 +403,7 @@ final class TranscriptionQueueCoordinator {
 
     private func runPreparedQueuedTranscription(_ job: QueuedTranscriptionJob) {
         queuedRuntimeDiagnosticsJobIDs.remove(job.id)
+        liveTranscripts.start(jobID: job.id)
         controller.activeQueuedTranscriptionJobID = job.id
         controller.activeStoppedAudioRecovery = job.stoppedAudioRecovery
 
@@ -409,11 +439,13 @@ final class TranscriptionQueueCoordinator {
         // activeCount. Do not retain a prepared non-selected model when no
         // transcription job took ownership of it.
         if controller.taskManager.activeCount == 0 {
+            discardLiveTranscript(for: job.id)
             controller.sttAdapter.discardPreparedModel()
         }
     }
 
     private func failQueuedTranscriptionJobAfterModelRecovery(_ job: QueuedTranscriptionJob) {
+        discardLiveTranscript(for: job.id)
         let message = "Meeting transcription models were not ready. Try again after models finish loading."
         controller.lastTerminalTranscriptionOutcome = .failed(message)
         controller.transcriptionJobFailedToPrepare(message: message)
@@ -467,6 +499,12 @@ final class TranscriptionQueueCoordinator {
     func handleBackgroundTranscriptionWorkChanged(
         snapshot: BackgroundTranscriptionWorkSnapshot
     ) {
+        // A successful save claims its session before Core drops activeCount.
+        // Anything left at completion was skipped, discarded or failed. Do
+        // not infer ownership from a display error (e.g. speaker review).
+        if snapshot.activeCount == 0, let jobID = liveTranscripts.runningJobID {
+            discardLiveTranscript(for: jobID)
+        }
         if canStartQueuedTranscriptionImmediately(snapshot: snapshot) {
             if let nextJob = popNextQueuedTranscriptionJob() {
                 startQueuedTranscription(nextJob)
@@ -700,6 +738,7 @@ final class TranscriptionQueueCoordinator {
     /// shutdown, preserving each job's audio as a retryable failed meeting.
     @discardableResult
     func preserveQueuedTranscriptionJobsForShutdown(errorMessage: String) -> Int {
+        cancelLiveTranscripts()
         let preparingJob = preparingQueuedTranscriptionJob
         let jobs = queuedTranscriptionJobs + [preparingJob].compactMap { $0 }
         guard !jobs.isEmpty else { return 0 }

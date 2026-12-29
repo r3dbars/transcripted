@@ -1,19 +1,19 @@
 {
   "schema_version": 1,
-  "bundle_version": "0.2.0",
+  "bundle_version": "0.3.0",
   "skills": [
     {
       "id": "transcripted-summarize",
       "display_name": "Summarize",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "status": "experimental",
       "path": "transcripted-summarize/SKILL.md",
-      "description": "Create cited briefs from Transcripted meetings, dictations, or date ranges."
+      "description": "Summarize the call so far, saved meetings, dictations, or a date range."
     },
     {
       "id": "transcripted-search-memory",
       "display_name": "Search Memory",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "status": "experimental",
       "path": "transcripted-search-memory/SKILL.md",
       "description": "Find what was said, when it happened, and where it came from."
