@@ -103,7 +103,10 @@ enum RecordingAudioArchiver {
     ) throws -> URL {
         let finalURL = uniqueURL(for: destinationURL, fileManager: fileManager)
         // A quit during a cross-volume copy must not expose a partial track.
-        let temporary = finalURL.deletingLastPathComponent().appendingPathComponent(".copy-\(UUID())")
+        // Named like the app's other temporary audio, whatever the source
+        // format, so stale cleanup and retention both remove a leftover.
+        let temporary = finalURL.deletingLastPathComponent()
+            .appendingPathComponent(".\(finalURL.deletingPathExtension().lastPathComponent)-\(UUID().uuidString).wav")
         defer { try? fileManager.removeItem(at: temporary) }
         try fileManager.copyItem(at: sourceURL, to: temporary)
         try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temporary.path)

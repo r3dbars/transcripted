@@ -160,7 +160,7 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
         let attachmentID = attachment.id
         let meetingKey = attachment.meetingKey
         Task { @MainActor [weak self] in
-            let measured = await Self.measureDuration(for: urls)
+            let measured = await Self.measureDuration(for: urls, archive: attachment.directoryURL)
             guard let self else { return }
             self.probingAttachmentIDs.remove(attachmentID)
             if let measured, measured > 0 {
@@ -226,7 +226,7 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
 
         Task { @MainActor [weak self] in
             guard self?.loadGeneration == generation else { return }
-            let opening = Self.openPlayers(for: candidates.map(\.urls))
+            let opening = Self.openPlayers(for: candidates.map(\.urls), archive: attachment.directoryURL)
             self?.openingTask = opening
             let loaded = await opening.value
             guard let self, generation == self.loadGeneration else { return }
@@ -666,11 +666,13 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
     }
 
     /// Measures audio file length off the main actor using `AVAudioFile`.
-    private nonisolated static func measureDuration(for urls: [URL]) async -> TimeInterval? {
+    private nonisolated static func measureDuration(for urls: [URL], archive: URL) async -> TimeInterval? {
         await Task.detached(priority: .utility) { () -> TimeInterval? in
             var maxDuration: TimeInterval = 0
             for url in urls {
-                if let file = MeetingAudioPlaybackLoadingPolicy.openRetainedFile(for: url, using: { try AVAudioFile(forReading: $0) }),
+                if let file = MeetingAudioPlaybackLoadingPolicy.openRetainedFile(
+                    for: url, archive: archive, using: { try AVAudioFile(forReading: $0) }
+                ),
                    file.processingFormat.sampleRate > 0 {
                     let secs = Double(file.length) / file.processingFormat.sampleRate
                     if secs > maxDuration { maxDuration = secs }
@@ -682,7 +684,8 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
 
     /// Opens the first candidate whose files all open, off the main actor.
     private nonisolated static func openPlayers(
-        for candidates: [[URL]]
+        for candidates: [[URL]],
+        archive: URL
     ) -> Task<(index: Int, box: LoadedPlayers)?, Never> {
         Task.detached(priority: .userInitiated) { () -> (index: Int, box: LoadedPlayers)? in
             for (index, urls) in candidates.enumerated() where !urls.isEmpty {
@@ -690,7 +693,7 @@ final class MeetingAudioPlayback: NSObject, ObservableObject, AVAudioPlayerDeleg
                 for url in urls {
                     guard !Task.isCancelled else { return nil }
                     guard let player = MeetingAudioPlaybackLoadingPolicy.openRetainedFile(
-                        for: url, using: { try AVAudioPlayer(contentsOf: $0) }
+                        for: url, archive: archive, using: { try AVAudioPlayer(contentsOf: $0) }
                     ) else { continue }
                     guard !Task.isCancelled else { return nil }
                     player.enableRate = true

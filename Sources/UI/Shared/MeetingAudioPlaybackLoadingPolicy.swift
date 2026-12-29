@@ -10,16 +10,22 @@ enum MeetingAudioPlaybackLoadingPolicy {
     }
 
     /// Compression can publish the M4A and remove the WAV between resolution and open.
-    static func openRetainedFile<T>(for url: URL, using open: (URL) throws -> T) -> T? {
+    /// A private WAV's M4A lands in `archive`, the meeting's library folder.
+    static func openRetainedFile<T>(for url: URL, archive: URL? = nil, using open: (URL) throws -> T) -> T? {
         let playable = playableURL(for: url)
         guard !Task.isCancelled else { return nil }
         if let file = try? open(playable) { return file }
         guard !Task.isCancelled, playable.pathExtension.lowercased() == "wav" else { return nil }
-        let promoted = playable.deletingPathExtension().appendingPathExtension("m4a")
-        guard !FileManager.default.fileExists(atPath: playable.path),
-              (try? promoted.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
-              !Task.isCancelled else { return nil }
-        return try? open(promoted)
+        guard !FileManager.default.fileExists(atPath: playable.path) else { return nil }
+        let name = playable.deletingPathExtension().appendingPathExtension("m4a").lastPathComponent
+        for folder in [playable.deletingLastPathComponent(), archive].compactMap({ $0 }) {
+            let promoted = folder.appendingPathComponent(name)
+            guard !Task.isCancelled else { return nil }
+            guard (try? promoted.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+                  let file = try? open(promoted) else { continue }
+            return file
+        }
+        return nil
     }
 
     /// Choice ids are "<file stem>:<path>"; the stem names the source.
@@ -46,5 +52,25 @@ enum MeetingAudioPlaybackLoadingPolicy {
         }
         // Source-aware controls should not silently switch from System to Mic.
         return [preferredChoice]
+    }
+}
+
+extension MeetingAudioArchiveResolver {
+    /// "Transcribe again" inputs from disk now, not from the last scan: the
+    /// tracks move from private storage to the library while they convert.
+    /// Nil when a side the row had is missing, so a meeting is never
+    /// transcribed again from the other people's audio alone.
+    static func currentRetranscriptionInput(
+        forTranscript transcriptURL: URL,
+        scanned: MeetingRetranscriptionInput,
+        fileManager: FileManager = .default
+    ) -> MeetingRetranscriptionInput? {
+        let input = attachment(forTranscript: transcriptURL, fileManager: fileManager)?.retranscriptionInput ?? scanned
+        guard let systemURL = OwnFileResolver.resolveExistingFile(candidateURLs: [input.systemURL]) else { return nil }
+        let micURL = input.micURL.flatMap { OwnFileResolver.resolveExistingFile(candidateURLs: [$0]) }
+        // The mix carries both sides on its own.
+        let isMix = systemURL.deletingPathExtension().lastPathComponent == playbackStem
+        guard micURL != nil || isMix || (input.micURL == nil && scanned.micURL == nil) else { return nil }
+        return MeetingRetranscriptionInput(micURL: micURL, systemURL: systemURL)
     }
 }

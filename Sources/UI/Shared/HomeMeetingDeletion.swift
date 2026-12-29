@@ -145,7 +145,7 @@ enum HomeMeetingDeletion {
         // Retained audio can be attached or recompressed after Home scanned the
         // row. Resolve it again while the deletion transaction owns the files.
         if let audio = MeetingAudioArchiveResolver.attachment(forTranscript: item.transcriptURL, fileManager: fileManager) {
-            audioDirectoryURLs.insert(audio.directoryURL)
+            insertAudioDirectory(of: audio, for: item.transcriptURL, into: &audioDirectoryURLs)
             audioAttachmentIDs.append(audio.id)
             if includeDuplicates && isAppOwnedMeetingTranscript(item.transcriptURL) {
                 for duplicate in duplicateRetainedAudioMeetings(
@@ -155,7 +155,7 @@ enum HomeMeetingDeletion {
                 ) {
                     transcriptURLs.insert(duplicate.transcriptURL)
                     insertOwnedSummary(for: duplicate.transcriptURL, into: &summaryURLs, fileManager: fileManager)
-                    audioDirectoryURLs.insert(duplicate.audio.directoryURL)
+                    insertAudioDirectory(of: duplicate.audio, for: duplicate.transcriptURL, into: &audioDirectoryURLs)
                     audioAttachmentIDs.append(duplicate.audio.id)
                 }
             }
@@ -163,7 +163,10 @@ enum HomeMeetingDeletion {
 
         var metadataSidecarURLs = OrderedURLSet()
         for transcriptURL in transcriptURLs.urls {
-            if let pending = MeetingStoragePaths.pendingAudioDirectory(for: transcriptURL) {
+            // A sync app's conflicted copy shares the ID and the private audio.
+            // Whichever one stays keeps it.
+            if let pending = MeetingStoragePaths.pendingAudioDirectory(for: transcriptURL),
+               !anotherTranscriptSharesID(with: transcriptURL, excluding: transcriptURLs.urls, fileManager: fileManager) {
                 audioDirectoryURLs.insert(pending)
             }
             if let sidecarURL = ownedMetadataSidecarURL(for: transcriptURL, fileManager: fileManager) {
@@ -178,6 +181,42 @@ enum HomeMeetingDeletion {
             audioAttachmentIDs: audioAttachmentIDs,
             metadataSidecarURLs: metadataSidecarURLs.urls
         )
+    }
+
+    /// Private tracks play without a library folder, so the folder may be
+    /// missing, or a symlink to something that isn't ours. Trash it only when
+    /// it holds this meeting's audio or really sits inside the library.
+    private static func insertAudioDirectory(
+        of audio: MeetingAudioAttachment,
+        for transcriptURL: URL,
+        into audioDirectoryURLs: inout OrderedURLSet
+    ) {
+        let directory = canonicalPath(audio.directoryURL)
+        let holdsAudio = (audio.urls + audio.retranscriptionURLs).contains {
+            canonicalPath($0.deletingLastPathComponent()) == directory
+        }
+        guard holdsAudio || directory.hasPrefix(canonicalPath(transcriptURL.deletingLastPathComponent()) + "/") else { return }
+        audioDirectoryURLs.insert(audio.directoryURL)
+    }
+
+    private static func anotherTranscriptSharesID(
+        with transcriptURL: URL,
+        excluding deleted: [URL],
+        fileManager: FileManager
+    ) -> Bool {
+        guard let id = appOwnedMeetingTranscriptValues(transcriptURL).flatMap(TranscriptFrontmatter.captureID(in:)) else {
+            return false
+        }
+        let deletedPaths = Set(deleted.map(canonicalPath))
+        let siblings = (try? fileManager.contentsOfDirectory(
+            at: transcriptURL.deletingLastPathComponent(), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+        )) ?? []
+        return siblings.contains { url in
+            url.pathExtension == "md"
+                && !deletedPaths.contains(canonicalPath(url))
+                && isRegularFile(url, fileManager: fileManager)
+                && appOwnedMeetingTranscriptValues(url).flatMap(TranscriptFrontmatter.captureID(in:)) == id
+        }
     }
 
     /// The meeting's `.meta/<capture_id>.json`, when the transcript is an
@@ -231,7 +270,10 @@ enum HomeMeetingDeletion {
                   isRegularFile(url, fileManager: fileManager),
                   let values = appOwnedMeetingTranscriptValues(url),
                   normalizedTitle(values["title"]) == selectedTitle,
-                  let audio = MeetingAudioArchiveResolver.attachment(forTranscript: url, fileManager: fileManager) else {
+                  let audio = MeetingAudioArchiveResolver.attachment(forTranscript: url, fileManager: fileManager),
+                  // The very same private files, not a second recording.
+                  Set(audio.retranscriptionURLs.map(canonicalPath))
+                    .isDisjoint(with: selectedAudio.retranscriptionURLs.map(canonicalPath)) else {
                 continue
             }
             candidates.append((url, audio))

@@ -20,11 +20,28 @@ enum MeetingAudioStorageManager {
     nonisolated(unsafe) private static var migrationGeneration = 0
     nonisolated(unsafe) private static var migrations = 0
 
-    static func setLibraryMigrationActive(_ active: Bool) {
+    /// Libraries whose captures were copied elsewhere since launch. A pass
+    /// that started there must not publish into it or delete private audio
+    /// that now belongs to the new library.
+    nonisolated(unsafe) private static var retiredLibraries: Set<String> = []
+
+    /// `retiring` is the old library, passed once the app switched away from it.
+    static func setLibraryMigrationActive(_ active: Bool, retiring oldLibrary: URL? = nil) {
         MeetingTranscriptFileUpdateSerializer.sync {
             migrations += active ? 1 : -1
             migrationGeneration += 1
+            if let oldLibrary { retiredLibraries.insert(canonicalURL(oldLibrary).path) }
         }
+    }
+
+    /// Under the transcript serializer: whether private audio may be published
+    /// into, or deleted on behalf of, this meetings folder right now.
+    private static func mayRetirePrivateAudio(for meetingsFolder: URL) -> Bool {
+        guard migrations == 0 else { return false }
+        let folder = canonicalURL(meetingsFolder)
+        guard retiredLibraries.contains(where: { folder.path.hasPrefix($0 + "/") }) else { return true }
+        // Someone can switch back to the old library.
+        return MeetingStoragePaths.speakerReviewTranscriptsFolder.map { canonicalURL($0).path } == folder.path
     }
 
     struct PendingTracks {
@@ -41,7 +58,8 @@ enum MeetingAudioStorageManager {
 
         func commit(_ action: () throws -> Void) throws {
             try MeetingTranscriptFileUpdateSerializer.sync(protecting: [transcript]) {
-                guard migrations == 0, generation == migrationGeneration,
+                guard mayRetirePrivateAudio(for: transcript.deletingLastPathComponent()),
+                      generation == migrationGeneration,
                       MeetingStoragePaths.pendingAudioDirectory(for: transcript, root: directory.deletingLastPathComponent()) == directory,
                       isSafeNonSymlinkDirectory(MeetingArtifactRenamer.audioDirectoryURL(for: transcript), fileManager: .default)
                 else { throw CocoaError(.fileNoSuchFile) }
@@ -97,23 +115,26 @@ enum MeetingAudioStorageManager {
             pendingRoot: pendingRoot
         )
 
-        // Pruning restores missing folders only when a deletion could be due.
-        restoreMissingPendingArchives(in: meetingsFolder, pendingRoot: pendingRoot,
-                                      fileManager: fileManager, stopOnCancellation: true)
+        let owners = pendingOwners(in: meetingsFolder, pendingRoot: pendingRoot,
+                                   fileManager: fileManager, stopOnCancellation: true)
+        for owner in owners.values {
+            restorePendingArchive(for: owner.transcript, pendingRoot: pendingRoot, fileManager: fileManager)
+        }
         let directories = audioArchiveDirectoriesWithTranscripts(
             in: meetingsFolder,
             fileManager: fileManager,
             stopOnCancellation: true
-        ).map(\.directory)
+        )
 
         var convertedFiles = 0
         var createdPlaybackMixes = 0
-        for directory in directories {
+        for (directory, info) in directories {
             guard !Task.isCancelled,
                   isSafeNonSymlinkDirectory(directory.deletingLastPathComponent(), fileManager: fileManager) else { break }
             let transcript = meetingsFolder.appendingPathComponent(String(directory.lastPathComponent.dropLast("_audio".count)))
                 .appendingPathExtension("md")
-            let pending = PendingTracks(transcript: transcript, root: pendingRoot)
+            let ownsPending = owners[info.captureID]?.transcript.lastPathComponent == transcript.lastPathComponent
+            let pending = ownsPending ? PendingTracks(transcript: transcript, root: pendingRoot) : nil
             if await createPlaybackMixIfNeeded(
                 in: directory,
                 pending: pending,
@@ -167,8 +188,7 @@ enum MeetingAudioStorageManager {
     ) async -> Bool {
         beginRetainedAudioMaintenance()
         defer { endRetainedAudioMaintenance() }
-        restoreMissingPendingArchives(in: transcriptURL.deletingLastPathComponent(),
-                                      pendingRoot: pendingRoot, fileManager: fileManager)
+        restorePendingArchive(for: transcriptURL, pendingRoot: pendingRoot, fileManager: fileManager)
         let audioDirectory = MeetingArtifactRenamer.audioDirectoryURL(for: transcriptURL)
         let pending = PendingTracks(transcript: transcriptURL, root: pendingRoot)
         let didMix = await createPlaybackMixIfNeeded(
@@ -219,13 +239,22 @@ enum MeetingAudioStorageManager {
         guard (!stopOnCancellation || !Task.isCancelled),
               (retentionWindow ?? retentionWindowProvider()).days != nil else { return 0 }
 
-        restoreMissingPendingArchives(in: meetingsFolder, pendingRoot: pendingRoot,
-                                      fileManager: fileManager, stopOnCancellation: stopOnCancellation)
-        let directories = audioArchiveDirectoriesWithTranscripts(
+        var directories = audioArchiveDirectoriesWithTranscripts(
             in: meetingsFolder,
             fileManager: fileManager,
             stopOnCancellation: stopOnCancellation
         )
+        // Private tracks follow the setting even when the library folder that
+        // should point at them is gone.
+        let owners = pendingOwners(in: meetingsFolder, pendingRoot: pendingRoot,
+                                   fileManager: fileManager, stopOnCancellation: stopOnCancellation)
+        let listed = Set(directories.map(\.directory.lastPathComponent))
+        for owner in owners.values {
+            let directory = MeetingArtifactRenamer.audioDirectoryURL(for: owner.transcript)
+            if !listed.contains(directory.lastPathComponent) {
+                directories.append((directory: directory, transcript: owner.info))
+            }
+        }
         guard !directories.isEmpty else { return 0 }
 
         // Pre-filter against the current retention cutoff before taking the
@@ -252,8 +281,6 @@ enum MeetingAudioStorageManager {
             // to delete after a user has changed that transcript.
             let removed = try? MeetingTranscriptFileUpdateSerializer.sync(protecting: [transcriptURL]) {
                 guard isSafeNonSymlinkDirectory(meetingsFolder, fileManager: fileManager),
-                      isSafeNonSymlinkDirectory(meetingsFolder.appendingPathComponent("audio", isDirectory: true),
-                        fileManager: fileManager),
                       let current = transcriptInfo(forAudioDirectory: directory,
                         meetingsFolder: meetingsFolder, fileManager: fileManager),
                       current.captureID == scanned.captureID, !current.isStarred else { return false }
@@ -265,15 +292,25 @@ enum MeetingAudioStorageManager {
                           dontKeepStillReady(transcriptURL: transcriptURL, captureID: current.captureID,
                                              answers: earlyAnswers, context: dontKeep) else { return false }
                 }
+                // Never follow a symlinked audio folder out of the library.
+                let libraryFolderIsSafe = isSafeNonSymlinkDirectory(
+                    meetingsFolder.appendingPathComponent("audio", isDirectory: true), fileManager: fileManager)
+                let owner = owners[current.captureID]
+                let mayDeletePending = owner?.transcript.lastPathComponent == transcriptURL.lastPathComponent
+                    && mayRetirePrivateAudio(for: meetingsFolder)
+                    && owner?.transcripts.contains { url in
+                        transcriptInfo(forAudioDirectory: MeetingArtifactRenamer.audioDirectoryURL(for: url),
+                                       meetingsFolder: meetingsFolder, fileManager: fileManager)?.isStarred == true
+                    } == false
                 guard performingAudioDeletion({
-                    var removed = pruneManagedAudioFiles(in: directory, fileManager: fileManager)
-                    if let pending = MeetingStoragePaths.pendingAudioDirectory(for: transcriptURL, root: pendingRoot) {
+                    var removed = libraryFolderIsSafe && pruneManagedAudioFiles(in: directory, fileManager: fileManager)
+                    if mayDeletePending, let pending = MeetingStoragePaths.pendingAudioDirectory(for: transcriptURL, root: pendingRoot) {
                         removed = pruneManagedAudioFiles(in: pending, fileManager: fileManager) || removed
                         _ = rmdir(pending.path)
                     }
                     return removed
                 }) else { return false }
-                if isDirectoryEmpty(directory, fileManager: fileManager) {
+                if libraryFolderIsSafe, isDirectoryEmpty(directory, fileManager: fileManager) {
                     try? fileManager.removeItem(at: directory)
                 }
                 return true
@@ -611,6 +648,7 @@ enum MeetingAudioStorageManager {
             }
 
             scannedEntries += 1
+            let generation = MeetingTranscriptFileUpdateSerializer.sync { migrationGeneration }
 
             let micResolution = await resolveCompressedFailedAudioURL(
                 candidate.micAudioURL,
@@ -653,7 +691,13 @@ enum MeetingAudioStorageManager {
             let stillPending = [updatedMicURL, updatedSystemURL].compactMap { $0 }.contains { url in
                 pendingRoot.map { isFile(url, containedIn: $0) } == true
             }
-            guard !Task.isCancelled, !stillPending else {
+            // A library copy that ran meanwhile may have taken only one track.
+            // Keep the originals and promote both into the current library.
+            let libraryIsUnchanged = MeetingTranscriptFileUpdateSerializer.sync {
+                generation == migrationGeneration
+                    && mayRetirePrivateAudio(for: audioArchiveRoot.deletingLastPathComponent())
+            }
+            guard !Task.isCancelled, !stillPending, libraryIsUnchanged else {
                 for promoted in promotedFiles where promoted.wasConverted {
                     try? fileManager.removeItem(at: promoted.destinationURL)
                 }

@@ -32,6 +32,49 @@ func testHomeMeetingDeletion() {
             assertTrue(FileManager.default.fileExists(atPath: audio.path), "Trash recovery restores audio")
         }
     }
+    runSuite("Deleting one of two transcripts with the same ID leaves the other its private audio") {
+        withTemporaryHomeMeetingDeletionLibrary { root in
+            let original = root.appendingPathComponent("Meeting.md")
+            let copy = root.appendingPathComponent("Meeting (conflicted copy).md")
+            try writeDeletionMeeting(title: "Synthetic", transcriptURL: original)
+            try FileManager.default.copyItem(at: original, to: copy)
+            let id = UUID(uuidString: try TranscriptFrontmatter.readValues(from: original)!["transcript_id"]!)!
+            let pending = try isolatedPendingAudioRoot().appendingPathComponent(id.uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: pending) }
+            let track = pending.appendingPathComponent("microphone.wav")
+            try Data([1]).write(to: track)
+            let fm = try FixtureTrashFileManager(meetingsRoot: root, pending: pending)
+            _ = try HomeMeetingDeletion.trash(deletionItem(copy), fileManager: fm)
+            assertFalse(fm.fileExists(atPath: copy.path), "the chosen copy goes")
+            assertTrue(fm.fileExists(atPath: original.path), "the original isn't mistaken for a duplicate recording")
+            assertTrue(fm.fileExists(atPath: track.path), "and keeps its audio")
+            _ = try HomeMeetingDeletion.trash(deletionItem(original), fileManager: fm)
+            assertFalse(fm.fileExists(atPath: track.path), "the audio goes with the last transcript")
+        }
+    }
+    runSuite("Deleting a meeting never trashes an unrelated folder behind a symlink") {
+        withTemporaryHomeMeetingDeletionLibrary { root in
+            let transcript = root.appendingPathComponent("Meeting.md")
+            try writeDeletionMeeting(title: "Synthetic", transcriptURL: transcript)
+            let id = UUID(uuidString: try TranscriptFrontmatter.readValues(from: transcript)!["transcript_id"]!)!
+            let pending = try isolatedPendingAudioRoot().appendingPathComponent(id.uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: pending) }
+            let track = pending.appendingPathComponent("microphone.wav")
+            try Data([1]).write(to: track)
+            // Beside the library but inside the fixture, so only the plan protects it.
+            let outside = root.deletingLastPathComponent().appendingPathComponent("outside", isDirectory: true)
+            let notes = outside.appendingPathComponent("Meeting_audio/notes.txt")
+            try FileManager.default.createDirectory(at: notes.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data([1]).write(to: notes)
+            try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("audio"), withDestinationURL: outside)
+            let fm = try FixtureTrashFileManager(meetingsRoot: root, pending: pending)
+            _ = try HomeMeetingDeletion.trash(deletionItem(transcript), fileManager: fm)
+            assertTrue(fm.fileExists(atPath: notes.path), "files that aren't the meeting's stay")
+            assertFalse(fm.fileExists(atPath: track.path), "its private audio still goes to Trash")
+        }
+    }
     runSuite("Review deletion refuses a replaced identity and a path outside its library") {
         withTemporaryHomeMeetingDeletionLibrary { root in
             let target = root.appendingPathComponent("Selected.md")
@@ -49,6 +92,13 @@ func testHomeMeetingDeletion() {
             assertTrue(FileManager.default.fileExists(atPath: target.path), "refusal preserves recording")
         }
     }
+}
+
+private func deletionItem(_ transcript: URL) -> RecentMeetingItem {
+    RecentMeetingItem(
+        title: "Synthetic", date: Date(), startDate: nil, endDate: nil,
+        transcriptURL: transcript, audio: nil, speakerStatus: .ready
+    )
 }
 
 /// Moves "trashed" items into a folder inside the fixture root, so these

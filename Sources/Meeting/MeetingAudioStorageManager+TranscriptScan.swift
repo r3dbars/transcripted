@@ -7,68 +7,65 @@ import TranscriptedCore
 extension MeetingAudioStorageManager {
     private static let frontmatterPreviewByteLimit = 64 * 1024
 
-    /// Private WAVs are found through the meeting's `<stem>_audio` folder, and
-    /// sync apps, library moves and Finder renames can drop that folder while
-    /// it is still empty. Put it back from the transcript ID, so conversion,
-    /// playback and retention reach the audio again. Reads transcripts only
-    /// while something is pending.
-    static func restoreMissingPendingArchives(
+    /// The one transcript a meeting's private WAVs belong to. A sync app can
+    /// leave a second Markdown file with the same ID ("conflicted copy"); it
+    /// must not take the audio, or decide on its own that the audio can go.
+    struct PendingOwner {
+        let transcript: URL
+        let info: TranscriptInfo
+        /// Every transcript carrying the ID, the owner included.
+        let transcripts: [URL]
+    }
+
+    /// Owners by transcript ID. Reads transcripts only while something is pending.
+    static func pendingOwners(
         in meetingsFolder: URL,
         pendingRoot: URL,
         fileManager: FileManager,
         stopOnCancellation: Bool = false
-    ) {
+    ) -> [UUID: PendingOwner] {
         guard isSafeNonSymlinkDirectory(pendingRoot, fileManager: fileManager),
-              isSafeNonSymlinkDirectory(meetingsFolder, fileManager: fileManager) else { return }
+              isSafeNonSymlinkDirectory(meetingsFolder, fileManager: fileManager) else { return [:] }
         let pendingIDs = Set(((try? fileManager.contentsOfDirectory(atPath: pendingRoot.path)) ?? [])
             .compactMap(UUID.init(uuidString:)))
         guard !pendingIDs.isEmpty,
               let files = try? fileManager.contentsOfDirectory(
                 at: meetingsFolder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
-              ) else { return }
+              ) else { return [:] }
 
-        // Shortest name first, so a sync app's "(conflicted copy)" never
-        // takes the audio from the original.
-        let transcripts = files.filter { $0.pathExtension == "md" }.sorted {
-            ($0.lastPathComponent.count, $0.lastPathComponent) < ($1.lastPathComponent.count, $1.lastPathComponent)
+        var matches: [UUID: [(url: URL, info: TranscriptInfo)]] = [:]
+        for transcript in files where transcript.pathExtension == "md" {
+            if stopOnCancellation, Task.isCancelled { return [:] }
+            guard let info = transcriptInfo(forAudioDirectory: MeetingArtifactRenamer.audioDirectoryURL(for: transcript),
+                                            meetingsFolder: meetingsFolder, fileManager: fileManager),
+                  pendingIDs.contains(info.captureID) else { continue }
+            matches[info.captureID, default: []].append((transcript, info))
         }
-        var anchored = Set<UUID>()
-        var missing: [(id: UUID, transcript: URL)] = []
-        for transcript in transcripts {
-            if stopOnCancellation, Task.isCancelled { return }
-            let directory = MeetingArtifactRenamer.audioDirectoryURL(for: transcript)
-            guard let id = transcriptInfo(forAudioDirectory: directory, meetingsFolder: meetingsFolder,
-                                          fileManager: fileManager)?.captureID,
-                  pendingIDs.contains(id) else { continue }
-            if isSafeNonSymlinkDirectory(directory, fileManager: fileManager) {
-                anchored.insert(id)
-            } else {
-                missing.append((id, transcript))
+        return matches.compactMapValues { candidates in
+            // Sync apps add to the name, so the original is the shortest one
+            // that doesn't call itself a conflict.
+            func rank(_ url: URL) -> (Int, Int, String) {
+                let name = url.lastPathComponent
+                return (name.localizedCaseInsensitiveContains("conflict") ? 1 : 0, name.count, name)
             }
-        }
-        for (id, transcript) in missing where anchored.insert(id).inserted {
-            restorePendingArchive(for: transcript, id: id, pendingRoot: pendingRoot, fileManager: fileManager)
+            guard let owner = candidates.min(by: { rank($0.url) < rank($1.url) }) else { return nil }
+            return PendingOwner(transcript: owner.url, info: owner.info, transcripts: candidates.map(\.url))
         }
     }
 
-    private static func restorePendingArchive(
-        for transcript: URL,
-        id: UUID,
-        pendingRoot: URL,
-        fileManager: FileManager
-    ) {
+    /// Conversion publishes into the meeting's `<stem>_audio` folder. Sync
+    /// apps, library moves and Finder renames can drop that folder while it is
+    /// still empty, so put it back for the transcript that owns the audio.
+    static func restorePendingArchive(for transcript: URL, pendingRoot: URL, fileManager: FileManager) {
         let directory = MeetingArtifactRenamer.audioDirectoryURL(for: transcript)
-        let audioRoot = directory.deletingLastPathComponent()
         do {
             try MeetingTranscriptFileUpdateSerializer.sync(protecting: [transcript]) {
-                // The scan ran without the lock. A rename or delete may have
-                // finished since, so check the meeting again before writing.
-                guard transcriptInfo(forAudioDirectory: directory,
-                                     meetingsFolder: transcript.deletingLastPathComponent(),
-                                     fileManager: fileManager)?.captureID == id,
+                // Checked under the lock: a rename or delete may have finished
+                // since the caller looked.
+                guard isSafeNonSymlinkDirectory(transcript.deletingLastPathComponent(), fileManager: fileManager),
                       MeetingStoragePaths.pendingAudioDirectory(for: transcript, root: pendingRoot) != nil else { return }
                 // mkdir never follows or replaces what is already at the path.
-                for folder in [audioRoot, directory] {
+                for folder in [directory.deletingLastPathComponent(), directory] {
                     guard mkdir(folder.path, 0o700) == 0 || errno == EEXIST else {
                         throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
                     }

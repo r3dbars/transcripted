@@ -27,4 +27,31 @@ final class RecordingAudioArchiverTests: XCTestCase {
             XCTAssertEqual(try fm.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int, 0o600)
         }
     }
+
+    /// Retention and stale cleanup only remove names they know are ours, so an
+    /// interrupted copy must use one: `.<stem>-<UUID>.wav`.
+    func testInterruptedCopyUsesARemovableTemporaryName() throws {
+        let fm = RecordingCopyFileManager()
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let source = root.appendingPathComponent("import.mp3")
+        try Data([1]).write(to: source)
+        _ = try RecordingAudioArchiver.archive(
+            micURL: nil, systemURL: source, transcriptURL: root.appendingPathComponent("meeting.md"),
+            archiveRoot: root.appendingPathComponent("audio"), fileManager: fm
+        )
+        let name = try XCTUnwrap(fm.copyDestinations.first).lastPathComponent
+        XCTAssertTrue(name.hasPrefix(".recording-") && name.hasSuffix(".wav"), name)
+        XCTAssertNotNil(UUID(uuidString: String(name.dropFirst(".recording-".count).dropLast(".wav".count))))
+    }
+}
+
+private final class RecordingCopyFileManager: FileManager, @unchecked Sendable {
+    private(set) var copyDestinations: [URL] = []
+
+    override func copyItem(at srcURL: URL, to dstURL: URL) throws {
+        copyDestinations.append(dstURL)
+        try super.copyItem(at: srcURL, to: dstURL)
+    }
 }

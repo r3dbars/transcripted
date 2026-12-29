@@ -156,7 +156,9 @@ Home can play these copies immediately. The empty `<stem>_audio/` folder
 follows the Markdown through renames and library moves. The ID links it to
 the private tracks even when its name changes. If a sync app or library move
 drops that empty folder, Home still plays the tracks, and maintenance puts the
-folder back before it converts or prunes. Retention and “Don't keep”
+folder back before it converts. When two transcripts share an ID (a sync app's
+conflicted copy), the original owns the audio, and a star on either keeps it.
+Retention and “Don't keep”
 cover those tracks too.
 
 Compression runs beside the private WAVs. The playback mix is built in

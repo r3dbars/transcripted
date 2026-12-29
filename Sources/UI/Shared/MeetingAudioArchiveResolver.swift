@@ -227,6 +227,22 @@ enum MeetingAudioArchiveResolver {
         in directoryURL: URL,
         fileManager: FileManager
     ) -> MeetingAudioAttachment? {
+        // Private tracks belong to the transcript ID, so they are found even
+        // when a sync app or library move dropped the empty library folder.
+        // List them first: conversion publishes the M4A before it removes the
+        // WAV, so a track that moves meanwhile shows up twice, never not at all.
+        let transcript = directoryURL.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent(String(directoryURL.lastPathComponent.dropLast("_audio".count)))
+            .appendingPathExtension("md")
+        var privateTracks: [URL] = []
+        if let pending = MeetingStoragePaths.pendingAudioDirectory(for: transcript),
+           let tracks = try? fileManager.contentsOfDirectory(at: pending, includingPropertiesForKeys: nil) {
+            privateTracks = tracks.filter { url in
+                var status = stat()
+                return url.pathExtension == "wav" && lstat(url.path, &status) == 0 && status.st_mode & S_IFMT == S_IFREG
+            }
+        }
+
         var regularFiles: [URL] = []
         var isDirectory: ObjCBool = false
         if fileManager.fileExists(atPath: directoryURL.path, isDirectory: &isDirectory) {
@@ -242,19 +258,7 @@ enum MeetingAudioArchiveResolver {
                 return values?.isRegularFile == true
             }
         }
-
-        // A sync app or library move can drop the folder while it's empty.
-        // The private tracks belong to the transcript ID, so look anyway.
-        let transcript = directoryURL.deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent(String(directoryURL.lastPathComponent.dropLast("_audio".count)))
-            .appendingPathExtension("md")
-        if let pending = MeetingStoragePaths.pendingAudioDirectory(for: transcript),
-           let tracks = try? fileManager.contentsOfDirectory(at: pending, includingPropertiesForKeys: nil) {
-            regularFiles += tracks.filter { url in
-                var status = stat()
-                return url.pathExtension == "wav" && lstat(url.path, &status) == 0 && status.st_mode & S_IFMT == S_IFREG
-            }
-        }
+        regularFiles += privateTracks
 
         let systemURL = firstAudioFile(named: systemStem, in: regularFiles)
         let microphoneURL = firstAudioFile(named: microphoneStem, in: regularFiles)

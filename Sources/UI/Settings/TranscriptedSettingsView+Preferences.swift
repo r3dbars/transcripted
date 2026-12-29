@@ -338,7 +338,8 @@ extension TranscriptedSettingsView {
 
         Task.detached(priority: .utility) {
             MeetingAudioStorageManager.setLibraryMigrationActive(true)
-            defer { MeetingAudioStorageManager.setLibraryMigrationActive(false) }
+            var retired: URL?
+            defer { MeetingAudioStorageManager.setLibraryMigrationActive(false, retiring: retired) }
             let planner = CaptureLibraryMigrationPlanner()
             let plan = planner.makePlan(from: choice.currentLibrary, to: choice.newLibrary)
             do {
@@ -347,14 +348,15 @@ extension TranscriptedSettingsView {
                         captureLibraryMigrationStatus = "Copying captures… \(copied) of \(total)"
                     }
                 }
-                await MainActor.run {
+                let switched = await MainActor.run {
                     captureLibraryMigrationInProgress = false
                     captureLibraryMigrationStatus = captureLibraryCopySummary(
                         result,
                         destinationDescription: choice.destinationDescription
                     )
-                    applyCaptureLibraryChoice(choice.preferenceURL)
+                    return applyCaptureLibraryChoice(choice.preferenceURL)
                 }
+                if switched { retired = choice.currentLibrary }
             } catch {
                 await MainActor.run {
                     captureLibraryMigrationInProgress = false
@@ -380,7 +382,8 @@ extension TranscriptedSettingsView {
 
         Task.detached(priority: .utility) {
             MeetingAudioStorageManager.setLibraryMigrationActive(true)
-            defer { MeetingAudioStorageManager.setLibraryMigrationActive(false) }
+            var retired: URL?
+            defer { MeetingAudioStorageManager.setLibraryMigrationActive(false, retiring: retired) }
             let planner = CaptureLibraryMigrationPlanner()
             let plan = planner.makePlan(from: choice.currentLibrary, to: choice.newLibrary)
             let copyResult: CaptureLibraryMigrationResult
@@ -412,6 +415,7 @@ extension TranscriptedSettingsView {
                 return
             }
 
+            retired = choice.currentLibrary
             let removal = planner.removeOriginals(of: copyResult.copiedItems)
             await MainActor.run {
                 captureLibraryMigrationInProgress = false
