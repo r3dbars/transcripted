@@ -46,6 +46,7 @@ struct MeetingSystemAudioDegradationWarning: Equatable {
         case interruption
         case silence
         case failure
+        case startFailure
         case unverified
         /// The tap heard only silence for a sustained stretch, after its own
         /// reconnects, while another app kept playing: the call is probably
@@ -99,6 +100,21 @@ struct MeetingSystemAudioDegradationWarning: Equatable {
 }
 
 enum MeetingSystemAudioDegradationPolicy {
+    /// The tap reports healthy at setup, before it delivers any buffers.
+    /// A silent buffer can also mean denied access. Wait for signal.
+    static func reconcilingStartFailure(
+        current: MeetingSystemAudioDegradationWarning?,
+        signalObserved: Bool
+    ) -> MeetingSystemAudioDegradationWarning {
+        let phase: MeetingSystemAudioDegradationWarning.Phase = signalObserved ? .recovered : .degraded
+        if let current, current.cause == .startFailure, current.phase == phase { return current }
+        return MeetingSystemAudioDegradationWarning(
+            cause: .startFailure, phase: phase,
+            isPromptDismissed: current?.isPromptDismissed ?? false,
+            observedNonSilenceCause: true
+        )
+    }
+
     /// A quiet recording is not a failure, but users must know when this
     /// recording has never received system signal. Dismissal acknowledges the
     /// uncertainty; only actual PCM evidence resolves it. Real failures win.
@@ -199,6 +215,7 @@ enum MeetingSystemAudioDegradationPolicy {
     ) -> MeetingSystemAudioDegradationWarning? {
         guard isRecording else { return nil }
 
+        if current?.cause == .startFailure, current?.phase == .degraded { return current }
         switch status {
         case .unknown:
             // Unknown is a transient/reset state, not proof that an already
@@ -292,6 +309,10 @@ enum MeetingSystemAudioDegradationCopy {
             return "Call audio is back"
         case (.silence, .recovered):
             return "Call audio is back"
+        case (.startFailure, .recovered):
+            return "Call audio started"
+        case (.startFailure, _):
+            return "Recording only your mic"
         case (.failure, .recovered):
             return "Call audio is back"
         case (.failure, _):
@@ -315,6 +336,10 @@ enum MeetingSystemAudioDegradationCopy {
             return "Reconnecting. Your mic is still recording."
         case (.interruption, .recovered):
             return "A few seconds may be missing."
+        case (.startFailure, .recovered):
+            return "The start of the call may be missing."
+        case (.startFailure, _):
+            return "Call audio didn't start. You may miss the other people."
         case (.silence, .recovered), (.failure, .recovered):
             return "A few seconds may be missing."
         case (.failure, _):

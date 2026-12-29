@@ -63,6 +63,8 @@ final class MeetingCaptureBridge: ObservableObject {
     /// delivers its first frame. The mic watchdog keeps retrying meanwhile.
     @Published private(set) var isWaitingForFirstMicAudio: Bool = false
 
+    private(set) var startedWithoutCallAudio = false
+
     var onUnexpectedRecordingComplete: ((CaptureStopResult) -> Void)?
     /// One stable recovery seam for completions that arrive after their
     /// per-stop closure's bounded retention window.
@@ -200,6 +202,7 @@ final class MeetingCaptureBridge: ObservableObject {
         micAttenuationCueObserved = false
         routeStabilityWarningOutcome = nil
         isWaitingForFirstMicAudio = false
+        startedWithoutCallAudio = false
 
         // Apply the user's microphone-processing choice before each recording.
         // Read once at start; mid-session changes don't take effect until the
@@ -259,6 +262,12 @@ final class MeetingCaptureBridge: ObservableObject {
                 guard let self else { return }
                 let waiters = self.startAttempt.resetIfCurrent(attemptID)
                 guard !waiters.isEmpty else { return }
+                let fallback = self.systemAudioFallback(deadlineReached: true)
+                if fallback == .keepMic {
+                    self.startedWithoutCallAudio = true
+                    for continuation in waiters { continuation.resume(returning: true) }
+                    return
+                }
                 if MeetingStartMicFallbackPolicy.shouldAdmitSystemAudioFirst(
                     isRecording: self.audio.isRecording,
                     micStreaming: self.audio.micAudioStreaming,
@@ -295,7 +304,9 @@ final class MeetingCaptureBridge: ObservableObject {
                 // timeout copy; the helper falls back to
                 // `AudioCaptureStartState.timeoutFailureMessage` otherwise, so
                 // the typed stage above and this message stay consistent.
-                self.errorMessage = self.startTimeoutFailureMessage()
+                self.errorMessage = fallback == .neitherReady && !self.systemAudioStartPermissionExplicitlyDenied
+                    ? MeetingStartSystemAudioFallback.neitherReadyMessage
+                    : self.startTimeoutFailureMessage()
                 self.audio.stop()
                 for continuation in waiters {
                     continuation.resume(returning: false)
@@ -563,9 +574,41 @@ final class MeetingCaptureBridge: ObservableObject {
         )
     }
 
+    private func systemAudioFallback(deadlineReached: Bool) -> MeetingStartSystemAudioFallback {
+        MeetingStartSystemAudioFallback.decide(
+            requiresSystemAudio: pendingStartRequiresSystemAudio,
+            isRecording: audio.isRecording,
+            micFileReady: audio.micAudioFileURL != nil,
+            micStreaming: audio.micAudioStreaming,
+            systemStreaming: audio.systemAudioStreaming,
+            failureStage: audio.startFailureStage.rawValue,
+            hasError: audio.error?.isEmpty == false,
+            stopInFlight: audio.inFlightStopGeneration != nil,
+            deadlineReached: deadlineReached
+        )
+    }
+
     private func finishPendingStartAttemptIfPossible() {
         if startFailureStage == .unknown, audio.startFailureStage != .unknown {
             startFailureStage = audio.startFailureStage
+        }
+        switch systemAudioFallback(deadlineReached: false) {
+        case .waitForMic:
+            return
+        case .keepMic:
+            let waiters = startAttempt.reset()
+            guard !waiters.isEmpty else { return }
+            startedWithoutCallAudio = true
+            for continuation in waiters { continuation.resume(returning: true) }
+            return
+        case .neitherReady:
+            let waiters = startAttempt.reset()
+            guard !waiters.isEmpty else { return }
+            errorMessage = MeetingStartSystemAudioFallback.neitherReadyMessage
+            for continuation in waiters { continuation.resume(returning: false) }
+            return
+        case .normal:
+            break
         }
         switch AudioCaptureStartState.meetingCaptureOutcome(
             isRecording: audio.isRecording,
@@ -735,8 +778,8 @@ final class MeetingCaptureBridge: ObservableObject {
         // Either tap can install (file URL assigned, isRecording true) yet
         // never stream. Re-evaluate readiness when each first buffer arrives
         // so a one-sided recording stays `.waiting` until the start deadline
-        // decides: call audio alone is kept with a warning, a mic without
-        // call audio fails the start.
+        // decides which working track to keep. A typed tap failure can
+        // admit a streaming mic earlier.
         sinkStartAttemptTriggers(from: audio.$micAudioStreaming)
         sinkStartAttemptTriggers(from: audio.$systemAudioStreaming)
 
