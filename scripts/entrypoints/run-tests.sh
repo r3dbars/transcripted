@@ -881,6 +881,7 @@ APP_SOURCES=(
     "Sources/UI/Settings/HomeMeetingSelectableText.swift"
     "Sources/UI/Overlay/MeetingDurationFormatter.swift"
     "Sources/Meeting/MeetingStartFailureClassifier.swift"
+    "Sources/Meeting/MeetingStartSystemAudioFallback.swift"
     "Sources/Meeting/MeetingSystemAudioStatusCopy.swift"
     "Sources/UI/Settings/HomePresentation.swift"
     "Sources/UI/Settings/HomeViewModel.swift"

@@ -218,12 +218,12 @@ extension MeetingSessionController {
         )
         guard started else {
             let failedStartIdentity = activeRecordingIdentity
+            let rawFailureMessage = capture.errorMessage ?? "Meeting audio didn't start. Check your audio devices, then try again."
             await capture.flushSharedDictationMicHandler()
             clearSharedDictationMicRelay()
             activeRecordingTrigger = .unknown
             clearActiveRecordingIdentity()
             clearActiveRecordingMetadata()
-            let rawFailureMessage = capture.errorMessage ?? "Meeting audio didn't start. Check your audio devices, then try again."
             let gatedFailureMessage = MeetingRecordingStartGate.captureFailureMessage(
                 rawFailureMessage,
                 systemAudioPermissionCheckWasInconclusive: startDecision.systemAudioPermissionCheckWasInconclusive,
@@ -310,13 +310,21 @@ extension MeetingSessionController {
             )
         }
         transition(to: .recording, reason: "capture_start_confirmed")
+        if capture.startedWithoutCallAudio {
+            // Even "Turn It On" can end in a failed tap. This loss was
+            // involuntary and must be visible in the saved capture health.
+            activeRecordingIsMicOnlyByChoice = false
+            systemAudioDegradationWarning = MeetingSystemAudioDegradationPolicy.reconcilingStartFailure(
+                current: nil, signalObserved: false
+            )
+        }
         if capture.isWaitingForFirstMicAudio {
             refreshMicNotHeardWarning(isWaitingForFirstMicAudio: true)
         }
         armCallEndDetection(callFamilies: callFamilies, detectedPrompt: trigger == .detectedPrompt,
                             candidate: detectedCallCandidate)
         refreshSystemAudioSignalVerification(shouldWarn: startDecision.systemAudioPermissionCheckWasInconclusive)
-        if startDecision.mayRaiseSystemAudioPermissionPrompt {
+        if startDecision.mayRaiseSystemAudioPermissionPrompt && !capture.startedWithoutCallAudio {
             micOnlyNotice = MeetingMicOnlyNoticePolicy.noticeAfterStart(
                 current: micOnlyNotice,
                 mayHaveRaisedMacOSBox: true,
@@ -342,6 +350,17 @@ extension MeetingSessionController {
             context: baseDiagnosticsContext(extra: startedProperties)
         )
         AnalyticsReporter.track("meeting_recording_started", properties: startedProperties)
+        if capture.startedWithoutCallAudio {
+            var context = startedProperties
+            context["start_failure_stage"] = "system_audio"
+            context["start_failure_cause"] = capture.systemAudioStartPermissionExplicitlyDenied
+                ? "system_audio_permission_denied" : "system_stream_unavailable"
+            DiagnosticsTrail.record(
+                level: .error, engine: "meeting", event: "meeting_call_audio_start_failed",
+                message: "Meeting started with only the microphone",
+                context: baseDiagnosticsContext(extra: context)
+            )
+        }
         return true
     }
 
