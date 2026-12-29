@@ -70,15 +70,31 @@ enum MeetingStoragePaths {
         let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard descriptor >= 0 else { return true }
         defer { close(descriptor) }
-        var byte: UInt8 = 0
-        return read(descriptor, &byte, 1) < 0
+        // As far as any header is read: a synced file can have its first
+        // block on this Mac and fail on the next.
+        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        var total = 0
+        while total < 1024 * 1024 {
+            let count = read(descriptor, &buffer, buffer.count)
+            if count < 0, errno == EINTR { continue }
+            guard count >= 0 else { return true }
+            if count == 0 { break }
+            total += count
+        }
+        return false
     }
 
     /// Sync apps name a conflicted copy by adding to the original's name.
     /// Used only for a transcript whose ID can't be read, so one unreadable
     /// file holds up its own meeting and not the whole library.
     static func mayBeCopies(_ first: URL, _ second: URL) -> Bool {
-        let names = [first, second].map { $0.deletingPathExtension().lastPathComponent.lowercased() }
+        // Two copies of a removed original share only the part before the
+        // app's addition: "Meeting (Mac conflicted copy)", "Meeting.sync-conflict-…".
+        let names = [first, second].map { url in
+            let name = url.deletingPathExtension().lastPathComponent.lowercased()
+            let addition = [" (", ".sync-conflict"].compactMap { name.range(of: $0, options: .backwards)?.lowerBound }.min()
+            return String(name[..<(addition ?? name.endIndex)])
+        }
         return names[0].hasPrefix(names[1]) || names[1].hasPrefix(names[0])
     }
 

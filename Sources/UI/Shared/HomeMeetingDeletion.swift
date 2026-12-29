@@ -168,7 +168,7 @@ enum HomeMeetingDeletion {
         for transcriptURL in transcriptURLs.urls {
             // Without its ID, its private audio would stay behind for good.
             if MeetingStoragePaths.isUnreadableFile(transcriptURL),
-               (try? fileManager.contentsOfDirectory(atPath: MeetingStoragePaths.pendingAudioRoot.path))?.isEmpty == false {
+               privateAudioMayBeWaiting(fileManager: fileManager) {
                 throw HomeMeetingDeletionError.libraryUnreadable
             }
             // A sync app's conflicted copy shares the ID and the private audio.
@@ -213,6 +213,13 @@ enum HomeMeetingDeletion {
             .contains { $0.lastPathComponent != ".DS_Store" && !MeetingStoragePaths.isTemporaryAudioFileName($0) } ?? true
         guard holdsAudio || (isPlainFolder && !holdsOtherFiles) else { return }
         audioDirectoryURLs.insert(audio.directoryURL)
+    }
+
+    /// True as well when the folder is there but can't be listed.
+    private static func privateAudioMayBeWaiting(fileManager: FileManager) -> Bool {
+        let root = MeetingStoragePaths.pendingAudioRoot.path
+        guard (try? fileManager.attributesOfItem(atPath: root)) != nil else { return false }
+        return (try? fileManager.contentsOfDirectory(atPath: root))?.isEmpty != true
     }
 
     /// Throws when that can't be told, rather than trash a recording another

@@ -335,6 +335,17 @@ func testMeetingAudioStorageManager() async {
         } catch { assertTrue(false, "renamed transcript fixture failed: \(error)") }
     }
 
+    runSuite("Sync app copies are recognized by name, with or without the original") {
+        func related(_ first: String, _ second: String) -> Bool {
+            MeetingStoragePaths.mayBeCopies(URL(fileURLWithPath: "/\(first).md"), URL(fileURLWithPath: "/\(second).md"))
+        }
+        assertTrue(related("Meeting", "Meeting (Mac conflicted copy)"), "original and copy")
+        assertTrue(related("Meeting", "Meeting 2"), "numbered copy")
+        assertTrue(related("Meeting (Mac conflicted copy)", "Meeting (Laptop conflicted copy)"), "two copies")
+        assertTrue(related("Meeting.sync-conflict-20261229-AB", "Meeting.sync-conflict-20261228-CD"), "two dated copies")
+        assertFalse(related("2026-12-29 Standup", "2026-12-29 Planning"), "same day, different meetings")
+    }
+
     runSuite("An unreadable copy holds up its own meeting's cleanup, not the library's") {
         let fm = FileManager.default
         let root = makeMeetingAudioStorageTestDirectory()
