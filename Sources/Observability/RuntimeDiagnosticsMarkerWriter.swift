@@ -1,16 +1,9 @@
 import Foundation
 import Synchronization
 
-/// Writes the runtime-diagnostics marker off the main thread, in order, with
-/// latest-wins coalescing: while one save runs, at most one newer snapshot
-/// waits, and newer submits replace it.
-///
-/// Only the periodic heartbeat uses `submit`. `writeNow` is for the launch,
-/// stage and clean-shutdown markers, so crash evidence is on disk before the
-/// caller moves on, as on main. It runs on the same
-/// serial queue behind anything already queued, so an older queued snapshot
-/// can never land after it. Nothing on this queue touches the main thread or
-/// the main actor, so calling `writeNow` from main can't deadlock.
+/// Session updates and heartbeats use `submit`: while one save runs, only
+/// the latest pending snapshot waits. Launch and clean shutdown use
+/// `writeNow` on the same serial queue so no older save can land afterward.
 final class RuntimeDiagnosticsMarkerWriter: Sendable {
     typealias Save = @Sendable (RuntimeDiagnosticsMarker, URL) -> Void
 
@@ -19,7 +12,7 @@ final class RuntimeDiagnosticsMarkerWriter: Sendable {
     private let url: URL
     private let save: Save
 
-    init(url: URL, save: @escaping Save = { RuntimeDiagnosticsStore.save($0, to: $1) }) {
+    init(url: URL, save: @escaping Save) {
         self.url = url
         self.save = save
     }

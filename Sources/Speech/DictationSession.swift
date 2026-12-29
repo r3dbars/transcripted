@@ -166,6 +166,7 @@ extension DictationSession {
         let startedAt = ProcessInfo.processInfo.systemUptime
         let deadline = startedAt + TranscriptedConstants.dictationRecoveryBudget
         var startAttempts = 0
+        var bluetoothFailures = DictationBluetoothStartFailures()
         var readyStartFailures = 0
         var recoveryStartAttempts = 0
         var readinessRefreshes = 0
@@ -184,7 +185,7 @@ extension DictationSession {
             nextReadinessRefreshAt = ProcessInfo.processInfo.systemUptime + TranscriptedConstants.dictationReadinessRefreshInterval
         }
 
-        while ProcessInfo.processInfo.systemUptime < deadline {
+        recoveryLoop: while ProcessInfo.processInfo.systemUptime < deadline {
             guard isDictating(), !Task.isCancelled else { return .aborted }
 
             let now = ProcessInfo.processInfo.systemUptime
@@ -264,6 +265,7 @@ extension DictationSession {
                     onStartFailed: onStartFailed,
                     onStartStageChanged: onStartStageChanged,
                     onRecordingStarted: onRecordingStarted,
+                    bluetoothFailures: &bluetoothFailures,
                     startAttempts: &startAttempts,
                     recoveryStartAttempts: &recoveryStartAttempts,
                     readyStartFailures: &readyStartFailures,
@@ -277,6 +279,8 @@ extension DictationSession {
                     return .aborted
                 case .started(let info):
                     return .started(info)
+                case .exhaustedRetries:
+                    break recoveryLoop
                 case .retrying:
                     break
                 }
@@ -305,7 +309,7 @@ extension DictationSession {
             context: dictationContext(
                 appState: appState,
                 extra: [
-                    "wait_ms": "\(Int(TranscriptedConstants.dictationRecoveryBudget * 1000))",
+                    "wait_ms": "\(Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000))",
                     "audio_device": appState.sttRouter.inputDeviceName,
                     "failure_kind": "microphone_start_timeout",
                     "start_plan": startReadinessProfile.name,
@@ -331,6 +335,7 @@ extension DictationSession {
     fileprivate enum StartAttemptOutcome {
         case aborted
         case started(StartedInfo)
+        case exhaustedRetries
         case retrying
     }
 
@@ -343,6 +348,7 @@ extension DictationSession {
         onStartFailed: @escaping () async -> Void,
         onStartStageChanged: ((DictationMicrophoneStartStage) -> Void)?,
         onRecordingStarted: () -> Void,
+        bluetoothFailures: inout DictationBluetoothStartFailures,
         startAttempts: inout Int,
         recoveryStartAttempts: inout Int,
         readyStartFailures: inout Int,
@@ -373,6 +379,8 @@ extension DictationSession {
             )
         }
 
+        let engine = appState.sttRouter.parakeetEngine
+        let input = appState.canShareMeetingMicWithDictation ? nil : engine.cachedInputDeviceSelection?.selectedInput
         let started = await startDictationAudioRecording(
             appState: appState,
             isRecoveryAttempt: isRecoveryAttempt,
@@ -438,6 +446,14 @@ extension DictationSession {
                     readinessRefreshes: readinessRefreshes
                 )
             )
+        }
+
+        if bluetoothFailures.shouldStop(
+            input: input,
+            currentInput: appState.canShareMeetingMicWithDictation ? nil : engine.cachedInputDeviceSelection?.selectedInput,
+            failure: engine.lastRecordingStartFailureReason
+        ) {
+            return .exhaustedRetries
         }
 
         if isRecoveryAttempt {
