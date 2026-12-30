@@ -40,6 +40,9 @@ def check_passages(speaker, reference, transcript):
     failures = []
     if max(losses) >= 10:
         failures.append(f"{speaker} lost {max(losses)} words in one passage")
+    if speaker == "1320":
+        if len(re.findall(r"\bthe quantity\b", " ".join(actual))) != 1:
+            failures.append("1320 missing or duplicated phrase at 00:36")
     if speaker == "7902":
         # Interior repair alone missed the last 26 words. A second decode
         # must recover the ending once, without duplicating the last line.
