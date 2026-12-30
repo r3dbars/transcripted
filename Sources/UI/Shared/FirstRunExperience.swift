@@ -251,7 +251,7 @@ enum FirstRunExperience {
             return FirstRunModelCardState(
                 title: "Couldn't load \(model.title)",
                 // Cohere models say why (offline, disk space, failed check).
-                detail: model.isCohere && !message.isEmpty ? message : failedModelSetupDetail,
+                detail: (model.isCohere || model == .tinyASR) && !message.isEmpty ? message : failedModelSetupDetail,
                 status: "Retry needed",
                 progress: nil,
                 tone: .failed

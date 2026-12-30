@@ -325,12 +325,17 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
         Set([effectiveTranscriptionModel.cohereVariant, separateDictationModel?.cohereVariant].compactMap { $0 })
     }
 
+    private var tinyInUse: Bool {
+        effectiveTranscriptionModel == .tinyASR || separateDictationModel == .tinyASR
+    }
+
     private func cleanupBytes(in snapshot: ModelCacheSnapshot) -> Int64 {
         snapshot.reclaimableBytes(
             includeWhisper: includeWhisperInCleanup,
             includeMeetingTitles: meetingTitlesModelIsReclaimable,
             includeAgentSearch: agentSearchModelIsReclaimable,
-            includeCohere: snapshot.reclaimableCohereVariants(selected: selectedCohereVariants)
+            includeCohere: snapshot.reclaimableCohereVariants(selected: selectedCohereVariants),
+            includeTinyASR: !tinyInUse
         )
     }
 
@@ -357,6 +362,10 @@ struct StorageSettingsPage<FailureDetailsButton: View>: View {
                         ? "\(ModelCacheInventory.formattedByteCount(whisperDisplayBytes)), can go"
                         : "\(ModelCacheInventory.formattedByteCount(whisperDisplayBytes)), in use")
                     : "None")
+                if snapshot.tinyASRBytes > 0 {
+                    let size = ModelCacheInventory.formattedByteCount(snapshot.tinyASRBytes)
+                    breakdownLine("TinyASR", size + (tinyInUse ? ", in use" : ", can go"))
+                }
                 ForEach(CohereModelVariant.allCases) { variant in
                     if let line = snapshot.cohereStorageLine(for: variant, selected: selectedCohereVariants) {
                         breakdownLine(variant.modelChoice.title, line)
@@ -580,7 +589,7 @@ private extension StorageSettingsPage {
                 removesAgentSearchModel: agentSearchModelIsReclaimable
                     && (modelCacheSnapshot?.agentSearchModelBytes ?? 0) > 0,
                 removedCohereModelTitles: (modelCacheSnapshot?.reclaimableCohereVariants(selected: selectedCohereVariants) ?? [])
-                    .map(\.modelChoice.title)
+                    .map(\.modelChoice.title) + (!tinyInUse && (modelCacheSnapshot?.tinyASRBytes ?? 0) > 0 ? ["TinyASR"] : [])
             ))
         }
     }

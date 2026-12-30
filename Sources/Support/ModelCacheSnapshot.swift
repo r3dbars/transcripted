@@ -23,6 +23,7 @@ struct ModelCacheSnapshot: Equatable {
     /// plus any partial download.
     var agentSearchModelBytes: Int64 = 0
     /// Cohere downloads per variant; inside the app cache, not in `transcriptedCacheBytes`.
+    var tinyASRBytes: Int64 = 0
     var cohereModelBytes: [CohereModelVariant: Int64] = [:]
     /// Whisper bytes that sit inside the app cache, so inside
     /// `transcriptedCacheBytes`. Storage lists Whisper on its own line, so
@@ -31,7 +32,7 @@ struct ModelCacheSnapshot: Equatable {
 
     var totalKnownBytes: Int64 {
         fluidAudioModelsBytes + transcriptedCacheBytes + meetingTitlesModelBytes + writingModelBytes
-            + agentSearchModelBytes + cohereModelBytes.values.reduce(0, +)
+            + agentSearchModelBytes + tinyASRBytes + cohereModelBytes.values.reduce(0, +)
     }
 
     var formattedMeetingTitlesModelSize: String {
@@ -81,13 +82,15 @@ struct ModelCacheSnapshot: Equatable {
         includeWhisper: Bool,
         includeMeetingTitles: Bool = false,
         includeAgentSearch: Bool = false,
-        includeCohere: [CohereModelVariant] = []
+        includeCohere: [CohereModelVariant] = [],
+        includeTinyASR: Bool = false
     ) -> Int64 {
         staleFluidAudioModelBytes
             + (includeWhisper ? whisperModelsBytes : staleWhisperModelBytes)
             + (includeMeetingTitles ? meetingTitlesModelBytes : 0)
             + (includeAgentSearch ? agentSearchModelBytes : 0)
             + writingModelBytes
+            + (includeTinyASR ? tinyASRBytes : 0)
             + Set(includeCohere).reduce(0) { $0 + cohereBytes(for: $1) }
     }
 

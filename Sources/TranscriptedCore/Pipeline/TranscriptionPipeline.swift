@@ -408,8 +408,13 @@ extension Transcription {
                             Self.detectSpeechSegments(
                                 samples: micSamples,
                                 sampleRate: 16000,
-                                analysis: micSignalAnalysis
-                            ).map { MicCallTurnSplitter.Span(start: $0.start, end: $0.end) },
+                                analysis: micSignalAnalysis,
+                                recoverQuietMicSpeech: true
+                            ).map {
+                                MicCallTurnSplitter.Span(
+                                    start: $0.start, end: $0.end, recoveredQuietSpeech: $0.recoveredQuietSpeech
+                                )
+                            },
                             callTurns: speakerSegments.map { MicCallTurnSplitter.Span(start: $0.startTime, end: $0.endTime) },
                             micHeardCall: {
                                 MicCallTurnSplitter.micHeardCall(
@@ -477,7 +482,10 @@ extension Transcription {
                                 end: segment.end,
                                 prepared: preparedSegment
                             )
-                            for batch in micBatcher.add(pending, samples: preparedSegment.samples) {
+                            // The recognizer can ignore a quiet phrase packed with louder turns.
+                            for batch in micBatcher.add(
+                                pending, samples: preparedSegment.samples, standalone: segment.recoveredQuietSpeech
+                            ) {
                                 let texts = try await Self.transcribeSegmentBatch(
                                     batch.map(\.samples),
                                     engine: parakeet,
