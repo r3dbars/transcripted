@@ -61,6 +61,8 @@ struct MeetingLanguageSettingRow: View {
         switch model {
         case .whisperLargeV3Turbo:
             return nil
+        case .tinyASR:
+            return ["TinyASR uses one language per recording. Auto-detect checks for English, Spanish, Italian or Portuguese."]
         case .cohereNano, .cohereTranscribe2B:
             guard savedIsWaiting else { return nil }
             return [

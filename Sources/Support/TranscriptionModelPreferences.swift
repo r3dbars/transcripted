@@ -97,6 +97,7 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
     /// Cohere Transcribe 2.0 (2B), run by the bundled transcribe.cpp runtime.
     /// Its weights download only after someone picks it.
     case cohereTranscribe2B = "cohere-transcribe-2b"
+    case tinyASR = "tinyasr"
 
     var id: String { rawValue }
 
@@ -108,6 +109,7 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
             return "Whisper Large V3 Turbo"
         case .parakeetUltraExperimental:
             return "Parakeet Ultra (Experimental)"
+        case .tinyASR: return "TinyASR"
         case .cohereNano:
             return "Cohere Nano"
         case .cohereTranscribe2B:
@@ -124,6 +126,7 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
         case .parakeetUltraExperimental:
             // CC-BY-4.0 attribution for Moondream's weights.
             return "Experimental. Moondream's retrained Parakeet V3 (Parakeet Ultra, CC-BY-4.0), converted to run on this Mac."
+        case .tinyASR: return "Telegram’s compact local model for English, Spanish, Italian and Portuguese. Dictation previews use your preferred supported language or English."
         case .cohereNano:
             return "Cohere Labs' Transcribe 2.0 Nano (Apache-2.0), run on this Mac in 14 languages."
         case .cohereTranscribe2B:
@@ -136,6 +139,7 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
 
     var isWhisper: Bool {
         switch self {
+        case .tinyASR: return false
         case .parakeetTDTv3, .parakeetUltraExperimental, .cohereNano, .cohereTranscribe2B:
             return false
         case .whisperLargeV3Turbo:
@@ -149,6 +153,7 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
 
     var cohereVariant: CohereModelVariant? {
         switch self {
+        case .tinyASR: return nil
         case .cohereNano: return .nano
         case .cohereTranscribe2B: return .transcribe2B
         case .parakeetTDTv3, .whisperLargeV3Turbo, .parakeetUltraExperimental: return nil
@@ -170,6 +175,7 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
             return nil
         case .whisperLargeV3Turbo:
             return TranscriptionLanguagePreferences.supportedLanguageCodes
+        case .tinyASR: return ["en", "es", "it", "pt"]
         case .cohereNano, .cohereTranscribe2B:
             return Self.cohereNanoLanguageCodes
         }
@@ -194,6 +200,7 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
             return "parakeet"
         case .whisperLargeV3Turbo:
             return "whisper"
+        case .tinyASR: return "tinyasr"
         case .cohereNano:
             return "cohere_nano"
         case .cohereTranscribe2B:
@@ -209,6 +216,7 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
             return "whisper_large_v3_turbo_local"
         case .parakeetUltraExperimental:
             return "parakeet_ultra_local"
+        case .tinyASR: return "tinyasr_local"
         case .cohereNano:
             return "cohere_nano_local"
         case .cohereTranscribe2B:
@@ -224,6 +232,7 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
             return "Whisper Large V3 Turbo"
         case .parakeetUltraExperimental:
             return "Parakeet Ultra"
+        case .tinyASR: return "TinyASR"
         case .cohereNano:
             return "Cohere Nano"
         case .cohereTranscribe2B:
@@ -233,6 +242,7 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
 
     var whisperKitModelName: String? {
         switch self {
+        case .tinyASR: return nil
         case .parakeetTDTv3, .parakeetUltraExperimental, .cohereNano, .cohereTranscribe2B:
             return nil
         case .whisperLargeV3Turbo:
@@ -249,6 +259,7 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
         case .parakeetUltraExperimental:
             // Installed locally by the conversion script, never downloaded.
             return "~600 MB"
+        case .tinyASR: return "~38 MB"
         case .cohereNano:
             return "~528 MB"
         case .cohereTranscribe2B:
@@ -258,6 +269,7 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
 
     var parakeetVariant: ParakeetModelVariant? {
         switch self {
+        case .tinyASR: return nil
         case .parakeetTDTv3: return .v3
         case .parakeetUltraExperimental: return .ultra
         case .whisperLargeV3Turbo, .cohereNano, .cohereTranscribe2B: return nil

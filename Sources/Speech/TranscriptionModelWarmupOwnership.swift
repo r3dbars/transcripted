@@ -6,12 +6,14 @@ import TranscriptedCore
 enum TranscriptionModelRuntime: Hashable {
     case parakeet
     case whisper
+    case tinyASR
     case cohere
 }
 
 extension TranscriptionModelChoice {
     var runtime: TranscriptionModelRuntime {
         switch self {
+        case .tinyASR: return .tinyASR
         case .parakeetTDTv3, .parakeetUltraExperimental:
             return .parakeet
         case .whisperLargeV3Turbo:

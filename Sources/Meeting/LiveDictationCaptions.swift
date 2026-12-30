@@ -2,7 +2,7 @@ import Combine
 import Foundation
 import TranscriptedCore
 
-/// Streams each dictation through the same Parakeet EOU recognizer the
+/// TinyASR streams through its own session. Other models stream each dictation through the same Parakeet EOU recognizer the
 /// meeting live transcript uses (`LiveMeetingCaptionTrack`), so the island
 /// can show the words as they're spoken.
 ///
@@ -67,6 +67,7 @@ final class LiveDictationCaptions: ObservableObject {
     private weak var router: STTRouter?
     private var recordingWatch: AnyCancellable?
     private var transcribingWatch: AnyCancellable?
+    private var usingTinyASR = false
     private var pump: Task<Void, Never>?
     private var events: Task<Void, Never>?
     /// Start and pause run in order, so a quick release-and-press can't
@@ -118,7 +119,7 @@ final class LiveDictationCaptions: ObservableObject {
     /// preview will load the same model, and whether that load is still
     /// waiting on the dictation model. Reads stored state only, no disk.
     var prewarmState: (preview: LiveTranscriptPrewarmPolicy.Preview, dictation: LiveTranscriptPrewarmPolicy.Dictation) {
-        guard let router else { return (.notAttached, .other) }
+        guard let router, router.recordingModel != .tinyASR else { return (.notAttached, .other) }
         let preview: LiveTranscriptPrewarmPolicy.Preview
         switch status {
         case .off: preview = .off
@@ -137,7 +138,7 @@ final class LiveDictationCaptions: ObservableObject {
 
     private var isIdle: Bool {
         guard let router else { return false }
-        return router.isRecordingModelLoaded && !router.isRecording && !router.isTranscribing
+        return router.recordingModel != .tinyASR && router.isRecordingModelLoaded && !router.isRecording && !router.isTranscribing
     }
 
     /// True while the router holds something `isRecordingModelLoaded`
@@ -172,6 +173,7 @@ final class LiveDictationCaptions: ObservableObject {
                 router.parakeetEngine.$modelDownloadState.map { _ in () }.eraseToAnyPublisher(),
                 // A foreground lease can load a Cohere variant that isn't the
                 // selected one; the router doesn't republish that.
+                router.tinyASR.$state.map { _ in () }.eraseToAnyPublisher(),
                 router.cohereNano.$modelDownloadState.map { _ in () }.eraseToAnyPublisher(),
             ])
             .sink { wake.yield() }
@@ -248,7 +250,9 @@ final class LiveDictationCaptions: ObservableObject {
     /// Starts streaming this take. Returns its state for the log.
     private func begin(skipping: Bool) -> String {
         guard !isStreaming else { return "on" }
-        guard status == .ready, let router else { return "not_ready" }
+        guard let router else { return "not_ready" }
+        let tiny = router.recordingModel == .tinyASR
+        guard tiny ? router.tinyASR.engine != nil : status == .ready else { return "not_ready" }
         guard !skipping,
               !router.isRecordingFromSharedMeetingMic,
               !LiveMeetingTranscriptService.shared.isRecording else { return "off" }
@@ -260,6 +264,23 @@ final class LiveDictationCaptions: ObservableObject {
 
         let sink = DictationPreviewSampleSink()
         router.setDictationPreviewSink(sink)
+        usingTinyASR = tiny
+        if tiny, let engine = router.tinyASR.engine {
+            let id = UUID()
+            let language = router.tinyASR.dictationHint ?? "en"
+            pump = Task.detached(priority: .utility) { [weak self] in
+                while !Task.isCancelled && !stopped.value {
+                    let samples = sink.take()
+                    if !samples.isEmpty,
+                       let line = try? await engine.preview(samples, id: id, language: language) {
+                        await self?.showTinyPreview(line, generation: generation)
+                    }
+                    try? await Task.sleep(for: Self.pumpInterval)
+                }
+                await engine.endPreview(id)
+            }
+            return "on"
+        }
         let queue = track.queue
         let finalPassRunning = finalPassRunning
         // Off the main thread: resampling is the only real work here.
@@ -301,7 +322,7 @@ final class LiveDictationCaptions: ObservableObject {
         takeStopped = nil
         // Clear now, not in the queued pause, so the next take's first audio
         // isn't the one dropped.
-        track.queue.removeAll()
+        if !usingTinyASR { track.queue.removeAll() }
         isStreaming = false
         generation += 1
         pump?.cancel()
@@ -311,6 +332,7 @@ final class LiveDictationCaptions: ObservableObject {
         router?.setDictationPreviewSink(nil)
         // What was still being heard stays, settled, through the release.
         preview.commit(preview.tentative)
+        guard !usingTinyASR else { return }
         let previous = lifecycle
         lifecycle = Task(priority: .utility) { [track] in
             await previous?.value
@@ -318,6 +340,11 @@ final class LiveDictationCaptions: ObservableObject {
             // after its final-pass yield gate permits inference again.
             await track.pause()
         }
+    }
+
+    private func showTinyPreview(_ text: String, generation: Int) {
+        guard self.generation == generation, takeStopped?.value == false else { return }
+        preview.tentative = text
     }
 
     private func apply(_ event: LiveMeetingCaptionTrack.Event) {

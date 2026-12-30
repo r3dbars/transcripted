@@ -53,7 +53,7 @@ enum PinnedModelNetworkPolicy {
 /// Owns one downloaded model under Application Support, owner-only and
 /// excluded from backup. A download lands in a resumable partial file named
 /// for the pin (`<model file>.<first 12 of sha256>.partial`, so bytes from an
-/// older pin are never resumed) and is promoted only after its size, GGUF
+/// older pin are never resumed) and is promoted only after its size, format
 /// magic and sha256 check out. `rootDirectory` is the feature's own folder
 /// (what the model-cache inventory measures and removes); the model file
 /// sits in `modelDirectory`, which is that folder or a folder inside it.
@@ -72,6 +72,7 @@ final class PinnedModelStore: @unchecked Sendable {
     var partialURL: URL { modelDirectory.appendingPathComponent(partialFileName, isDirectory: false) }
     var downloadLockURL: URL { modelDirectory.appendingPathComponent(modelFileName + ".lock", isDirectory: false) }
 
+    private let magic: Data
     private let fetcher = URLSessionPinnedModelFetcher()
     private let availableDiskSpace: @Sendable (URL) -> Int64? = PinnedModelStore.defaultDiskSpace
     private let retryDelays: [Duration] = [.seconds(2), .seconds(8), .seconds(30)]
@@ -89,8 +90,10 @@ final class PinnedModelStore: @unchecked Sendable {
         rootDirectory: URL,
         modelDirectory: URL,
         modelFileName: String,
-        partialFileName: String? = nil
+        partialFileName: String? = nil,
+        magic: Data = Data("GGUF".utf8)
     ) {
+        self.magic = magic
         self.asset = asset
         self.rootDirectory = rootDirectory
         self.modelDirectory = modelDirectory
@@ -400,7 +403,7 @@ final class PinnedModelStore: @unchecked Sendable {
 
     enum Verification: Equatable { case valid, invalid, checksumMismatch }
 
-    /// Size, GGUF magic, then the full sha256 in 1 MB chunks.
+    /// Size, format signature, then the full sha256 in 1 MB chunks.
     func verify(_ handle: FileHandle) throws -> Verification {
         guard try verifyShape(handle) == .valid else { return .invalid }
         try handle.seek(toOffset: 0)
@@ -421,7 +424,7 @@ final class PinnedModelStore: @unchecked Sendable {
               info.st_mode & S_IFMT == S_IFREG,
               Int64(info.st_size) == asset.expectedBytes else { return .invalid }
         try handle.seek(toOffset: 0)
-        guard try handle.read(upToCount: 4) == Data([0x47, 0x47, 0x55, 0x46]) else { return .invalid }
+        guard try handle.read(upToCount: magic.count) == magic else { return .invalid }
         return .valid
     }
 
