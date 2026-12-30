@@ -4,18 +4,18 @@
 
 ## Evidence on December 30, 2026
 
-Apple M5 Max, 18 CPU cores, 128 GiB unified memory, macOS 27.0 (26A428). One read-only cache inventory and one corpus audit, **zero model runs per engine**. The shared Mac queue held heavy work for the podcast near the 65 GiB disk floor. No local build, weight download, app launch or power sampling. The previous local benchmark used Parakeet **TDT v3** for file transcription. Its WER and throughput cannot answer this question.
+Apple M5 Max, 18 CPU cores, 128 GiB unified memory, macOS 27.0 (26A428). One read-only cache inventory and one corpus audit, **zero paired live runs**. The shared Mac queue held heavy work for the podcast near the 65 GiB disk floor. The paired job stopped at admission before compilation. No local app launch or paired power sampling took place. The previous local benchmark used Parakeet **TDT v3** for file transcription. Its WER and throughput cannot answer this question.
 
 | Metric | Parakeet EOU | TinyASR | Evidence or test still needed |
 |---|---|---|---|
 | Dictation WER | Pending | Pending | 8 AMI takes and 6 synthetic controls, 89.54 s total. Score separately at key-up. |
 | Meeting WER | Pending | Pending | 4 AMI excerpts, 937.11 s, plus TS3003a, 1,505.64 s. Score visible and committed text separately. |
-| First word and lag | Earliest ordinary encoder call after 640 ms of input | 40 ms internal frames | Source timing only. Measure onset to first visible and first stable word, plus p50/p95 lag. |
+| First word and lag | Earliest ordinary encoder call after 640 ms of input | 812 ms median to first nonempty preview on eight AMI takes in a separate run | EOU timing is source-derived. Tiny timing omits rendering. Measure onset to first visible and first stable word, plus p50/p95 lag. |
 | Ends, cuts and pauses | EOU token, zero debounce. App also closes on stale text or length. | With turn head, checks at 240/480 ms of VAD quiet, forces closure at 3 s | Rules only. Misses, premature splits, clipped words and false pause ends pending. |
-| Model storage | **447,774,022 B** local logical cache, including **224,220,833 B** compiled | English/Spanish/Italian/Portuguese + VAD **34,138,702 B** gzip, **39,127,672 B** expanded per trailers | Local file stats vs pinned asset metadata. Tiny installed footprint pending. |
+| Model storage | **447,774,022 B** local logical cache, including **224,220,833 B** compiled | English/Spanish/Italian/Portuguese + VAD **34,138,702 B** gzip, **39,127,672 B** expanded per trailers | Local file stats vs pinned asset metadata. Tiny pack and VAD occupy 34,140,160 B in allocated file blocks on this Mac. |
 | Peak and steady RAM | Pending | Pending | Separate processes, peak footprint and 1 Hz RSS, one and two tracks. |
 | CPU, ANE, GPU | Core ML | Rust CPU path | Process CPU and hardware counters pending. No inference from backend names. |
-| Energy and heat | Pending | Pending | No power, battery or thermal samples during inference. |
+| Energy and heat | Pending | Pending | Host on AC. The power sampler required superuser access. No paired thermal samples. |
 | Flicker, revisions, drops, fast speech and noise | Pending | Pending | Count changed prefixes, queue losses, stalls and WER by condition. |
 | Punctuation and case | English model emits neither | Supports both | Capability only. Aligned punctuation F1 and case accuracy pending. |
 | Long sessions | Pending | Pending | Memory growth, lag, drift and speed over continuous dictation and the full meeting. |
@@ -34,6 +34,10 @@ For [the pinned model revision](https://huggingface.co/TelegramMessenger/TinyASR
 - [The recognizer](../Sources/Meeting/LiveMeetingCaptionRecognizer.swift) uses [FluidAudio 0.17.2](https://github.com/FluidInference/FluidAudio/blob/v0.17.2/Sources/FluidAudio/ASR/Parakeet/Streaming/EOU/StreamingEouAsrManager.swift). From an empty buffer, two 5,120-sample feeds are needed for its 10,080-sample window at 16 kHz. The [track](../Sources/Meeting/LiveMeetingCaptionTrack.swift) can poll 120 ms apart. Neither the shift nor the calculated 640 ms is observed first-word latency. Closing flushes 630 ms of zeros in bounded steps before reset. The 2.5 s guard measures time since **text changed**, even during speech. The 20 s limit counts audio starting with the first partial.
 - In [TinyASR's session code](https://github.com/dkaraush/tinyasr/blob/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/src/session.rs), a positive early vote can be cancelled by resumed speech. Count sentence closures separately from votes and word commits. Without a turn head the timeout is 1.6 s. The [C API](https://github.com/dkaraush/tinyasr/blob/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/include/tinyasr.h) distinguishes appended commits, replaceable open/tail words and an optional whole-session replacement at finish. Never append that replacement to the live history.
 - With a monotonic clock, TinyASR can stop its streaming pass if it consumes over 55% of real time across at least a second, or a full pass over at least a second takes over 45%. It can keep producing text through full-context refreshes. A null clock uses estimated timing and misses this pressure signal. Record the clock choice and measure long gaps between updates under two-track load. Two sessions sharing models can also contend for the built-in worker pool.
+
+## Independent check of the selectable engine
+
+A separate run on this Mac used the selectable TinyASR preview implementation on eight AMI dictations and six synthetic controls. Median first nonempty preview from clip start was 812 ms for each cohort (AMI range 510–1,503 ms). This adds the duration fed in 100 ms steps to the triggering call's elapsed time. It includes leading silence and excludes prior call backlog, UI scheduling and rendering. The run used a null model clock. Its subsequent transcript came from file transcription, so it provides no streaming WER. The separate Parakeet baseline used TDT v3. The selectable engine cached the compressed pack and VAD plus a 3,877,996 B language identifier, totaling 38,016,698 B logical.
 
 ## What the fixtures can prove
 
@@ -94,8 +98,10 @@ PY
 6. Use macOS time -l for peak footprint and CPU seconds, sample RSS once a second after warmup, and report CPU seconds per wall second in core equivalents. Where permitted, capture powermetrics CPU/GPU/ANE power against matched idle windows. Report system-wide deltas separately from process CPU. Measure unplugged battery change, energy per audio minute and thermal state transitions under matched conditions. Mark unsupported counters unavailable.
 7. Reconsider dictation if stable words appear sooner without worse key-up coverage, revisions or final paste delay. Reconsider meetings independently if both tracks sustain real time without worse endpoint errors, loss, drift or energy. Validate each proposed language with native references and appropriate tokenization. English fallback cannot preserve other languages.
 
-## Rights and manual acceptance
+## Rights and automated acceptance
 
 [NVIDIA describes EOU](https://huggingface.co/nvidia/parakeet_realtime_eou_120m-v1) as English-only. The [pinned Telegram card](https://huggingface.co/TelegramMessenger/TinyASR/blob/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/README.md) and [Rust license](https://github.com/dkaraush/tinyasr/blob/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/LICENSE) declare Apache-2.0. Silero VAD is MIT. Telegram identifies YODAS v3 as the primary training source without identifying every source. Justin should decide whether that provenance and attribution evidence is sufficient before shipping. No weights or library are added here.
 
-In the real app, watch a short take through immediate release, pause mid-sentence and then dictate quickly again. Compare the last visible words with the paste. During a call, speak over remote audio, dictate while recording, check both tracks resume without duplication, then stop and verify the saved transcript and playback. Check a long call on battery for lag and heat. A future selectable build also needs missing-model, failed-load and mid-stream failure tests on each track.
+The automated app proof must run in a disposable environment admitted by the repository's native smoke check. On this Mac the console and effective user are the same. The check returned exit 3. Screen capture preflight succeeded. A new HOME alone leaves the preferences service shared, and the standard automated launch deliberately suppresses dictation preview. Existing import and launch smokes cannot establish that either live path works.
+
+For the isolated replay, feed distinct AMI samples to the dictation preview sink and to the microphone and system inlets. Require successive draft updates during dictation, retained words after release, and drafts and commits on both meeting channels across a yield. Capture the actual preview views and separately verify final transcription and saved playback. A test panel showing provisional words alone does not establish final output or a settings selection.
