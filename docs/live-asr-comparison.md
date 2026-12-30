@@ -1,6 +1,6 @@
 # Should TinyASR replace live Parakeet EOU?
 
-**Keep Parakeet EOU for both English live surfaces.** TinyASR produced the first draft sooner on short takes and restored punctuation. EOU made fewer word errors on clean and noisy dictation, revised much less text, and used less CPU and memory on meetings. The three paced clips show why the first draft alone is a poor reason to switch. TinyASR gained 58 ms on median first text but lost 27 ms on the first word that stayed unchanged. This small sample does not establish a perceptible latency difference.
+**Keep Parakeet EOU for both English live surfaces.** TinyASR produced the first draft sooner on short takes and restored punctuation and capitalization. It also needed a smaller model download and had lower release WER on the 1.25× clips. EOU made fewer word errors on clean and noisy dictation, revised much less text, and used less CPU and memory on meetings. The three paced clips show why the first draft alone is a poor reason to switch. TinyASR gained 58 ms on median first text but lost 27 ms on the first word that stayed unchanged. This small sample does not establish a perceptible latency difference.
 
 The comparison leaves both existing live paths in place. It says nothing about which engine should produce the final paste or saved transcript. TinyASR remains worth evaluating separately for languages EOU cannot recognize.
 
@@ -26,7 +26,21 @@ The comparison leaves both existing live paths in place. It says nothing about w
 | Thermal state | Nominal | Nominal | AC power. Battery drain and ANE/GPU counters unavailable |
 | Language coverage | English | 75 advertised across packs | Only English measured |
 
-### How to read the numbers
+## Isolated app replay
+
+The shared QA build used the selectable-engine branch at 67956415885016496a2e105f817799e1050b3c8d, with a test-only entry point and bundle ID local.transcripted.qa2812. Its executable SHA-256 was 9783e715720516c424e61fbfa8a4a6aa7216e98d0c05fe461da97c9b138c19f4. The app ran with its own home, preferences, capture library and model cache. The EOU process denied microphone access, outbound network and access to the owner's app data. Both app runs exited 0. The preview panels used the app's actual views inside a QA window. Audio came from [AMI Meeting Corpus](https://groups.inf.ed.ac.uk/ami/corpus/) fixtures, supplied as PCM in 100 ms steps. This exercises file-fed streams without physical capture, global hotkeys or paste-back.
+
+- [Live dictation](live-asr-proof/dictation-live.png) produced 24 preview changes through the normal sink. After release the separate TDT v3 pass returned [166 characters](live-asr-proof/dictation-final.png).
+- [Two simultaneous channels](live-asr-proof/meeting-live.png) ran for 20 seconds plus four seconds of trailing silence. The replay paused processing from seconds two to three while continuing to feed both queues. Both produced drafts and committed text. The [three grouped lines](live-asr-proof/meeting-committed.png) included both mic excerpts about the controls and going over them, and both system excerpts about teletext and RSI. RSI was misrecognized.
+- **The saved meeting lost the last short mic phrase.** The independent final queue processed the same two WAV tracks. The [four saved lines](live-asr-proof/meeting-final.png) matched the Markdown, but the phrase about going over the controls was missing and RSI was still wrong. Live lines group adjacent words by channel. Their count cannot be compared directly to diarized turns. The omission happened on the final path and its cause remains unknown.
+- The shared build also exercised the [TinyASR picker](live-asr-proof/tiny-download.png), [download](live-asr-proof/tiny-progress.png), [live draft](live-asr-proof/tiny-preview.png) and [final dictation](live-asr-proof/tiny-final.png) on the same take. TinyASR was selectable for final meeting transcription, while the live meeting tracks still used EOU.
+- Across 72 one-second top samples after the initial reading, the EOU app process averaged 10.03% CPU and 10.03 POWER, with median POWER 3.25 and peak 117.7. This is a relative process indicator across the whole replay, including loading, idle and final decoding. It is not watts. The Mac was on AC. Unplugged battery drain and privileged GPU/ANE rail measurements were unavailable. Non-English scoring was skipped because this corpus and the EOU baseline are English-only.
+
+## Continuous dictation stress test
+
+A separate accelerated EOU harness replayed 1,505.35 seconds in 23.04 seconds, cycling eight AMI dictation clips with one-second silences in a single session. There were 523 edits against 3,036 reference words (17.23% WER), 2,759 hypothesis words and 165 commits. No step exceeded 320 ms and thermal state stayed nominal. Comparing the first and last five minutes of audio, mean step time rose from 3.70 to 5.14 ms and median RSS more than doubled from 70 to 143 MiB. The growth is unexplained. Mapped input and accumulated events may contribute. A single accelerated replay cannot show whether memory keeps growing over real time.
+
+## How to read the numbers
 
 One paired run on an Apple M5 Max with 18 CPU cores and 128 GiB RAM, macOS 27.0 (26A428), connected to AC. The gated, offline Swift CLI used the cached FluidAudio 0.17.2 EOU model and the pinned TinyASR Rust C library. Model hashes matched. Each workload ran in a fresh process, EOU first, after a 10.74 s AMI warmup. No microphone, account data, final file decoder or app window was involved.
 
@@ -122,10 +136,6 @@ PY
 6. Use macOS time -l for peak footprint and CPU seconds, sample RSS once a second after warmup, and report CPU seconds per wall second in core equivalents. Where permitted, capture powermetrics CPU/GPU/ANE power against matched idle windows. Report system-wide deltas separately from process CPU. Measure unplugged battery change, energy per audio minute and thermal state transitions under matched conditions. Mark unsupported counters unavailable.
 7. Reconsider dictation if stable words appear sooner without worse key-up coverage, revisions or final paste delay. Reconsider meetings independently if both tracks sustain real time without worse endpoint errors, loss, drift or energy. Validate each proposed language with native references and appropriate tokenization. English fallback cannot preserve other languages.
 
-## Rights and automated acceptance
+## Rights
 
-[NVIDIA describes EOU](https://huggingface.co/nvidia/parakeet_realtime_eou_120m-v1) as English-only. The [pinned Telegram card](https://huggingface.co/TelegramMessenger/TinyASR/blob/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/README.md) and [Rust license](https://github.com/dkaraush/tinyasr/blob/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/LICENSE) declare Apache-2.0. Silero VAD is MIT. Telegram identifies YODAS v3 as the primary training source without identifying every source. Justin should decide whether that provenance and attribution evidence is sufficient before shipping. No weights or library are added here.
-
-The automated app proof must run in a disposable environment admitted by the repository's native smoke check. On this Mac the console and effective user are the same. The check returned exit 3. Screen capture preflight succeeded. A new HOME alone leaves the preferences service shared, and the standard automated launch deliberately suppresses dictation preview. Existing import and launch smokes cannot establish that either live path works.
-
-For the isolated replay, feed distinct AMI samples to the dictation preview sink and to the microphone and system inlets. Require successive draft updates during dictation, retained words after release, and drafts and commits on both meeting channels across a yield. Capture the actual preview views and separately verify final transcription and saved playback. A test panel showing provisional words alone does not establish final output or a settings selection.
+[NVIDIA describes EOU](https://huggingface.co/nvidia/parakeet_realtime_eou_120m-v1) as English-only. The [pinned Telegram card](https://huggingface.co/TelegramMessenger/TinyASR/blob/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/README.md) and [Rust license](https://github.com/dkaraush/tinyasr/blob/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/LICENSE) declare Apache-2.0. Silero VAD is MIT. Telegram identifies YODAS v3 as the primary training source without identifying every source. Training provenance and attribution remain unresolved for shipment. No weights or library are added here.
