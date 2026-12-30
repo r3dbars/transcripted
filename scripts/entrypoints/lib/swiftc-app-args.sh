@@ -134,6 +134,9 @@ build_app_swiftc_args() {
         -not -path 'Sources/TranscriptedKeyboard/*' \
         -print0 | sort -z)
 
+    # The CLI and app share the same long-form Parakeet inference path.
+    APP_SOURCE_FILES+=("Tools/TranscriptedCLI/Sources/TranscriptedCLI/ParakeetLongAudio.swift")
+
     # These CaptureKit files are shared with the MCP helper and the CLI; the
     # app compiles the same files into its own module.
     local shared

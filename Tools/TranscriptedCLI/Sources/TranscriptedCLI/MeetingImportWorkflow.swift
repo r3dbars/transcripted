@@ -244,7 +244,7 @@ private final class MeetingImportSpeechEngine: SpeechToTextEngine {
         if audio.count < 16_000 { audio.append(contentsOf: repeatElement(0, count: 16_000 - audio.count)) }
         var state = try TdtDecoderState(decoderLayers: await manager.decoderLayerCount)
         let callStart = ProcessInfo.processInfo.systemUptime
-        let result = try await manager.transcribe(audio, decoderState: &state)
+        let result = try await manager.transcribeWithEdgeRecovery(audio, decoderState: &state)
         modelCalls += 1
         modelSeconds += ProcessInfo.processInfo.systemUptime - callStart
         try Task.checkCancellation()
