@@ -40,11 +40,17 @@ extension AsrManager {
         let overlaps = ParakeetOverlap.find(in: timings, primary: primary)
         for overlap in overlaps.reversed() {
             let center = min(samples.count, max(0, Int(timings[overlap.join].startTime * rate)))
-            let radius = 5 * ASRConstants.sampleRate
-            let range = max(0, center - radius)..<min(samples.count, center + radius)
-            guard let check = try await probeWindow(samples, range: range) else { continue }
-            processingTime += check.processingTime
-            if overlap.confirmed(by: check.text) {
+            // A short decode can confidently skip the phrase altogether.
+            // Vary the window boundaries, keeping each below the model limit.
+            var checks: [(text: String, confidence: Float)] = []
+            for seconds in [3, 5, 7] {
+                let radius = seconds * ASRConstants.sampleRate
+                let range = max(0, center - radius)..<min(samples.count, center + radius)
+                guard let check = try await probeWindow(samples, range: range, minimumConfidence: 0) else { continue }
+                processingTime += check.processingTime
+                checks.append((check.text, check.confidence))
+            }
+            if overlap.confirmed(by: checks) {
                 timings.removeSubrange(overlap.drop)
             }
         }
@@ -58,7 +64,9 @@ extension AsrManager {
         )
     }
 
-    private func probeWindow(_ samples: [Float], range: Range<Int>) async throws -> ASRResult? {
+    private func probeWindow(
+        _ samples: [Float], range: Range<Int>, minimumConfidence: Float = 0.7
+    ) async throws -> ASRResult? {
         // Match FluidAudio's empty-window recovery floor and require at least
         // half a second of signal. Silence or one click isn't a missing sentence.
         let rate = ASRConstants.sampleRate
@@ -79,7 +87,7 @@ extension AsrManager {
             var state = try TdtDecoderState(decoderLayers: decoderLayerCount)
             let part = try await transcribe(Array(samples[range]), decoderState: &state)
             try Task.checkCancellation()
-            guard part.confidence >= 0.7, let tokens = part.tokenTimings, tokens.count >= 2,
+            guard part.confidence >= minimumConfidence, let tokens = part.tokenTimings, tokens.count >= 2,
                   !part.text.isEmpty else { return nil }
             let shift = Double(range.lowerBound) / Double(rate)
             let limit = Double(range.upperBound) / Double(rate)
@@ -110,10 +118,19 @@ struct ParakeetOverlap {
         text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).lowercased()
     }
 
-    func confirmed(by text: String) -> Bool {
-        let words = text.split(whereSeparator: \.isWhitespace).map { Self.key(String($0)) }
-        let hits = words.indices.filter { words[$0...].starts(with: phrase) }
-        return hits.count == 1 && words.indices.contains { words[$0...].starts(with: context) }
+    /// Missing context is inconclusive. Two windows must agree and a
+    /// single decode that hears the repetition vetoes the edit.
+    func confirmed(by checks: [(text: String, confidence: Float)]) -> Bool {
+        var agreements = 0
+        for (text, confidence) in checks {
+            let words = text.split(whereSeparator: \.isWhitespace).map { Self.key(String($0)) }
+            let hits = words.indices.filter { words[$0...].starts(with: phrase) }
+            if hits.count > 1 { return false }
+            if confidence >= 0.7, hits.count == 1, words.indices.contains(where: { words[$0...].starts(with: context) }) {
+                agreements += 1
+            }
+        }
+        return agreements >= 2
     }
 
     static func find(in tokens: [TokenTiming], primary: Range<Int>) -> [Self] {
