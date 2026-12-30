@@ -408,7 +408,8 @@ extension Transcription {
                             Self.detectSpeechSegments(
                                 samples: micSamples,
                                 sampleRate: 16000,
-                                analysis: micSignalAnalysis
+                                analysis: micSignalAnalysis,
+                                recoverQuietMicSpeech: true
                             ).map { MicCallTurnSplitter.Span(start: $0.start, end: $0.end) },
                             callTurns: speakerSegments.map { MicCallTurnSplitter.Span(start: $0.startTime, end: $0.endTime) },
                             micHeardCall: {

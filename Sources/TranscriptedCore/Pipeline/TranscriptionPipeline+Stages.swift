@@ -277,7 +277,8 @@ extension Transcription {
     nonisolated static func detectSpeechSegments(
         samples: [Float],
         sampleRate: Double,
-        analysis precomputedAnalysis: AudioSignalAnalysis? = nil
+        analysis precomputedAnalysis: AudioSignalAnalysis? = nil,
+        recoverQuietMicSpeech: Bool = false
     ) -> [SpeechSegment] {
         guard !samples.isEmpty,
               AudioRecordingFormatPolicy.isUsableSampleRate(sampleRate) else { return [] }
@@ -298,7 +299,7 @@ extension Transcription {
 
         // Compute RMS energy per frame
         let totalFrames = max(1, (samples.count - frameSamples) / hopSamples + 1)
-        var isVoiced = [Bool](repeating: false, count: totalFrames)
+        var levels = [Float](repeating: 0, count: totalFrames)
 
         samples.withUnsafeBufferPointer { ptr in
             // Security: guard against nil baseAddress (empty buffer) before pointer arithmetic
@@ -315,7 +316,7 @@ extension Transcription {
                            &sumSquares,
                            vDSP_Length(count))
                 let rms = sqrt(sumSquares / Float(count))
-                isVoiced[i] = rms >= silenceThreshold
+                levels[i] = rms
             }
         }
 
@@ -326,7 +327,7 @@ extension Transcription {
         let minSilenceFrames = Int(minSilenceDuration / 0.010)
 
         for i in 0..<totalFrames {
-            if isVoiced[i] {
+            if levels[i] >= silenceThreshold {
                 if speechStart == nil {
                     speechStart = i
                 }
@@ -354,6 +355,20 @@ extension Transcription {
             }
         }
 
+        // A loud turn can set the threshold for the entire recording. Only
+        // look for separate, quieter utterances when the normal pass found
+        // speech. Preserve its boundaries and the existing whole-track fallback.
+        if recoverQuietMicSpeech, !segments.isEmpty {
+            let quiet = quietMicSegments(
+                levels: levels, samples: samples, sampleRate: sampleRate,
+                hop: hopSamples, gap: minSilenceFrames, threshold: silenceThreshold
+            )
+            if !quiet.isEmpty {
+                segments.append(contentsOf: quiet)
+                segments.sort { $0.start < $1.start }
+            }
+        }
+
         // Fallback: if no segments detected (very quiet recording or constant noise),
         // treat the entire track as one segment
         if segments.isEmpty {
@@ -361,5 +376,86 @@ extension Transcription {
         }
 
         return segments
+    }
+
+    /// A second pass at a lower RMS floor, only for short regions separated
+    /// by 400 ms of quiet. A single normal-level frame disqualifies the whole
+    /// region so a quiet lead-in or tail cannot duplicate an existing turn.
+    nonisolated private static func quietMicSegments(
+        levels: [Float], samples: [Float], sampleRate: Double,
+        hop: Int, gap: Int, threshold: Float
+    ) -> [SpeechSegment] {
+        let floor: Float = 0.0008
+        var result: [SpeechSegment] = []
+        var start = 0
+        var last = -1
+        var peak: Float = 0
+        var active = 0
+        for i in 0...levels.count {
+            if i < levels.count, levels[i] >= floor {
+                if active == 0 { start = i }
+                active += 1
+                peak = max(peak, levels[i])
+                last = i
+                continue
+            }
+            guard active > 0, i == levels.count || i - last >= gap else { continue }
+            defer { active = 0; peak = 0 }
+            let lo = start * hop
+            let hi = (last + 1) * hop
+            let duration = Double(hi - lo) / sampleRate
+            guard peak < threshold, peak >= 0.002,
+                  (0.5...8).contains(duration), Double(active * hop) >= 0.30 * sampleRate,
+                  sampleRate == 16_000 else { continue }
+            let candidate = Array(samples[lo..<hi])
+            guard AudioSignalRecovery.hasSpeechLikeModulation(samples: candidate, sampleRate: sampleRate),
+                  hasVoicedFrames(candidate) else { continue }
+            // Preserve soft consonants around the detected vowels.
+            let pad = Int(0.15 * sampleRate)
+            result.append(SpeechSegment(
+                start: Double(max(0, lo - pad)) / sampleRate,
+                end: Double(min(samples.count, hi + pad)) / sampleRate
+            ))
+        }
+        return result
+    }
+
+    /// Reject intermittent broadband noise that also passes the modulation
+    /// check. Look for at least 240 ms of periodic energy in 30 ms frames.
+    /// At 16 kHz, lags of 40...200 samples cover pitches of 400...80 Hz.
+    nonisolated private static func hasVoicedFrames(_ samples: [Float]) -> Bool {
+        let size = 480
+        var frame = [Float](repeating: 0, count: size)
+        // Require a changing pitch as well. A pulsed tone can have both
+        // strong modulation and a strong but fixed periodic component.
+        var firstLag: Int?
+        var varyingFrames = 0
+        var voiced = 0
+        for offset in stride(from: 0, through: samples.count - size, by: size) {
+            let mean = samples[offset..<(offset + size)].reduce(0, +) / Float(size)
+            for i in frame.indices { frame[i] = samples[offset + i] - mean }
+            let energy = frame.reduce(Float.zero) { $0 + $1 * $1 }
+            guard energy >= Float(size) * 0.0008 * 0.0008 else { continue }
+            let period = frame.withUnsafeBufferPointer { buffer -> Int? in
+                guard let base = buffer.baseAddress else { return nil }
+                var best = 0.55 * energy
+                var period: Int?
+                for lag in stride(from: 40, through: 200, by: 2) {
+                    var correlation: Float = 0
+                    vDSP_dotpr(base, 1, base + lag, 1, &correlation, vDSP_Length(size - lag))
+                    if correlation > best {
+                        best = correlation
+                        period = lag
+                    }
+                }
+                return period
+            }
+            guard let period else { continue }
+            if firstLag == nil { firstLag = period }
+            if let firstLag, abs(firstLag - period) >= 6 { varyingFrames += 1 }
+            voiced += 1
+            if voiced >= 8 && varyingFrames >= 3 { return true }
+        }
+        return false
     }
 }
