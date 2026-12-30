@@ -155,6 +155,11 @@ func testMicButton() {
         assertEqual(action(.send, moment(.finishing), moment(.finishing, app: 7)), .dictation(.sendWhenPasted), "Auto Enter checks where it goes")
         assertNil(action(.send, moment(.finishing), moment(.listening, laterTake)), "a newer take isn't sent by old taps")
         assertNil(action(.send, moment(.idle), moment(.idle, app: 7)), "another app came to the front")
+        let selectAll = PhysicalDictationTriggerBinding(
+            keyCode: UInt32(kVK_ANSI_A), modifiers: PhysicalDictationTriggerModifiers.command
+        )
+        assertNil(action(.shortcut(selectAll), moment(.idle, app: 101), moment(.idle, app: 202)))
+        assertEqual(action(.shortcut(selectAll), moment(.idle, app: 101), moment(.idle, app: 101)), .pressShortcut(selectAll))
         assertNil(action(.send, moment(.idle), moment(.listening, laterTake)))
         assertEqual(action(.undo, moment(.finishing), moment(.idle)), .dictation(.undoThisTake), "not an older one")
         assertNil(action(.undo, moment(.finishing), moment(.idle, laterTake)))
@@ -213,18 +218,19 @@ func testMicButton() {
 
     runSuite("Mic button — undo only touches the dictation it's about") {
         func canUndo(
-            landed: Bool = true, sent: Bool = false, undone: Bool = false, target: Int32? = 42,
+            outcome: TextPasteOutcome = .pasted, sent: Bool = false, undone: Bool = false, target: Int32? = 42,
             front: Int32 = 42, inputCount: UInt32 = 100
         ) -> Bool {
             DictationDeliveredTake(
                 sessionID: UUID(), target: DictationPasteTarget(processIdentifier: target, bundleIdentifier: nil),
-                confirmedField: nil, landed: landed, sent: sent, inputCount: 100, undone: undone
+                confirmedField: nil, insertion: .init(outcome), sent: sent, inputCount: 100, undone: undone
             ).canUndo(frontmostPID: front, inputCount: inputCount)
         }
         assertTrue(canUndo())
         assertFalse(canUndo(inputCount: 101), "one key or click since: ⌘Z would undo that")
         assertFalse(canUndo(front: 7), "another app is in front")
-        assertFalse(canUndo(landed: false))
+        assertFalse(canUndo(outcome: .likelyPasted), "a clipboard read alone must not authorize Undo of an unrelated edit")
+        assertFalse(canUndo(outcome: .copied("", reason: .focusChanged)))
         assertFalse(canUndo(sent: true))
         assertFalse(canUndo(undone: true), "a second undo must not take back older work")
         assertFalse(canUndo(target: nil))

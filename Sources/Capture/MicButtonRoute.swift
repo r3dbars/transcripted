@@ -85,7 +85,9 @@ enum MicButtonRoute {
             case .finishing: return .dictation(.undoWhenPasted)
             }
         case .skydive: return .pressShortcut(MicButtonCommand.skydiveShortcut)
-        case let .shortcut(binding): return .pressShortcut(binding)
+        case let .shortcut(binding):
+            guard let pid = began.frontmostPID, pid == now.frontmostPID else { return nil }
+            return .pressShortcut(binding)
         case let .openApp(bundleID, _): return .openApp(bundleID: bundleID)
         case .nothing: return nil
         }
@@ -98,8 +100,19 @@ struct DictationDeliveredTake {
     let target: DictationPasteTarget?
     /// The text field the words were seen landing in, when that was provable.
     let confirmedField: AXUIElement?
-    /// The paste went in. False when the words only reached the clipboard.
-    let landed: Bool
+    /// Keep only the evidence, never the text carried by a fallback outcome.
+    enum Insertion {
+        case confirmed, unconfirmed, none
+
+        init(_ outcome: TextPasteOutcome) {
+            switch outcome {
+            case .pasted: self = .confirmed
+            case .likelyPasted: self = .unconfirmed
+            case .copied, .failed: self = .none
+            }
+        }
+    }
+    let insertion: Insertion
     /// Return was pressed after it, so ⌘Z can't take it back.
     var sent: Bool
     /// The Mac's count of key and mouse presses right after ⌘V went out.
@@ -110,7 +123,7 @@ struct DictationDeliveredTake {
     /// app it went to, with nothing typed or clicked since the paste. A click
     /// can move to another text field without changing apps.
     func canUndo(frontmostPID: Int32?, inputCount: UInt32) -> Bool {
-        landed && !sent && !undone
+        insertion == .confirmed && !sent && !undone
             && target?.processIdentifier != nil && target?.processIdentifier == frontmostPID
             && inputCount == self.inputCount
     }

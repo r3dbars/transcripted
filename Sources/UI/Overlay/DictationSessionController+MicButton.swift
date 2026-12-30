@@ -53,18 +53,13 @@ extension DictationSessionController {
         autoSendOutcome: DictationAutoSendOutcome
     ) {
         guard sessionID == currentDictationSessionID, isDictating, !Task.isCancelled else { return }
-        let landed: Bool
-        switch pasteOutcome {
-        case .pasted, .likelyPasted: landed = true
-        case .copied, .failed: landed = false
-        }
         let sent: Bool
         if case .sent = autoSendOutcome { sent = true } else { sent = false }
         lastDeliveredTake = DictationDeliveredTake(
             sessionID: sessionID,
             target: target,
             confirmedField: pasteOutcome.allowsAutoSend ? confirmedField : nil,
-            landed: landed,
+            insertion: .init(pasteOutcome),
             sent: sent,
             inputCount: inputCountAtPaste
         )
@@ -85,7 +80,7 @@ extension DictationSessionController {
     /// older one. Says nothing if it didn't paste, so the notice offering to
     /// paste or copy it stays up.
     func undoThisTakeFromMicButton() {
-        guard let take = lastDeliveredTake, take.sessionID == currentDictationSessionID, take.landed else { return }
+        guard let take = lastDeliveredTake, take.sessionID == currentDictationSessionID, take.insertion == .confirmed else { return }
         undoLastDictationFromMicButton()
     }
 
@@ -93,7 +88,7 @@ extension DictationSessionController {
     /// Same proof as Auto Enter, since the taps began before that.
     func sendDeliveredTakeFromMicButton() {
         let sessionID = currentDictationSessionID
-        guard let take = lastDeliveredTake, take.sessionID == sessionID, take.landed, !take.sent, !take.undone,
+        guard let take = lastDeliveredTake, take.sessionID == sessionID, take.insertion != .none, !take.sent, !take.undone,
               DictationEscapeCancelPolicy.allowsAutoEnter(sessionID: sessionID, escKeptSessionID: escKeptSessionID)
         else { return }
         Task { @MainActor [weak self] in
