@@ -63,11 +63,6 @@ final class TinyASRModel {
         return result
     }
 
-    var dictationHint: String? {
-        let code = CohereNanoLanguagePolicy.userLanguageHint(DictationUserLanguages.current())
-        return code.flatMap { TranscriptionModelChoice.tinyASR.supportsLanguage($0) ? $0 : nil }
-    }
-
     func transcribe(_ samples: [Float], language: String?) async throws -> String {
         guard let engine else { throw PinnedModelFailure.invalidModel }
         let text = try await engine.transcribe(samples, language: language)

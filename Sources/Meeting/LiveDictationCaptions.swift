@@ -119,7 +119,7 @@ final class LiveDictationCaptions: ObservableObject {
     /// preview will load the same model, and whether that load is still
     /// waiting on the dictation model. Reads stored state only, no disk.
     var prewarmState: (preview: LiveTranscriptPrewarmPolicy.Preview, dictation: LiveTranscriptPrewarmPolicy.Dictation) {
-        guard let router, router.recordingModel != .tinyASR else { return (.notAttached, .other) }
+        guard let router, !router.recordingModel.usesTinyASRPreview else { return (.notAttached, .other) }
         let preview: LiveTranscriptPrewarmPolicy.Preview
         switch status {
         case .off: preview = .off
@@ -138,7 +138,7 @@ final class LiveDictationCaptions: ObservableObject {
 
     private var isIdle: Bool {
         guard let router else { return false }
-        return router.recordingModel != .tinyASR && router.isRecordingModelLoaded && !router.isRecording && !router.isTranscribing
+        return !router.recordingModel.usesTinyASRPreview && router.isRecordingModelLoaded && !router.isRecording && !router.isTranscribing
     }
 
     /// True while the router holds something `isRecordingModelLoaded`
@@ -251,7 +251,7 @@ final class LiveDictationCaptions: ObservableObject {
     private func begin(skipping: Bool) -> String {
         guard !isStreaming else { return "on" }
         guard let router else { return "not_ready" }
-        let tiny = router.recordingModel == .tinyASR
+        let tiny = router.recordingModel.usesTinyASRPreview
         guard tiny ? router.tinyASR.engine != nil : status == .ready else { return "not_ready" }
         guard !skipping,
               !router.isRecordingFromSharedMeetingMic,
@@ -267,7 +267,7 @@ final class LiveDictationCaptions: ObservableObject {
         usingTinyASR = tiny
         if tiny, let engine = router.tinyASR.engine {
             let id = UUID()
-            let language = router.tinyASR.dictationHint ?? "en"
+            let language = router.tinyASRRecordingHint ?? "en"
             pump = Task.detached(priority: .utility) { [weak self] in
                 while !Task.isCancelled && !stopped.value {
                     let samples = sink.take()

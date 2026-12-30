@@ -35,6 +35,7 @@ struct TranscriptionModelForegroundClaim: Equatable {
 }
 
 struct TranscriptionRecordingModelLease: Equatable {
+    let tinyASRHint: String?
     let model: TranscriptionModelChoice
     let generation: UInt64
 }
@@ -47,10 +48,12 @@ struct TranscriptionRecordingModelOwnership {
     private var nextGeneration: UInt64 = 0
 
     mutating func replace(
-        with model: TranscriptionModelChoice
+        with model: TranscriptionModelChoice,
+        tinyASRHint: String? = nil
     ) -> (lease: TranscriptionRecordingModelLease, replacedModel: TranscriptionModelChoice?) {
         nextGeneration &+= 1
         let lease = TranscriptionRecordingModelLease(
+            tinyASRHint: tinyASRHint,
             model: model,
             generation: nextGeneration
         )

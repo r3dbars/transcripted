@@ -101,6 +101,9 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    /// Dictation uses Parakeet EOU for every model except an explicit TinyASR selection.
+    var usesTinyASRPreview: Bool { self == .tinyASR }
+
     var title: String {
         switch self {
         case .parakeetTDTv3:
@@ -109,7 +112,7 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
             return "Whisper Large V3 Turbo"
         case .parakeetUltraExperimental:
             return "Parakeet Ultra (Experimental)"
-        case .tinyASR: return "TinyASR"
+        case .tinyASR: return "TinyASR (Spanish, Italian, Portuguese)"
         case .cohereNano:
             return "Cohere Nano"
         case .cohereTranscribe2B:
@@ -126,7 +129,7 @@ enum TranscriptionModelChoice: String, CaseIterable, Identifiable {
         case .parakeetUltraExperimental:
             // CC-BY-4.0 attribution for Moondream's weights.
             return "Experimental. Moondream's retrained Parakeet V3 (Parakeet Ultra, CC-BY-4.0), converted to run on this Mac."
-        case .tinyASR: return "Telegram’s compact local model for English, Spanish, Italian and Portuguese. Dictation previews use your preferred supported language or English."
+        case .tinyASR: return "Choose a TinyASR language for dictation and meetings. For English, use Parakeet TDT V3."
         case .cohereNano:
             return "Cohere Labs' Transcribe 2.0 Nano (Apache-2.0), run on this Mac in 14 languages."
         case .cohereTranscribe2B:

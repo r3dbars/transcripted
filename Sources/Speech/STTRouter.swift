@@ -43,6 +43,12 @@ class STTRouter: ObservableObject {
         recordingModelOwnership.activeLease?.model
     }
 
+    var tinyASRRecordingHint: String? {
+        // A nil hint on an active lease means Auto-detect for that entire take.
+        if let lease = recordingModelLease { return lease.tinyASRHint }
+        return TranscriptionLanguagePreferences.tinyASRHint()
+    }
+
     var recordingModelLease: TranscriptionRecordingModelLease? {
         recordingModelOwnership.activeLease
     }
@@ -291,7 +297,10 @@ class STTRouter: ObservableObject {
             // the leased variant before isRecording protects that identity.
             parakeetEngine.prepareModelVariantForRecording(variant)
         }
-        let replacement = recordingModelOwnership.replace(with: resolvedModel)
+        let replacement = recordingModelOwnership.replace(
+            with: resolvedModel,
+            tinyASRHint: resolvedModel == .tinyASR ? TranscriptionLanguagePreferences.tinyASRHint() : nil
+        )
         if let replacedModel = replacement.replacedModel {
             endForegroundUse(of: replacedModel)
         }
@@ -503,8 +512,9 @@ class STTRouter: ObservableObject {
                 )
             }
         case .tinyASR:
+            let hint = tinyASRRecordingHint
             return await transcribeUsingExternalEngine(model: model, preparedRecording: preparedRecording) { [self] recording in
-                try await tinyASR.transcribe(recording.samples16k, language: tinyASR.dictationHint)
+                try await tinyASR.transcribe(recording.samples16k, language: hint)
             }
         case .cohereNano, .cohereTranscribe2B:
             guard let variant = model.cohereVariant else { return nil }
@@ -610,7 +620,7 @@ class STTRouter: ObservableObject {
             let resolvedModel = beginForegroundUse(of: selectedModel)
             defer { endForegroundUse(of: resolvedModel) }
             await initializeModel(resolvedModel)
-            if resolvedModel == .tinyASR { return try await tinyASR.transcribe(samples, language: tinyASR.dictationHint) }
+            if resolvedModel == .tinyASR { return try await tinyASR.transcribe(samples, language: TranscriptionLanguagePreferences.tinyASRHint()) }
             if let variant = resolvedModel.cohereVariant {
                 return try await transcribeDictationWithCohere(samples, variant: variant)
             }

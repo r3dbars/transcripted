@@ -10,10 +10,37 @@ func testModelCacheInventory() {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         assertEqual(TranscriptionModelPreferences.defaultModel, .parakeetTDTv3)
+        func checkParakeet() {
+            let route = TranscriptionModelPreferences.preferredModels(userDefaults: defaults)
+            assertEqual(route.dictation, .parakeetTDTv3)
+            assertEqual(route.meeting, .parakeetTDTv3)
+            assertEqual(route.dictation.usesTinyASRPreview, false)
+            assertEqual(TranscriptionLanguagePreferences.effectiveLanguageCode(for: route.meeting, userDefaults: defaults), "auto")
+        }
+        for language in ["en", "auto", "es"] {
+            defaults.set(language, forKey: TranscriptionLanguagePreferences.preferenceKey)
+            checkParakeet()
+        }
         TranscriptionModelPreferences.setPreferredModel(.tinyASR, userDefaults: defaults)
         let selected = TranscriptionModelPreferences.preferredModels(userDefaults: defaults)
         assertEqual(selected.dictation, .tinyASR)
         assertEqual(selected.meeting, .tinyASR)
+        assertEqual(selected.dictation.usesTinyASRPreview, true)
+        assertEqual(TranscriptionLanguagePreferences.effectiveLanguageCode(for: selected.meeting, userDefaults: defaults), "es")
+        var ownership = TranscriptionRecordingModelOwnership()
+        func beginTake() -> TranscriptionRecordingModelLease {
+            ownership.replace(with: selected.dictation, tinyASRHint: TranscriptionLanguagePreferences.tinyASRHint(userDefaults: defaults)).lease
+        }
+        let spanish = beginTake()
+        defaults.set("it", forKey: TranscriptionLanguagePreferences.preferenceKey)
+        assertEqual(spanish.tinyASRHint, "es")
+        assertEqual(beginTake().tinyASRHint, "it")
+        defaults.set("auto", forKey: TranscriptionLanguagePreferences.preferenceKey)
+        let automatic = beginTake()
+        defaults.set("es", forKey: TranscriptionLanguagePreferences.preferenceKey)
+        assertEqual(automatic.tinyASRHint, nil)
+        TranscriptionModelPreferences.setPreferredModel(.parakeetTDTv3, userDefaults: defaults)
+        checkParakeet()
         assertEqual(Set(TranscriptionLanguagePreferences.languages(for: .tinyASR).map(\.code)), ["en", "es", "it", "pt"])
         assertEqual(TranscriptionLanguagePreferences.effectiveLanguageCode(for: .tinyASR, preferredLanguageCode: "ru"), "auto")
         assertEqual(TranscriptionLanguagePreferences.effectiveLanguageCode(for: .tinyASR, preferredLanguageCode: "es"), "es")
