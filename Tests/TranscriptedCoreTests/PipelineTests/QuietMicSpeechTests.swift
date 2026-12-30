@@ -32,6 +32,7 @@ final class QuietMicSpeechTests: XCTestCase {
         XCTAssertEqual(recovered.count, 2)
         XCTAssertEqual(recovered.first?.end, normal.first?.end)
         let tail = try XCTUnwrap(recovered.last)
+        XCTAssertTrue(tail.recoveredQuietSpeech)
         XCTAssertLessThan(tail.start, 3)
         XCTAssertGreaterThan(tail.end, 4.4)
     }
@@ -51,6 +52,27 @@ final class QuietMicSpeechTests: XCTestCase {
             return sample == 0 ? 0 : (Float(seed) / Float(UInt32.max) - 0.5) * 0.012
         }
         XCTAssertEqual(segments(noise).count, 1)
+    }
+
+    func testQuietRecoverySurvivesCallTurnCuts() {
+        let pieces = MicCallTurnSplitter.split(
+            [.init(start: 0, end: 8, recoveredQuietSpeech: true)],
+            callTurns: [.init(start: 2, end: 6)],
+            micHeardCall: { _ in true },
+            quietestTime: { edge, _ in edge }
+        )
+        XCTAssertEqual(pieces.map(\.start), [0, 2, 6])
+        XCTAssertTrue(pieces.allSatisfy(\.recoveredQuietSpeech))
+    }
+
+    func testRecoveredSpeechIsDecodedSeparatelyInOrder() {
+        var batcher = SpeechSegmentBatcher<Int>(windowSamples: 100, gapSamples: 1)
+        XCTAssertTrue(batcher.add(1, samples: [1]).isEmpty)
+        XCTAssertTrue(batcher.add(2, samples: [2]).isEmpty)
+        let batches = batcher.add(3, samples: [0.001], standalone: true)
+        XCTAssertEqual(batches.map { $0.map(\.item) }, [[1, 2], [3]])
+        XCTAssertTrue(batcher.add(4, samples: [4]).isEmpty)
+        XCTAssertEqual(batcher.finish().map { $0.map(\.item) }, [[4]])
     }
 
     func testNormalSpeechIsNotDuplicated() {

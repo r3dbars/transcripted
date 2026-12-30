@@ -261,6 +261,7 @@ extension Transcription {
     struct SpeechSegment {
         let start: Double   // seconds
         let end: Double     // seconds
+        var recoveredQuietSpeech = false
     }
 
     /// Detect speech segments by finding silence gaps in the audio.
@@ -414,7 +415,8 @@ extension Transcription {
             let pad = Int(0.15 * sampleRate)
             result.append(SpeechSegment(
                 start: Double(max(0, lo - pad)) / sampleRate,
-                end: Double(min(samples.count, hi + pad)) / sampleRate
+                end: Double(min(samples.count, hi + pad)) / sampleRate,
+                recoveredQuietSpeech: true
             ))
         }
         return result

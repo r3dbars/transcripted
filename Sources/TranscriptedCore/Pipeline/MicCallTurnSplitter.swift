@@ -26,6 +26,7 @@ enum MicCallTurnSplitter {
     struct Span: Equatable, Sendable {
         let start: Double
         let end: Double
+        var recoveredQuietSpeech = false
     }
 
     /// No piece shorter than this; speech-to-text needs about a second.
@@ -313,10 +314,10 @@ enum MicCallTurnSplitter {
             }
             var start = segment.start
             for cut in cuts {
-                pieces.append(Span(start: start, end: cut))
+                pieces.append(Span(start: start, end: cut, recoveredQuietSpeech: segment.recoveredQuietSpeech))
                 start = cut
             }
-            pieces.append(Span(start: start, end: segment.end))
+            pieces.append(Span(start: start, end: segment.end, recoveredQuietSpeech: segment.recoveredQuietSpeech))
         }
         return pieces
     }
