@@ -1,31 +1,55 @@
 # Should TinyASR replace live Parakeet EOU?
 
-**Keep Parakeet EOU for dictation previews and meeting captions for now.** No paired inference ran, so neither model has won on quality or speed. TinyASR has a compelling size advantage on paper and can restore case and punctuation. The decision turns on what someone actually sees before releasing the key and whether two caption streams can keep up for a whole meeting.
+**Keep Parakeet EOU for both English live surfaces.** TinyASR produced the first draft sooner on short takes and restored punctuation. EOU made fewer word errors on clean and noisy dictation, revised much less text, and used less CPU and memory on meetings. The three paced clips show why the first draft alone is a poor reason to switch. TinyASR gained 58 ms on median first text but lost 27 ms on the first word that stayed unchanged. This small sample does not establish a perceptible latency difference.
 
-## Evidence on December 30, 2026
+The comparison leaves both existing live paths in place. It says nothing about which engine should produce the final paste or saved transcript. TinyASR remains worth evaluating separately for languages EOU cannot recognize.
 
-Apple M5 Max, 18 CPU cores, 128 GiB unified memory, macOS 27.0 (26A428). One read-only cache inventory and one corpus audit, **zero paired live runs**. The shared Mac queue held heavy work for the podcast near the 65 GiB disk floor. The paired job stopped at admission before compilation. No local app launch or paired power sampling took place. The previous local benchmark used Parakeet **TDT v3** for file transcription. Its WER and throughput cannot answer this question.
+## Paired results on December 30, 2026
 
-| Metric | Parakeet EOU | TinyASR | Evidence or test still needed |
-|---|---|---|---|
-| Dictation WER | Pending | Pending | 8 AMI takes and 6 synthetic controls, 89.54 s total. Score separately at key-up. |
-| Meeting WER | Pending | Pending | 4 AMI excerpts, 937.11 s, plus TS3003a, 1,505.64 s. Score visible and committed text separately. |
-| First word and lag | Earliest ordinary encoder call after 640 ms of input | 812 ms median to first nonempty preview on eight AMI takes in a separate run | EOU timing is source-derived. Tiny timing omits rendering. Measure onset to first visible and first stable word, plus p50/p95 lag. |
-| Ends, cuts and pauses | EOU token, zero debounce. App also closes on stale text or length. | With turn head, checks at 240/480 ms of VAD quiet, forces closure at 3 s | Rules only. Misses, premature splits, clipped words and false pause ends pending. |
-| Model storage | **447,774,022 B** local logical cache, including **224,220,833 B** compiled | English/Spanish/Italian/Portuguese + VAD **34,138,702 B** gzip, **39,127,672 B** expanded per trailers | Local file stats vs pinned asset metadata. Tiny pack and VAD occupy 34,140,160 B in allocated file blocks on this Mac. |
-| Peak and steady RAM | Pending | Pending | Separate processes, peak footprint and 1 Hz RSS, one and two tracks. |
-| CPU, ANE, GPU | Core ML | Rust CPU path | Process CPU and hardware counters pending. No inference from backend names. |
-| Energy and heat | Pending | Pending | Host on AC. The power sampler required superuser access. No paired thermal samples. |
-| Flicker, revisions, drops, fast speech and noise | Pending | Pending | Count changed prefixes, queue losses, stalls and WER by condition. |
-| Punctuation and case | English model emits neither | Supports both | Capability only. Aligned punctuation F1 and case accuracy pending. |
-| Long sessions | Pending | Pending | Memory growth, lag, drift and speed over continuous dictation and the full meeting. |
-| Languages | English | 75 advertised across packs, one language per session | No paired language quality scores. English-only fixture set. |
+| Metric | Parakeet EOU | TinyASR | How measured |
+|---|---:|---:|---|
+| Clean dictation WER, release / after silence | **15.15% / 13.64%** | 20.45% / 19.70% | 8 AMI clips, 132 words |
+| First text / stable first word | 1,284 / 1,284 ms | **814 / 1,161 ms** | Median, 8 clips, feed clock |
+| Real-time first text / stable first word | 1,293 / 1,293 ms | 1,235 / 1,320 ms | First 3 real takes in list order, release WER tied at 32.14% |
+| Noisy / fast release WER | **24.24%** / 26.52% | 34.09% / **23.48%** | 10 dB SNR / 1.25×. One empty EOU fast take and one empty Tiny noisy take |
+| Rewritten suffix words | **16** | 194 | Eight clean takes, including case and punctuation |
+| Pause trials, pooled WER / neighboring words preserved | **0.65% / 7 of 7** | 29.22% / 2 of 7 | One utterance with seven gap lengths. Repeated content |
+| Meeting excerpt WER | **23.17%** | 35.10% | 4 AMI excerpts, 937.11 s, 2,672 words |
+| Meeting commits within long word gaps | 6 of 19 | 9 of 19 | At least one commit inside a ≥1.5 s gap. Proxy only |
+| Meeting updates slower than a feed | **0 of 2,956** | 12 of 9,453 | Over 320 / 100 ms. No capture queue in this test |
+| Meeting CPU / elapsed seconds | **8.94 / 13.27** | 319.98 / 96.29 | Four excerpts, including model load, warmup and trace writing |
+| Meeting median RSS / peak footprint | **70 / 43 MiB** | 329 / 483 MiB | Same workload, different OS counters |
+| Local model cache | 427 MiB | **32.6 MiB** | EOU source + compiled vs compressed pack and VAD. Tiny expanded to 37.3 MiB |
+| Continuous meeting WER | **28.95%** | 30.22% | TS3003a, 1,505.64 s, 2,525 words |
+| First / last five minutes, decode time per audio second | 11.6 / 11.5 ms | 84.6 / 100.1 ms | Continuous meeting, excludes loading |
+| Case accuracy / punctuation F1 | 87.0% / 0% | **93.1% / 71.1%** | Matched words on TS3003a only |
+| Thermal state | Nominal | Nominal | AC power. Battery drain and ANE/GPU counters unavailable |
+| Language coverage | English | 75 advertised across packs | Only English measured |
+
+### How to read the numbers
+
+One paired run on an Apple M5 Max with 18 CPU cores and 128 GiB RAM, macOS 27.0 (26A428), connected to AC. The gated, offline Swift CLI used the cached FluidAudio 0.17.2 EOU model and the pinned TinyASR Rust C library. Model hashes matched. Each workload ran in a fresh process, EOU first, after a 10.74 s AMI warmup. No microphone, account data, final file decoder or app window was involved.
+
+- Each engine received the same 16 kHz mono Float32 input. EOU used 320 ms feeds, zero debounce, a 630 ms bounded flush, reset and an audio-time approximation of the app's quiet and length guards. TinyASR used English with the four-language pack, Silero, a monotonic clock, four threads, beam 4, normal CPU mode and 100 ms pushes. Its commits append and its open and tail words replace the current draft. The comparison includes these different feed schedules.
+- The main run replayed audio as fast as possible. First text uses the feed's ending sample time plus call duration, including leading silence. Release uses the last update available by the clip boundary on that clock. Three additional real-time takes used elapsed wall time. Stable first word means the first token survived all later updates exactly. Neither measure includes UI scheduling. After release the harness supplied about two seconds of zeros and scored the remaining visible text including drafts. No finish-only second pass.
+- WER pools word edits over reference words. Both sides use lowercase English letters and internal apostrophes, remove underscores and split on other characters. Fillers stay. Digits are discarded. The eight selected AMI takes have 132 normalized words. No synthetic takes enter these scores. Noise adds seeded Gaussian noise at 10 dB SNR. Linear resampling to 1.25× changes pitch too.
+- Revisions count the old suffix discarded after the longest unchanged word prefix. One changed word early in a sentence can count many times. With case and surrounding punctuation ignored, the eight takes still lost 16 vs 101 suffix words. Both engines emitted zero words on ten seconds of silence.
+- A single 10.74 s take received 0, 200, 300, 500, 800, 1,600 or 3,000 ms of extra silence at 3.62 s. EOU split at 800 ms and longer. TinyASR issued intermediate commits on 200, 500 and 3,000 ms trials, sometimes well after speech resumed. A commit can freeze a prefix without ending a turn. Both neighboring words aligned in 7/7 EOU and 2/7 TinyASR trials. TinyASR already missed one neighbor without inserted silence. These trials cannot isolate acoustic clipping or establish a general false-end rate.
+- Process CPU is user plus system time. RSS comes from Mach task samples per feed and includes mapped inputs and retained trace data. The peak footprint from macOS time -l uses different accounting. Faster-than-real-time replay cannot establish battery life, sustained heat or dropped audio in the capture queue.
+
+### Long meeting and endpoint limits
+
+The long run decoded 25 minutes of mixed audio in 17.46 vs 118.21 seconds. Median RSS was 108 vs 384 MiB. Median RSS over each engine's first and last 100 feeds rose from 61 to 153 MiB and 272 to 489 MiB respectively. The run memory-mapped a 96 MB input and accumulated events in memory, so those deltas cannot establish a leak. Differences in speech density may explain changes in decode time. No sustained wall-time drift test ran.
+
+Across the full meeting, 31 vs 41 of 76 internal gaps of at least 1.5 seconds contained a commit. The engines emitted 93 vs 184 commits in total. Counting gaps rewards more frequent commits and cannot score intention. On this recording 0 of 4,712 EOU feeds and 18 of 15,077 TinyASR feeds took longer than their feed interval. No sample loss was simulated.
+
+For the formatting check, align normalized exact words to AMI XML with Levenshtein alignment. Score initial uppercase agreement and exact trailing period, comma or question mark. EOU matched case on 1,573/1,809 aligned tokens and supplied none of 277 marks. TinyASR matched case on 1,648/1,770 tokens and got 186 of 261 predicted marks right against 262 reference marks. The engines have different aligned subsets. The supplementary reader saved both sets of counts across two reads, then encountered scratch cleanup on a redundant read of the short clips. The main benchmark and scorer completed with exit 0.
 
 ### What the sizes mean
 
 The 320 ms FluidAudio cache contains 23 files. Source packages account for 223,535,489 B, compiled models for 224,220,833 B and JSON for 17,700 B. Summing file blocks gives 447,844,352 B allocated, before any APFS sharing. This excludes the app, shared runtimes and system caches. Keeping EOU for fallback means adding TinyASR **increases** disk use on a Mac with EOU already installed. There is no demonstrated saving from deleting source packages, which may be needed for recompilation.
 
-For [the pinned model revision](https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models), I checked object lengths and requested only the last four bytes of each gzip via HTTP 206. The little-endian ISIZE values describe the last member, assuming single-member files under 4 GiB. The four-language pack is 32,201,841 B compressed and 36,923,569 B expanded. Silero adds 1,936,861 B and 2,204,103 B respectively. English/Russian/Ukrainian plus Silero totals 35,337,796 B and 40,461,808 B. Optional language ID adds 3,877,996 B compressed and paragraph support adds 714,826 B. These figures exclude the Rust library, scratch space and any duplicate caches. Measure the installed delta separately.
+For [the pinned model revision](https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models), I checked object lengths and requested only the last four bytes of each gzip via HTTP 206. The little-endian ISIZE values describe the last member, assuming single-member files under 4 GiB. The four-language pack is 32,201,841 B compressed and 36,923,569 B expanded. Silero adds 1,936,861 B and 2,204,103 B respectively. English/Russian/Ukrainian plus Silero totals 35,337,796 B and 40,461,808 B. Optional language ID adds 3,877,996 B compressed and paragraph support adds 714,826 B. These figures exclude the Rust library, scratch space and any duplicate caches. The offline replay also verified both expanded lengths by decompression.
 
 ### Where the two paths differ
 
@@ -88,7 +112,7 @@ for group in ("dict", "meet", "long"):
 PY
 ```
 
-## Paired run once the Mac queue admits it
+## Follow-up protocol for replication and unmeasured conditions
 
 1. Use the shared gate for every build, download and replay. Use isolated command-line processes, disable file logging and use only benchmark inputs and a private scratch cache. Keep raw text, traces and audio local. Alternate engine order across three paired warm runs per workload, plus separate cold starts. Record background load, power source and thermal state. Do not compare an accelerated replay to wall time.
 2. Feed the same 16 kHz mono float samples against an absolute monotonic timeline, including silence. Use an independent producer so slow decoding creates backlog. Match the app's track scheduling for EOU. Start TinyASR with English, the four-language pack, Silero, four threads, beam 4, normal CPU mode and a monotonic clock. Test 100 ms pushes and repeat at 320 ms to isolate batching. Keep warmup and model load separate. Log enqueue, display, commit and release times against source sample offsets. Capture the last visible state **before** any forced flush. Record unseen takes as misses.
