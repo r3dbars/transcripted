@@ -334,6 +334,64 @@ final class CoreAudioSystemAudioCaptureTests: XCTestCase {
         XCTAssertTrue(capture.diagnostics.unheardPlayback)
     }
 
+    func testOutputChangeAfterReportGetsOneMoreRebuild() throws {
+        let hal = HAL(), capture = hal.makeCapture()
+        var frames = 0
+        defer { capture.stopSync() }
+
+        try capture.start { frames += Int($0.frameLength) }
+        hal.otherAudioPlaying = true
+        tick(capture, hal, count: Int(SystemAudioSilenceWatch.unheardReportSeconds) + 30)
+        XCTAssertTrue(capture.isNotHearingPlayback)
+        XCTAssertEqual(hal.starts, 2)
+
+        tick(capture, hal, count: 600)
+        XCTAssertEqual(hal.starts, 2, "Nothing changed, so nothing is rebuilt")
+
+        capture.defaultOutputChangedForTesting()
+        tick(capture, hal, count: Int(SystemAudioSilenceWatch.silenceSeconds) + 1)
+        XCTAssertEqual(hal.starts, 3, "Still silent on the new output: one fresh tap")
+        XCTAssertTrue(capture.isNotHearingPlayback, "The warning stays until the call is heard")
+
+        for _ in 0..<5 {
+            capture.defaultOutputChangedForTesting()
+            tick(capture, hal, count: 30)
+        }
+        XCTAssertEqual(hal.starts, 3, "A flapping output can't keep rebuilding")
+
+        let before = frames
+        tick(capture, hal, count: 1, signal: 0.25)
+        XCTAssertEqual(frames, before + 8, "Audio still reaches the recording")
+        XCTAssertFalse(capture.isNotHearingPlayback)
+        XCTAssertTrue(capture.didLosePlayback)
+    }
+
+    func testOutputChangeThatBringsTheCallBackNeedsNoRebuild() throws {
+        let hal = HAL(), capture = hal.makeCapture()
+        defer { capture.stopSync() }
+
+        try capture.start { _ in }
+        hal.otherAudioPlaying = true
+        tick(capture, hal, count: Int(SystemAudioSilenceWatch.unheardReportSeconds) + 30)
+        capture.defaultOutputChangedForTesting()
+        tick(capture, hal, count: 30, signal: 0.25)
+        XCTAssertEqual(hal.starts, 2, "A tap that hears the new output is never cut")
+        XCTAssertFalse(capture.isNotHearingPlayback)
+    }
+
+    func testOutputChangeOnAQuietMacAfterReportDoesNotRebuild() throws {
+        let hal = HAL(), capture = hal.makeCapture()
+        defer { capture.stopSync() }
+
+        try capture.start { _ in }
+        hal.otherAudioPlaying = true
+        tick(capture, hal, count: Int(SystemAudioSilenceWatch.unheardReportSeconds) + 30)
+        hal.otherAudioPlaying = false
+        capture.defaultOutputChangedForTesting()
+        tick(capture, hal, count: 60)
+        XCTAssertEqual(hal.starts, 2, "Zeros with nothing playing are not a broken tap")
+    }
+
     func testMidRecordingRebuildsAreBounded() throws {
         let hal = HAL(), capture = hal.makeCapture()
         defer { capture.stopSync() }

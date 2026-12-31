@@ -331,7 +331,9 @@ enum MeetingSystemAudioDegradationCopy {
         case (.unheardPlayback, .recovered):
             return "A few seconds may be missing."
         case (.unheardPlayback, _):
-            return "Sound is playing but Transcripted hears nothing. Your mic is still recording."
+            // A quiet call reads the same from here, so "if". The mic is the
+            // one track still working, and it hears a call on speakers.
+            return "No call sound is reaching Transcripted. If people are talking, use speakers so your mic can hear them."
         case (.interruption, .recovering):
             return "Reconnecting. Your mic is still recording."
         case (.interruption, .recovered):

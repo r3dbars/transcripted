@@ -51,6 +51,20 @@ func testMeetingRouteWarning() {
         assertFalse(recovered.shouldPresentPrompt)
     }
 
+    runSuite("Can't hear the call says how to keep the other side without claiming they were talking") {
+        let warning = MeetingSystemAudioDegradationPolicy.reconcilingUnheardPlayback(
+            current: nil, notHearingPlayback: true, isRecording: true
+        )
+        guard let warning else {
+            assertTrue(false, "a call the tap can't hear must warn")
+            return
+        }
+        assertTrue(warning.shouldPresentPrompt)
+        let detail = MeetingSystemAudioDegradationCopy.detail(for: warning)
+        assertTrue(detail.contains("speakers"), "the mic still records, so playing the call aloud saves it")
+        assertTrue(detail.contains("If people are talking"), "a quiet call looks the same")
+    }
+
     runSuite("Mic fallback reports the tap failure separately from failed meetings") {
         let tags = SentryEventPolicy.diagnosticTags(
             forEngine: "meeting", event: "meeting_call_audio_start_failed",

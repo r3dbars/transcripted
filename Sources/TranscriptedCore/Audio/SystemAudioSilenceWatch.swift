@@ -52,6 +52,8 @@ struct SystemAudioSilenceWatch: Equatable {
     /// not help.
     private(set) var exhausted = false
     private(set) var reportedUnheard = false
+    /// The one extra rebuild an output change earns after the report.
+    private(set) var usedOutputChangeReconnect = false
 
     /// How long after a wake a silent tap is still suspect.
     static let wakeWindowSeconds: TimeInterval = 300
@@ -112,6 +114,18 @@ struct SystemAudioSilenceWatch: Equatable {
     mutating func restartSilence() {
         silentSince = nil
         lastPlaybackCheck = nil
+    }
+
+    /// The Mac's output changed under this watch. The new route gets a fresh
+    /// silence window. Once the user has been told, it also gets one more
+    /// rebuild: the earlier tap was built for the old route, and all it has
+    /// heard since is zeros. One per watch, so a route that flaps can't keep
+    /// rebuilding.
+    mutating func noteOutputChange() {
+        restartSilence()
+        guard reportedUnheard, !usedOutputChangeReconnect else { return }
+        usedOutputChangeReconnect = true
+        reconnectsLeft += 1
     }
 
     /// A watch that already told the user never expires: it must stay to
