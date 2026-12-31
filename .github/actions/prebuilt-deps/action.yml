@@ -47,6 +47,9 @@ runs:
         if [ "${{ steps.hosted.outputs.cache-hit }}" = "true" ] || [ "${{ steps.mac.outputs.cache-hit }}" = "true" ]; then
           touch deps-libs/.build-deps-stamp
         fi
+        # shellcheck source=../../../scripts/ci/prepare-macos-ci.sh
+        . scripts/ci/prepare-macos-ci.sh
+        _transcripted_prepare_macos_ci
         bash build-deps.sh
 
     - name: Save prebuilt dependencies (owner's Mac, main only)

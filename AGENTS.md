@@ -20,6 +20,7 @@ bash build-beta.sh '' <name>   # distribution build (see Releases)
 - Shell is zsh on macOS: quote globs, and there's no `timeout`. macOS `/bin/bash` is 3.2.
 - No Swift toolchain (Linux, cloud): never say a Swift change was built or tested until CI ran on that exact head.
 - Turn on the git hooks once per clone: `git config core.hooksPath .githooks` (commit credit and the private denylist guard).
+- Grok Build / throwaway CI: pin Xcode 27.2 (`.xcode-version`), Rust 1.99.0, and the root-owned `/Library/TranscriptedCI/throwaway-ci-vm` marker so launch smoke can run. SwiftPM must not pop the GitHub keychain prompt (`scripts/ci/prepare-macos-ci.sh`). See `docs/grok-build-ci.md`.
 
 ## Rules that always apply
 

@@ -1,0 +1,9 @@
+{
+  "platform": "macos",
+  "macos": {
+    "xcode": "27.2"
+  },
+  "baseInstall": "cd /tmp\nSCRIPT=\"\"\nfor d in /Users/lume/agent/repos/transcripted /agent/repos/transcripted; do\n  if [ -f \"$d/scripts/ci/grok-build-base-install.sh\" ]; then\n    SCRIPT=\"$d/scripts/ci/grok-build-base-install.sh\"\n    break\n  fi\ndone\nif [ -z \"$SCRIPT\" ]; then\n  echo \"transcripted repo not found for baseInstall\" >&2\n  exit 1\nfi\nbash \"$SCRIPT\"\n",
+  "install": "cd /tmp\nREPO=\"\"\nfor d in /Users/lume/agent/repos/transcripted /agent/repos/transcripted; do\n  if [ -f \"$d/build-deps.sh\" ]; then\n    REPO=\"$d\"\n    break\n  fi\ndone\nif [ -z \"$REPO\" ]; then\n  echo \"transcripted repo not found for install\" >&2\n  exit 1\nfi\ncd \"$REPO\"\nbash scripts/ci/prepare-macos-ci.sh\nbash build-deps.sh\n",
+  "start": "cd /tmp\nfor d in /Users/lume/agent/repos/transcripted /agent/repos/transcripted; do\n  if [ -f \"$d/scripts/ci/prepare-macos-ci.sh\" ]; then\n    bash \"$d/scripts/ci/prepare-macos-ci.sh\" || true\n    break\n  fi\ndone\n"
+}

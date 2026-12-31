@@ -28,6 +28,12 @@ struct UISmoke: ParsableCommand {
     @Flag(name: .long, help: "Leave the launched app running after the smoke.")
     var keepRunning = false
 
+    @Option(name: .long, help: "Directory for PNG screenshots of each UI surface. Off unless set.")
+    var screenshotsDir: String?
+
+    @Flag(name: .long, help: "CI walkthrough: capture screenshots, try recording chrome, and treat missing hardware/TCC as INCOMPLETE instead of FAIL.")
+    var walkthrough = false
+
     func run() throws {
         let runner = UIAutomationSmokeRunner(
             appBundlePath: app,
@@ -35,7 +41,9 @@ struct UISmoke: ParsableCommand {
             timeout: timeout,
             allowExistingInstance: allowExistingInstance,
             promptForAccessibility: promptForAccessibility,
-            keepRunning: keepRunning
+            keepRunning: keepRunning,
+            screenshotsDir: screenshotsDir,
+            walkthrough: walkthrough
         )
         let smokeReport = runner.run()
         smokeReport.printText()
@@ -54,6 +62,8 @@ final class UIAutomationSmokeRunner {
     private let allowExistingInstance: Bool
     private let promptForAccessibility: Bool
     private let keepRunning: Bool
+    private let screenshotsDir: URL?
+    private let walkthrough: Bool
     private let fileManager: FileManager
     private let runID = UUID().uuidString
 
@@ -64,6 +74,8 @@ final class UIAutomationSmokeRunner {
         allowExistingInstance: Bool,
         promptForAccessibility: Bool,
         keepRunning: Bool,
+        screenshotsDir: String? = nil,
+        walkthrough: Bool = false,
         fileManager: FileManager = .default
     ) {
         self.appBundleURL = URL(fileURLWithPath: appBundlePath).standardizedFileURL
@@ -72,7 +84,13 @@ final class UIAutomationSmokeRunner {
         self.allowExistingInstance = allowExistingInstance
         self.promptForAccessibility = promptForAccessibility
         self.keepRunning = keepRunning
+        self.screenshotsDir = screenshotsDir.map { URL(fileURLWithPath: $0).standardizedFileURL }
+        self.walkthrough = walkthrough
         self.fileManager = fileManager
+    }
+
+    private func capture(_ name: String) {
+        UIWalkthroughCapture.screenshot(directory: screenshotsDir, name: name)
     }
 
     func run() -> UIAutomationSmokeReport {
@@ -83,6 +101,7 @@ final class UIAutomationSmokeRunner {
         )
 
         guard NativeSmokeIsolation.isAllowed() else {
+            capture("isolation-blocked")
             builder.add(.incomplete(
                 "native-smoke-isolation",
                 "Native smoke uses a separate macOS account",
@@ -135,6 +154,7 @@ final class UIAutomationSmokeRunner {
         }
 
         guard isAccessibilityTrusted(prompt: promptForAccessibility) else {
+            capture("accessibility-missing")
             builder.add(.incomplete(
                 "accessibility-permission",
                 "Automation runner has Accessibility access",
@@ -305,6 +325,7 @@ final class UIAutomationSmokeRunner {
             observed: menuObserved
         ))
         builder.add(.pass("menu-enabled", "Core menu bar controls are enabled", target: "menubar", observed: menuObserved))
+        capture("03-menubar")
 
         let menuAuditRows = MenuBarAuditRow.manualProofTailRows
         let auditObserved = observedElements(
@@ -376,6 +397,7 @@ final class UIAutomationSmokeRunner {
             target: "Transcripted Settings",
             observed: observedElements(for: settingsSidebarIDs + homeIDs, inspector: appInspector)
         ))
+        capture("04-meetings-home")
 
         let primaryPageChecks: [(id: String, title: String, triggerID: String, requiredIDs: [String])] = [
             (
@@ -434,6 +456,7 @@ final class UIAutomationSmokeRunner {
                 target: check.triggerID,
                 observed: observedElements(for: check.requiredIDs, inspector: appInspector)
             ))
+            capture("05-\(check.id)")
         }
 
         guard appInspector.performPressOrClick(identifier: "transcripted.settings.sidebar.settings-toggle") else {
@@ -484,6 +507,11 @@ final class UIAutomationSmokeRunner {
             target: "transcripted.settings.page.general",
             observed: observedElements(for: settingsSectionIDs, inspector: appInspector)
         ))
+        capture("06-settings-general")
+
+        if walkthrough {
+            runWalkthroughGaps(appInspector: appInspector, builder: &builder)
+        }
 
         return builder.build()
     }
@@ -570,6 +598,7 @@ final class UIAutomationSmokeRunner {
             target: "Transcripted onboarding",
             observed: welcomeObserved
         ))
+        capture("01-onboarding-welcome")
 
         guard appInspector.performPressOrClick(identifier: navPrimaryID, maxDepth: onboardingMaxDepth) else {
             builder.add(.fail(
@@ -607,8 +636,111 @@ final class UIAutomationSmokeRunner {
             target: "Transcripted onboarding",
             observed: permissionsObserved
         ))
+        capture("02-onboarding-microphone")
 
         return true
+    }
+
+    private func runWalkthroughGaps(
+        appInspector: AXInspector,
+        builder: inout UIAutomationSmokeReportBuilder
+    ) {
+        builder.add(.incomplete(
+            "hardware-dji-mic",
+            "DJI / wireless mic button is not exercised",
+            target: "HID Input Monitoring",
+            detail: "Needs a real wireless mic and Input Monitoring. No fake HID on this VM."
+        ))
+        builder.add(.incomplete(
+            "hardware-bluetooth",
+            "Bluetooth / AirPods capture is not exercised",
+            target: "Bluetooth",
+            detail: "This throwaway VM must not be treated as AirPods proof. A fresh AVAudioEngine inputNode binds the default input."
+        ))
+        builder.add(.incomplete(
+            "hardware-neural-engine",
+            "Neural Engine transcription quality is not measured",
+            target: "Apple Neural Engine",
+            detail: "VirtualMac2,1. Token accuracy and ANE compile are not claimed."
+        ))
+
+        guard appInspector.performPressOrClick(identifier: "transcripted.settings.sidebar.dictations")
+                || appInspector.selectRow(identifier: "transcripted.settings.sidebar.dictations") else {
+            builder.add(.incomplete(
+                "walkthrough-transcript-view",
+                "Dictation transcript view is visible",
+                target: "transcripted.settings.sidebar.dictations",
+                detail: "Could not reopen Dictations for the seeded fixture row."
+            ))
+            capture("07-dictations-missing")
+            return
+        }
+        pauseForUITransition()
+        let transcriptIDs = ["transcripted.settings.page.dictations", "transcripted.dictations.row"]
+        if waitUntil(timeout: timeout, condition: {
+            let ids = Set(appInspector.snapshot(maxDepth: 16).compactMap(\.identifier))
+            return transcriptIDs.contains(where: ids.contains)
+        }) {
+            builder.add(.pass(
+                "walkthrough-transcript-view",
+                "Dictation transcript view is visible",
+                target: "transcripted.dictations.row",
+                observed: observedElements(for: transcriptIDs, inspector: appInspector, maxDepth: 16)
+            ))
+            capture("07-dictations-transcript")
+        } else {
+            builder.add(.incomplete(
+                "walkthrough-transcript-view",
+                "Dictation transcript view is visible",
+                target: "transcripted.dictations.row",
+                detail: "Dictations page opened, but the seeded row was not in the AX tree."
+            ))
+            capture("07-dictations-page")
+        }
+
+        // Re-open the menu and snapshot Start Dictation / Start Meeting. Do not
+        // press them: that would start a real capture graph and a mic TCC prompt.
+        if let statusItem = appInspector.first(identifier: "transcripted.status-item.button")
+            ?? systemUIServerStatusItem(),
+           AXInspector.performPress(statusItem.element) {
+            pauseForUITransition()
+            capture("08-recording-menu")
+            let recordingIDs = [
+                "transcripted.menubar.primary.start-dictation",
+                "transcripted.menubar.primary.start-meeting",
+            ]
+            if waitUntil(timeout: timeout, condition: {
+                let ids = Set(appInspector.snapshot(maxDepth: 12).compactMap(\.identifier))
+                return recordingIDs.allSatisfy(ids.contains)
+            }) {
+                builder.add(.pass(
+                    "walkthrough-recording-controls",
+                    "Recording controls are visible in the menu bar",
+                    target: "menubar",
+                    observed: observedElements(for: recordingIDs, inspector: appInspector)
+                ))
+            } else {
+                builder.add(.incomplete(
+                    "walkthrough-recording-controls",
+                    "Recording controls are visible in the menu bar",
+                    target: "menubar",
+                    detail: "Status item pressed, but Start Dictation / Start Meeting were not in the tree."
+                ))
+            }
+        } else {
+            builder.add(.incomplete(
+                "walkthrough-recording-controls",
+                "Recording controls are visible in the menu bar",
+                target: "transcripted.status-item.button",
+                detail: "Could not reopen the menu bar popover for the recording controls."
+            ))
+        }
+        builder.add(.incomplete(
+            "hardware-real-mic",
+            "Live recording with a real microphone is not started",
+            target: "microphone",
+            detail: "BlackHole may be the default input. Starting a take would prompt for Microphone TCC or record silence. Meeting system-audio capture is also skipped."
+        ))
     }
 
     private func isAccessibilityTrusted(prompt: Bool) -> Bool {

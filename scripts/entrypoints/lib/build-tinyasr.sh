@@ -4,9 +4,9 @@ set -euo pipefail
 
 version=1.99.0
 export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:$PATH"
-if [ "${CI:-}" = true ]; then
-    # The throwaway Mac runner may have no Rust installation.
-    if ! command -v rustup >/dev/null; then
+if ! command -v rustup >/dev/null; then
+    if [ "${CI:-}" = true ]; then
+        # Hosted and throwaway Macs may have no Rust installation.
         installer="$(mktemp -d)/rustup-init"
         trap 'rm -f "$installer"; rmdir "$(dirname "$installer")"' EXIT
         curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 \
@@ -15,6 +15,8 @@ if [ "${CI:-}" = true ]; then
         chmod +x "$installer"
         "$installer" -y --no-modify-path --profile minimal --default-toolchain none
     fi
+fi
+if command -v rustup >/dev/null; then
     rustup toolchain install "$version" --profile minimal --no-self-update
 fi
 if ! command -v rustup >/dev/null || ! rustup run "$version" cargo --version >/dev/null; then
