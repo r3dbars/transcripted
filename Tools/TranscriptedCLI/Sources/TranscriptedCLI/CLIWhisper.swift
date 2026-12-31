@@ -40,6 +40,17 @@ struct CLIWhisper {
         }
     }
 
+    /// A short word may straddle two segments. Match the app's boundary
+    /// context and keep text if Whisper supplied no usable timestamp.
+    static func isSilentPhrase(_ text: String, start: Double, end: Double, samples: [Float]) -> Bool {
+        guard start >= 0, end > start, end <= Double(samples.count) / 16_000,
+              WhisperHallucinationFilter.isSilenceHallucination(text) else { return false }
+        let context = WhisperVoicedSpeechGate.minimumVoicedSupportSamples
+        let lower = max(0, Int(start * 16_000) - context)
+        let upper = min(samples.count, Int(end * 16_000) + context)
+        return !WhisperVoicedSpeechGate.hasVoicedSpeech(samples[lower..<upper])
+    }
+
     func transcribe(_ samples: [Float]) async throws -> CLISpeechResult {
         // Keep the decoder's segment timestamps for JSON and subtitles. Its
         // sliding windows keep offsets in the original 16 kHz recording.
@@ -56,8 +67,7 @@ struct CLIWhisper {
             guard !line.isEmpty else { continue }
             let start = min(duration, max(0, Double(segment.start)))
             let end = min(duration, max(start, Double(segment.end)))
-            if end > start, WhisperHallucinationFilter.isSilenceHallucination(line),
-               !WhisperVoicedSpeechGate.hasVoicedSpeech(samples[Int(start * 16_000)..<Int(end * 16_000)]) {
+            if Self.isSilentPhrase(line, start: Double(segment.start), end: Double(segment.end), samples: samples) {
                 continue
             }
             text += segment.text

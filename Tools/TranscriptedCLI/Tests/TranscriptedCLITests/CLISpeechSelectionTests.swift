@@ -51,6 +51,40 @@ final class CLISpeechSelectionTests: XCTestCase {
     }
 
     #if TRANSCRIPTEDCLI_WITH_MEETING_IMPORT
+    func testShortWhisperSegmentBorrowsVoicedAudioAcrossBoundary() {
+        let tone = (0..<4_000).map { Float(sin(2 * Double.pi * 200 * Double($0) / 16_000)) }
+        let silence = [Float](repeating: 0, count: tone.count)
+        XCTAssertFalse(CLIWhisper.isSilentPhrase("Thanks.", start: 0.1, end: 0.12, samples: tone))
+        XCTAssertTrue(CLIWhisper.isSilentPhrase("Thanks.", start: 0.1, end: 0.12, samples: silence))
+        XCTAssertFalse(CLIWhisper.isSilentPhrase("Thanks.", start: 0.1, end: 0.1, samples: silence))
+    }
+
+    func testImportAcceptsRenamedUltraAndLegacyV3WithoutSubstitutingASibling() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func staged(_ name: String) throws -> URL {
+            let folder = root.appendingPathComponent(name, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            for file in ParakeetLocalModelPolicy.loadedFileNames {
+                try Data().write(to: folder.appendingPathComponent(file))
+            }
+            return folder
+        }
+        func resolve(_ folder: URL) throws -> URL? {
+            try MeetingImportModels.resolve(modelsDir: folder.path, diarizationModelsDir: nil,
+                                            noDownload: false, environment: [:],
+                                            bundledResourceDirectories: [], homeDirectory: root).stagedParakeet
+        }
+        let ultra = try staged("renamed")
+        try Data().write(to: ultra.appendingPathComponent(ParakeetModelVariant.localInstallMarkerFileName))
+        XCTAssertEqual(try resolve(ultra), ultra)
+        let legacy = try staged("parakeet-tdt-0.6b-v3-coreml")
+        XCTAssertEqual(try resolve(legacy), legacy)
+        _ = try staged("parakeet-tdt-0.6b-v3")
+        XCTAssertThrowsError(try resolve(root.appendingPathComponent("absent")))
+    }
+
     func testImportedMeetingUsesSelectedEngineAndExplicitLanguage() {
         let selection = CLISpeechSelection(model: .cohereNano, language: "es", modelsDir: nil)
         XCTAssertEqual(selection.descriptor.identifier, "cohere_nano_local")

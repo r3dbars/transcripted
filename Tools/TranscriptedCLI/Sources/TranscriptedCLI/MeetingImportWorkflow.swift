@@ -351,10 +351,10 @@ enum MeetingImportModels {
         let stagedParakeet: URL?
         if let modelsDir {
             let explicit = URL(fileURLWithPath: modelsDir, isDirectory: true)
-            let isParakeet = AsrModels.modelsExist(at: explicit)
+            let isParakeet = TranscribeModelResolver.complete(at: explicit)
             let fromDir = diarizationModelsFromDirectory(explicit, environment: environment)
             guard isParakeet || fromDir.nemotron != nil else {
-                throw ValidationError("Incomplete Parakeet v3 models at --models-dir: \(modelsDir)")
+                throw CLISpeechSelection.missing(CLISpeechSelection.hasUltraMarker(modelsDir) ? .parakeetUltraExperimental : .parakeetTDTv3)
             }
             stagedParakeet = isParakeet ? explicit : nil
             modelsDirNemotron = fromDir.nemotron

@@ -192,6 +192,14 @@ struct Transcribe: AsyncParsableCommand {
 enum TranscribeModelResolver {
     static let bundledModelSubpath = "parakeet-models/parakeet-tdt-0.6b-v3"
 
+    /// FluidAudio resolves a canonical sibling even when given a renamed
+    /// folder. Test the exact directory we will load, including legacy caches.
+    static func complete(at directory: URL) -> Bool {
+        ParakeetLocalModelPolicy.loadedFileNames.allSatisfy {
+            FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
+        }
+    }
+
     static func loadManager(modelsDir: String?, log: (String) -> Void) async throws -> AsrManager {
         let candidates: [URL]
         if let modelsDir {
@@ -203,18 +211,19 @@ enum TranscribeModelResolver {
                 $0.appendingPathComponent(bundledModelSubpath, isDirectory: true)
             } + [cache, legacy]
         }
-        guard let directory = candidates.first(where: { AsrModels.modelsExist(at: $0) }) else {
-            throw CLISpeechSelection.missing(.parakeetTDTv3)
-        }
+        guard let directory = candidates.first(where: {
+            complete(at: $0) && !CLISpeechSelection.hasUltraMarker($0.path)
+        }) else { throw CLISpeechSelection.missing(.parakeetTDTv3) }
 
-        // FluidAudio's recovery can delete a failed load and download stock v3,
-        // even for a signed bundle or an Ultra install. Keep all speech loads
-        // offline and restore the process-wide flag before diarization starts.
         log("Loading Parakeet models from \(directory.path)")
-        let previousOfflineMode = ModelHub.offlineMode
-        ModelHub.offlineMode = true
-        defer { ModelHub.offlineMode = previousOfflineMode }
-        let models = try await AsrModels.load(from: directory, version: .v3)
+        // Load the exact files, with no recovery that might delete a staged
+        // folder or replace it with a download.
+        let models: AsrModels
+        do {
+            models = try await ParakeetLocalModelLoader.load(from: directory)
+        } catch {
+            throw ValidationError("Could not load Parakeet TDT V3. Check the local model files or reinstall it in Transcripted.")
+        }
         let manager = AsrManager()
         try await manager.loadModels(models)
         return manager

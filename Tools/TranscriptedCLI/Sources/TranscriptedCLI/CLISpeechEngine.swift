@@ -45,9 +45,7 @@ enum CLISpeechEngine {
             let directory = selection.modelsDir.map { URL(fileURLWithPath: $0) }
                 ?? root.appendingPathComponent("models").appendingPathComponent(relativePath)
             guard CLISpeechSelection.hasUltraMarker(directory.path),
-                  ParakeetLocalModelPolicy.loadedFileNames.allSatisfy({
-                      FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
-                  }) else { throw CLISpeechSelection.missing(model) }
+                  TranscribeModelResolver.complete(at: directory) else { throw CLISpeechSelection.missing(model) }
             let models = try await ParakeetLocalModelLoader.load(from: directory)
             try ParakeetLocalModelPolicy.verifyLoadedFromLocalInstall(variant: .ultra, directory: directory)
             let manager = AsrManager()
