@@ -15,13 +15,21 @@ usage() {
     sed -n '2,12p' "$0"
 }
 
+require_ditto() {
+    if ! command -v ditto >/dev/null 2>&1; then
+        echo "stage-ci-app: ditto is required (macOS)" >&2
+        return 1
+    fi
+}
+
 pack() {
     local app="$1"
     local zip="$2"
     if [ ! -d "$app" ]; then
         echo "stage-ci-app: missing app bundle $app" >&2
-        exit 1
+        return 1
     fi
+    require_ditto || return 1
     mkdir -p "$(dirname "$zip")"
     rm -f "$zip"
     ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
@@ -34,18 +42,19 @@ unpack() {
     if [ ! -f "$zip" ]; then
         echo "stage-ci-app: missing zip $zip" >&2
         ls -la "$(dirname "$zip")" >&2 || true
-        exit 1
+        return 1
     fi
+    require_ditto || return 1
     mkdir -p "$dest"
     ditto -x -k "$zip" "$dest"
     if [ ! -d "$dest/Transcripted.app" ]; then
         echo "stage-ci-app: zip did not contain Transcripted.app" >&2
         ls -la "$dest" >&2 || true
-        exit 1
+        return 1
     fi
     if [ ! -x "$dest/Transcripted.app/Contents/MacOS/Transcripted" ]; then
         echo "stage-ci-app: unpacked binary is missing or not executable" >&2
-        exit 1
+        return 1
     fi
 }
 
@@ -55,6 +64,26 @@ self_test() {
     mkdir -p "$tmp/src/Transcripted.app/Contents/MacOS"
     printf 'fake\n' > "$tmp/src/Transcripted.app/Contents/MacOS/Transcripted"
     chmod 755 "$tmp/src/Transcripted.app/Contents/MacOS/Transcripted"
+
+    if ! pack "$tmp/missing.app" "$tmp/missing.zip" 2>/dev/null; then
+        :
+    else
+        echo "stage-ci-app self-test: missing app should fail" >&2
+        rm -rf "$tmp"
+        exit 1
+    fi
+
+    if ! command -v ditto >/dev/null 2>&1; then
+        if pack "$tmp/src/Transcripted.app" "$tmp/Transcripted-ci-app.zip"; then
+            echo "stage-ci-app self-test: pack should refuse without ditto" >&2
+            rm -rf "$tmp"
+            exit 1
+        fi
+        rm -rf "$tmp"
+        echo "stage-ci-app self-test: ok (ditto is macOS-only)"
+        return 0
+    fi
+
     pack "$tmp/src/Transcripted.app" "$tmp/Transcripted-ci-app.zip"
     unpack "$tmp/Transcripted-ci-app.zip" "$tmp/out"
     test -x "$tmp/out/Transcripted.app/Contents/MacOS/Transcripted"
