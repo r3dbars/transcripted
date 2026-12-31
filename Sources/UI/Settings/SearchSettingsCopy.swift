@@ -19,19 +19,19 @@ enum SearchSettingsCopy {
 
     static func sourcesSummary(for config: MCPSearchSourcesConfig, writingAvailable: Bool) -> String {
         var names: [String] = []
-        if config.meetings { names.append("Meetings") }
+        if config.meetings { names.append("Recorded Meetings") }
         if config.dictations { names.append("Dictations") }
         if config.writing && writingAvailable { names.append("Writing") }
         switch names.count {
-        case 0: return "Nothing shared"
-        case 3: return "All 3 sources"
-        default: return names.joined(separator: " & ")
+        case 0: return "No saved sources searchable"
+        case 3: return "All saved sources searchable"
+        default: return "Searchable: " + names.joined(separator: " & ")
         }
     }
 
     static func meetingsHelp(enabled: Bool, fileCount: Int, hasLoadedSnapshot: Bool = true) -> String {
         guard enabled else { return "Hidden from your AI" }
-        guard hasLoadedSnapshot else { return "Meetings searchable by your AI" }
+        guard hasLoadedSnapshot else { return "Recorded Meetings searchable by your AI" }
         return fileCount == 1
             ? "1 meeting searchable by your AI"
             : "\(fileCount) meetings searchable by your AI"

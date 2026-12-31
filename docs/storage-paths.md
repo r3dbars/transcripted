@@ -121,7 +121,7 @@ also turns it off from Terminal). The shared MCP embedding helper unloads
 automatically after 3 minutes of search inactivity on Macs under 32 GB (10
 minutes on 32 GB+, or 60 seconds after background indexing alone); power users
 can override the idle timeout (1–600 s) with `TRANSCRIPTED_EMBEDDING_IDLE_SECONDS`
-in their MCP client environment. Per-source MCP visibility (Meetings, Dictations,
+in their MCP client environment. Per-source MCP visibility (Recorded Meetings, Dictations,
 Writing) is stored in
 `~/Library/Application Support/Transcripted/mcp-search-config.json` (0600,
 read live by `transcripted-mcp`). Both stay when the capture library moves.
@@ -141,6 +141,8 @@ Quit Anyway); logout, restart and shutdown go ahead and lose that entry.
 
 ## Meetings
 
+**Agents → What agents can see → Live Meeting** uses the existing
+`shareLiveMeetingTranscriptWithAgents` consent UUID, absent by default.
 With live sharing enabled, provisional words stay under
 `~/Library/Application Support/Transcripted/LiveMeetings.noindex/` (0700,
 files 0600). Each session has its own append-only text file and a small

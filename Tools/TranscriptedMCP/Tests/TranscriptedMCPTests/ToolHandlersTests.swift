@@ -70,7 +70,7 @@ final class ToolHandlersTests: XCTestCase {
         XCTAssertTrue(delta.text.contains("Next turn"))
         XCTAssertFalse(delta.text.contains("First turn"))
         XCTAssertTrue(delta.tentative.isEmpty)
-        XCTAssertTrue(try resultText(live(continuation, enabled: false)).contains("Meetings are turned off"))
+        XCTAssertEqual(try decode(LiveTranscriptPage.self, from: live(continuation, enabled: false)).text, delta.text)
         XCTAssertTrue(telemetry.observations.isEmpty)
 
         let activity = AgentActivityEntryBuilder.entry(

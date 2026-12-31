@@ -18,6 +18,12 @@ func testLiveMeetingSharingPreferences() {
         defaults.set(true, forKey: "notchIslandShowsLiveTranscript")
         assertTrue(Preferences.showsLiveTranscript(userDefaults: defaults), "preserve the existing display switch")
         assertFalse(Preferences.sharesLiveTranscript(userDefaults: defaults), "an upgrade must never opt in")
+        let legacyGrant = UUID()
+        defaults.set(legacyGrant.uuidString, forKey: "shareLiveMeetingTranscriptWithAgents")
+        assertEqual(Preferences.liveTranscriptSharingID(userDefaults: defaults), legacyGrant)
+        Preferences.setSharesLiveTranscript(false, userDefaults: defaults)
+        assertNil(defaults.object(forKey: "shareLiveMeetingTranscriptWithAgents"))
+        assertFalse(Preferences.sharesLiveTranscript(userDefaults: defaults))
         defaults.set("invalid", forKey: Preferences.sharesLiveTranscriptKey)
         assertFalse(Preferences.sharesLiveTranscript(userDefaults: defaults))
 

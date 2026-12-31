@@ -90,6 +90,10 @@ final class InitializeInstructionsProcessTests: XCTestCase {
         let root = makeTempDir()
         defer { removeTempDir(root) }
         let session = UUID(), consent = UUID()
+        // Live access works even with saved meetings excluded from MCP.
+        try #"{"meetings":false}"#.write(
+            to: root.appendingPathComponent("mcp-search-config.json"), atomically: true, encoding: .utf8
+        )
         let writer = LiveTranscriptWriter(supportRoot: root)
         defer { withExtendedLifetime(writer) {} }
         try writer.begin(sessionID: session, consent: consent)

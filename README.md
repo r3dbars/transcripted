@@ -110,7 +110,7 @@ Claude: From Product Review Sync (Nov 28):
 
 Open **Agents** in the sidebar and click **Connect** next to **Claude Desktop**, **Claude Code**, **Codex**, or **Cursor**. That wires up Transcripted's local, read-only MCP server—your AI can search and read your notes, but can't modify or delete anything. For any other AI app, click **Copy prompt** on the **Something else** row.
 
-Want to ask “Summarize the call so far” while recording? In **Settings → Advanced → Meeting recording options**, turn on **Real-time meeting transcription** and **Allow connected agents to read live meetings**. [Live sharing](docs/agent-connect.md#during-a-meeting) is off by default. Any connected agent can send the words it reads to its provider.
+Want to ask “Summarize the call so far” while recording? In **Settings → Advanced → Meeting recording options**, turn on **Real-time meeting transcription**. Then turn on **Agents → What agents can see → Live Meeting**. **Recorded Meetings** controls MCP access to saved meetings separately. [Live sharing](docs/agent-connect.md#during-a-meeting) is off by default. Any connected agent can send the words it reads to its provider.
 
 If you also want your AI to search what you type across apps, you can opt into **Capture my writing** on the **Agents** page. It’s off by default. Password managers and secure fields are skipped, and secrets are scrubbed before saving. [See the setup guide](docs/agent-connect.md).
 

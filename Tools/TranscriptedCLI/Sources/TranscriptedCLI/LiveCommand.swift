@@ -5,7 +5,8 @@ import TranscriptedCaptureKit
 struct Live: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "live",
-        abstract: "Read a shared meeting's provisional transcript and follow it to the saved meeting."
+        abstract: "Read a shared meeting's provisional transcript and follow it to the saved meeting.",
+        discussion: "Enable Real-time meeting transcription in Settings → Advanced → Meeting recording options and Live Meeting in Agents → What agents can see. Recorded Meetings must be on for live to return the final filename. It does not restrict direct CLI reads of local files."
     )
 
     @Option(name: .customLong("session-id"), help: "Session ID from a previous live reply.")

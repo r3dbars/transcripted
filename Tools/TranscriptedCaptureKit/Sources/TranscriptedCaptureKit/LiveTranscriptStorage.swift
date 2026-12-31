@@ -10,18 +10,18 @@ public enum LiveTranscriptAccess {
 
     /// Missing source settings mean all sources are enabled. A damaged or
     /// unreadable configuration is not permission to share live speech.
-    static func meetingsAllowed(_ root: URL) -> Bool {
+    static func recordedMeetingsEnabled(_ root: URL) -> Bool? {
         struct Sources: Decodable { let meetings: Bool? }
         let url = root.appendingPathComponent("mcp-search-config.json")
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-        guard fd >= 0 else { return errno == ENOENT }
+        guard fd >= 0 else { return errno == ENOENT ? true : nil }
         defer { close(fd) }
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
               info.st_size > 0, info.st_size <= 65_536,
               let data = try? FileHandle(fileDescriptor: fd, closeOnDealloc: false)
                 .read(upToCount: Int(info.st_size)), data.count == info.st_size,
-              let sources = try? JSONDecoder().decode(Sources.self, from: data) else { return false }
+              let sources = try? JSONDecoder().decode(Sources.self, from: data) else { return nil }
         return sources.meetings ?? true
     }
 }
@@ -152,7 +152,7 @@ public final class LiveTranscriptWriter {
         sessions[sessionID] = Session(lease: lease, snapshot: snapshot)
         do {
             try directory.replace(sessionID, name: "current", stem: stem)
-            guard LiveTranscriptAccess.meetingsAllowed(root) else { throw LiveTranscriptDirectory.Failure.unavailable }
+            guard LiveTranscriptAccess.recordedMeetingsEnabled(root) != nil else { throw LiveTranscriptDirectory.Failure.unavailable }
             try directory.file(stem + ".txt", flags: O_WRONLY | O_CREAT | O_EXCL).close()
             try directory.replace(snapshot, name: stem + ".json", stem: stem)
         } catch {
@@ -167,7 +167,7 @@ public final class LiveTranscriptWriter {
         guard var snapshot = sessions[sessionID]?.snapshot, snapshot.status == .recording else { return }
         let stem = sessionID.uuidString
         do {
-            guard LiveTranscriptAccess.meetingsAllowed(root) else { throw LiveTranscriptDirectory.Failure.unavailable }
+            guard LiveTranscriptAccess.recordedMeetingsEnabled(root) != nil else { throw LiveTranscriptDirectory.Failure.unavailable }
             if !text.isEmpty {
                 let handle = try storage().file(stem + ".txt", flags: O_WRONLY | O_APPEND)
                 let bytes = Self.completeLines(text)
