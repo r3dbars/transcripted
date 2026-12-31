@@ -104,6 +104,11 @@ enum DictationAudioRecovery {
         )
     }
 
+    /// Audio for one more try at a take that decoded to nothing, or nil when
+    /// the take holds no speech-like sound. Focuses on the active part and
+    /// boosts a quiet one. When that changes next to nothing, or leaves less
+    /// than the model accepts, silence goes on both sides: the same samples
+    /// would only repeat the same empty answer.
     static func retrySamples(
         from samples: [Float],
         sampleRate: Double,
@@ -127,20 +132,22 @@ enum DictationAudioRecovery {
             let start = max(0, firstActive - padding)
             let end = min(count, lastActive + padding + 1)
             let sliceCount = end - start
-            guard sliceCount > 0, sliceCount >= TranscriptedConstants.parakeetMinimumInferenceSamples else {
-                return nil
-            }
+            guard sliceCount > 0 else { return nil }
 
             var focusedPeak: Float = 0
             vDSP_maxmgv(base + start, 1, &focusedPeak, vDSP_Length(sliceCount))
             guard focusedPeak > 0.0001 else { return nil }
 
             let gain = max(1.0, min(12.0, 0.45 / focusedPeak))
-            // No trim and no gain means the retry would decode the same audio again.
-            guard start > 0 || end < count || gain > 1.0 else { return nil }
+            let minimumSamples = TranscriptedConstants.parakeetMinimumInferenceSamples
+            let barelyChanged = count - sliceCount < padding && gain < 1.1
+            let silenceCount = barelyChanged || sliceCount < minimumSamples
+                ? max(Int(sampleRate * 0.5), (minimumSamples - sliceCount + 1) / 2)
+                : 0
 
+            let focused: [Float]
             if gain > 1.0 {
-                return [Float](unsafeUninitializedCapacity: sliceCount) { dst, initializedCount in
+                focused = [Float](unsafeUninitializedCapacity: sliceCount) { dst, initializedCount in
                     guard let dstBase = dst.baseAddress else {
                         initializedCount = 0
                         return
@@ -153,9 +160,13 @@ enum DictationAudioRecovery {
                     vDSP_vclip(dstBase, 1, &low, &high, dstBase, 1, len)
                     initializedCount = sliceCount
                 }
+            } else {
+                focused = Array(samples[start..<end])
             }
 
-            return Array(samples[start..<end])
+            guard silenceCount > 0 else { return focused }
+            let silence = [Float](repeating: 0, count: silenceCount)
+            return silence + focused + silence
         }
     }
 
@@ -203,5 +214,46 @@ enum DictationAudioRecovery {
 
     private static func activeThreshold(forPeak peak: Float) -> Float {
         max(0.003, min(0.020, peak * 0.08))
+    }
+}
+
+/// The second try for the engines behind `STTRouter`'s external path. Parakeet
+/// runs its own inline, with its lease checks between the two decodes.
+enum DictationEmptyRetry {
+    struct Attempt: Equatable {
+        let text: String
+        /// Nil when the first try returned words.
+        let outcome: DictationEmptyInferencePolicy.RetryOutcome?
+    }
+
+    /// Runs `transcribe`, then once more on `retrySamples` if it came back
+    /// empty over speech-like sound. A second try that throws leaves the take
+    /// empty rather than failed, so its audio is still offered; cancellation
+    /// always gets through.
+    static func run(
+        samples: [Float],
+        transcribe: ([Float]) async throws -> String,
+        isolation: isolated (any Actor)? = #isolation
+    ) async throws -> Attempt {
+        let first = try await transcribe(samples)
+        guard isEmpty(first) else { return Attempt(text: first, outcome: nil) }
+        try Task.checkCancellation()
+        guard let retrySamples = DictationAudioRecovery.retrySamples(
+            from: samples,
+            sampleRate: TranscriptedConstants.parakeetSampleRate
+        ) else { return Attempt(text: first, outcome: .notAttempted) }
+        do {
+            let second = try await transcribe(retrySamples)
+            return isEmpty(second)
+                ? Attempt(text: first, outcome: .empty)
+                : Attempt(text: second, outcome: .recovered)
+        } catch {
+            if Task.isCancelled || error is CancellationError { throw CancellationError() }
+            return Attempt(text: first, outcome: .failed)
+        }
+    }
+
+    private static func isEmpty(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }

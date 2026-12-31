@@ -120,16 +120,18 @@ enum DictationEmptyTranscriptionReason: String, Equatable {
 }
 
 enum DictationEmptyInferencePolicy {
-    enum RetryOutcome: Equatable {
-        case notAttempted
+    /// What the second try at an empty take did. The raw value goes out as
+    /// `retry_outcome_kind`.
+    enum RetryOutcome: String, Equatable {
+        case notAttempted = "not_attempted"
         case empty
         case failed
+        case recovered
     }
 
     static func reason(hasUsableSpeechSignal: Bool) -> DictationEmptyTranscriptionReason {
-        // A retry can be unavailable (e.g. focused segment is too short) even
-        // when the full recording has usable activity. Do not silently erase
-        // that captured audio. Conversely, an empty inference on truly quiet
+        // The retry can fail or stay empty even when the full recording has
+        // usable activity. Do not silently erase that captured audio. Conversely, an empty inference on truly quiet
         // audio remains the ordinary no-speech path.
         return hasUsableSpeechSignal ? .audioNeedsRecovery : .noSpeech
     }

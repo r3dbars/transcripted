@@ -29,6 +29,8 @@ class STTRouter: ObservableObject {
     @Published var isRecovering = false
     @Published var inputFormatReady = true
     private(set) var lastEmptyTranscriptionReason: DictationEmptyTranscriptionReason?
+    /// What the last take's second try did; nil when the first returned words.
+    private(set) var lastEmptyRetryOutcome: DictationEmptyInferencePolicy.RetryOutcome?
     /// Held-back `.otherLanguage` dictation text for Paste Anyway (memory only).
     private(set) var heldBackDictationText: String?
 
@@ -476,6 +478,7 @@ class STTRouter: ObservableObject {
         let recordingLease = recordingModelOwnership.activeLease
         let model = recordingLease?.model ?? selectedModel
         lastEmptyTranscriptionReason = nil
+        lastEmptyRetryOutcome = nil
         defer {
             if let recordingLease {
                 clearActiveRecordingModel(ifMatching: recordingLease)
@@ -498,31 +501,32 @@ class STTRouter: ObservableObject {
             let text = await parakeetEngine.transcribe(preparedRecording: preparedRecording)
             if !Task.isCancelled {
                 lastEmptyTranscriptionReason = text == nil ? parakeetEngine.lastEmptyTranscriptionReason : nil
+                lastEmptyRetryOutcome = parakeetEngine.lastEmptyRetryOutcome
             }
             return text
         case .whisperLargeV3Turbo:
             return await transcribeUsingExternalEngine(
                 model: model,
                 preparedRecording: preparedRecording
-            ) { [self] recording in
+            ) { [self] samples in
                 try await whisperEngine.transcribeSamples(
-                    recording.samples16k,
+                    samples,
                     source: .microphone,
                     model: model
                 )
             }
         case .tinyASR:
             let hint = tinyASRRecordingHint
-            return await transcribeUsingExternalEngine(model: model, preparedRecording: preparedRecording) { [self] recording in
-                try await tinyASR.transcribe(recording.samples16k, language: hint)
+            return await transcribeUsingExternalEngine(model: model, preparedRecording: preparedRecording) { [self] samples in
+                try await tinyASR.transcribe(samples, language: hint)
             }
         case .cohereNano, .cohereTranscribe2B:
             guard let variant = model.cohereVariant else { return nil }
             return await transcribeUsingExternalEngine(
                 model: model,
                 preparedRecording: preparedRecording
-            ) { [self] recording in
-                try await transcribeDictationWithCohere(recording.samples16k, variant: variant)
+            ) { [self] samples in
+                try await transcribeDictationWithCohere(samples, variant: variant)
             }
         }
     }
@@ -531,7 +535,7 @@ class STTRouter: ObservableObject {
     private func transcribeUsingExternalEngine(
         model: TranscriptionModelChoice,
         preparedRecording: RecordedSpeechSamples?,
-        transcribe: (RecordedSpeechSamples) async throws -> String
+        transcribe: ([Float]) async throws -> String
     ) async -> String? {
         let engineName = model.engineName
         let context = dictationAudioRouteAnalyticsContext.merging(["model": model.rawValue]) { _, new in new }
@@ -559,6 +563,7 @@ class STTRouter: ObservableObject {
 
         guard let transcriptionOwner = parakeetEngine.currentRecordedTranscriptionLease else { return nil }
         let consumedRevision = parakeetEngine.currentRecordedSamplesRevision
+        var retryOutcome: DictationEmptyInferencePolicy.RetryOutcome?
         return await ExternalEngineTranscription.run(
             lease: transcriptionOwner,
             release: { lease in
@@ -568,15 +573,17 @@ class STTRouter: ObservableObject {
                 )
             },
             model: {
-                let text = try await transcribe(recording)
+                let attempt = try await DictationEmptyRetry.run(samples: recording.samples16k, transcribe: transcribe)
                 try Task.checkCancellation()
-                return text
+                retryOutcome = attempt.outcome
+                return attempt.text
             },
             accept: { text in
                 guard parakeetEngine.ownsRecordedTranscription(
                     transcriptionOwner,
                     expectedRevision: consumedRevision
                 ) else { return nil }
+                lastEmptyRetryOutcome = retryOutcome
                 if let emptyReason = DictationEmptyInferencePolicy.externalEngineEmptyReason(
                     text: text,
                     samples16k: recording.samples16k
