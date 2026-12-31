@@ -1,0 +1,24 @@
+name: Verify the signed Transcripted 1.1.89 CLI
+on:
+  push:
+    branches: [qa/transcripted-1189-signed-import]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  signed-import:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Fetch the immutable release candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/r3dbars/transcripted/actions/artifacts/18301320594/zip > "$RUNNER_TEMP/rc.zip"
+          echo "0c45c99fb0f8d8df17ed17d793b9cbbabb27bb1b44231959b5f79a6b5309e77d  $RUNNER_TEMP/rc.zip" | shasum -a 256 -c -
+      - name: Verify signed app, upgrade and offline CLI import
+        run: bash scripts/ci/verify-1189.sh
