@@ -1,7 +1,9 @@
 @preconcurrency import CoreML
 import FluidAudio
 import Foundation
+#if !TRANSCRIPTEDCLI_WITH_TRANSCRIPTION
 import TranscriptedCore
+#endif
 
 /// Loads a script-installed Parakeet model (Parakeet Ultra) straight from its
 /// folder with the same per-model compute units FluidAudio uses for v3.
@@ -17,7 +19,9 @@ enum ParakeetLocalModelLoader {
                 try loadModels(from: directory)
             }.value
         } catch {
+            #if !TRANSCRIPTEDCLI_WITH_TRANSCRIPTION
             AppLogger.transcription.warning("PARAKEET | local model files didn't load: \(error.localizedDescription)")
+            #endif
             throw ParakeetLocalModelError.loadFailed
         }
     }

@@ -46,6 +46,15 @@ let argumentParserModuleFlags = argumentParserModules.flatMap { module in
 }
 let hasAudioPipelineDeps = enableDiarization || enableTranscription || enableMeetingImport
 let hasMeetingImportDeps = enableMeetingImport
+// Both app builds produce this archive before bundling the helper. Standalone
+// builds can opt in by running the same build-tinyasr.sh first.
+let tinyArchive = "\(repoRoot)/build/tinyasr/aarch64-apple-darwin/release/libtinyasr.a"
+let hasTinyASR = enableMeetingImport && fileManager.fileExists(atPath: tinyArchive)
+if bundledHelper && enableMeetingImport && !hasTinyASR {
+    fatalError("Build TinyASR before bundling the CLI.")
+}
+let excludedEngines = !hasAudioPipelineDeps ? ["Shared/Audio"] : (hasTinyASR ? [] : ["Shared/Audio/Tiny"])
+let tinyFlags = hasTinyASR ? ["-I", "\(repoRoot)/Vendor/TinyASR/include"] : []
 // An explicit request must not silently produce a retrieval-only executable or
 // a green test run without audio coverage when dependency exports are incomplete.
 if hasAudioPipelineDeps {
@@ -83,6 +92,7 @@ let package = Package(
                 .product(name: "TranscriptedCaptureKit", package: "TranscriptedCaptureKit"),
             ],
             path: "Sources/TranscriptedCLI",
+            exclude: excludedEngines,
             swiftSettings: (hasMeetingImportDeps ? [.define("TRANSCRIPTEDCLI_WITH_MEETING_IMPORT")] : []) + (hasAudioPipelineDeps ? [
                 .define("TRANSCRIPTEDCLI_WITH_DIARIZATION"),
                 .define("TRANSCRIPTEDCLI_WITH_TRANSCRIPTION"),
@@ -92,13 +102,13 @@ let package = Package(
                     "-I", "\(depsModulesRoot)/FastClusterWrapper",
                     "-I", "\(depsModulesRoot)/MachTaskSelfWrapper",
                     "-I", "\(depsModulesRoot)/yyjson",
-                ] + argumentParserModuleFlags),
+                ] + argumentParserModuleFlags + tinyFlags),
             ] : []),
             linkerSettings: [.linkedLibrary("sqlite3")] + (hasAudioPipelineDeps ? [
                 .unsafeFlags([
                     "-F\(depsFrameworksRoot)",
                     "-L\(depsLibsRoot)",
-                ] + checkoutFrameworkRPath + [
+                ] + checkoutFrameworkRPath + (hasTinyASR ? [tinyArchive, "-lz"] : []) + [
                     "-lDraftDeps",
                     "-lc++",
                 ]),
@@ -126,7 +136,7 @@ let package = Package(
                     "-I", "\(depsModulesRoot)/FastClusterWrapper",
                     "-I", "\(depsModulesRoot)/MachTaskSelfWrapper",
                     "-I", "\(depsModulesRoot)/yyjson",
-                ] + argumentParserModuleFlags),
+                ] + argumentParserModuleFlags + tinyFlags),
             ] : [])
         ),
     ]
