@@ -58,8 +58,13 @@ public enum SpeechSegmentPacking {
         return Layout(samples: samples, ranges: ranges)
     }
 
-    /// One text per range. A word belongs to the segment whose span, widened
-    /// to the middle of each neighbouring gap, holds its first token's start.
+    // In synthetic turns, Parakeet's first tokens inside a pack ran about
+    // 240 ms early at the median. A midpoint split can give the next speaker's
+    // first word to the previous speaker. Move the split one encoder frame earlier.
+    private static let parakeetSplitAdvanceSeconds = 0.080
+
+    /// Split packed Parakeet words by first-token start. Keep the adjustment
+    /// inside the inserted silence, even when the gap is shorter than usual.
     public static func split(
         tokens: [TimedTranscriptToken],
         ranges: [Range<Int>],
@@ -67,7 +72,9 @@ public enum SpeechSegmentPacking {
     ) -> [String] {
         guard !ranges.isEmpty else { return [] }
         let boundaries: [Double] = zip(ranges, ranges.dropFirst()).map { left, right in
-            Double(left.upperBound + right.lowerBound) / 2 / sampleRate
+            let midpoint = Double(left.upperBound + right.lowerBound) / 2
+            let advance = min(parakeetSplitAdvanceSeconds * sampleRate, midpoint - Double(left.upperBound))
+            return (midpoint - advance) / sampleRate
         }
         var pieces = Array(repeating: "", count: ranges.count)
         var wordSegment = 0
