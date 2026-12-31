@@ -1,0 +1,21 @@
+name: Full Transcripted 1.1.90 check
+on:
+  push:
+    branches: [qa/transcripted-1190-full]
+permissions:
+  contents: read
+jobs:
+  full:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 0d8648e78da143aa7b329391e2f344c654f15a88
+          persist-credentials: false
+      - uses: ./.github/actions/prebuilt-deps
+      - name: Check signed-off source
+        run: |
+          test "$(git rev-parse HEAD)" = 0d8648e78da143aa7b329391e2f344c654f15a88
+          git diff --exit-code HEAD
+          bash check.sh
