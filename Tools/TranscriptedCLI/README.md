@@ -2,8 +2,10 @@
 
 ## Read a live meeting
 
-In Transcripted, turn on **Real-time meeting transcription** and **Allow
-connected agents to read live meetings**. Keep Meetings enabled in Agents.
+Turn on **Real-time meeting transcription** in **Settings → Advanced → Meeting recording options**.
+Then enable **Live Meeting** in **Agents → What agents can see** (off by default).
+**Recorded Meetings** must be on for `live` to return the final filename.
+It does not restrict direct local file reads with `read-meeting`.
 During a meeting, run:
 
 ```sh

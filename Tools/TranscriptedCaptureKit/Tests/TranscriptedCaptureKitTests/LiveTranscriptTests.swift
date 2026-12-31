@@ -113,6 +113,13 @@ final class LiveTranscriptTests: XCTestCase {
         try save(saved, id: captureID)
         try save(meetings.appendingPathComponent("Unrelated.md"), id: UUID())
         try writer.complete(sessionID: a, filename: saved.lastPathComponent, captureID: captureID)
+        let config = root.appendingPathComponent("mcp-search-config.json")
+        try #"{"meetings":false}"#.write(to: config, atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try reader.read(meetingsFolder: meetings, cursor: cursor)) {
+            XCTAssertEqual($0 as? LiveTranscriptError, .meetingsDisabled)
+        }
+        XCTAssertEqual(try reader.read(meetingsFolder: meetings).text, "You: B\n")
+        try #"{"meetings":true}"#.write(to: config, atomically: true, encoding: .utf8)
         let final = try reader.read(meetingsFolder: meetings, cursor: cursor)
         XCTAssertEqual(final.status, "final")
         XCTAssertEqual(final.finalFilename, "Actual.md")
@@ -160,7 +167,7 @@ final class LiveTranscriptTests: XCTestCase {
         let config = root.appendingPathComponent("mcp-search-config.json")
         for source in ["{}", #"{"meetings":false}"#, "invalid"] {
             try source.write(to: config, atomically: true, encoding: .utf8)
-            if source == "{}" {
+            if source != "invalid" {
                 XCTAssertEqual(try reader.read(meetingsFolder: meetings).text, "You: Private\n")
             } else {
                 XCTAssertThrowsError(try reader.read(meetingsFolder: meetings)) {

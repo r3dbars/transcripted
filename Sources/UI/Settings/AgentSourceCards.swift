@@ -1,13 +1,15 @@
 import AppKit
 import SwiftUI
 
-/// "What agents can see": one card per source (Meetings, Dictations, Writing)
+/// "What agents can see": one card per source
 /// with its include toggle, how many items agents can search, the dates they
 /// cover, and Show files. Counts and ranges come from the search index
 /// snapshot the page already loads, so opening the page scans nothing new.
 struct AgentSourcesSection: View {
     @ObservedObject var viewModel: SearchSettingsViewModel
     @AppStorage(NotchIslandPreferences.sharesLiveTranscriptKey) private var liveSharingID: String?
+
+    @AppStorage(NotchIslandPreferences.showsLiveTranscriptKey) private var captionsEnabled = false
 
     private var snapshotLoaded: Bool { viewModel.snapshot != nil }
     private var indexUnreadable: Bool { viewModel.snapshot == nil && viewModel.snapshotLoadErrorMessage != nil }
@@ -16,20 +18,17 @@ struct AgentSourcesSection: View {
         VStack(alignment: .leading, spacing: AgentsPageLayout.labelToCard) {
             LibrarySectionLabel(text: "What agents can see", trailing: viewModel.filteredSourcesBadge)
 
-            HStack(alignment: .top, spacing: AgentsPageLayout.cardGap) {
-                meetingsCard
-                dictationsCard
-                writingCard
+            Grid(alignment: .topLeading, horizontalSpacing: AgentsPageLayout.cardGap, verticalSpacing: AgentsPageLayout.cardGap) {
+                GridRow {
+                    meetingsCard
+                    liveMeetingCard
+                }
+                GridRow {
+                    dictationsCard
+                    writingCard
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
-
-            if viewModel.hasLoadedSources, viewModel.sources.meetings,
-               liveSharingID.flatMap(UUID.init(uuidString:)) != nil {
-                Text("Agents can also read live meetings. Turning off Meetings turns off live sharing too.")
-                    .font(LibraryTokens.meta)
-                    .foregroundStyle(LibraryTokens.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
 
             writingFollowUp
         }
@@ -39,7 +38,7 @@ struct AgentSourcesSection: View {
 
     private var meetingsCard: some View {
         SourceCard(
-            title: "Meetings",
+            title: "Recorded Meetings",
             dotColor: LibraryTokens.meetingsStream,
             content: presentation(.meetings, enabled: viewModel.sources.meetings, facts: viewModel.meetingFacts),
             isOn: Binding(
@@ -56,6 +55,29 @@ struct AgentSourcesSection: View {
                 hasLoadedSnapshot: snapshotLoaded
             ),
             onShowFiles: { viewModel.showFiles(for: .meetings) }
+        )
+    }
+
+    private var liveMeetingCard: some View {
+        let sharing = captionsEnabled && liveSharingID.flatMap(UUID.init(uuidString:)) != nil
+        let caption = captionsEnabled
+            ? "Agents may send live words to their provider, even for calls you discard."
+            : "First turn on Real-time meeting transcription in Settings → Advanced → Meeting recording options."
+        return SourceCard(
+            title: "Live Meeting",
+            dotColor: LibraryTokens.meetingsStream,
+            content: .init(headline: sharing ? "On" : "Off", caption: caption),
+            isOn: Binding(
+                get: { sharing },
+                set: { NotchIslandPreferences.setSharesLiveTranscript($0) }
+            ),
+            toggleEnabled: captionsEnabled,
+            toggleIdentifier: "transcripted.settings.agent.source.live-meeting",
+            toggleLabel: "Allow connected agents to read live meetings",
+            showsFilesAction: false,
+            showFilesIdentifier: "",
+            help: "Turning off Live Meeting stops new reads. It can’t take back words already sent.",
+            onShowFiles: {}
         )
     }
 
@@ -228,6 +250,7 @@ private struct SourceCard: View {
     @Binding var isOn: Bool
     let toggleEnabled: Bool
     let toggleIdentifier: String
+    var toggleLabel: String? = nil
     let showsFilesAction: Bool
     let showFilesIdentifier: String
     let help: String
@@ -253,7 +276,7 @@ private struct SourceCard: View {
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .disabled(!toggleEnabled)
-                        .accessibilityLabel("Include \(title) in AI search")
+                        .accessibilityLabel(toggleLabel ?? "Include \(title) in AI search")
                         .accessibilityIdentifier(toggleIdentifier)
                 }
 

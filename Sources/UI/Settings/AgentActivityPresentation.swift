@@ -119,7 +119,13 @@ enum AgentActivityPresentation {
     }
 
     static func detail(for entry: AgentActivityEntry) -> String? {
-        if entry.blocked { return "Blocked: that source is off" }
+        if entry.blocked {
+            switch entry.tool {
+            case "live_transcript": return "Blocked: check Live Meeting, or Recorded Meetings for a finished call"
+            case "read_meeting", "list_meetings": return "Blocked: Recorded Meetings is off"
+            default: return "Blocked: check What agents can see"
+            }
+        }
         if entry.failed { return "Didn't go through" }
         guard let total = entry.resultCount else { return nil }
         // A read's title already says what it read.

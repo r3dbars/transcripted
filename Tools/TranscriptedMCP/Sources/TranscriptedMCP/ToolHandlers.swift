@@ -67,18 +67,15 @@ func dispatchToolCall(
             switch params.name {
             case "list_meetings":
                 guard sources.meetings else {
-                    return turnedOff("Meetings are turned off in Transcripted › Agent.")
+                    return turnedOff("Recorded Meetings are turned off in Transcripted › Agents → What agents can see.")
                 }
                 return try handleListMeetings(params: params, index: index, meetingDirs: directories.meetingDirs, time: time)
             case "read_meeting":
                 guard sources.meetings else {
-                    return turnedOff("Meetings are turned off in Transcripted › Agent.")
+                    return turnedOff("Recorded Meetings are turned off in Transcripted › Agents → What agents can see.")
                 }
                 return try handleReadMeeting(params: params, meetingDirs: directories.meetingDirs, time: time)
             case "live_transcript":
-                guard sources.meetings else {
-                    return turnedOff("Meetings are turned off in Transcripted › Agents.")
-                }
                 return handleLiveTranscript(
                     params: params, reader: liveReader(), meetingsFolder: directories.meetingsDir,
                     time: time, turnedOff: turnedOff
@@ -137,7 +134,7 @@ func dispatchToolCall(
                 )
             case "who_is":
                 guard sources.meetings else {
-                    return turnedOff("Meetings are turned off in Transcripted › Agent.")
+                    return turnedOff("Recorded Meetings are turned off in Transcripted › Agents → What agents can see.")
                 }
                 return try handleWhoIs(params: params, index: index)
             case "add_dictionary_words":

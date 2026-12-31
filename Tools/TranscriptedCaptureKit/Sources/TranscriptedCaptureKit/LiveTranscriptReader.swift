@@ -7,9 +7,9 @@ public enum LiveTranscriptError: LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .disabled:
-            return "Live sharing is off. Turn on Real-time meeting transcription and Allow connected agents to read live meetings in Transcripted."
+            return "Live sharing is off. Turn on Real-time meeting transcription in Settings → Advanced → Meeting recording options, then Live Meeting in Agents → What agents can see."
         case .meetingsDisabled:
-            return "Meetings access is off or unavailable. Check Transcripted’s agent source settings."
+            return "Check Recorded Meetings in Agents → What agents can see. The saved meeting is off or source settings are unavailable."
         case .unavailable:
             return "No shared live transcript is available for this session. Don’t substitute another meeting."
         case .invalidSession:
@@ -85,6 +85,7 @@ public struct LiveTranscriptReader: Sendable {
             var text = ""
             var finalName: String?
             if snapshot.status == .final {
+                _ = try permission(requiresRecording: true)
                 finalName = try verifiedFilename(snapshot, in: meetingsFolder)
             } else {
                 guard let log else { throw LiveTranscriptError.unavailable }
@@ -92,7 +93,7 @@ public struct LiveTranscriptReader: Sendable {
             }
             // Recheck after disk reads, including a potentially slow saved
             // library. A revoke, decline, crash or new grant invalidates this read.
-            guard try permission() == grant else { throw LiveTranscriptError.disabled }
+            guard try permission(requiresRecording: snapshot.status == .final) == grant else { throw LiveTranscriptError.disabled }
             try requireOwner(lease)
             let more = finalName == nil && end < snapshot.length
             return LiveTranscriptPage(
@@ -110,8 +111,9 @@ public struct LiveTranscriptReader: Sendable {
         }
     }
 
-    private func permission() throws -> UUID {
-        guard LiveTranscriptAccess.meetingsAllowed(supportRoot) else { throw LiveTranscriptError.meetingsDisabled }
+    private func permission(requiresRecording: Bool = false) throws -> UUID {
+        guard let recorded = LiveTranscriptAccess.recordedMeetingsEnabled(supportRoot),
+              !requiresRecording || recorded else { throw LiveTranscriptError.meetingsDisabled }
         guard let grant = consent() else { throw LiveTranscriptError.disabled }
         return grant
     }

@@ -132,7 +132,7 @@ final class SearchSourcesAndInspectTests: XCTestCase {
         // Dictations only: meetings don't leak through who_is, read_meeting,
         // a read_dictation probe, or an empty mixed search.
         let dictationsOnly = MCPSearchSourcesConfig(meetings: false, dictations: true, writing: false)
-        let meetingsOff = "Meetings are turned off in Transcripted › Agent."
+        let meetingsOff = "Recorded Meetings are turned off in Transcripted › Agents → What agents can see."
 
         XCTAssertTrue(
             call("who_is", ["speaker": .string("Alice")], index: index, sources: dictationsOnly).contains(meetingsOff)

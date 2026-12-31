@@ -316,9 +316,6 @@ final class SearchSettingsViewModel: ObservableObject {
     func setMeetingsEnabled(_ enabled: Bool) {
         guard hasLoadedSources else { return }
         guard sources.meetings != enabled else { return }
-        // Withdraw live access before the background save. Turning the source
-        // back on only restores saved meetings until the person opts in again.
-        if !enabled { NotchIslandPreferences.setSharesLiveTranscript(false, userDefaults: userDefaults) }
         sources.meetings = enabled
         persistSourcesAndUpdateUI(turnedOnKind: enabled ? "meeting" : nil)
     }
@@ -508,17 +505,6 @@ final class SearchSettingsViewModel: ObservableObject {
             .store(in: &cancellables)
     }
 
-    /// The live switch in Advanced uses the same stricter check as the reader,
-    /// serialized behind any earlier edits in Agent.
-    static func liveMeetingsAllowed() async -> Bool {
-        await withCheckedContinuation { continuation in
-            sourcesSaveQueue.async {
-                let root = FileManager.default.transcriptedAppSupportRootURL
-                continuation.resume(returning: LiveTranscriptAccess.meetingsAllowed(root))
-            }
-        }
-    }
-
     private func loadPersistedSources() {
         guard isActive else { return }
         let root = supportRoot
@@ -597,7 +583,7 @@ final class SearchSettingsViewModel: ObservableObject {
             ?? TranscriptedStoragePreferences.customCaptureLibraryURL()
             ?? supportRoot.appendingPathComponent("captures", isDirectory: true)
         let folders = [
-            ("meeting", "Meetings", FileManager.meetingsDirectory(in: root)),
+            ("meeting", "Recorded Meetings", FileManager.meetingsDirectory(in: root)),
             ("dictation", "Dictations", FileManager.dictationsDirectory(in: root)),
             ("writing", "Writing", FileManager.writingDirectory(in: root)),
         ]

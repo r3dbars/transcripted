@@ -33,8 +33,9 @@ runs.
 
 ## During a meeting
 
-Turn on **Real-time meeting transcription** and **Allow connected agents to
-read live meetings** in Transcripted. Meetings must also be enabled in Agents.
+Turn on **Real-time meeting transcription** in **Settings → Advanced → Meeting recording options**.
+Then enable **Live Meeting** in **Agents → What agents can see** (off by default).
+**Recorded Meetings** separately controls access to the saved meeting and its final filename.
 Restart the connected client after installing a new helper.
 
 For “summarize the call so far”, call `live_transcript` with `{}`. Keep the
