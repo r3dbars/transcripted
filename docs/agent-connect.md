@@ -193,6 +193,9 @@ CLI="/Applications/Transcripted.app/Contents/Helpers/transcripted-cli"
 # plain text to stdout — "just give me the words"
 "$CLI" transcribe ~/Downloads/talk.mp4
 
+# override the app’s Voice model for this run
+"$CLI" transcribe interview.m4a --model cohere-nano
+
 # a folder of downloaded videos, one .txt per file
 "$CLI" transcribe ~/Downloads/videos/*.mp4 --output-dir ~/Downloads/transcripts
 
@@ -201,13 +204,10 @@ CLI="/Applications/Transcripted.app/Contents/Helpers/transcripted-cli"
 "$CLI" transcribe talk.mov --srt --output talk.srt
 ```
 
-If you're building from source instead, run `bash build-deps.sh` and `cd Tools/TranscriptedCLI && TRANSCRIPTEDCLI_ENABLE_TRANSCRIPTION=1 swift build -c release` to produce `./.build/release/transcripted-cli`.
-
-Everything runs locally. The CLI reuses the Parakeet models the Transcripted
-app already has — the installed app bundle first, then the shared
-`~/Library/Application Support/FluidAudio/Models/` cache — and only downloads
-them (~600MB, one time) when neither exists. See
-`Tools/TranscriptedCLI/README.md` for the full command reference.
+Both `transcribe` and `import-audio` use the app’s Voice model, or Parakeet
+when no model is selected. Install the model in Transcripted first. The CLI
+prints the model it loaded to stderr. See the [CLI guide](../Tools/TranscriptedCLI/README.md#choose-a-speech-model)
+for supported names and build instructions.
 
 ## Fallback Only: Web Chat
 

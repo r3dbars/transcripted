@@ -31,7 +31,7 @@ actor TinyASREngine {
         tinylid_free(lid)
     }
 
-    static func load(progress: @escaping @Sendable (Double) -> Void) async throws -> TinyASREngine {
+    static func load(allowDownload: Bool = true, progress: @escaping @Sendable (Double) -> Void) async throws -> TinyASREngine {
         let folder = FileManager.default.transcriptedAppSupportRootURL.appendingPathComponent("cache/tinyasr")
         func store(_ name: String, _ bytes: Int64, _ hash: String) -> PinnedModelStore {
             let asset = PinnedModelAsset(
@@ -50,7 +50,11 @@ actor TinyASREngine {
         var done: Int64 = 0
         for item in stores {
             try Task.checkCancellation()
-            try await item.download { [done] received, _ in progress(Double(done + received) / total) }
+            if allowDownload {
+                try await item.download { [done] received, _ in progress(Double(done + received) / total) }
+            } else if !item.isInstalled {
+                throw PinnedModelFailure.invalidModel
+            }
             done += item.asset.expectedBytes
             progress(Double(done) / total)
         }

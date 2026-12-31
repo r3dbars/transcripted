@@ -39,21 +39,51 @@ CLI="/Applications/Transcripted.app/Contents/Helpers/transcripted-cli"
 Replace the app path if you keep it elsewhere. The full helper reports
 `{"diarization":true,"meetingImport":true,"mode":"meeting","transcription":true}`.
 `build-info` reads only compiled capabilities: it does not load models, access
-recordings, or make network requests. For `transcribe` and `import-audio`, model
-resolution checks explicit model directories first, then the containing app's
-bundled models, standard installed-app locations, and the shared FluidAudio
-cache. Moving the whole app does not require reinstalling models. Thin local
-builds may still need the cache or explicit model paths.
+recordings, or make network requests.
+
+### Choose a speech model
+
+`transcribe` and `import-audio` read the Mac app’s Voice model when the command
+starts. With no selection they use Parakeet TDT V3. A supported meeting
+language applies to both commands. To change the model for one run, pass its
+name or ID. The CLI prints the loaded model to stderr.
+
+```sh
+"$CLI" transcribe interview.wav
+"$CLI" transcribe interview.wav --model cohere-nano --json
+"$CLI" import-audio interview.wav --model "Whisper Large V3 Turbo"
+```
+
+The IDs are `parakeet-tdt-v3`, `whisper-large-v3-turbo`,
+`parakeet-ultra-experimental`, `cohere-nano`, `cohere-transcribe-2b` and
+`tinyasr`. Names ignore case. Short forms include `parakeet`, `whisper` and
+`parakeet-ultra`. A staged Parakeet folder passed with `--models-dir` selects
+that model and must agree with any explicit `--model`.
+
+Install speech models in Transcripted Settings first. The CLI checks locally
+and exits with an error if one is missing. Ultra requires a local conversion.
+Parakeet checks the containing app, installed apps and shared FluidAudio cache.
+`import-audio --no-download` also prevents diarization downloads.
+
+Cohere provides text without word timings, so JSON and SRT use one segment
+spanning the file. JSON confidence is zero when the engine provides no score.
+
+### Build from source
 
 To build from source instead, use an Apple Silicon Mac with Xcode and macOS 26+
 (the shared meeting pipeline's minimum):
 
 ```sh
 bash build-deps.sh
+bash scripts/entrypoints/lib/build-tinyasr.sh
 TRANSCRIPTEDCLI_ENABLE_MEETING_IMPORT=1 swift build --package-path Tools/TranscriptedCLI
 CLI="$PWD/Tools/TranscriptedCLI/.build/debug/transcripted-cli"
 "$CLI" import-audio "/path/to/voice memo.m4a" --no-download
 ```
+
+Whisper requires the meeting build. TinyASR also requires its Rust archive
+at build time. Cohere uses the native runtime beside the bundled CLI or, for
+a standalone build, in `/Applications/Transcripted.app`.
 
 The basic `transcribe`, `diarize`, and retrieval commands remain available;
 their existing macOS 14 build modes and output shapes are unchanged. `diarize`
@@ -146,9 +176,7 @@ This behavior does not establish compatibility with any particular NAS or SMB
 server. Direct publication still requires filesystem support and validation on a
 scratch share.
 
-The command uses Parakeet v3's multilingual automatic transcription, not the
-app's selected Whisper model or explicit language picker. It does not claim a
-detected language code. Files need at least two seconds of decodable audio and
+The command does not claim a detected language code. Files need at least two seconds of decodable audio and
 actual speech. AVFoundation-supported audio and audio-bearing MP4/MOV work;
 unsupported WebM/MKV need conversion. Whole-file processing uses memory
 proportional to duration; split very long recordings if memory is constrained.

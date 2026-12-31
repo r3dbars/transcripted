@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 import Synchronization
-#if canImport(TranscriptedCore)
+#if !TRANSCRIPTEDCLI_WITH_TRANSCRIPTION && canImport(TranscriptedCore)
 import TranscriptedCore
 #endif
 
@@ -91,6 +91,7 @@ actor CohereNanoEngine {
 
     private let stores: [CohereModelVariant: PinnedModelStore]
     private var loadedSession: (variant: CohereModelVariant, session: Session)?
+    #if !TRANSCRIPTEDCLI_WITH_TRANSCRIPTION
     /// Prepares in flight per variant. Removal of a variant waits until none is
     /// running for that variant.
     private var preparesInFlight: [CohereModelVariant: Int] = [:]
@@ -98,6 +99,7 @@ actor CohereNanoEngine {
     /// claimed or asked to load. A removal checked on the main actor and then
     /// queued behind other work here only deletes if none of that happened.
     private nonisolated let useEpochs = Mutex<[CohereModelVariant: UInt64]>([:])
+    #endif
 
     init() {
         let root = FileManager.default.transcriptedAppSupportRootURL
@@ -123,6 +125,11 @@ actor CohereNanoEngine {
         store(for: variant).isInstalled
     }
 
+    #if TRANSCRIPTEDCLI_WITH_TRANSCRIPTION
+    func loadInstalled(_ variant: CohereModelVariant) throws {
+        _ = try residentSession(for: variant)
+    }
+    #else
     /// Model plus any partial download.
     nonisolated func bytesOnDisk(_ variant: CohereModelVariant) -> Int64 {
         store(for: variant).bytesOnDisk
@@ -198,6 +205,8 @@ actor CohereNanoEngine {
         }
     }
 
+    #endif
+
     /// `residentSession` gives the native loader a `.load-<UUID>` hard link
     /// and removes it when the load returns. A crash or force quit mid-load
     /// leaves the link, which keeps the weights' disk space after the model
@@ -258,7 +267,9 @@ actor CohereNanoEngine {
         // verified inode while it loads. The loaded model owns its mapping.
         let weights = try store.openVerifiedModel()
         defer { try? weights.close() }
+        #if !TRANSCRIPTEDCLI_WITH_TRANSCRIPTION
         removeStaleLoadLinks(for: variant)
+        #endif
         let staged = store.modelDirectory.appendingPathComponent(".load-" + UUID().uuidString)
         try FileManager.default.linkItem(at: store.modelURL, to: staged)
         defer { try? FileManager.default.removeItem(at: staged) }
@@ -304,7 +315,15 @@ actor CohereNanoEngine {
         private let resetCancelFunction: Signal
 
         init(weights: URL, variant: CohereModelVariant) throws {
+            #if TRANSCRIPTEDCLI_WITH_TRANSCRIPTION
+            // A packaged helper uses only its own sibling library. A standalone
+            // CLI can use the runtime from the system installation.
+            let contents = CLIModelPaths.containingAppContents()
+                ?? URL(fileURLWithPath: "/Applications/Transcripted.app/Contents")
+            let helpers = contents.appendingPathComponent("Helpers")
+            #else
             let helpers = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers", isDirectory: true)
+            #endif
             guard let library = dlopen(helpers.appendingPathComponent("libTranscriptedCohereNano.dylib").path,
                                        RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE)
             else { throw Failure.unavailable(variant) }

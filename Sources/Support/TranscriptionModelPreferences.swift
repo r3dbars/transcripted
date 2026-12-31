@@ -336,7 +336,7 @@ enum TranscriptionModelVisibilityPolicy {
 enum TranscriptionModelPreferences {
     static let defaultModel: TranscriptionModelChoice = .parakeetTDTv3
 
-    private static let preferredModelKey = "transcription-model-preference"
+    static let preferredModelKey = "transcription-model-preference"
     private static let migratedNanoDictationKey = "transcription-migrated-nano-dictation"
     static let migratedFromParakeetV2Key = "transcription-migrated-from-parakeet-v2"
 

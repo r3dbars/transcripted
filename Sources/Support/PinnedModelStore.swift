@@ -231,7 +231,7 @@ final class PinnedModelStore: @unchecked Sendable {
     /// An open read handle on the installed model, verified against the pin.
     /// The helper reads the model through this handle, so it gets the inode
     /// that was hashed, not whatever the path points at later. A file that
-    /// fails the check is deleted.
+    /// fails the check is deleted only by the app, which can repair it.
     func openVerifiedModel() throws -> FileHandle {
         guard let handle = FileHandle(forReadingAtPath: modelURL.path) else {
             throw PinnedModelFailure.invalidModel
@@ -246,7 +246,9 @@ final class PinnedModelStore: @unchecked Sendable {
         guard result == .valid else {
             try? handle.close()
             lock.withLock { verifiedFingerprint = nil }
+            #if !TRANSCRIPTEDCLI_WITH_TRANSCRIPTION
             try? FileManager.default.removeItem(at: modelURL)
+            #endif
             throw result == .checksumMismatch ? PinnedModelFailure.checksumMismatch : .invalidModel
         }
         lock.withLock { verifiedFingerprint = fingerprint }

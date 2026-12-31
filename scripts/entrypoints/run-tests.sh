@@ -537,6 +537,7 @@ APP_SOURCES=(
     "Sources/Speech/SpeechTimedToken.swift"
     "Sources/Speech/TinyASROutput.swift"
     "Sources/TranscriptedCore/Pipeline/SpeechSegmentPacking.swift"
+    "Sources/Speech/ParakeetLocalModelPolicy.swift"
     "Sources/Speech/ParakeetModelInitDiagnostics.swift"
     "Sources/Speech/ParakeetModelState.swift"
     "Sources/Speech/WhisperCachedModelPolicy.swift"

@@ -1,9 +1,9 @@
 import Darwin
 import Foundation
 
-/// Process-wide stdout routing is intentionally confined to the single import
-/// command. Third-party inference libraries can print outside our logging API.
-final class ImportAudioStandardOutput {
+/// Keep third-party inference diagnostics out of transcripts and JSON. Each
+/// command owns stdout until it finishes writing its results.
+final class CLIInferenceStandardOutput {
     private var descriptor: Int32
 
     init() throws {

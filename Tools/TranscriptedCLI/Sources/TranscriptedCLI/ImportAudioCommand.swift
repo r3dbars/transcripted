@@ -11,10 +11,10 @@ struct ImportAudio: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "import-audio",
         abstract: "Transcribe and diarize a file into the Transcripted meeting library.",
-        discussion: "Uses local Parakeet v3 and the app's diarization engine (Nemotron by default; pyannote stays available). Never records audio or deletes the input. "
+        discussion: "Uses the app's voice model and diarization engine (Nemotron by default; pyannote stays available). Never records audio or deletes the input. "
             + "Recognizes eligible saved speakers from a read-only snapshot of the app's active voiceprint database; does not learn new people. "
             + "Says on stderr why each numbered speaker stayed numbered. "
-            + "Does not use the app's Whisper/language selection. Repeated imports create distinct captures."
+            + "Repeated imports create distinct captures."
     )
 
     @Argument(help: "Existing audio or video file (WAV, M4A, MP3, AIFF, MP4, MOV, ...).")
@@ -47,7 +47,10 @@ struct ImportAudio: AsyncParsableCommand {
     @Flag(name: .long, help: "Also name a speaker held back only by confirmation count and/or a similarity below the silent-naming bar but above the model's invitee/suggest floor, when the top match also beats the runner-up by the model's invitee margin, written as \"Name (likely)\". Off by default. Never a confirmed identity.")
     var nameLikelySpeakers = false
 
-    @Option(name: .long, help: "Path to a complete Parakeet TDT v3 model directory, or a flat Nemotron diarizer directory (same as diarize --models-dir).")
+    @Option(name: .long, help: CLISpeechSelection.help)
+    var model: String?
+
+    @Option(name: .long, help: "Use a staged Parakeet TDT v3 or Parakeet Ultra folder instead of the app selection, or supply a flat Nemotron diarizer directory.")
     var modelsDir: String?
 
     @Option(name: .long, help: "Path to a complete pyannote or Nemotron diarization model directory.")
@@ -60,6 +63,7 @@ struct ImportAudio: AsyncParsableCommand {
     var json = false
 
     mutating func validate() throws {
+        if let model { _ = try CLISpeechSelection.parse(model) }
         #if TRANSCRIPTEDCLI_WITH_MEETING_IMPORT
         guard Self.speakerEmbedderChoices.contains(speakerEmbedder) else {
             throw ValidationError("--speaker-embedder must be " + Self.speakerEmbedderChoices.joined(separator: ", ") + ".")
@@ -93,7 +97,7 @@ struct ImportAudio: AsyncParsableCommand {
         #if TRANSCRIPTEDCLI_WITH_MEETING_IMPORT
         // Core/library diagnostics must never pollute JSON stdout or the app log.
         setenv("TRANSCRIPTED_DISABLE_FILE_LOGGER", "1", 1)
-        let stdout = try ImportAudioStandardOutput()
+        let stdout = try CLIInferenceStandardOutput()
         defer { stdout.restore() }
         let operation = Task { try await MeetingImportWorkflow.run(self) }
         let signals = ImportAudioSignals { operation.cancel() }
