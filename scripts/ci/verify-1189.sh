@@ -27,7 +27,8 @@ rev=$(plutil -extract TranscriptedBuildRevision raw "$plist")
 echo "Candidate revision $rev"
 ditto -x -k "$b/Transcripted-1.1.89.dSYM.zip" "$PWD"
 uuid=$(dwarfdump --uuid "$app/Contents/MacOS/Transcripted" | awk '/^UUID:/{print $2}')
-test -n "$uuid" && test "$uuid" = "$(dwarfdump --uuid Transcripted.app.dSYM | awk '/^UUID:/{print $2}')"
+test -n "$uuid"
+test "$uuid" = "$(dwarfdump --uuid Transcripted.app.dSYM | awk '/^UUID:/{print $2}')"
 echo "App dSYM UUID $uuid"
 for tool in transcripted-cli transcripted-mcp; do
   echo "$tool UUID $(dwarfdump --uuid "$app/Contents/Helpers/$tool" | awk '/^UUID:/{print $2}')"
