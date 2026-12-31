@@ -51,9 +51,11 @@ hosted `macos-26`. Fork PRs always stay hosted.
 
 ## UI walkthrough
 
-`ui-walkthrough` downloads the app from `app-build`, runs
-`scripts/ci/ui-walkthrough.sh`, uploads screenshots, a short video when Screen
-Recording TCC allows it, and `hardware-gaps.md`. It comments on same-repo PRs.
+`ui-walkthrough` downloads a `ditto --keepParent` zip of the app from
+`app-build` (`scripts/ci/stage-ci-app.sh` — a raw `.app` upload would flatten
+to `build/Contents` and miss the bundle), runs `scripts/ci/ui-walkthrough.sh`,
+uploads screenshots, a short video when Screen Recording TCC allows it, and
+`hardware-gaps.md`. It comments on same-repo PRs.
 Incomplete rows are hardware or TCC, not a red `build-and-test` unless the
 app failed to launch or isolation was missing.
 

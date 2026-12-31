@@ -38,6 +38,11 @@ fi
 
 if [ ! -d "$APP" ]; then
     echo "ui-walkthrough: missing app bundle $APP" >&2
+    ls -la "$(dirname "$APP")" >&2 || true
+    exit 1
+fi
+if [ ! -x "$APP/Contents/MacOS/Transcripted" ]; then
+    echo "ui-walkthrough: app binary missing or not executable in $APP" >&2
     exit 1
 fi
 

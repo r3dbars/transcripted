@@ -94,10 +94,11 @@ jobs:
             echo "::error::Launch smoke report build/launch-ui-smoke.json was not written; launch smoke must run in CI."
             exit 1
           fi
+          bash scripts/ci/stage-ci-app.sh pack build/Transcripted.app build/Transcripted-ci-app.zip
       - uses: actions/upload-artifact@v4
         with:
           name: transcripted-app
-          path: build/Transcripted.app
+          path: build/Transcripted-ci-app.zip
           if-no-files-found: error
           retention-days: 3
 
@@ -121,6 +122,7 @@ jobs:
         run: |
           . scripts/ci/prepare-macos-ci.sh
           _transcripted_prepare_macos_ci
+          bash scripts/ci/stage-ci-app.sh unpack build/Transcripted-ci-app.zip build
           bash scripts/ci/ui-walkthrough.sh --app build/Transcripted.app --out build/ui-walkthrough
       - uses: actions/upload-artifact@v4
         if: always()
@@ -180,6 +182,7 @@ jobs:
           python3 scripts/ci/pick-ci-runner.py --self-test
           python3 scripts/ops/native-smoke-isolation.py --self-test
           python3 scripts/ci/comment-ui-walkthrough.py --self-test
+          bash scripts/ci/stage-ci-app.sh --self-test
           bash scripts/ci/grok-build-runner.sh --self-test
           bash scripts/ci/mac-runner.sh self-test
           python3 scripts/release/mark-appcast-critical.py --self-test
