@@ -178,7 +178,7 @@ final class MeetingSTTAdapter: ObservableObject, SpeechToTextEngine {
     /// skips the scan.
     var usesRepresentativeLanguageSamples: Bool {
         let model = activeJobModel ?? preparedModel ?? router.selectedMeetingModel
-        return model.isWhisper || model.isCohere
+        return model.supportsMeetingLanguageChoice
     }
 
     func resolveLanguage(

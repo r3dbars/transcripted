@@ -85,7 +85,12 @@ build_app_swiftc_args() {
         module_flags+=("-I$dir")
     done
 
+    bash scripts/entrypoints/lib/build-tinyasr.sh || return 1
+
     APP_SWIFTC_LINK_ARGS=(
+        -IVendor/TinyASR/include
+        build/tinyasr/aarch64-apple-darwin/release/libtinyasr.a
+        -lz
         -framework AVFoundation
         -framework AppKit
         -framework SwiftUI
@@ -133,6 +138,9 @@ build_app_swiftc_args() {
         -not -path 'Sources/TranscriptedWriting/Core/*' \
         -not -path 'Sources/TranscriptedKeyboard/*' \
         -print0 | sort -z)
+
+    # The CLI and app share the same long-form Parakeet inference path.
+    APP_SOURCE_FILES+=("Tools/TranscriptedCLI/Sources/TranscriptedCLI/ParakeetLongAudio.swift")
 
     # These CaptureKit files are shared with the MCP helper and the CLI; the
     # app compiles the same files into its own module.

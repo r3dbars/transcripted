@@ -535,6 +535,7 @@ APP_SOURCES=(
     "Sources/Speech/DictationMuffleMachine.swift"
     "Sources/Speech/DictationSessionTypes.swift"
     "Sources/Speech/SpeechTimedToken.swift"
+    "Sources/Speech/TinyASROutput.swift"
     "Sources/TranscriptedCore/Pipeline/SpeechSegmentPacking.swift"
     "Sources/Speech/ParakeetModelInitDiagnostics.swift"
     "Sources/Speech/ParakeetModelState.swift"

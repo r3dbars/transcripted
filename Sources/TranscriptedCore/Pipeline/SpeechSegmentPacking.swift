@@ -114,10 +114,10 @@ struct SpeechSegmentBatcher<Item> {
     }
 
     /// Adds a segment and returns every batch that is now complete.
-    mutating func add(_ item: Item, samples: [Float]) -> [[Entry]] {
+    mutating func add(_ item: Item, samples: [Float], standalone: Bool = false) -> [[Entry]] {
         var ready: [[Entry]] = []
         let entry = Entry(item: item, samples: samples)
-        guard samples.count <= windowSamples else {
+        guard !standalone, samples.count <= windowSamples else {
             ready += finish()
             ready.append([entry])
             return ready

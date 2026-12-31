@@ -197,9 +197,10 @@ Your saved meetings and dictations stay untouched. To delete all local app state
 
 ## Build and contribute
 
-Transcripted is a native Swift macOS app. Building from source requires an Apple Silicon Mac on macOS 26+ with Xcode 26+.
+Transcripted is a native Swift macOS app. Building from source requires an Apple Silicon Mac on macOS 26+ with Xcode 26+ and [rustup](https://rustup.rs) for the statically linked TinyASR engine.
 
 ```bash
+rustup toolchain install 1.99.0 --profile minimal
 bash build-deps.sh
 bash build.sh --no-open
 bash check.sh
