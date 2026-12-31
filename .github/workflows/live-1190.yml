@@ -1,0 +1,24 @@
+name: Verify Transcripted 1.1.90 distribution
+on:
+  push:
+    branches: [qa/transcripted-1190-live]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 0d8648e78da143aa7b329391e2f344c654f15a88
+          persist-credentials: false
+      - name: Check live release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/release/verify-sparkle-release.sh 1.1.90
+          bash scripts/release/update-cask.sh 1.1.90
+          ruby -c Casks/transcripted.rb
+          shasum -a 256 Casks/transcripted.rb
+          git diff -- Casks/transcripted.rb
