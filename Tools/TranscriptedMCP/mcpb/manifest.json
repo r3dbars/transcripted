@@ -28,7 +28,7 @@
   "tools": [
     { "name": "list_meetings", "description": "List saved meetings, newest first, with speakers, duration and word count." },
     { "name": "read_meeting", "description": "Read a meeting transcript, paged for long meetings." },
-    { "name": "live_transcript", "description": "Read the provisional transcript of a shared meeting and follow it to its saved transcript." },
+    { "name": "live_transcript", "description": "Read provisional words with Agents → What agents can see → Live Meeting enabled. Recorded Meetings allows the final handoff." },
     { "name": "list_dictations", "description": "List dictation days with entry counts, apps and entry titles." },
     { "name": "read_dictation", "description": "Read a dictation day or a single entry." },
     { "name": "list_writing", "description": "List writing days with entry counts, apps and entry titles." },
