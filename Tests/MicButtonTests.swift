@@ -2,6 +2,7 @@
 // Taps on a wireless mic's button: how they're counted, what each count does,
 // which devices are offered, and when a dictation can be undone.
 
+import ApplicationServices
 import Carbon
 import Foundation
 
@@ -217,16 +218,22 @@ func testMicButton() {
     }
 
     runSuite("Mic button — undo only touches the dictation it's about") {
+        let field = AXUIElementCreateApplication(getpid())
         func canUndo(
             outcome: TextPasteOutcome = .pasted, sent: Bool = false, undone: Bool = false, target: Int32? = 42,
-            front: Int32 = 42, inputCount: UInt32 = 100
+            front: Int32 = 42, inputCount: UInt32 = 100, confirmed: Bool = true,
+            focusedPID: pid_t = 42, moved: Bool = false
         ) -> Bool {
             DictationDeliveredTake(
                 sessionID: UUID(), target: DictationPasteTarget(processIdentifier: target, bundleIdentifier: nil),
-                confirmedField: nil, insertion: .init(outcome), sent: sent, inputCount: 100, undone: undone
-            ).canUndo(frontmostPID: front, inputCount: inputCount)
+                confirmedField: confirmed ? field : nil, insertion: .init(outcome), sent: sent, inputCount: 100, undone: undone
+            ).canUndo(frontmostPID: front, inputCount: inputCount, focusedPID: focusedPID,
+                      focusedField: moved ? AXUIElementCreateSystemWide() : field)
         }
         assertTrue(canUndo())
+        assertFalse(canUndo(moved: true), "focus advanced without a click in the same app")
+        assertFalse(canUndo(confirmed: false), "no field was confirmed at paste time")
+        assertFalse(canUndo(focusedPID: 7), "the focused element belongs to another app")
         assertFalse(canUndo(inputCount: 101), "one key or click since: ⌘Z would undo that")
         assertFalse(canUndo(front: 7), "another app is in front")
         assertFalse(canUndo(outcome: .likelyPasted), "a clipboard read alone must not authorize Undo of an unrelated edit")
@@ -269,11 +276,16 @@ func testMicButton() {
 
         // A mic paired over Bluetooth can describe itself some other way first.
         let paired = MicButtonHID.candidates([
-            interface(0x2CA3, 0xB00D, "Mic", page: 0x0B, usage: 5, keyboard: true),
+            interface(0x2CA3, 0xB00D, "Mic", page: 0x0B, usage: 5),
+            interface(0x2CA3, 0xB010, "Keyboard", keyboard: true),
             interface(0x2CA3, 0xB00E, "Not a button", page: 0xFF00, consumer: false),
             interface(0x2CA3, 0xB00F, "No volume keys", usages: [0xE2]),
         ])
         assertEqual(paired.map(\.productID), [0xB00D])
+        let keyboard = [interface(0x2CA3, 1, "Keyboard", keyboard: true)]
+        assertFalse(MicButtonHID.mayTake(.automatic, keyboard))
+        assertFalse(MicButtonHID.mayTake(.device(vendorID: 0x2CA3, productID: 1), keyboard))
+        assertTrue(MicButtonHID.mayTake(.device(vendorID: 0x2CA3, productID: 2), keyboard))
     }
 
     runSuite("Mic button — matches only the consumer-control interface") {

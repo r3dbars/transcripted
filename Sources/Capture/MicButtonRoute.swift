@@ -122,9 +122,13 @@ struct DictationDeliveredTake {
     /// ⌘Z undoes whatever the app did last. That is the dictation only in the
     /// app it went to, with nothing typed or clicked since the paste. A click
     /// can move to another text field without changing apps.
-    func canUndo(frontmostPID: Int32?, inputCount: UInt32) -> Bool {
+    func canUndo(frontmostPID: Int32?, inputCount: UInt32, focusedPID: pid_t, focusedField: AXUIElement?) -> Bool {
         insertion == .confirmed && !sent && !undone
             && target?.processIdentifier != nil && target?.processIdentifier == frontmostPID
             && inputCount == self.inputCount
+            && DictationAutoSendPolicy.sameDestination(
+                targetPID: target?.processIdentifier, focusedPID: focusedPID,
+                confirmedField: confirmedField, focusedField: focusedField
+            )
     }
 }

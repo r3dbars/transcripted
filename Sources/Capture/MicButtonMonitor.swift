@@ -128,10 +128,7 @@ final class MicButtonMonitor: @unchecked Sendable {
 
     /// The setting is saved by model, so look again at what's really connected.
     private func mayTake(_ choice: MicButtonChoice) -> Bool {
-        switch choice {
-        case .automatic, .device(MicButtonHID.djiVendorID, _): return true
-        case .device: return MicButtonHID.mayTake(choice, MicButtonHID.connectedInterfaces())
-        }
+        MicButtonHID.mayTake(choice, MicButtonHID.connectedInterfaces())
     }
 
     private func giveUpForNow(_ choice: MicButtonChoice, state: State) {

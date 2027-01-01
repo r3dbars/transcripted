@@ -40,18 +40,17 @@ enum MicButtonHID {
     /// Devices worth offering. While it's on, the chosen device's buttons stop
     /// reaching the Mac, so a keyboard or mouse (or a hub receiver that carries
     /// one) is never offered, and neither is a button deck, which claims to be
-    /// a consumer control but has none of these buttons. DJI makes none of
-    /// those, so its mics can describe themselves any way they like: receivers
-    /// and mics paired by themselves differ.
+    /// a consumer control but has none of these buttons. A paired DJI mic can
+    /// have a different primary usage, but the same safety checks still apply.
     static func candidates(_ interfaces: [MicButtonHIDInterface]) -> [MicButtonDevice] {
         var seen: Set<[Int]> = []
         return interfaces
             .filter {
                 guard !$0.consumerUsages.isDisjoint(with: buttonUsages) else { return false }
+                guard !$0.isBuiltIn, $0.vendorID > 0,
+                      mayTake(.device(vendorID: $0.vendorID, productID: $0.productID), interfaces) else { return false }
                 if $0.vendorID == djiVendorID { return $0.hasConsumerControl }
-                return !$0.isBuiltIn && $0.vendorID > 0
-                    && $0.primaryUsagePage == consumerPage && $0.primaryUsage == consumerControl
-                    && mayTake(.device(vendorID: $0.vendorID, productID: $0.productID), interfaces)
+                return $0.primaryUsagePage == consumerPage && $0.primaryUsage == consumerControl
             }
             .filter { seen.insert([$0.vendorID, $0.productID]).inserted }
             .map { MicButtonDevice(vendorID: $0.vendorID, productID: $0.productID, name: $0.name) }
@@ -60,8 +59,14 @@ enum MicButtonHID {
 
     /// False if any part of the chosen device types or points.
     static func mayTake(_ choice: MicButtonChoice, _ interfaces: [MicButtonHIDInterface]) -> Bool {
-        guard case let .device(vendorID, productID) = choice, vendorID != djiVendorID else { return true }
-        return !interfaces.contains { $0.vendorID == vendorID && $0.productID == productID && $0.isKeyboardOrMouse }
+        return !interfaces.contains { device in
+            guard device.isKeyboardOrMouse || device.isBuiltIn else { return false }
+            switch choice {
+            case .automatic: return device.vendorID == djiVendorID
+            case let .device(vendorID, productID):
+                return device.vendorID == vendorID && device.productID == productID
+            }
+        }
     }
 
     /// The IOKit match for a choice: only its consumer-control interface, so

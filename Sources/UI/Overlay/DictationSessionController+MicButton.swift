@@ -120,15 +120,23 @@ extension DictationSessionController {
     }
 
     func undoLastDictationFromMicButton() {
-        guard let take = lastDeliveredTake,
-              take.canUndo(frontmostPID: Self.frontmostPID, inputCount: Self.inputCount) else {
+        guard confirmAccessibilityForMicButton() else { return }
+        // An app can advance focus without a click or a new keystroke.
+        let focused = FocusedTextPasteConfirmationPolicy.boundedFocusedElement(
+            systemWide: AXUIElementCreateSystemWide()
+        )
+        var pid: pid_t = 0
+        guard let focused, AXUIElementGetPid(focused, &pid) == .success,
+              let take = lastDeliveredTake,
+              take.canUndo(frontmostPID: Self.frontmostPID, inputCount: Self.inputCount,
+                           focusedPID: pid, focusedField: focused) else {
             overlayController?.showClipboardNotice(
                 "Nothing to undo. This works right after a dictation pastes, before you type, click or send.",
                 kind: .noSpeechNote
             )
             return
         }
-        guard confirmAccessibilityForMicButton(), MicButtonKeystroke.postUndo() else { return }
+        guard MicButtonKeystroke.postUndo() else { return }
         lastDeliveredTake?.undone = true
         overlayController?.showSuccessAndDismiss(title: "Undone", recordsDictationInsertion: false)
     }
