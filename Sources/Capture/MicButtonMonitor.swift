@@ -31,7 +31,12 @@ final class MicButtonMonitor: @unchecked Sendable {
     // Only touched on `queue`.
     private var manager: IOHIDManager?
     private var openChoice: MicButtonChoice?
-    private var devices: Set<UInt> = []
+    private var devices: [UInt: IOHIDDevice] = [:]
+    private final class Discovery {
+        let monitor: MicButtonMonitor
+        init(_ monitor: MicButtonMonitor) { self.monitor = monitor }
+    }
+    private var discovery: Discovery?
     /// The last one pressed. Taps on two mics never add up.
     private var tappedDevice: UInt?
     private var edges = MicButtonEdges()
@@ -84,51 +89,34 @@ final class MicButtonMonitor: @unchecked Sendable {
             retry(choice)
             return
         }
-        guard mayTake(choice) else {
-            state = .waiting
-            retry(choice)
-            return
-        }
-        let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+        // Discovery must never seize a matching device before inspecting it.
+        let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOHIDManagerOptions.independentDevices.rawValue)
         IOHIDManagerSetDeviceMatching(manager, MicButtonHID.matching(choice) as CFDictionary)
-        IOHIDManagerSetInputValueMatchingMultiple(manager, MicButtonHID.buttonUsages.map {
-            [kIOHIDElementUsagePageKey: MicButtonHID.consumerPage, kIOHIDElementUsageKey: Int($0)]
-        } as CFArray)
-        // The cancel handler keeps self and the manager alive until IOKit is
-        // done calling back, so the unretained pointer below stays good.
-        let context = Unmanaged.passUnretained(self).toOpaque()
+        let token = Discovery(self)
+        discovery = token
+        let context = Unmanaged.passUnretained(token).toOpaque()
         IOHIDManagerRegisterDeviceMatchingCallback(manager, { context, result, _, device in
-            guard let context else { return }
-            let monitor = Unmanaged<MicButtonMonitor>.fromOpaque(context).takeUnretainedValue()
-            monitor.connected(device, opened: result == kIOReturnSuccess)
+            guard let context, result == kIOReturnSuccess else { return }
+            let token = Unmanaged<Discovery>.fromOpaque(context).takeUnretainedValue()
+            guard token === token.monitor.discovery else { return }
+            token.monitor.connected(device)
         }, context)
         IOHIDManagerRegisterDeviceRemovalCallback(manager, { context, _, _, device in
             guard let context else { return }
-            Unmanaged<MicButtonMonitor>.fromOpaque(context).takeUnretainedValue().disconnected(device)
-        }, context)
-        IOHIDManagerRegisterInputValueCallback(manager, { context, result, _, value in
-            guard let context, result == kIOReturnSuccess else { return }
-            Unmanaged<MicButtonMonitor>.fromOpaque(context).takeUnretainedValue().received(value)
+            let token = Unmanaged<Discovery>.fromOpaque(context).takeUnretainedValue()
+            guard token === token.monitor.discovery else { return }
+            token.monitor.disconnected(device)
         }, context)
         IOHIDManagerSetDispatchQueue(manager, queue)
-        IOHIDManagerSetCancelHandler(manager) { [self] in
-            withExtendedLifetime((self, manager)) {}
-        }
+        IOHIDManagerSetCancelHandler(manager) { withExtendedLifetime((token, manager)) {} }
         self.manager = manager
-        state = .waiting
-        // Seized, so a tap doesn't also change the Mac's volume.
-        let result = IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeSeizeDevice))
-        IOHIDManagerActivate(manager)
-        guard result == kIOReturnSuccess else {
-            giveUpForNow(choice, state: result == kIOReturnNotPermitted ? .needsAccess : .busy)
-            return
-        }
         openChoice = choice
-    }
-
-    /// The setting is saved by model, so look again at what's really connected.
-    private func mayTake(_ choice: MicButtonChoice) -> Bool {
-        MicButtonHID.mayTake(choice, MicButtonHID.connectedInterfaces())
+        state = .waiting
+        let result = IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
+        IOHIDManagerActivate(manager)
+        if result != kIOReturnSuccess {
+            giveUpForNow(choice, state: result == kIOReturnNotPermitted ? .needsAccess : .busy)
+        }
     }
 
     private func giveUpForNow(_ choice: MicButtonChoice, state: State) {
@@ -145,7 +133,9 @@ final class MicButtonMonitor: @unchecked Sendable {
         }
         manager = nil
         openChoice = nil
-        devices = []
+        discovery = nil
+        for device in devices.values { releaseDevice(device) }
+        devices.removeAll()
         resetTaps()
     }
 
@@ -163,25 +153,37 @@ final class MicButtonMonitor: @unchecked Sendable {
         counter = MicButtonTapCounter(mostTaps: counter.mostTaps)
     }
 
-    private func connected(_ device: IOHIDDevice, opened: Bool) {
-        guard manager != nil else { return }
-        guard opened else {
-            // Connected later, with another app already holding it.
-            if let openChoice { giveUpForNow(openChoice, state: .busy) }
+    private func connected(_ device: IOHIDDevice) {
+        guard let choice = openChoice, devices[Self.key(device)] == nil else { return }
+        let info = MicButtonHID.interface(of: device)
+        guard MicButtonHID.canOpen(info, for: choice, inventory: MicButtonHID.connectedInterfaces()) else { return }
+        let result = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeSeizeDevice))
+        guard result == kIOReturnSuccess else {
+            giveUpForNow(choice, state: result == kIOReturnNotPermitted ? .needsAccess : .busy)
             return
         }
-        if let openChoice, !mayTake(openChoice) {
-            // The same model, but this one also types or points. Let it go.
-            giveUpForNow(openChoice, state: .waiting)
-            return
-        }
-        devices.insert(Self.key(device))
+        IOHIDDeviceSetInputValueMatchingMultiple(device, MicButtonHID.buttonUsages.map {
+            [kIOHIDElementUsagePageKey: MicButtonHID.consumerPage, kIOHIDElementUsageKey: Int($0)]
+        } as CFArray)
+        IOHIDDeviceRegisterInputValueCallback(device, { context, result, _, value in
+            guard let context, result == kIOReturnSuccess else { return }
+            Unmanaged<MicButtonMonitor>.fromOpaque(context).takeUnretainedValue().received(value)
+        }, Unmanaged.passUnretained(self).toOpaque())
+        IOHIDDeviceSetDispatchQueue(device, queue)
+        IOHIDDeviceSetCancelHandler(device) { [self] in withExtendedLifetime((self, device)) {} }
+        devices[Self.key(device)] = device
+        IOHIDDeviceActivate(device)
         state = .live
     }
 
+    private func releaseDevice(_ device: IOHIDDevice) {
+        IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone))
+        IOHIDDeviceCancel(device)
+    }
+
     private func disconnected(_ device: IOHIDDevice) {
-        guard manager != nil else { return }
-        devices.remove(Self.key(device))
+        guard devices.removeValue(forKey: Self.key(device)) != nil else { return }
+        releaseDevice(device)
         // Gone mid-press: that release never comes.
         resetTaps()
         if devices.isEmpty { state = .waiting }
@@ -194,6 +196,7 @@ final class MicButtonMonitor: @unchecked Sendable {
         guard IOHIDElementGetUsagePage(element) == UInt32(MicButtonHID.consumerPage),
               MicButtonHID.buttonUsages.contains(usage) else { return }
         let device = Self.key(IOHIDElementGetDevice(element))
+        guard devices[device] != nil else { return }
         if device != tappedDevice {
             resetTaps()
             tappedDevice = device

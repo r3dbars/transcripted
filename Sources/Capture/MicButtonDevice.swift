@@ -69,6 +69,16 @@ enum MicButtonHID {
         }
     }
 
+    /// Check the callback device itself and require positive registry evidence.
+    /// A missing inventory or a sibling keyboard must never authorize a grab.
+    static func canOpen(_ device: MicButtonHIDInterface, for choice: MicButtonChoice,
+                        inventory: [MicButtonHIDInterface]) -> Bool {
+        let model = MicButtonChoice.device(vendorID: device.vendorID, productID: device.productID)
+        guard choice == model || (choice == .automatic && device.vendorID == djiVendorID),
+              candidates([device]).first?.choice == model else { return false }
+        return candidates(inventory).contains { $0.choice == model }
+    }
+
     /// The IOKit match for a choice: only its consumer-control interface, so
     /// the mic's audio is untouched.
     static func matching(_ choice: MicButtonChoice) -> [String: Int] {
@@ -101,13 +111,13 @@ enum MicButtonHID {
         var interfaces: [MicButtonHIDInterface] = []
         while case let service = IOIteratorNext(iterator), service != IO_OBJECT_NULL {
             defer { IOObjectRelease(service) }
-            guard let device = IOHIDDeviceCreate(kCFAllocatorDefault, service) else { continue }
+            guard let device = IOHIDDeviceCreate(kCFAllocatorDefault, service) else { return [] }
             interfaces.append(interface(of: device))
         }
-        return interfaces
+        return IOIteratorIsValid(iterator) != 0 ? interfaces : []
     }
 
-    private static func interface(of device: IOHIDDevice) -> MicButtonHIDInterface {
+    static func interface(of device: IOHIDDevice) -> MicButtonHIDInterface {
         func number(_ key: String) -> Int {
             (IOHIDDeviceGetProperty(device, key as CFString) as? NSNumber)?.intValue ?? 0
         }

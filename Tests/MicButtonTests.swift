@@ -283,6 +283,11 @@ func testMicButton() {
         ])
         assertEqual(paired.map(\.productID), [0xB00D])
         let keyboard = [interface(0x2CA3, 1, "Keyboard", keyboard: true)]
+        let mic = interface(0x2CA3, 1, "Mic")
+        assertFalse(MicButtonHID.canOpen(mic, for: .automatic, inventory: []))
+        assertFalse(MicButtonHID.canOpen(mic, for: .automatic, inventory: keyboard + [mic]))
+        assertFalse(MicButtonHID.canOpen(keyboard[0], for: .automatic, inventory: [mic]))
+        assertTrue(MicButtonHID.canOpen(mic, for: .automatic, inventory: [mic]))
         assertFalse(MicButtonHID.mayTake(.automatic, keyboard))
         assertFalse(MicButtonHID.mayTake(.device(vendorID: 0x2CA3, productID: 1), keyboard))
         assertTrue(MicButtonHID.mayTake(.device(vendorID: 0x2CA3, productID: 2), keyboard))
