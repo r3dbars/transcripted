@@ -78,6 +78,7 @@ final class SearchSettingsViewModel: ObservableObject {
     let writingCardModel: WritingCaptureCardModel
     private let bridge: SearchIndexBridge
     private let supportRoot: URL
+    private let userDefaults: UserDefaults
 
     private var cancellables: Set<AnyCancellable> = []
     private var sourcesLoadTask: Task<Void, Never>?
@@ -99,12 +100,14 @@ final class SearchSettingsViewModel: ObservableObject {
         writingController: WritingController,
         modelController: AgentSearchModelController? = nil,
         bridge: SearchIndexBridge? = nil,
-        supportRoot: URL = FileManager.default.transcriptedAppSupportRootURL
+        supportRoot: URL = FileManager.default.transcriptedAppSupportRootURL,
+        userDefaults: UserDefaults = .standard
     ) {
         self.modelController = modelController ?? .shared
         self.writingCardModel = WritingCaptureCardModel.shared(for: writingController)
         self.bridge = bridge ?? SearchIndexBridge.forSupportRoot(supportRoot)
         self.supportRoot = supportRoot
+        self.userDefaults = userDefaults
         self.writingCaptureEnabled = writingCardModel.isEnabled
     }
 
@@ -580,7 +583,7 @@ final class SearchSettingsViewModel: ObservableObject {
             ?? TranscriptedStoragePreferences.customCaptureLibraryURL()
             ?? supportRoot.appendingPathComponent("captures", isDirectory: true)
         let folders = [
-            ("meeting", "Meetings", FileManager.meetingsDirectory(in: root)),
+            ("meeting", "Recorded Meetings", FileManager.meetingsDirectory(in: root)),
             ("dictation", "Dictations", FileManager.dictationsDirectory(in: root)),
             ("writing", "Writing", FileManager.writingDirectory(in: root)),
         ]

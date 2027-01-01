@@ -12,6 +12,7 @@ class STTRouter: ObservableObject {
     let audioLevels: DictationAudioLevels
     let parakeetEngine: ParakeetEngine
     private let whisperEngine = WhisperEngine()
+    let tinyASR = TinyASRModel()
     let cohereNano = CohereNanoModel()
 
     /// Dictation selection (only migrated Nano opt-ins differ from `selectedMeetingModel`).
@@ -42,11 +43,17 @@ class STTRouter: ObservableObject {
         recordingModelOwnership.activeLease?.model
     }
 
+    var tinyASRRecordingHint: String? {
+        // A nil hint on an active lease means Auto-detect for that entire take.
+        if let lease = recordingModelLease { return lease.tinyASRHint }
+        return TranscriptionLanguagePreferences.tinyASRHint()
+    }
+
     var recordingModelLease: TranscriptionRecordingModelLease? {
         recordingModelOwnership.activeLease
     }
 
-    private var recordingModel: TranscriptionModelChoice {
+    var recordingModel: TranscriptionModelChoice {
         activeRecordingModel
             ?? warmupOwnership.foregroundModel(on: selectedModel.runtime)
             ?? selectedModel
@@ -125,6 +132,10 @@ class STTRouter: ObservableObject {
             }
             .store(in: &cancellables)
 
+        tinyASR.$state.sink { [weak self] state in
+            self?.refreshModelDownloadState(publishedModel: .tinyASR, publishedState: state)
+        }.store(in: &cancellables)
+
         cohereNano.$modelDownloadState
             .sink { [weak self] state in
                 guard let self else { return }
@@ -154,6 +165,7 @@ class STTRouter: ObservableObject {
             return parakeetEngine.isModelLoaded(for: .ultra)
         case .whisperLargeV3Turbo:
             return whisperEngine.isModelLoaded(for: model)
+        case .tinyASR: return tinyASR.engine != nil
         case .cohereNano:
             return cohereNano.isReady(for: .nano)
         case .cohereTranscribe2B:
@@ -187,6 +199,7 @@ class STTRouter: ObservableObject {
             parakeetEngine.teardownModel()
         case .whisperLargeV3Turbo:
             whisperEngine.cleanup()
+        case .tinyASR: tinyASR.release()
         case .cohereNano:
             cohereNano.release(variant: .nano)
         case .cohereTranscribe2B:
@@ -284,7 +297,10 @@ class STTRouter: ObservableObject {
             // the leased variant before isRecording protects that identity.
             parakeetEngine.prepareModelVariantForRecording(variant)
         }
-        let replacement = recordingModelOwnership.replace(with: resolvedModel)
+        let replacement = recordingModelOwnership.replace(
+            with: resolvedModel,
+            tinyASRHint: resolvedModel == .tinyASR ? TranscriptionLanguagePreferences.tinyASRHint() : nil
+        )
         if let replacedModel = replacement.replacedModel {
             endForegroundUse(of: replacedModel)
         }
@@ -328,6 +344,7 @@ class STTRouter: ObservableObject {
             await parakeetEngine.initialize(variant: .ultra)
         case .whisperLargeV3Turbo:
             await whisperEngine.initialize(model: model)
+        case .tinyASR: await tinyASR.initialize()
         case .cohereNano:
             await cohereNano.initialize(variant: .nano)
         case .cohereTranscribe2B:
@@ -354,6 +371,7 @@ class STTRouter: ObservableObject {
             changes = parakeetEngine.$modelDownloadState.dropFirst().map { _ in () }.eraseToAnyPublisher()
         case .whisper:
             changes = whisperEngine.$modelDownloadState.dropFirst().map { _ in () }.eraseToAnyPublisher()
+        case .tinyASR: changes = tinyASR.$state.dropFirst().map { _ in () }.eraseToAnyPublisher()
         case .cohere:
             changes = cohereNano.$modelDownloadState.dropFirst().map { _ in () }.eraseToAnyPublisher()
         }
@@ -493,6 +511,11 @@ class STTRouter: ObservableObject {
                     model: model
                 )
             }
+        case .tinyASR:
+            let hint = tinyASRRecordingHint
+            return await transcribeUsingExternalEngine(model: model, preparedRecording: preparedRecording) { [self] recording in
+                try await tinyASR.transcribe(recording.samples16k, language: hint)
+            }
         case .cohereNano, .cohereTranscribe2B:
             guard let variant = model.cohereVariant else { return nil }
             return await transcribeUsingExternalEngine(
@@ -593,10 +616,11 @@ class STTRouter: ObservableObject {
         }
         isTranscribingSavedDictation = true
         defer { isTranscribingSavedDictation = false }
-        if selectedModel.isCohere {
+        if selectedModel.isCohere || selectedModel == .tinyASR {
             let resolvedModel = beginForegroundUse(of: selectedModel)
             defer { endForegroundUse(of: resolvedModel) }
             await initializeModel(resolvedModel)
+            if resolvedModel == .tinyASR { return try await tinyASR.transcribe(samples, language: TranscriptionLanguagePreferences.tinyASRHint()) }
             if let variant = resolvedModel.cohereVariant {
                 return try await transcribeDictationWithCohere(samples, variant: variant)
             }
@@ -641,6 +665,8 @@ class STTRouter: ObservableObject {
                 model: resolvedModel,
                 languageCode: language?.languageCode
             )
+        case .tinyASR:
+            return try await tinyASR.transcribe(samples, language: language?.languageCode)
         case .cohereNano:
             return try await transcribeCohereSegment(samples, variant: .nano, language: language)
         case .cohereTranscribe2B:
@@ -655,6 +681,7 @@ class STTRouter: ObservableObject {
             return ASRConstants.maxModelSamples - ASRConstants.samplesPerEncoderFrame
         case .whisperLargeV3Turbo:
             return Self.whisperWindowSamples * WhisperMeetingBatchPolicy.windowsPerBatch
+        case .tinyASR: return 15 * 16_000
         case .parakeetUltraExperimental, .cohereNano, .cohereTranscribe2B:
             return nil
         }
@@ -689,8 +716,14 @@ class STTRouter: ObservableObject {
     ) async throws -> [SpeechTimedToken]? {
         let resolvedModel = beginForegroundUse(of: model)
         defer { endForegroundUse(of: resolvedModel) }
-        // Whisper batches go through `transcribeWhisperMeetingSegments`;
-        // only Parakeet can split one packed call back into segments.
+        // The meeting adapter splits packed words by their start times,
+        // retaining the diarizer’s segment boundaries and speaker labels.
+        if resolvedModel == .tinyASR {
+            await tinyASR.initialize()
+            guard let engine = tinyASR.engine else { return nil }
+            let words = try await engine.words(samples, language: language?.languageCode)
+            return words.map(\.token)
+        }
         guard resolvedModel.parakeetVariant != nil,
               packedSegmentWindowSamples(for: resolvedModel) != nil else { return nil }
         if let language, case .explicit = language.selection { return nil }
@@ -709,6 +742,20 @@ class STTRouter: ObservableObject {
         let resolvedModel = beginForegroundUse(of: model)
         defer { endForegroundUse(of: resolvedModel) }
         try Task.checkCancellation()
+        if resolvedModel == .tinyASR {
+            if case .explicit(let code) = selection {
+                guard resolvedModel.supportsLanguage(code) else {
+                    throw TranscriptionLanguageModelErrors.savedLanguageNeedsLanguageModel()
+                }
+                return TranscriptionLanguageContext(selection: selection, languageCode: code, resolution: .explicit)
+            }
+            await initializeRetainedModel(resolvedModel)
+            guard let engine = tinyASR.engine else { throw PinnedModelFailure.invalidModel }
+            let audio = representativeSamples.prefix(3).flatMap { $0.prefix(160_000) }
+            let code = await engine.detect(audio)
+            return TranscriptionLanguageContext(selection: selection, languageCode: code,
+                                                resolution: code == nil ? .automaticUncertain : .detected)
+        }
         if let variant = resolvedModel.cohereVariant {
             return try await resolveCohereLanguage(
                 representativeSamples: representativeSamples,
@@ -739,6 +786,12 @@ class STTRouter: ObservableObject {
         clearActiveRecordingModel(ifMatching: lease)
     }
 
+    func removeTinyASRDownload() async throws -> ModelCacheCleanupResult {
+        guard selectedModel != .tinyASR, selectedMeetingModel != .tinyASR,
+              !warmupOwnership.hasForegroundUse(of: .tinyASR) else { return .empty }
+        return try await tinyASR.removeDownload()
+    }
+
     func cleanup() {
         isShuttingDown = true
         backgroundWarmupGeneration.invalidate()
@@ -748,6 +801,7 @@ class STTRouter: ObservableObject {
         recordingModelOwnership.reset()
         parakeetEngine.cleanup()
         whisperEngine.cleanup()
+        tinyASR.release()
         cohereNano.release()
     }
 
@@ -788,6 +842,7 @@ class STTRouter: ObservableObject {
             return parakeetEngine.modelDownloadState(for: .ultra)
         case .whisperLargeV3Turbo:
             return whisperEngine.modelDownloadState(for: model)
+        case .tinyASR: return tinyASR.state
         case .cohereNano:
             return cohereNano.modelDownloadState(for: .nano)
         case .cohereTranscribe2B:

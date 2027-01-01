@@ -6,6 +6,7 @@ import TranscriptedCore
 struct StyledMeetingTranscript {
     let url: URL
     let title: String
+    let captureID: UUID?
     let artifactRecoveryNotice: MeetingArtifactRecoveryNotice?
     let artifactPostProcessingBlocked: Bool
     /// True only when this pass generated `title` from the app's own rule
@@ -15,12 +16,14 @@ struct StyledMeetingTranscript {
     init(
         url: URL,
         title: String,
+        captureID: UUID? = nil,
         artifactRecoveryNotice: MeetingArtifactRecoveryNotice? = nil,
         artifactPostProcessingBlocked: Bool = false,
         titleWasGenerated: Bool = false
     ) {
         self.url = url
         self.title = title
+        self.captureID = captureID
         self.artifactRecoveryNotice = artifactRecoveryNotice
         self.artifactPostProcessingBlocked = artifactPostProcessingBlocked
         self.titleWasGenerated = titleWasGenerated
@@ -76,6 +79,7 @@ enum MeetingTranscriptStyler {
         return StyledMeetingTranscript(
             url: styled.url,
             title: styled.title,
+            captureID: styled.captureID,
             artifactRecoveryNotice: styled.artifactRecoveryNotice,
             artifactPostProcessingBlocked: true
         )
@@ -161,8 +165,11 @@ enum MeetingTranscriptStyler {
                 : fallbackTitle(for: url)
             return StyledMeetingTranscript(url: url, title: title)
         }
+        // Pair the post-rename URL with the identity read under this same
+        // serializer, before a subsequent save can reuse the path.
+        let captureID = TranscriptFrontmatter.captureID(in: frontmatter.values)
         guard var document = parseDocument(frontmatter, fallbackURL: url) else {
-            return StyledMeetingTranscript(url: url, title: fallbackTitle(for: url))
+            return StyledMeetingTranscript(url: url, title: fallbackTitle(for: url), captureID: captureID)
         }
         // The app's own "Meeting with <name>" title, from a name a review has
         // since corrected, follows the current names (and the file with it).
@@ -182,7 +189,7 @@ enum MeetingTranscriptStyler {
                 message: "Skipped restyle because the transcript body could not be parsed",
                 context: ["file": url.lastPathComponent]
             )
-            return StyledMeetingTranscript(url: url, title: title)
+            return StyledMeetingTranscript(url: url, title: title, captureID: captureID)
         }
 
         var renderedFrontmatter = renderFrontmatter(
@@ -251,6 +258,7 @@ enum MeetingTranscriptStyler {
         return StyledMeetingTranscript(
             url: finalURL,
             title: title,
+            captureID: captureID,
             artifactRecoveryNotice: renameOutcome.recoveryNotice,
             artifactPostProcessingBlocked: renameOutcome.postProcessingBlocked,
             titleWasGenerated: document.explicitTitle?.isEmpty != false

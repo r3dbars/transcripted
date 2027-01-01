@@ -11,7 +11,7 @@ Owns app-wide helpers that belong to no single screen or pipeline: preferences, 
 
 ## Shared files
 
-- The app compiles five files straight from `Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/` (`scripts/entrypoints/lib/swiftc-app-args.sh`): `CaptureLibraryPathSafety`, `CustomDictionaryFormat`, `CustomDictionaryTransaction`, `CustomDictionaryRequests` and `AgentActivityLog`. One copy serves the app, the MCP helper and the CLI.
+- The app compiles shared files straight from `Tools/TranscriptedCaptureKit/Sources/TranscriptedCaptureKit/` (`scripts/entrypoints/lib/swiftc-app-args.sh`): `CaptureLibraryPathSafety`, `CustomDictionaryFormat`, `CustomDictionaryTransaction`, `CustomDictionaryRequests`, `AgentActivityLog`, and `LiveTranscriptStorage`. One copy serves the app, the MCP helper and the CLI.
 - `CaptureLibraryPathSafety.swift` also exists in `Sources/TranscriptedCore/Services/` (Core is its own module). Keep the two byte-identical; it is the one save-path safety rule (system folders rejected).
 - The app writes the dictionary only through `CustomDictionaryPreferences.commit`, and `CustomDictionaryCapacity.fit` keeps a save inside the limits without dropping a saved rule.
 - The agent search model pin and its four paths (`AgentSearchPaths`) must match `Tools/TranscriptedMCP/Sources/TranscriptedMCP/EmbeddingConfiguration.swift`.

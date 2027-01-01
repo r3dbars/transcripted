@@ -27,7 +27,7 @@ enum RemovedTools {
             return "The show_recent_meetings tool was removed. Use recent_context {\"kind\":\"meeting\"} or list_meetings for the latest meetings, then read_meeting for one transcript."
         }
         if liveTools.contains(name) {
-            return "The \(name) tool was removed: this server reads saved captures only and cannot see or control a meeting in progress. A meeting shows up in list_meetings and recent_context once it is saved."
+            return "The \(name) tool was removed. Use live_transcript to read a meeting the user has chosen to share. This server cannot control recording or turn sharing on."
         }
         return nil
     }

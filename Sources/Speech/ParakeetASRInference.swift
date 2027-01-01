@@ -80,7 +80,7 @@ extension ParakeetEngine {
             let decoderLayers = await decoderLayerCount(for: manager)
             try Task.checkCancellation()
             var decoderState = try TdtDecoderState(decoderLayers: decoderLayers)
-            let result = try await manager.transcribe(samples, decoderState: &decoderState)
+            let result = try await manager.transcribeWithEdgeRecovery(samples, decoderState: &decoderState)
             try Task.checkCancellation()
             let text = withExtendedLifetime(result) {
                 String(result.text)

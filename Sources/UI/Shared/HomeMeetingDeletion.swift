@@ -7,6 +7,7 @@ import TranscriptedCore
 enum HomeMeetingDeletionError: LocalizedError {
     case transcriptUnavailable
     case retranscriptionInProgress
+    case libraryUnreadable
 
     var errorDescription: String? {
         switch self {
@@ -14,6 +15,8 @@ enum HomeMeetingDeletionError: LocalizedError {
             return "This meeting was moved or removed before it could be deleted. Refresh the meetings list and try again."
         case .retranscriptionInProgress:
             return "This meeting is being transcribed again. Try deleting it after transcription finishes."
+        case .libraryUnreadable:
+            return "Transcripted couldn't read your meetings folder just now, so nothing was deleted. Try again in a moment."
         }
     }
 }
@@ -83,9 +86,10 @@ enum HomeMeetingDeletion {
                     title: "", date: Date(), startDate: nil, endDate: nil,
                     transcriptURL: current, audio: nil, speakerStatus: .ready
                 )
-                let plan = plan(for: item, fileManager: fileManager, includeDuplicates: false)
+                let plan = try plan(for: item, fileManager: fileManager, includeDuplicates: false)
                 let urls = plan.trashedURLs
-                guard urls.allSatisfy({ canonicalPath($0).hasPrefix(root + "/") }) else {
+                let pending = MeetingStoragePaths.pendingAudioDirectory(for: current)
+                guard urls.allSatisfy({ canonicalPath($0).hasPrefix(root + "/") || $0 == pending }) else {
                     throw HomeMeetingDeletionError.transcriptUnavailable
                 }
                 return try MeetingTranscriptFileUpdateSerializer.sync(protecting: plan.transcriptURLs) {
@@ -119,7 +123,7 @@ enum HomeMeetingDeletion {
                 guard isRegularFile(item.transcriptURL, fileManager: fileManager) else {
                     throw HomeMeetingDeletionError.transcriptUnavailable
                 }
-                let currentPlan = plan(for: item, fileManager: fileManager)
+                let currentPlan = try plan(for: item, fileManager: fileManager)
                 return try MeetingTranscriptFileUpdateSerializer.sync(protecting: currentPlan.transcriptURLs) {
                     try operation(currentPlan)
                 }
@@ -133,7 +137,7 @@ enum HomeMeetingDeletion {
         for item: RecentMeetingItem,
         fileManager: FileManager = .default,
         includeDuplicates: Bool = true
-    ) -> Plan {
+    ) throws -> Plan {
         var transcriptURLs = OrderedURLSet()
         var summaryURLs = OrderedURLSet()
         var audioDirectoryURLs = OrderedURLSet()
@@ -144,7 +148,7 @@ enum HomeMeetingDeletion {
         // Retained audio can be attached or recompressed after Home scanned the
         // row. Resolve it again while the deletion transaction owns the files.
         if let audio = MeetingAudioArchiveResolver.attachment(forTranscript: item.transcriptURL, fileManager: fileManager) {
-            audioDirectoryURLs.insert(audio.directoryURL)
+            insertAudioDirectory(of: audio, into: &audioDirectoryURLs, fileManager: fileManager)
             audioAttachmentIDs.append(audio.id)
             if includeDuplicates && isAppOwnedMeetingTranscript(item.transcriptURL) {
                 for duplicate in duplicateRetainedAudioMeetings(
@@ -154,7 +158,7 @@ enum HomeMeetingDeletion {
                 ) {
                     transcriptURLs.insert(duplicate.transcriptURL)
                     insertOwnedSummary(for: duplicate.transcriptURL, into: &summaryURLs, fileManager: fileManager)
-                    audioDirectoryURLs.insert(duplicate.audio.directoryURL)
+                    insertAudioDirectory(of: duplicate.audio, into: &audioDirectoryURLs, fileManager: fileManager)
                     audioAttachmentIDs.append(duplicate.audio.id)
                 }
             }
@@ -162,6 +166,21 @@ enum HomeMeetingDeletion {
 
         var metadataSidecarURLs = OrderedURLSet()
         for transcriptURL in transcriptURLs.urls {
+            let values: [String: String]?
+            do {
+                values = try TranscriptFrontmatter.readValues(from: transcriptURL)
+            } catch {
+                // Without its ID, its private audio would stay behind for good.
+                if privateAudioMayBeWaiting(fileManager: fileManager) { throw HomeMeetingDeletionError.libraryUnreadable }
+                values = nil
+            }
+            // A sync app's conflicted copy shares the ID and the private audio.
+            // Whichever one stays keeps it.
+            if let values, let id = TranscriptFrontmatter.captureID(in: values),
+               let pending = MeetingStoragePaths.pendingAudioDirectory(forMeeting: values),
+               try !anotherTranscript(besides: transcriptURL, hasID: id, excluding: transcriptURLs.urls, fileManager: fileManager) {
+                audioDirectoryURLs.insert(pending)
+            }
             if let sidecarURL = ownedMetadataSidecarURL(for: transcriptURL, fileManager: fileManager) {
                 metadataSidecarURLs.insert(sidecarURL)
             }
@@ -174,6 +193,67 @@ enum HomeMeetingDeletion {
             audioAttachmentIDs: audioAttachmentIDs,
             metadataSidecarURLs: metadataSidecarURLs.urls
         )
+    }
+
+    /// Private tracks play without a library folder, so the folder may be
+    /// missing, or a symlink to something that isn't ours. Trash it only when
+    /// it holds this meeting's audio, or is the empty folder conversion will
+    /// publish into and no link led to it.
+    private static func insertAudioDirectory(
+        of audio: MeetingAudioAttachment,
+        into audioDirectoryURLs: inout OrderedURLSet,
+        fileManager: FileManager
+    ) {
+        let directory = canonicalPath(audio.directoryURL)
+        let holdsAudio = (audio.urls + audio.retranscriptionURLs).contains {
+            canonicalPath($0.deletingLastPathComponent()) == directory
+        }
+        // attributesOfItem describes a link itself, not what it points at.
+        let isPlainFolder = [audio.directoryURL.deletingLastPathComponent(), audio.directoryURL].allSatisfy {
+            (try? fileManager.attributesOfItem(atPath: $0.path))?[.type] as? FileAttributeType == .typeDirectory
+        }
+        // Finder's own file and an interrupted copy's hidden one don't count.
+        let holdsOtherFiles = (try? fileManager.contentsOfDirectory(at: audio.directoryURL, includingPropertiesForKeys: nil))?
+            .contains { $0.lastPathComponent != ".DS_Store" && !MeetingStoragePaths.isTemporaryAudioFileName($0) } ?? true
+        guard holdsAudio || (isPlainFolder && !holdsOtherFiles) else { return }
+        audioDirectoryURLs.insert(audio.directoryURL)
+    }
+
+    /// True as well when the folder is there but can't be listed.
+    private static func privateAudioMayBeWaiting(fileManager: FileManager) -> Bool {
+        let root = MeetingStoragePaths.pendingAudioRoot.path
+        guard (try? fileManager.attributesOfItem(atPath: root)) != nil else { return false }
+        return (try? fileManager.contentsOfDirectory(atPath: root))?.isEmpty != true
+    }
+
+    /// Throws when that can't be told, rather than trash a recording another
+    /// transcript may still need.
+    private static func anotherTranscript(
+        besides transcriptURL: URL,
+        hasID id: UUID,
+        excluding deleted: [URL],
+        fileManager: FileManager
+    ) throws -> Bool {
+        let deletedPaths = Set(deleted.map(canonicalPath))
+        guard let siblings = try? fileManager.contentsOfDirectory(
+            at: transcriptURL.deletingLastPathComponent(), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+        ) else { throw HomeMeetingDeletionError.libraryUnreadable }
+        for url in siblings where url.pathExtension == "md" && !deletedPaths.contains(canonicalPath(url)) {
+            guard let type = (try? fileManager.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType else {
+                // Renamed since the listing: it may be the one that needs the audio.
+                throw HomeMeetingDeletionError.libraryUnreadable
+            }
+            guard type == .typeRegular else { continue }
+            do {
+                if let values = try TranscriptFrontmatter.readValues(from: url), values["capture_type"]?.lowercased() == "meeting",
+                   TranscriptFrontmatter.captureID(in: values) == id { return true }
+            } catch where MeetingStoragePaths.mayBeCopies(url, transcriptURL) {
+                throw HomeMeetingDeletionError.libraryUnreadable
+            } catch {
+                continue // Unreadable, but another meeting's by its name.
+            }
+        }
+        return false
     }
 
     /// The meeting's `.meta/<capture_id>.json`, when the transcript is an
@@ -227,7 +307,10 @@ enum HomeMeetingDeletion {
                   isRegularFile(url, fileManager: fileManager),
                   let values = appOwnedMeetingTranscriptValues(url),
                   normalizedTitle(values["title"]) == selectedTitle,
-                  let audio = MeetingAudioArchiveResolver.attachment(forTranscript: url, fileManager: fileManager) else {
+                  let audio = MeetingAudioArchiveResolver.attachment(forTranscript: url, fileManager: fileManager),
+                  // The very same private files, not a second recording.
+                  Set(audio.retranscriptionURLs.map(canonicalPath))
+                    .isDisjoint(with: selectedAudio.retranscriptionURLs.map(canonicalPath)) else {
                 continue
             }
             candidates.append((url, audio))

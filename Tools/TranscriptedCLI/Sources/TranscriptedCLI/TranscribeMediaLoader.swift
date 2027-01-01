@@ -25,7 +25,7 @@ enum TranscribeMediaLoaderError: LocalizedError {
 }
 
 /// Decodes an audio or video file into 16kHz mono Float32 samples for the
-/// local Parakeet model. Audio files go through `AVAudioFile` +
+/// selected speech model. Audio files go through `AVAudioFile` +
 /// `AVAudioConverter`; video containers (MP4, MOV, M4V, ...) fall back to
 /// `AVAssetReader`, which mixes every audio track down to one mono stream.
 enum TranscribeMediaLoader {

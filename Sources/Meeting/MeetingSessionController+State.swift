@@ -487,7 +487,8 @@ final class MeetingSessionController: ObservableObject {
             speakerStore: speakerDatabase,
             speakerClipsDirectory: storagePaths.speakerClips,
             cleanupDirectories: [storagePaths.audioCaptures, storagePaths.speakerClips],
-            retainedAudioDirectoryProvider: { MeetingStoragePaths.audioArchiveFolder },
+            pendingAudioRoot: MeetingStoragePaths.pendingAudioRoot,
+            retainedAudioDirectoryProvider: { MeetingStoragePaths.failedAudioRoot },
             transcriptDirectoryProvider: { MeetingStoragePaths.speakerReviewTranscriptsFolder },
             // Obsidian metadata was retired with the Draft-era toggle
             // (docs/capture-format.md), but the bundle id never changed, so
@@ -611,10 +612,12 @@ final class MeetingSessionController: ObservableObject {
         activeRecordingStartedAt = nil
     }
 
-    func clearActiveRecordingIdentity(keepingForStopTeardown: Bool = false) {
-        stoppingRecordingIdentity = keepingForStopTeardown ? activeRecordingIdentity : nil
+    enum CaptureEnd { case stop, discard, abandoned }
+
+    func clearActiveRecordingIdentity(_ end: CaptureEnd = .abandoned) {
+        stoppingRecordingIdentity = end == .abandoned ? nil : activeRecordingIdentity
         if let identity = activeRecordingIdentity {
-            LiveMeetingTranscriptService.shared.finishCapture(sessionID: identity)
+            LiveMeetingTranscriptService.shared.finishCapture(sessionID: identity, awaitingSave: end == .stop)
         }
         activeRecordingIdentity = nil
         finishAutoStartedRecording()

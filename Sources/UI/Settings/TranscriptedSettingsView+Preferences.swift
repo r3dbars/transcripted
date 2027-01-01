@@ -333,10 +333,14 @@ extension TranscriptedSettingsView {
     func copyCapturesThenSwitchLibrary(_ choice: PendingCaptureLibraryChoice) {
         guard !captureLibraryMigrationInProgress else { return }
         captureLibraryMigrationInProgress = true
-        captureLibraryMigrationStatus = "Copying captures…"
+        captureLibraryMigrationStatus = "Finishing meeting audio, then copying captures…"
         captureLibraryMigrationStatusDetails = nil
 
         Task.detached(priority: .utility) {
+            let unfinished = await MeetingAudioStorageManager.beginLibraryCopy(
+                from: FileManager.meetingsDirectory(in: choice.currentLibrary))
+            var retired: URL?
+            defer { MeetingAudioStorageManager.setLibraryMigrationActive(false, retiring: retired) }
             let planner = CaptureLibraryMigrationPlanner()
             let plan = planner.makePlan(from: choice.currentLibrary, to: choice.newLibrary)
             do {
@@ -345,14 +349,16 @@ extension TranscriptedSettingsView {
                         captureLibraryMigrationStatus = "Copying captures… \(copied) of \(total)"
                     }
                 }
-                await MainActor.run {
+                let switched = await MainActor.run {
                     captureLibraryMigrationInProgress = false
                     captureLibraryMigrationStatus = captureLibraryCopySummary(
                         result,
+                        unfinishedAudioCount: unfinished,
                         destinationDescription: choice.destinationDescription
                     )
-                    applyCaptureLibraryChoice(choice.preferenceURL)
+                    return applyCaptureLibraryChoice(choice.preferenceURL)
                 }
+                if switched { retired = choice.currentLibrary }
             } catch {
                 await MainActor.run {
                     captureLibraryMigrationInProgress = false
@@ -377,6 +383,9 @@ extension TranscriptedSettingsView {
         trackSettingsAction("move_capture_library", page: .general)
 
         Task.detached(priority: .utility) {
+            MeetingAudioStorageManager.setLibraryMigrationActive(true)
+            var retired: URL?
+            defer { MeetingAudioStorageManager.setLibraryMigrationActive(false, retiring: retired) }
             let planner = CaptureLibraryMigrationPlanner()
             let plan = planner.makePlan(from: choice.currentLibrary, to: choice.newLibrary)
             let copyResult: CaptureLibraryMigrationResult
@@ -408,6 +417,7 @@ extension TranscriptedSettingsView {
                 return
             }
 
+            retired = choice.currentLibrary
             let removal = planner.removeOriginals(of: copyResult.copiedItems)
             await MainActor.run {
                 captureLibraryMigrationInProgress = false
@@ -423,11 +433,15 @@ extension TranscriptedSettingsView {
 
     private func captureLibraryCopySummary(
         _ result: CaptureLibraryMigrationResult,
+        unfinishedAudioCount: Int,
         destinationDescription: String
     ) -> String {
         var summary = "Copied \(result.copiedCount) item\(result.copiedCount == 1 ? "" : "s") to the \(destinationDescription). Originals stay in the old folder."
         if result.skippedExistingCount > 0 {
             summary += " Skipped \(result.skippedExistingCount) that already existed at the destination."
+        }
+        if unfinishedAudioCount > 0 {
+            summary += " The audio of \(unfinishedAudioCount) meeting\(unfinishedAudioCount == 1 ? "" : "s") wasn't ready to copy, so only the \(destinationDescription) will have it."
         }
         return summary
     }

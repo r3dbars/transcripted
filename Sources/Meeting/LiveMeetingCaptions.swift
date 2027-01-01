@@ -2,12 +2,10 @@ import Combine
 import Foundation
 import Synchronization
 
-/// The live transcript the island shows while a meeting records: two
-/// streaming recognizers (your mic, the call) fed from the same live-PCM tap
-/// the agent preview uses. Runs only when "Live transcript" is on in
-/// Settings, only while recording, and never touches the audio engine or the
-/// saved meeting, which is transcribed again after Stop. Nothing here leaves
-/// the Mac or reaches the logs.
+/// One streaming recognizer for the mic and, when captured, one for
+/// system audio. The island and optional agent sharing use the same words.
+/// Neither touches the audio engine or the saved meeting, which is
+/// transcribed again after Stop.
 @MainActor
 final class LiveMeetingCaptions: ObservableObject {
     enum Status: Equatable, Sendable {
@@ -27,6 +25,7 @@ final class LiveMeetingCaptions: ObservableObject {
     /// main actor.
     nonisolated static let inlet = LiveMeetingCaptionInlet()
     private var current: LiveMeetingCaptionInlet { Self.inlet }
+    var onCaption: ((UUID, LiveMeetingTrack, String, Bool) -> Void)?
     private var sessionID: UUID?
     private var lastLogSessionID: UUID?
     /// Per track, the newest event applied, so a partial that lands late
@@ -99,7 +98,7 @@ final class LiveMeetingCaptions: ObservableObject {
     /// Starts transcribing this recording. Clears the last meeting's text.
     /// `shouldYield` is read by the tracks' drain loops on their own tasks;
     /// the caller keeps it current on the main actor.
-    func start(sessionID: UUID, capturesSystemAudio: Bool, shouldYield: LiveMeetingCaptionYield) {
+    func start(sessionID: UUID, previewEpoch: UInt64, capturesSystemAudio: Bool, shouldYield: LiveMeetingCaptionYield) {
         guard self.sessionID != sessionID || status == .off else { return }
         prewarmTask?.cancel()
         prewarmTask = nil
@@ -117,7 +116,8 @@ final class LiveMeetingCaptions: ObservableObject {
             log.clearTentative()
         }
         status = .preparing
-        let tracks = LiveMeetingCaptionTracks(microphone: LiveMeetingCaptionTrack(),
+        let tracks = LiveMeetingCaptionTracks(epoch: previewEpoch,
+                                              microphone: LiveMeetingCaptionTrack(),
                                               system: capturesSystemAudio ? LiveMeetingCaptionTrack() : nil)
         lastSequence = [:]
         // Audio queues while the models load, up to the tracks' bound.
@@ -147,6 +147,7 @@ final class LiveMeetingCaptions: ObservableObject {
             await tracks.system?.start(shouldYield: yield) { [weak self] event, sequence in
                 await self?.apply(event, sequence: sequence, track: .system, generation: generation)
             }
+            guard self.generation == generation, !Task.isCancelled else { return }
             self.status = .listening
         }
     }
@@ -186,18 +187,14 @@ final class LiveMeetingCaptions: ObservableObject {
         guard generation == self.generation, sequence > lastSequence[track, default: -1] else { return }
         lastSequence[track] = sequence
         switch event {
-        case .partial(let text): log.setTentative(text, track: track)
-        case .utterance(let text): log.commit(text, track: track)
+        case .partial(let text):
+            log.setTentative(text, track: track)
+            if let sessionID { onCaption?(sessionID, track, text, false) }
+        case .utterance(let text):
+            log.commit(text, track: track)
+            if let sessionID { onCaption?(sessionID, track, text, true) }
         }
     }
-}
-
-/// Fresh recognizers per meeting, only for its actual capture sources. An
-/// absent capture source never constructs a recognizer, allocates its queue,
-/// or loads its model.
-fileprivate struct LiveMeetingCaptionTracks: Sendable {
-    let microphone: LiveMeetingCaptionTrack
-    let system: LiveMeetingCaptionTrack?
 }
 
 /// Whether the live transcript should pause for a dictation. Set on the main
@@ -215,15 +212,13 @@ final class LiveMeetingCaptionYield: Sendable {
 /// queue. Holds the current meeting's tracks, or nil when nothing runs, so
 /// an idle app holds no buffers or models.
 final class LiveMeetingCaptionInlet: Sendable {
-    fileprivate let tracks = Mutex<LiveMeetingCaptionTracks?>(nil)
+    fileprivate let tracks = Mutex<LiveMeetingCaptionTracks<LiveMeetingCaptionTrack>?>(nil)
 
     /// Called on Core's live-PCM delivery queue, never a CoreAudio callback.
     /// `samples` are 16 kHz mono.
-    func offer(_ samples: [Float], track: LiveMeetingTrack) {
-        guard !samples.isEmpty, let current = tracks.withLock({ $0 }) else { return }
-        switch track {
-        case .microphone: current.microphone.queue.append(samples)
-        case .system: current.system?.queue.append(samples)
-        }
+    func offer(_ samples: [Float], track: LiveMeetingTrack, previewEpoch: UInt64) {
+        guard !samples.isEmpty,
+              let destination = tracks.withLock({ $0?.destination(for: track, admittedAt: previewEpoch) }) else { return }
+        destination.queue.append(samples)
     }
 }

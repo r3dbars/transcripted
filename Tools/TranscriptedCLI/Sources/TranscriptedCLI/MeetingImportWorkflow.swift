@@ -42,11 +42,8 @@ enum MeetingImportWorkflow {
             engineChoice: command.diarizationEngine,
             storedPreference: CLIDiarization.storedAppPreference()
         )
-        let manager = try await TranscribeModelResolver.loadManager(
-            modelsDir: modelPaths.parakeet?.path,
-            allowDownload: !command.noDownload,
-            log: log
-        )
+        let selection = try CLISpeechSelection.resolve(override: command.model, modelsDir: modelPaths.stagedParakeet?.path)
+        let engine = try await CLISpeechEngine.load(selection, log: log)
         try Task.checkCancellation()
         let voiceprint = try MeetingImportModels.voiceprint(choice: command.speakerEmbedder)
         let embedder = voiceprint.embedder
@@ -98,7 +95,7 @@ enum MeetingImportWorkflow {
             }
             identificationUnavailable = "the saved speaker database holds a different voiceprint model's people"
         }
-        let speech = await MainActor.run { MeetingImportSpeechEngine(manager: manager) }
+        let speech = await MainActor.run { MeetingImportSpeechEngine(engine: engine, selection: selection) }
         var backend = try MeetingImportDiarization.backend(choice: command.diarizationEngine)
         if command.noDownload, backend == .nemotron, !modelPaths.nemotronAvailable {
             log("Nemotron models aren't local and --no-download is set; using pyannote.")
@@ -145,7 +142,7 @@ enum MeetingImportWorkflow {
             Transcription(speechToText: speech, diarization: diarization,
                           speakerStore: store, speakerClipsDirectory: job.appendingPathComponent("clips"))
         }
-        log("Transcribing and separating speakers with local Parakeet v3 + \(running.footerDisplayName)…")
+        log("Transcribing and separating speakers with local \(selection.model.title) + \(running.footerDisplayName)…")
         try Task.checkCancellation()
         let transcribeStart = ProcessInfo.processInfo.systemUptime
         let result = try await pipeline.transcribeAudioFile(at: normalized)
@@ -180,6 +177,7 @@ enum MeetingImportWorkflow {
             result: result, transcriptId: captureID,
             speakerMappings: identities.mappings, speakerSources: identities.sources, speakerDbIds: identities.databaseIDs,
             date: date, meetingTitle: title,
+            transcriptionEngine: selection.descriptor,
             formatOptions: TranscriptFormatOptions(audioSources: [.systemAudio])
         )
         try Task.checkCancellation()
@@ -228,23 +226,51 @@ enum MeetingImportWorkflow {
     }
 }
 
+extension CLISpeechSelection {
+    var descriptor: SpeechTranscriptionEngineDescriptor {
+        SpeechTranscriptionEngineDescriptor(identifier: model.transcriptionEngineIdentifier,
+                                            displayName: model.transcriptionEngineDisplayName)
+    }
+
+    var languageContext: TranscriptionLanguageContext {
+        if let language {
+            return TranscriptionLanguageContext(selection: .explicit(code: language), languageCode: language, resolution: .explicit)
+        }
+        return TranscriptionLanguageContext(selection: .automatic, languageCode: nil,
+                                            resolution: model.supportsMeetingLanguageChoice ? .automaticUncertain : .unsupported)
+    }
+}
+
 @MainActor
 private final class MeetingImportSpeechEngine: SpeechToTextEngine {
-    let manager: AsrManager
+    let engine: CLISpeechEngine
     var isReady: Bool { true }
     private(set) var modelCalls = 0
     private(set) var modelSeconds: Double = 0
-    init(manager: AsrManager) { self.manager = manager }
+    let selection: CLISpeechSelection
+    var transcriptionEngineDescriptor: SpeechTranscriptionEngineDescriptor { selection.descriptor }
+    var usesRepresentativeLanguageSamples: Bool { false }
+
+    init(engine: CLISpeechEngine, selection: CLISpeechSelection) {
+        self.engine = engine
+        self.selection = selection
+    }
+
+    func resolveLanguage(representativeSamples: [[Float]], selection: TranscriptionLanguageSelection) async throws -> TranscriptionLanguageContext {
+        self.selection.languageContext
+    }
+
+    func transcribeSegment(samples: [Float], source: AudioSource, language: TranscriptionLanguageContext) async throws -> String {
+        try await transcribeSegment(samples: samples, source: source)
+    }
+
     func initialize() async {}
     func cleanup() {}
 
     func transcribeSegment(samples: [Float], source: AudioSource) async throws -> String {
         try Task.checkCancellation()
-        var audio = samples
-        if audio.count < 16_000 { audio.append(contentsOf: repeatElement(0, count: 16_000 - audio.count)) }
-        var state = try TdtDecoderState(decoderLayers: await manager.decoderLayerCount)
         let callStart = ProcessInfo.processInfo.systemUptime
-        let result = try await manager.transcribe(audio, decoderState: &state)
+        let result = try await engine.transcribe(samples)
         modelCalls += 1
         modelSeconds += ProcessInfo.processInfo.systemUptime - callStart
         try Task.checkCancellation()
@@ -254,6 +280,7 @@ private final class MeetingImportSpeechEngine: SpeechToTextEngine {
     // Same packing as the app (see SpeechSegmentPacking): short segments share
     // one 15 s Parakeet window.
     var packedSegmentWindowSamples: Int? {
+        guard engine.parakeet != nil else { return nil }
         return ASRConstants.maxModelSamples - ASRConstants.samplesPerEncoderFrame
     }
 
@@ -262,7 +289,7 @@ private final class MeetingImportSpeechEngine: SpeechToTextEngine {
         source: AudioSource,
         language: TranscriptionLanguageContext
     ) async throws -> [String]? {
-        guard segments.count > 1 else { return nil }
+        guard let manager = engine.parakeet, segments.count > 1 else { return nil }
         try Task.checkCancellation()
         let layout = SpeechSegmentPacking.layout(segments)
         guard layout.samples.count <= ASRConstants.maxModelSamples else { return nil }
@@ -283,7 +310,7 @@ private final class MeetingImportSpeechEngine: SpeechToTextEngine {
 
 enum MeetingImportModels {
     struct Paths: Sendable {
-        let parakeet: URL?
+        let stagedParakeet: URL?
         let diarization: URL?
         /// Flat bundled copy for `bundleProvider`.
         let nemotron: URL?
@@ -321,18 +348,18 @@ enum MeetingImportModels {
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
     ) throws -> Paths {
         var modelsDirNemotron: URL?
-        let parakeet: URL?
+        let stagedParakeet: URL?
         if let modelsDir {
             let explicit = URL(fileURLWithPath: modelsDir, isDirectory: true)
-            let isParakeet = AsrModels.modelsExist(at: explicit)
+            let isParakeet = TranscribeModelResolver.complete(at: explicit)
             let fromDir = diarizationModelsFromDirectory(explicit, environment: environment)
             guard isParakeet || fromDir.nemotron != nil else {
-                throw ValidationError("Incomplete Parakeet v3 models at --models-dir: \(modelsDir)")
+                throw CLISpeechSelection.missing(CLISpeechSelection.hasUltraMarker(modelsDir) ? .parakeetUltraExperimental : .parakeetTDTv3)
             }
-            parakeet = isParakeet ? explicit : bundledOrCachedParakeet()
+            stagedParakeet = isParakeet ? explicit : nil
             modelsDirNemotron = fromDir.nemotron
         } else {
-            parakeet = bundledOrCachedParakeet()
+            stagedParakeet = nil
         }
         var diarizationDirNemotron: URL?
         let diarization: URL?
@@ -362,13 +389,12 @@ enum MeetingImportModels {
         )
         let explicitNemotron = modelsDirNemotron ?? diarizationDirNemotron
         let paths = Paths(
-            parakeet: parakeet,
+            stagedParakeet: stagedParakeet,
             diarization: diarization,
             nemotron: explicitNemotron ?? discovered.bundled,
             nemotronCache: explicitNemotron == nil ? discovered.cache : nil
         )
         if noDownload, let error = try noDownloadError(
-            parakeet: paths.parakeet,
             diarization: paths.diarization,
             nemotronAvailable: paths.nemotronAvailable,
             engineChoice: engineChoice,
@@ -387,13 +413,6 @@ enum MeetingImportModels {
         let cache = homeDirectory.appendingPathComponent("Library/Application Support/FluidAudio/Models/speaker-diarization")
         return CLIDiarizationModels.bundled(in: bundledResourceDirectories)
             ?? CLIDiarizationModels.fluidAudioRoot(for: cache)
-    }
-
-    static func bundledOrCachedParakeet() -> URL? {
-        let cache = AsrModels.defaultCacheDirectory(for: .v3)
-        let legacy = cache.deletingLastPathComponent().appendingPathComponent(cache.lastPathComponent + "-coreml")
-        return (TranscribeModelResolver.candidateBundledModelDirectories() + [cache, legacy])
-            .first { AsrModels.modelsExist(at: $0) }
     }
 
     /// Same rule `diarize` / `batch` use for `--models-dir`: a flat Nemotron
@@ -476,19 +495,15 @@ enum MeetingImportModels {
         return DiarizationBackend.nemotronCacheHasMatchingMarker(contents: contents)
     }
 
-    /// `--no-download` checks Parakeet plus the engine that will actually run,
+    /// `--no-download` checks the diarization engine that will actually run,
     /// including `--diarization-engine app` resolved against the stored preference.
     static func noDownloadError(
-        parakeet: URL?,
         diarization: URL?,
         nemotronAvailable: Bool,
         engineChoice: String,
         environment: [String: String] = [:],
         storedPreference: String? = nil
     ) throws -> ValidationError? {
-        if parakeet == nil {
-            return ValidationError("--no-download requires complete local Parakeet v3 models. Open Transcripted to install models or supply --models-dir.")
-        }
         let engine = try CLIDiarization.resolvedEngine(
             choice: engineChoice,
             environment: environment,

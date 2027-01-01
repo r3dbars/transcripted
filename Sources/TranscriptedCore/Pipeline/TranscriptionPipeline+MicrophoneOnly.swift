@@ -177,7 +177,8 @@ extension Transcription {
             let micSegments = Self.detectSpeechSegments(
                 samples: micSamples,
                 sampleRate: 16000,
-                analysis: micSignalAnalysis
+                analysis: micSignalAnalysis,
+                recoverQuietMicSpeech: true
             )
             AppLogger.transcription.info("Mic-only audio segmented by silence", [
                 "segments": "\(micSegments.count)"

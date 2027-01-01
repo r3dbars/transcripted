@@ -59,6 +59,7 @@ extension MeetingSessionController {
     func handleDisplayStatusChange(from previousStatus: DisplayStatus, to status: DisplayStatus) {
         switch status {
         case .transcriptSaved:
+            transcriptionQueue.finishSavedLiveTranscript()
             guard MeetingTranscriptSavedPolicy.completesPipelineJob(
                 origin: taskManager.lastTranscriptSaveOrigin,
                 savedTaskID: taskManager.lastSavedTranscriptTaskId,

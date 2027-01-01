@@ -13,25 +13,25 @@ enum SearchSettingsCopy {
     static let smartSearchInfoDetails = "Powered locally by Google EmbeddingGemma 2 (310 MB, Apache 2.0). Automatically indexes new captures in the background and sleeps when idle. Everything stays on this Mac."
     static let turnOffConfirmSubtitle = "Remove the 310 MB download? Search goes back to exact words."
 
-    static let preconnectReassurance = "Connect a tool to search your meetings and dictations locally on this Mac. Nothing leaves your computer."
+    static let preconnectReassurance = "Search runs on this Mac. A connected agent may send what it reads to its provider."
 
     static let writingConsentMessage = "Saves what you type as local Markdown so your AI can search it alongside meetings and dictations. Password managers and secure fields are never captured, and secrets are scrubbed before saving."
 
     static func sourcesSummary(for config: MCPSearchSourcesConfig, writingAvailable: Bool) -> String {
         var names: [String] = []
-        if config.meetings { names.append("Meetings") }
+        if config.meetings { names.append("Recorded Meetings") }
         if config.dictations { names.append("Dictations") }
         if config.writing && writingAvailable { names.append("Writing") }
         switch names.count {
-        case 0: return "Nothing shared"
-        case 3: return "All 3 sources"
-        default: return names.joined(separator: " & ")
+        case 0: return "No saved sources searchable"
+        case 3: return "All saved sources searchable"
+        default: return "Searchable: " + names.joined(separator: " & ")
         }
     }
 
     static func meetingsHelp(enabled: Bool, fileCount: Int, hasLoadedSnapshot: Bool = true) -> String {
         guard enabled else { return "Hidden from your AI" }
-        guard hasLoadedSnapshot else { return "Meetings searchable by your AI" }
+        guard hasLoadedSnapshot else { return "Recorded Meetings searchable by your AI" }
         return fileCount == 1
             ? "1 meeting searchable by your AI"
             : "\(fileCount) meetings searchable by your AI"

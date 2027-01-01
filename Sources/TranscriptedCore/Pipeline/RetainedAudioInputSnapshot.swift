@@ -131,13 +131,18 @@ public final class RetainedAudioInputSnapshot: @unchecked Sendable {
         try fm.createDirectory(at: directory, withIntermediateDirectories: false,
                                attributes: [.posixPermissions: 0o700])
         do {
-            let system = try copySource(systemURL, stem: "system_audio", to: directory,
+            // Private WAVs convert into the transcript's library folder.
+            let archive = replacementURL.map {
+                $0.deletingLastPathComponent().appendingPathComponent("audio", isDirectory: true)
+                    .appendingPathComponent("\($0.deletingPathExtension().lastPathComponent)_audio", isDirectory: true)
+            }
+            let system = try copySource(systemURL, stem: "system_audio", archive: archive, to: directory,
                                         sourceDidOpen: sourceDidOpen, attemptClone: attemptClone)
             let microphone: URL?
             if let microphoneURL {
                 microphone = microphoneURL.standardizedFileURL == systemURL.standardizedFileURL
                     ? system
-                    : try copySource(microphoneURL, stem: "microphone", to: directory,
+                    : try copySource(microphoneURL, stem: "microphone", archive: archive, to: directory,
                                      sourceDidOpen: sourceDidOpen, attemptClone: attemptClone)
             } else {
                 microphone = nil
@@ -154,19 +159,22 @@ public final class RetainedAudioInputSnapshot: @unchecked Sendable {
     }
 
     private static func copySource(
-        _ source: URL, stem: String, to directory: URL, sourceDidOpen: (URL) -> Void,
+        _ source: URL, stem: String, archive: URL?, to directory: URL, sourceDidOpen: (URL) -> Void,
         attemptClone: (Int32, URL) -> Bool
     ) throws -> URL {
         try Task.checkCancellation()
         // Opening is the admission point: an open descriptor remains readable
         // after compression or a library operation unlinks the original pathname.
         // Promotion publishes M4A before unlinking WAV, so one bounded fallback
-        // handles conversion that already completed before this admission.
+        // per folder handles conversion that already completed before this admission.
         var admitted = source
         var descriptor = open(source.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         if descriptor < 0, errno == ENOENT, source.pathExtension.lowercased() == "wav" {
-            admitted = source.deletingPathExtension().appendingPathExtension("m4a")
-            descriptor = open(admitted.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+            let name = source.deletingPathExtension().appendingPathExtension("m4a").lastPathComponent
+            for folder in [source.deletingLastPathComponent(), archive].compactMap({ $0 }) where descriptor < 0 {
+                admitted = folder.appendingPathComponent(name)
+                descriptor = open(admitted.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+            }
         }
         guard descriptor >= 0 else { throw PreparationError.unavailable }
         let input = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)

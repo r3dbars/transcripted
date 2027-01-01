@@ -121,7 +121,7 @@ also turns it off from Terminal). The shared MCP embedding helper unloads
 automatically after 3 minutes of search inactivity on Macs under 32 GB (10
 minutes on 32 GB+, or 60 seconds after background indexing alone); power users
 can override the idle timeout (1–600 s) with `TRANSCRIPTED_EMBEDDING_IDLE_SECONDS`
-in their MCP client environment. Per-source MCP visibility (Meetings, Dictations,
+in their MCP client environment. Per-source MCP visibility (Recorded Meetings, Dictations,
 Writing) is stored in
 `~/Library/Application Support/Transcripted/mcp-search-config.json` (0600,
 read live by `transcripted-mcp`). Both stay when the capture library moves.
@@ -141,6 +141,19 @@ Quit Anyway); logout, restart and shutdown go ahead and lose that entry.
 
 ## Meetings
 
+**Agents → What agents can see → Live Meeting** uses the existing
+`shareLiveMeetingTranscriptWithAgents` consent UUID, absent by default.
+With live sharing enabled, provisional words stay under
+`~/Library/Application Support/Transcripted/LiveMeetings.noindex/` (0700,
+files 0600). Each session has its own append-only text file and a small
+snapshot for drafts and progress. These files stay outside the capture
+library and search index. The session stays readable while the final
+transcript is being made. Once saved, only a reference to that meeting
+remains for follow-ups. The running app keeps up to 16 of these references
+until sharing is revoked or the app quits. Discard, failure or revocation removes the live
+text. A crash releases the session lock so reads stop immediately. The
+next launch removes abandoned files.
+
 Meeting captures live under:
 
 - root: `<capture-library>/meetings/`
@@ -150,21 +163,33 @@ The meetings capture folder contains user-facing artifacts:
 - markdown transcripts: `<capture-library>/meetings/*.md`
 - retained recording audio: `<capture-library>/meetings/audio/*_audio/`
 
-After a successful transcript save, app-managed retained `.wav` audio is
-converted to `.m4a` and the original `.wav` is removed only after conversion
-succeeds. The combined playback mix is built uncompressed in the system temp
-folder (`TranscriptedPlaybackMix/`), so only its finished `playback.m4a` reaches
-the capture library. If compression fails, the mix waits in the temp
-folder and a later pass compresses it again; no `playback.wav` is written to
-the library.
+Before scratch cleanup, Transcripted copies the separate WAV tracks to
+`~/Library/Application Support/Transcripted/tmp/pending-meeting-audio/<transcript_id>/`.
+Home can play these copies immediately. The empty `<stem>_audio/` folder
+follows the Markdown through renames and library moves. The ID links it to
+the private tracks even when its name changes. If a sync app or library move
+drops that empty folder, Home still plays the tracks, and maintenance puts the
+folder back before it converts. When two transcripts share an ID (a sync app's
+conflicted copy), the original owns the audio, and a star on either keeps it.
+Retention and “Don't keep”
+cover those tracks too.
+
+Compression runs beside the private WAVs. The playback mix is built in
+`TranscriptedPlaybackMix/` in the system temp folder. Only finished M4As go
+to the library. On another volume, a hidden M4A copy is checked before its
+final rename. Transcripted checks duration, channels and the decodable tail
+before retiring a WAV. A failed or interrupted export leaves the private WAV
+for the next launch. Pending tracks have no scratch expiry. Copying a library
+finishes them first, so both copies have the audio.
+
 The Storage settings page controls whether retained audio is deleted
 after 7 days, 30 days, or never, or not kept at all. "Don't keep" deletes a
 meeting's audio as soon as its transcript is saved and final and its speakers
 are named (no voice still waiting on the Speakers page, or the call skipped
 there), and after 7 days if they never are. Starred meetings keep theirs under
 every setting. Markdown transcripts are not removed by audio
-retention cleanup, and neither are saved voices: retention only walks
-`<capture-library>/meetings/audio/*_audio/` and never touches the speaker
+retention cleanup. Retention checks each `meetings/audio/*_audio/` folder
+and its pending tracks. It never touches the speaker
 databases under `state/` or the saved clips in `tmp/recordings/speaker_clips/`,
 so existing saved voiceprints and clips remain available. This preserves the
 stored voices; it does not guarantee recognition accuracy. Retention does take
@@ -180,10 +205,11 @@ those failures still get 30 days. To shorten that window, choose **Use 7 days…
 in Settings › Storage and confirm. Retrying a failure does not reset its age.
 
 On launch, Transcripted also performs best-effort compression for existing
-retained audio folders that already have matching Markdown transcripts. Failed
-audio that is still referenced by the failed-meeting retry queue can also be
-compressed in place, with the queue updated to point at the new `.m4a` files
-before the original `.wav` files are removed. Orphaned audio without a saved
+retained audio folders that already have matching Markdown transcripts,
+including older in-library WAVs. Failed meetings keep retry tracks under
+`~/Library/Application Support/Transcripted/tmp/recordings/failed/Failed_*_audio/`.
+They're compressed there, and the queue switches to the M4As before the WAVs are
+removed. Audio reaches the library when a retry saves the meeting. Orphaned audio without a saved
 transcript or failed-queue entry is left alone instead of guessing ownership.
 
 App-owned meeting state is stored separately under:
@@ -229,11 +255,9 @@ Temporary audio scratch paths live under:
 - raw recordings: `~/Library/Application Support/Transcripted/tmp/recordings/`
 - speaker clips: `~/Library/Application Support/Transcripted/tmp/recordings/speaker_clips/`
 
-Successful live and imported meeting recordings are copied from scratch into
-the meeting capture library before scratch cleanup. Failed live meeting
-transcriptions also copy their available recording audio there while keeping
-the scratch files available for retry. Explicitly discarded recordings still
-delete their scratch audio.
+Scratch cleanup waits for a durable copy of each retained track. Imports
+in other formats keep their original extension in the library. Explicitly
+discarded recordings still delete their scratch audio.
 
 These paths are defined on the app side in `Sources/Meeting/MeetingStoragePaths.swift`
 and then injected into `TranscriptedCore` through `CoreStoragePaths`.

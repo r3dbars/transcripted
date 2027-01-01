@@ -5,6 +5,70 @@
 import Foundation
 
 func testModelCacheInventory() {
+    runSuite("Voice model — TinyASR is opt-in for both uses and scoped to its pack") {
+        let suite = "TinyASRTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        assertEqual(TranscriptionModelPreferences.defaultModel, .parakeetTDTv3)
+        func checkParakeet() {
+            let route = TranscriptionModelPreferences.preferredModels(userDefaults: defaults)
+            assertEqual(route.dictation, .parakeetTDTv3)
+            assertEqual(route.meeting, .parakeetTDTv3)
+            assertEqual(route.dictation.usesTinyASRPreview, false)
+            assertEqual(TranscriptionLanguagePreferences.effectiveLanguageCode(for: route.meeting, userDefaults: defaults), "auto")
+        }
+        for language in ["en", "auto", "es"] {
+            defaults.set(language, forKey: TranscriptionLanguagePreferences.preferenceKey)
+            checkParakeet()
+        }
+        TranscriptionModelPreferences.setPreferredModel(.tinyASR, userDefaults: defaults)
+        let selected = TranscriptionModelPreferences.preferredModels(userDefaults: defaults)
+        assertEqual(selected.dictation, .tinyASR)
+        assertEqual(selected.meeting, .tinyASR)
+        assertEqual(selected.dictation.usesTinyASRPreview, true)
+        assertEqual(TranscriptionLanguagePreferences.effectiveLanguageCode(for: selected.meeting, userDefaults: defaults), "es")
+        var ownership = TranscriptionRecordingModelOwnership()
+        func beginTake() -> TranscriptionRecordingModelLease {
+            ownership.replace(with: selected.dictation, tinyASRHint: TranscriptionLanguagePreferences.tinyASRHint(userDefaults: defaults)).lease
+        }
+        let spanish = beginTake()
+        defaults.set("it", forKey: TranscriptionLanguagePreferences.preferenceKey)
+        assertEqual(spanish.tinyASRHint, "es")
+        assertEqual(beginTake().tinyASRHint, "it")
+        defaults.set("auto", forKey: TranscriptionLanguagePreferences.preferenceKey)
+        let automatic = beginTake()
+        defaults.set("es", forKey: TranscriptionLanguagePreferences.preferenceKey)
+        assertEqual(automatic.tinyASRHint, nil)
+        TranscriptionModelPreferences.setPreferredModel(.parakeetTDTv3, userDefaults: defaults)
+        checkParakeet()
+        assertEqual(Set(TranscriptionLanguagePreferences.languages(for: .tinyASR).map(\.code)), ["en", "es", "it", "pt"])
+        assertEqual(TranscriptionLanguagePreferences.effectiveLanguageCode(for: .tinyASR, preferredLanguageCode: "ru"), "auto")
+        assertEqual(TranscriptionLanguagePreferences.effectiveLanguageCode(for: .tinyASR, preferredLanguageCode: "es"), "es")
+    }
+
+    runSuite("TinyASR — the pinned downloader checks the gzip signature and digest, and GGUF remains the default") {
+        let root = makeCacheTestRoot("TinyASR")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let asset = PinnedModelAsset(identifier: "fixture", repository: "local", revision: "fixture",
+                                     fileName: "pack.gz", expectedBytes: 4,
+                                     sha256: "fd72d30440b0bae1b1c6db6c8ad807f238ef3ca613aa7e8d5329e1e8ddf7da72")
+        let gzip = PinnedModelStore(asset: asset, rootDirectory: root, modelDirectory: root,
+                                    modelFileName: asset.fileName, magic: Data([0x1f, 0x8b, 8]))
+        let gguf = PinnedModelStore(asset: asset, rootDirectory: root, modelDirectory: root,
+                                    modelFileName: asset.fileName)
+        do {
+            try Data([0x1f, 0x8b, 8, 0]).write(to: gzip.modelURL)
+            let file = try FileHandle(forReadingFrom: gzip.modelURL)
+            defer { try? file.close() }
+            assertEqual(try? gzip.verify(file), .valid)
+            assertEqual(try? gguf.verify(file), .invalid)
+            try Data([0x1f, 0x8b, 8, 1]).write(to: gzip.modelURL)
+            let changed = try FileHandle(forReadingFrom: gzip.modelURL)
+            defer { try? changed.close() }
+            assertEqual(try? gzip.verify(changed), .checksumMismatch)
+        } catch { assertTrue(false, "Could not prepare pinned download fixture") }
+    }
+
     runSuite("ModelCacheInventory — measures caches without double-counting Whisper or Cohere and keeps diagnostics path-free") {
         let root = makeCacheTestRoot("Snapshot")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -20,6 +84,7 @@ func testModelCacheInventory() {
         writeCacheFile(whisper.appendingPathComponent("argmaxinc/whisperkit-coreml/openai_whisper-large-v3-v20240930_626MB/model.bin"), bytes: 30)
         writeCacheFile(cache.appendingPathComponent("cohere-nano/model.gguf"), bytes: 11)
         writeCacheFile(cache.appendingPathComponent("cohere-transcribe-2b/model.gguf.partial"), bytes: 23)
+        writeCacheFile(cache.appendingPathComponent("tinyasr/pack.gz"), bytes: 17)
         writeCacheFile(cache.appendingPathComponent("other/state.bin"), bytes: 7)
         writeCacheFile(ModelCacheInventory.writingModelsDirectory(in: modelsRoot).appendingPathComponent("old.gguf"), bytes: 19)
 
@@ -40,7 +105,9 @@ func testModelCacheInventory() {
         assertEqual(snapshot.cohereBytes(for: .transcribe2B), 23)
         assertEqual(snapshot.appCacheOnlyBytes, 7, "app cache excludes Whisper and Cohere downloads")
         assertEqual(snapshot.writingModelBytes, 19)
-        assertEqual(snapshot.totalKnownBytes, 280, "every byte is counted once")
+        assertEqual(snapshot.tinyASRBytes, 17)
+        assertEqual(try? ModelCacheInventory.removeTinyASR(cache: cache).removedBytes, 17)
+        assertEqual(snapshot.totalKnownBytes, 297, "every byte is counted once")
 
         assertEqual(snapshot.reclaimableCohereVariants(selected: [.nano]), [.transcribe2B])
         assertEqual(snapshot.cohereStorageLine(for: .nano, selected: [.nano])?.hasSuffix(", in use"), true)

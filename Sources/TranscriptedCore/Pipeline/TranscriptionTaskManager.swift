@@ -152,6 +152,7 @@ public class TranscriptionTaskManager: ObservableObject {
     public let failedTranscriptionManager: FailedTranscriptionManager
     public let statsStore: (any StatsStore)?
     let failedAudioArchiveJobs = FailedAudioArchiveJobs()
+    let pendingAudioRoot: URL?
     let retainedAudioDirectory: URL?
     let retainedAudioDirectoryProvider: (() -> URL?)?
     /// The host's current authorized meeting folder, read again when a review saves.
@@ -246,6 +247,7 @@ public class TranscriptionTaskManager: ObservableObject {
         speakerStore: any SpeakerStore,
         speakerClipsDirectory: URL = CoreStoragePaths.default.speakerClips,
         cleanupDirectories: [URL]? = nil,
+        pendingAudioRoot: URL? = nil,
         retainedAudioDirectory: URL? = nil,
         retainedAudioDirectoryProvider: (() -> URL?)? = nil,
         transcriptDirectoryProvider: (@Sendable () -> URL?)? = nil,
@@ -257,6 +259,7 @@ public class TranscriptionTaskManager: ObservableObject {
         self.failedTranscriptionManager = failedTranscriptionManager
         self.statsStore = statsStore
         self.notifier = notifier
+        self.pendingAudioRoot = pendingAudioRoot
         self.retainedAudioDirectory = retainedAudioDirectory
         self.retainedAudioDirectoryProvider = retainedAudioDirectoryProvider
         self.transcriptDirectoryProvider = transcriptDirectoryProvider

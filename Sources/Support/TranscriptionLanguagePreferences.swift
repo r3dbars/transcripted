@@ -151,6 +151,11 @@ enum TranscriptionLanguagePreferences {
         normalizedLanguageCode(userDefaults.string(forKey: preferenceKey) ?? automaticValue)
     }
 
+    static func tinyASRHint(userDefaults: UserDefaults = .standard) -> String? {
+        let code = effectiveLanguageCode(for: .tinyASR, userDefaults: userDefaults)
+        return code == automaticValue ? nil : code
+    }
+
     static func effectiveLanguageCode(
         for model: TranscriptionModelChoice,
         userDefaults: UserDefaults = .standard

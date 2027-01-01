@@ -25,10 +25,10 @@ func handleSearch(
     let mode = args.mode
 
     if kind != .all && !enabledKinds.contains(kind) {
-        return turnedOff("\(disabledSourceLabel(for: kind)) turned off in Transcripted › Agent.")
+        return turnedOff("\(disabledSourceLabel(for: kind)) turned off in Transcripted › Agents.")
     }
     if enabledKinds.isEmpty {
-        return turnedOff("All search sources are turned off in Transcripted › Agent.")
+        return turnedOff("All search sources are turned off in Transcripted › Agents.")
     }
 
     var results = try index.searchContext(
@@ -96,10 +96,10 @@ func handleRecentContext(
     }
 
     if kind != .all && !enabledKinds.contains(kind) {
-        return turnedOff("\(disabledSourceLabel(for: kind)) turned off in Transcripted › Agent.")
+        return turnedOff("\(disabledSourceLabel(for: kind)) turned off in Transcripted › Agents.")
     }
     if enabledKinds.isEmpty {
-        return turnedOff("All search sources are turned off in Transcripted › Agent.")
+        return turnedOff("All search sources are turned off in Transcripted › Agents.")
     }
 
     var result = try index.listRecentContext(
@@ -256,7 +256,7 @@ private func searchEmptyResult(_ empty: CallTool.Result, reply: ContextSearchRes
 
 private func disabledSourceLabel(for kind: ContextKind) -> String {
     switch kind {
-    case .meeting: return "Meetings are"
+    case .meeting: return "Recorded Meetings are"
     case .dictation: return "Dictations are"
     case .writing: return "Writing is"
     case .all: return "All sources are"

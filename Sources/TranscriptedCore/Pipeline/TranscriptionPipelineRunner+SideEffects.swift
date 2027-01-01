@@ -88,6 +88,7 @@ extension TranscriptionTaskManager {
     }
 
     nonisolated func archiveRecordingAudioIfConfigured(
+        transcriptID: UUID,
         micURL: URL?,
         systemURL: URL?,
         savedURL: URL
@@ -112,7 +113,8 @@ extension TranscriptionTaskManager {
                 micURL: micURL,
                 systemURL: systemURL,
                 transcriptURL: savedURL,
-                archiveRoot: retainedAudioDirectory
+                archiveRoot: retainedAudioDirectory,
+                pendingDirectory: pendingAudioRoot?.appendingPathComponent(transcriptID.uuidString, isDirectory: true)
             )
             let archivedEveryProvidedSource = (micURL == nil || retainedAudio.micURL != nil)
                 && (systemURL == nil || retainedAudio.systemURL != nil)

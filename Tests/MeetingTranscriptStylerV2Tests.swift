@@ -42,6 +42,7 @@ private func v2Restyle(_ raw: String, in directory: URL) -> (url: URL, markdown:
     let url = directory.appendingPathComponent("Call_2026-11-26_19-58-41.md")
     try? raw.write(to: url, atomically: true, encoding: .utf8)
     let styled = MeetingTranscriptStyler.restyleTranscript(at: url)
+    assertEqual(styled.captureID, UUID(uuidString: v2CaptureID), "carry the saved meeting identity through rename")
     return (styled.url, (try? String(contentsOf: styled.url, encoding: .utf8)) ?? "")
 }
 
@@ -87,7 +88,7 @@ private func testV2DeletionIgnoresSymlinkedMetaDirectory() {
         assertTrue(false, "expected scanned meeting item for symlinked .meta test")
         return
     }
-    let plan = HomeMeetingDeletion.plan(for: item)
+    let plan = try! HomeMeetingDeletion.plan(for: item)
     assertTrue(plan.metadataSidecarURLs.isEmpty, "symlinked .meta directory is never targeted for deletion")
 
     // Positive check: a real .meta/<capture_id>.json inside the meetings root IS targeted.
@@ -95,7 +96,7 @@ private func testV2DeletionIgnoresSymlinkedMetaDirectory() {
     defer { try? FileManager.default.removeItem(at: cleanRoot) }
     let (styledURL, _) = v2Restyle(v2RawTranscript(), in: cleanRoot)
     if let cleanItem = RecentMeetingsScanner.loadRecent(limit: 5, directory: cleanRoot).first(where: { $0.transcriptURL.lastPathComponent == styledURL.lastPathComponent }) {
-        let cleanPlan = HomeMeetingDeletion.plan(for: cleanItem)
+        let cleanPlan = try! HomeMeetingDeletion.plan(for: cleanItem)
         assertEqual(cleanPlan.metadataSidecarURLs.count, 1, "real sidecar inside .meta is targeted for deletion")
         assertEqual(cleanPlan.metadataSidecarURLs.first?.lastPathComponent, "\(v2CaptureID).json")
     } else {

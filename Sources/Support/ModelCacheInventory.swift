@@ -87,12 +87,15 @@ enum ModelCacheInventory {
             whisperBytes: whisper.totalBytes,
             fileManager: fileManager
         )
+        let tinyFolder = transcriptedCacheDirectory.appendingPathComponent("tinyasr", isDirectory: true)
+        let tinyBytes = isSymbolicLink(at: tinyFolder, fileManager: fileManager)
+            ? 0 : directorySize(at: tinyFolder, fileManager: fileManager)
         let cohereBytes = measureCohereModels(in: transcriptedCacheDirectory, fileManager: fileManager)
         let whisperBytesInAppCache = isInside(whisperModelsDirectory, transcriptedCacheDirectory) ? whisper.totalBytes : 0
 
         return ModelCacheSnapshot(
             fluidAudioModelsBytes: fluid.totalBytes,
-            transcriptedCacheBytes: max(0, transcriptedCacheBytes - cohereBytes.values.reduce(0, +)),
+            transcriptedCacheBytes: max(0, transcriptedCacheBytes - tinyBytes - cohereBytes.values.reduce(0, +)),
             whisperModelsBytes: whisper.totalBytes,
             staleFluidAudioModelBytes: fluid.trackedBytes,
             staleFluidAudioModelNames: fluid.trackedNames,
@@ -100,9 +103,24 @@ enum ModelCacheInventory {
             meetingTitlesModelBytes: directorySize(at: meetingTitlesModelsDirectory, fileManager: fileManager),
             writingModelBytes: directorySize(at: writingModelsDirectory, fileManager: fileManager),
             agentSearchModelBytes: directorySize(at: agentSearchModelsDirectory, fileManager: fileManager),
+            tinyASRBytes: tinyBytes,
             cohereModelBytes: cohereBytes,
             whisperBytesInAppCache: whisperBytesInAppCache
         )
+    }
+
+    static func removeTinyASR(
+        cache: URL = defaultTranscriptedCacheDirectory(), fileManager: FileManager = .default
+    ) throws -> ModelCacheCleanupResult {
+        let folder = cache.appendingPathComponent("tinyasr", isDirectory: true)
+        guard !isSymbolicLink(at: cache, fileManager: fileManager),
+              !isSymbolicLink(at: folder, fileManager: fileManager),
+              folder.resolvingSymlinksInPath().deletingLastPathComponent().standardizedFileURL.path
+                == cache.resolvingSymlinksInPath().standardizedFileURL.path,
+              fileManager.fileExists(atPath: folder.path) else { return .empty }
+        let bytes = directorySize(at: folder, fileManager: fileManager)
+        try fileManager.removeItem(at: folder)
+        return ModelCacheCleanupResult(removedBytes: bytes, removedNames: ["TinyASR"])
     }
 
     private static func isInside(_ directory: URL, _ root: URL) -> Bool {

@@ -329,6 +329,7 @@ extension TranscriptedSettingsView {
         let includeWhisper = !activeModels.contains(where: \.isWhisper)
         let includeMeetingTitles = !MeetingTitlesController.shared.sharedModelIsInUse
         let includeAgentSearch = !AgentSearchModelController.shared.modelIsInUse
+        let removeTiny = !activeModels.contains(.tinyASR) && (modelCacheSnapshot?.tinyASRBytes ?? 0) > 0
         let activeCohere = Set(activeModels.compactMap(\.cohereVariant))
         let cohereVariants = modelCacheSnapshot?.reclaimableCohereVariants(
             selected: activeCohere
@@ -355,7 +356,7 @@ extension TranscriptedSettingsView {
                     : .empty
                 // Unused Cohere downloads go through the router, which refuses
                 // one that was picked again or that a queued job is using.
-                var cohereResult = ModelCacheCleanupResult.empty
+                var cohereResult = removeTiny ? try await router.removeTinyASRDownload() : ModelCacheCleanupResult.empty
                 for variant in cohereVariants {
                     do {
                         // Credit what was actually freed, not the last scan:
