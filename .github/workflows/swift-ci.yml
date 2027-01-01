@@ -3,7 +3,7 @@ name: Swift CI
 # Branch protection requires the build-and-test and repo-hygiene checks. The
 # owner's Mac runner only takes jobs named checks, spm-tests and app-build, and
 # scripts/ci/pick-ci-runner.py looks this workflow up by its file name, so keep
-# those names.
+# those names. ui-walkthrough is extra: it never runs on transcripted-mac.
 on:
   pull_request:
   merge_group:
@@ -24,8 +24,8 @@ env:
   TZ: America/Chicago
 
 jobs:
-  # The owner's Mac when its heartbeat says it is free, hosted macos-26 otherwise.
-  # Runs stuck behind a quiet Mac are re-run by mac-runner-sweep.yml.
+  # Grok Build when its heartbeat is free, else the owner's Mac, else hosted
+  # macos-26. Runs stuck behind a quiet Mac are re-run by mac-runner-sweep.yml.
   pick-runner:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -34,16 +34,19 @@ jobs:
       actions: read
     outputs:
       runs-on: ${{ steps.pick.outputs.runs-on }}
+      walkthrough-runs-on: ${{ steps.pick.outputs.walkthrough-runs-on }}
     steps:
       - uses: actions/checkout@v5
         with:
           sparse-checkout: scripts/ci
-      - name: Pick the owner's Mac or a hosted runner
+      - name: Pick Grok Build, the owner's Mac, or a hosted runner
         id: pick
         shell: bash
         env:
           HEARTBEAT: ${{ vars.MAC_RUNNER_HEARTBEAT }}
           MODE: ${{ vars.MAC_RUNNER_MODE }}
+          GROK_BUILD_HEARTBEAT: ${{ vars.GROK_BUILD_HEARTBEAT }}
+          GROK_BUILD_MODE: ${{ vars.GROK_BUILD_MODE }}
           EVENT: ${{ github.event_name }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           REPO: ${{ github.repository }}
@@ -91,9 +94,56 @@ jobs:
             echo "::error::Launch smoke report build/launch-ui-smoke.json was not written; launch smoke must run in CI."
             exit 1
           fi
+          bash scripts/ci/stage-ci-app.sh pack build/Transcripted.app build/Transcripted-ci-app.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: transcripted-app
+          path: build/Transcripted-ci-app.zip
+          if-no-files-found: error
+          retention-days: 3
+
+  # Onboarding, Settings, menu bar, dictation library. Never on transcripted-mac.
+  ui-walkthrough:
+    needs: [pick-runner, app-build]
+    if: needs.app-build.result == 'success'
+    runs-on: ${{ fromJSON(needs.pick-runner.outputs.walkthrough-runs-on) }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: transcripted-app
+          path: build
+      - name: UI walkthrough
+        shell: bash
+        run: |
+          . scripts/ci/prepare-macos-ci.sh
+          _transcripted_prepare_macos_ci
+          bash scripts/ci/stage-ci-app.sh unpack build/Transcripted-ci-app.zip build
+          bash scripts/ci/ui-walkthrough.sh --app build/Transcripted.app --out build/ui-walkthrough
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-walkthrough
+          path: build/ui-walkthrough
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Comment on the PR
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          WALKTHROUGH_REPORT: build/ui-walkthrough/ui-smoke.json
+          WALKTHROUGH_GAPS: build/ui-walkthrough/hardware-gaps.md
+        run: python3 scripts/ci/comment-ui-walkthrough.py
 
   build-and-test:
-    needs: [pick-runner, checks, spm-tests, app-build]
+    needs: [pick-runner, checks, spm-tests, app-build, ui-walkthrough]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -106,13 +156,18 @@ jobs:
           checks_result='${{ needs.checks.result }}'
           spm_result='${{ needs.spm-tests.result }}'
           app_result='${{ needs.app-build.result }}'
-          echo "pick-runner=$pick_result checks=$checks_result spm-tests=$spm_result app-build=$app_result"
+          walk_result='${{ needs.ui-walkthrough.result }}'
+          echo "pick-runner=$pick_result checks=$checks_result spm-tests=$spm_result app-build=$app_result ui-walkthrough=$walk_result"
           for result in "$pick_result" "$checks_result" "$spm_result" "$app_result"; do
             if [ "$result" != "success" ]; then
-              echo "::error::A Swift CI job did not succeed (pick-runner=$pick_result checks=$checks_result spm-tests=$spm_result app-build=$app_result)."
+              echo "::error::A Swift CI job did not succeed (pick-runner=$pick_result checks=$checks_result spm-tests=$spm_result app-build=$app_result ui-walkthrough=$walk_result)."
               exit 1
             fi
           done
+          if [ "$walk_result" != "success" ]; then
+            echo "::error::ui-walkthrough did not succeed ($walk_result)."
+            exit 1
+          fi
 
   # Outward-facing guards that need no Mac.
   repo-hygiene:
@@ -125,6 +180,10 @@ jobs:
           python3 .githooks/public-repo-guard.py --self-test
           python3 .githooks/check-commit-credit.py --self-test
           python3 scripts/ci/pick-ci-runner.py --self-test
+          python3 scripts/ops/native-smoke-isolation.py --self-test
+          python3 scripts/ci/comment-ui-walkthrough.py --self-test
+          bash scripts/ci/stage-ci-app.sh --self-test
+          bash scripts/ci/grok-build-runner.sh --self-test
           bash scripts/ci/mac-runner.sh self-test
           python3 scripts/release/mark-appcast-critical.py --self-test
           python3 scripts/release/bump-release-version.py --check

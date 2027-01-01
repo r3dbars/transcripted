@@ -7,7 +7,7 @@ name: Mac runner sweep
 # GitHub's 24 hours. A live Mac re-runs its own stuck jobs instead.
 #
 # It always runs main's copy of the script, since it holds an actions: write
-# token. It does nothing until the Mac has been set up (no heartbeat variable).
+# token. It does nothing until a Mac or Grok Build heartbeat exists.
 
 on:
   schedule:
@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   sweep:
-    if: vars.MAC_RUNNER_HEARTBEAT != ''
+    if: vars.MAC_RUNNER_HEARTBEAT != '' || vars.GROK_BUILD_HEARTBEAT != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -42,6 +42,8 @@ jobs:
         env:
           HEARTBEAT: ${{ vars.MAC_RUNNER_HEARTBEAT }}
           MODE: ${{ vars.MAC_RUNNER_MODE }}
+          GROK_BUILD_HEARTBEAT: ${{ vars.GROK_BUILD_HEARTBEAT }}
+          GROK_BUILD_MODE: ${{ vars.GROK_BUILD_MODE }}
           REPO: ${{ github.repository }}
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/pick-ci-runner.py --reroute

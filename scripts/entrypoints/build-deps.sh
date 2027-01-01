@@ -11,6 +11,13 @@ set -euo pipefail
 ENTRYPOINT_DIR="$(cd "$(dirname "$0")" && pwd)"
 DRAFT_DIR="$(cd "$ENTRYPOINT_DIR/../.." && pwd)"
 cd "$DRAFT_DIR"
+# Source, don't exec: GIT_CONFIG_* must apply to `swift package resolve`.
+# No-op on the owner's interactive Mac.
+# shellcheck source=../../scripts/ci/prepare-macos-ci.sh
+if [ -f "$DRAFT_DIR/scripts/ci/prepare-macos-ci.sh" ]; then
+    . "$DRAFT_DIR/scripts/ci/prepare-macos-ci.sh"
+    _transcripted_prepare_macos_ci
+fi
 TMP_ROOT="${TMPDIR:-}"
 TMP_ROOT="${TMP_ROOT%/}"
 if [ -z "$TMP_ROOT" ]; then
