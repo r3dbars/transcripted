@@ -30,6 +30,8 @@ class ParakeetEngine: ObservableObject {
         set { audioLevels.update(DictationAudioLevel(level: newValue)) }
     }
     var lastEmptyTranscriptionReason: DictationEmptyTranscriptionReason?
+    /// What the last take's second try did; nil when the first returned words.
+    var lastEmptyRetryOutcome: DictationEmptyInferencePolicy.RetryOutcome?
 
     var hasRecoverableRecording: Bool {
         !recoveredRecordingTimeline.isEmpty

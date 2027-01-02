@@ -329,6 +329,8 @@ extension DictationSessionController {
             stopTiming.transcriptionStartedAt = stop.marks.transcriptionStartedAt
             stopTiming.transcribedAt = stop.marks.transcribedAt
             guard case .transcribed(let voiceText) = stop.outcome else { return }
+            // Read now: the next take resets it while this one pastes and saves.
+            let emptyRetryOutcome = appState.sttRouter.lastEmptyRetryOutcome
 
             let cleanupEnabled = DictationCleanupPreferences.isEnabled()
             let protectedTerms = cleanupEnabled
@@ -406,6 +408,7 @@ extension DictationSessionController {
                                 "failure_kind": emptyReason.rawValue,
                                 "trigger": self.currentDictationTrigger.rawValue,
                             ]
+                            analyticsExtra["retry_outcome_kind"] = appState.sttRouter.lastEmptyRetryOutcome?.rawValue
                             if emptyReason == .recordingTooShort {
                                 // Tap, hold or chord, and how long the press
                                 // ran, so the field names why it was short.
@@ -607,6 +610,7 @@ extension DictationSessionController {
                 "word_count_bucket": AnalyticsReporter.wordCountBucket(wordCount),
                 "target_confirmation_mode": targetConfirmationMode.rawValue,
             ]
+            dictationCompletedExtra["retry_outcome_kind"] = emptyRetryOutcome?.rawValue
             dictationCompletedExtra.merge(pasteOutcome.deliveryProperties) { _, delivery in delivery }
             dictationCompletedExtra.merge(autoSendTelemetry.analyticsProperties) { _, new in new }
             AnalyticsReporter.track(

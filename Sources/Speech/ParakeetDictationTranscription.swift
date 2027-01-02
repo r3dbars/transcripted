@@ -231,6 +231,7 @@ extension ParakeetEngine {
     func transcribe(preparedRecording: RecordedSpeechSamples? = nil) async -> String? {
         guard !Task.isCancelled else { return nil }
         lastEmptyTranscriptionReason = nil
+        lastEmptyRetryOutcome = nil
         let routeContext = currentAudioRouteAnalyticsContext
         guard let manager = asrManager, asrManagerReady else {
             AppLogger.transcription.error("PARAKEET | ASR manager not available")
@@ -324,6 +325,7 @@ extension ParakeetEngine {
                                     "chars": "\(retryCorrected.count)",
                                     "input_samples": "\(nativeCount)",
                                 ]) { current, _ in current })
+                            lastEmptyRetryOutcome = .recovered
                             finishTranscription(ownedBy: transcriptionLease)
                             return retryCorrected
                         }
@@ -357,12 +359,13 @@ extension ParakeetEngine {
                 let reason = DictationEmptyInferencePolicy.reason(
                     hasUsableSpeechSignal: analysis.hasUsableSpeechSignal
                 )
-                emptyContext["retry_outcome"] = "\(retryOutcome)"
+                emptyContext["retry_outcome"] = retryOutcome.rawValue
                 emptyContext.merge(reason.failureContext) { _, new in new }
                 EventReporter.shared.capture(level: .warning, engine: "parakeet", event: "transcription_empty",
                     message: "Parakeet returned no text after \(String(format: "%.1f", elapsed))s inference",
                     context: routeContext.merging(emptyContext) { _, new in new })
                 lastEmptyTranscriptionReason = reason
+                lastEmptyRetryOutcome = retryOutcome
                 finishTranscription(ownedBy: transcriptionLease)
                 return nil
             }

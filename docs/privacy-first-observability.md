@@ -222,6 +222,9 @@ allowlist.
   `retry_source`, `recovery_attempt_bucket`, `surface`, `artifact_retained`,
   `result`, `elapsed_bucket`, and `retry_outcome_kind` (a `MeetingFailureKind`
   raw value or `retry_not_started` / `retry_row_removed`, terminal events only)
+- the same key on `dictation_audio_needs_recovery` and `dictation_completed`:
+  what the second try at an empty take did (`not_attempted`, `empty`, `failed`
+  or `recovered`), left out when the first try returned words
 - product friction fields limited to `surface`, `stage`, `result`,
   `failure_kind`, `elapsed_bucket`, `route_shape`, and `model_state`
 - meeting prompt decision/outcome fields limited to `prompt_reason`, `source`,
