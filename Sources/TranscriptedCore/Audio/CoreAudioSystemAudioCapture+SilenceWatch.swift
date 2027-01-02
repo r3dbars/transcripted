@@ -79,13 +79,15 @@ extension CoreAudioSystemAudioCapture {
     public var didLosePlayback: Bool { playbackLossConfirmed.load(ordering: .acquiring) }
 
     /// The Mac's default output changed. A tap that followed it keeps
-    /// working; one that did not goes silent, which the watch catches.
+    /// working; one that did not goes silent, which the watch catches. After
+    /// "can't hear the call", a tap still silent on the new output is rebuilt
+    /// once more.
     func defaultOutputDidChange() {
         guard running || releasedForSleep else { return }
         AppLogger.audioSystem.info("Default output changed during recording")
         if unheardPlayback.load(ordering: .acquiring) { tapChangedSinceUnheardReport = true }
         if var watch = silenceWatch {
-            watch.restartSilence()
+            watch.noteOutputChange()
             silenceWatch = watch
         } else {
             silenceWatch = .armed(.outputChange, at: clock())
