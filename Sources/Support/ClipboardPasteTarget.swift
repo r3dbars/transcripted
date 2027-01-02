@@ -33,7 +33,7 @@ extension NSPasteboard: ClipboardPasteboard {
 }
 
 func postClipboardPasteShortcut() -> Bool {
-    let pasteKeyCode = currentPasteShortcutKeyCode()
+    let pasteKeyCode = currentShortcutKeyCode(for: .paste)
     guard let vDown = CGEvent(keyboardEventSource: nil, virtualKey: pasteKeyCode, keyDown: true),
           let vUp = CGEvent(keyboardEventSource: nil, virtualKey: pasteKeyCode, keyDown: false) else {
         return false
@@ -48,20 +48,79 @@ func postClipboardPasteShortcut() -> Bool {
     return true
 }
 
-private func currentPasteShortcutKeyCode() -> CGKeyCode {
-    guard let inputSource = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else {
-        return CGKeyCode(kVK_ANSI_V)
+/// Keys the mic button presses for other apps. They carry a mark, so a chord
+/// that is also one of Transcripted's own shortcuts can't trigger it.
+enum MicButtonKeystroke {
+    private static let mark: Int64 = 0x5452_4D42
+
+    static func isOurs(_ event: CGEvent) -> Bool {
+        event.getIntegerValueField(.eventSourceUserData) == mark
     }
-    return pasteShortcutKeyCode(in: inputSource) ?? CGKeyCode(kVK_ANSI_V)
+
+    /// Down, then up. A lone modifier (Right Option) goes down with its own
+    /// flag set and comes up with it clear, which is how apps tell it was
+    /// pressed.
+    static func events(for shortcut: PhysicalDictationTriggerBinding) -> [CGEvent] {
+        let flags = PhysicalDictationTriggerPreferences.eventFlags(for: shortcut.modifiers)
+        let isModifier = PhysicalDictationTriggerPreferences.isModifierKey(shortcut.keyCode)
+        return [true, false].compactMap { isDown in
+            guard let event = CGEvent(
+                keyboardEventSource: nil, virtualKey: CGKeyCode(shortcut.keyCode), keyDown: isDown
+            ) else { return nil }
+            if !isModifier {
+                event.flags = flags
+            } else if isDown {
+                event.flags.formUnion(flags)
+            }
+            event.setIntegerValueField(.eventSourceUserData, value: mark)
+            return event
+        }
+    }
+
+    static func post(_ shortcut: PhysicalDictationTriggerBinding) -> Bool {
+        let events = events(for: shortcut)
+        guard events.count == 2 else { return false }
+        events.forEach { $0.post(tap: .cghidEventTap) }
+        return true
+    }
+
+    static func postReturn() -> Bool {
+        post(PhysicalDictationTriggerBinding(keyCode: UInt32(kVK_Return)))
+    }
+
+    /// ⌘Z, for taking back a pasted dictation.
+    static func postUndo() -> Bool {
+        post(PhysicalDictationTriggerBinding(
+            keyCode: UInt32(currentShortcutKeyCode(for: .undo)), modifiers: PhysicalDictationTriggerModifiers.command
+        ))
+    }
 }
 
-private final class PasteShortcutKeyCodeCache: @unchecked Sendable {
+/// A ⌘ shortcut Transcripted posts, by the letter it needs. Z sits elsewhere
+/// on German keyboards, and V elsewhere on Dvorak.
+enum PostedCommandShortcut: Hashable {
+    case paste
+    case undo
+
+    var ansiKeyCode: Int { self == .paste ? kVK_ANSI_V : kVK_ANSI_Z }
+    var letters: (lower: UniChar, upper: UniChar) { self == .paste ? (0x76, 0x56) : (0x7A, 0x5A) }
+}
+
+private func currentShortcutKeyCode(for shortcut: PostedCommandShortcut) -> CGKeyCode {
+    guard let inputSource = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else {
+        return CGKeyCode(shortcut.ansiKeyCode)
+    }
+    return shortcutKeyCode(for: shortcut, in: inputSource) ?? CGKeyCode(shortcut.ansiKeyCode)
+}
+
+private final class ShortcutKeyCodeCache: @unchecked Sendable {
     struct Key: Hashable {
+        let shortcut: PostedCommandShortcut
         let inputSourceID: String
         let keyboardType: UInt32
     }
 
-    static let shared = PasteShortcutKeyCodeCache()
+    static let shared = ShortcutKeyCodeCache()
 
     private let lock = NSLock()
     private var entries: [Key: CGKeyCode?] = [:]
@@ -80,23 +139,24 @@ private final class PasteShortcutKeyCodeCache: @unchecked Sendable {
     }
 }
 
-/// The keycode that types "v" in this layout. The paste is posted with Command held, so look
+/// The keycode that types the shortcut's letter in this layout. It's posted with Command held, so look
 /// in the layout's Command table first: "Dvorak - QWERTY Cmd" swaps to QWERTY under Command,
-/// and its unmodified "v" key would arrive as Cmd+. instead. Layouts without a Latin "v"
+/// and its unmodified "v" key would arrive as Cmd+. instead. Layouts without that Latin letter
 /// under Command fall back to the unmodified table.
-func pasteShortcutKeyCode(in inputSource: TISInputSource) -> CGKeyCode? {
+func shortcutKeyCode(for shortcut: PostedCommandShortcut, in inputSource: TISInputSource) -> CGKeyCode? {
     let keyboardType = UInt32(LMGetKbdType())
-    let cacheKey: PasteShortcutKeyCodeCache.Key? = TISGetInputSourceProperty(
+    let cacheKey: ShortcutKeyCodeCache.Key? = TISGetInputSourceProperty(
         inputSource,
         kTISPropertyInputSourceID
     ).map { rawID in
-        PasteShortcutKeyCodeCache.Key(
+        ShortcutKeyCodeCache.Key(
+            shortcut: shortcut,
             inputSourceID: unsafeBitCast(rawID, to: CFString.self) as String,
             keyboardType: keyboardType
         )
     }
     if let cacheKey {
-        let cached = PasteShortcutKeyCodeCache.shared.cachedKeyCode(for: cacheKey)
+        let cached = ShortcutKeyCodeCache.shared.cachedKeyCode(for: cacheKey)
         if cached.hit {
             return cached.value
         }
@@ -110,20 +170,22 @@ func pasteShortcutKeyCode(in inputSource: TISInputSource) -> CGKeyCode? {
     guard let layoutBytes = CFDataGetBytePtr(layoutData) else { return nil }
     let keyboardLayout = UnsafeRawPointer(layoutBytes).assumingMemoryBound(to: UCKeyboardLayout.self)
     let commandKeyState = UInt32((cmdKey >> 8) & 0xFF)
-    let resolved = keyCodeProducingV(in: keyboardLayout, modifierKeyState: commandKeyState, keyboardType: keyboardType)
-        ?? keyCodeProducingV(in: keyboardLayout, modifierKeyState: 0, keyboardType: keyboardType)
+    let resolved = keyCodeProducing(shortcut, in: keyboardLayout, modifierKeyState: commandKeyState, keyboardType: keyboardType)
+        ?? keyCodeProducing(shortcut, in: keyboardLayout, modifierKeyState: 0, keyboardType: keyboardType)
     if let cacheKey {
-        PasteShortcutKeyCodeCache.shared.store(resolved, for: cacheKey)
+        ShortcutKeyCodeCache.shared.store(resolved, for: cacheKey)
     }
     return resolved
 }
 
-private func keyCodeProducingV(
+private func keyCodeProducing(
+    _ shortcut: PostedCommandShortcut,
     in keyboardLayout: UnsafePointer<UCKeyboardLayout>,
     modifierKeyState: UInt32,
     keyboardType: UInt32
 ) -> CGKeyCode? {
-    func matchesV(_ keyCode: UInt16) -> Bool {
+    let letters = shortcut.letters
+    func matches(_ keyCode: UInt16) -> Bool {
         var deadKeyState: UInt32 = 0
         var actualLength = 0
         var chars: (UniChar, UniChar, UniChar, UniChar) = (0, 0, 0, 0)
@@ -143,15 +205,15 @@ private func keyCodeProducingV(
                 )
             }
         }
-        return status == noErr && actualLength == 1 && (chars.0 == 0x76 || chars.0 == 0x56)
+        return status == noErr && actualLength == 1 && (chars.0 == letters.lower || chars.0 == letters.upper)
     }
 
-    let ansiV = UInt16(kVK_ANSI_V)
-    if matchesV(ansiV) {
-        return CGKeyCode(ansiV)
+    let ansiKeyCode = UInt16(shortcut.ansiKeyCode)
+    if matches(ansiKeyCode) {
+        return CGKeyCode(ansiKeyCode)
     }
-    for keyCode in UInt16(0)..<UInt16(128) where keyCode != ansiV {
-        if matchesV(keyCode) {
+    for keyCode in UInt16(0)..<UInt16(128) where keyCode != ansiKeyCode {
+        if matches(keyCode) {
             return CGKeyCode(keyCode)
         }
     }

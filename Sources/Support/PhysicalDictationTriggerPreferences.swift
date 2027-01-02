@@ -3,7 +3,7 @@ import Carbon
 import CoreGraphics
 import Foundation
 
-struct PhysicalDictationTriggerBinding: Equatable {
+struct PhysicalDictationTriggerBinding: Hashable {
     let keyCode: UInt32
     let modifiers: UInt32
 
@@ -358,6 +358,16 @@ enum PhysicalDictationTriggerPreferences {
         if flags.contains(.maskSecondaryFn) { result |= PhysicalDictationTriggerModifiers.function }
         if flags.contains(.maskAlphaShift) { result |= PhysicalDictationTriggerModifiers.capsLock }
         return result
+    }
+
+    static func eventFlags(for modifiers: UInt32) -> CGEventFlags {
+        var flags: CGEventFlags = []
+        if modifiers & PhysicalDictationTriggerModifiers.command != 0 { flags.insert(.maskCommand) }
+        if modifiers & PhysicalDictationTriggerModifiers.shift != 0 { flags.insert(.maskShift) }
+        if modifiers & PhysicalDictationTriggerModifiers.option != 0 { flags.insert(.maskAlternate) }
+        if modifiers & PhysicalDictationTriggerModifiers.control != 0 { flags.insert(.maskControl) }
+        if modifiers & PhysicalDictationTriggerModifiers.function != 0 { flags.insert(.maskSecondaryFn) }
+        return flags
     }
 
     static func modifiers(fromCarbon carbon: UInt32) -> UInt32 {

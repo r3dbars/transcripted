@@ -156,6 +156,7 @@ class ContextCaptureEngine: ObservableObject {
         }
 
         startSecureKeyboardEntryWatch()
+        startMicButton()
     }
 
     /// Unregisters the current meeting hotkey and re-registers with latest preferences.
@@ -422,6 +423,7 @@ class ContextCaptureEngine: ObservableObject {
             shortcutRecorderObserver = nil
         }
         physicalShortcutDetector.remove()
+        MicButtonController.shared.setRoutingActive(false)
         isHotkeyRoutingActive = false
     }
 }

@@ -187,7 +187,7 @@ extension DictationSessionController {
     /// Recording (or opening the mic), and no stop admitted yet. The overlay
     /// stays `.listening` for a moment after a stop is admitted, so
     /// `isPreviousDictationFinishing` alone isn't enough.
-    private var isTakeStillListening: Bool {
+    var isTakeStillListening: Bool {
         isDictating
             && stopFinalizationGate.admittedSessionID != currentDictationSessionID
             && !isPreviousDictationFinishing

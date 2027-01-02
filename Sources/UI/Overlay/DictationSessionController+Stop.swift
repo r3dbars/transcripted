@@ -484,6 +484,7 @@ extension DictationSessionController {
             appState.logger.log("DICTATION | pasting \(text.count) chars")
             lastCompletedText = text
             stopTiming.pasteStartedAt = CFAbsoluteTimeGetCurrent()
+            let pasteTarget = self.sessionPasteTarget
             var confirmedField: AXUIElement?
             let pasteOutcome = self.pasteIntoSessionTarget(text, initialField: initialField) { field in
                 if let initialField, CFEqual(initialField, field) { confirmedField = field }
@@ -512,6 +513,10 @@ extension DictationSessionController {
                 sessionID: taskSessionID
             )
             stopTiming.autoEnterFinishedAt = CFAbsoluteTimeGetCurrent()
+            self.noteDeliveredTake(
+                sessionID: taskSessionID, target: pasteTarget, confirmedField: confirmedField,
+                pasteOutcome: pasteOutcome, autoSendOutcome: autoSendOutcome
+            )
             let saveResult = await saveTask.value
             self.publishDictationTranscriptPersistence(saveResult, delivery: pasteOutcome.delivery, context: saveContext)
             guard DictationSessionCompletionPolicy.canPublish(
@@ -589,6 +594,7 @@ extension DictationSessionController {
             ).addingPendingAudioNotice(saveResult.pendingAudioRetention != nil)
             self.presentDelivery(deliveryPresentation, of: text, wordsSaved: saveFailureMessage == nil)
             if deliveryPresentation.canOfferAudioRetentionRetry { self.showPendingAudioRetention(saveResult) }
+            self.runMicButtonFollowUp(sessionID: taskSessionID)
             isDictating = false
             appState.logger.log("DICTATION | completed with outcome \(pasteOutcome)")
             if case .failed(let failure) = autoSendOutcome {

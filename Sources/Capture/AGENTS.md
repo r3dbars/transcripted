@@ -1,6 +1,6 @@
 # Capture
 
-Owns the global physical triggers (the dictation key and the meeting key) from a CGEvent tap, and their routing. Not the capture library, which is `Sources/Support/CaptureLibrary*.swift`.
+Owns the global physical triggers (the dictation key and the meeting key) from a CGEvent tap, and their routing. Also the wireless mic button (`MicButton*.swift`). Not the capture library, which is `Sources/Support/CaptureLibrary*.swift`.
 
 ## Rules
 
@@ -16,4 +16,5 @@ Owns the global physical triggers (the dictation key and the meeting key) from a
 - **Never hold the detector's state lock across WindowServer re-enable or query calls.** Removing a tap invalidates queued recovery, so an old result can't report against its replacement. A failed re-enable reinstalls the tap at most twice with backoff; an install failure surfaces as `hotkeyError`.
 - **Secure Keyboard Entry:** non-modifier keys go silent while another app holds it, since the tap can't see their keyDown. Warn only for affected shortcuts, once per owner, and clear on release. Never name a modifier binding as blocked; never treat our own PID as the owner. Log `secure_input_state_changed` locally only, never to PostHog or Sentry. Don't shell out to `ioreg`. Queued work after stop must not restart the poll.
 - Recording a shortcut in Settings passes presses through to the recorder, but releases still end a take.
+- **The mic button** is a HID volume or play key on its own seized device, never the event tap. DJI sends press and release together, so there's no hold gesture; count taps from the device's timestamps. A tap starts dictation through the hands-free path, so a press during the first model load behaves like that key. It opens no audio device, so it can't flip AirPods into call mode. Never offer a keyboard or mouse: seizing one takes it away from the Mac. Shortcuts and app names it's set to never go in logs or analytics.
 - Matching and storage use key codes; only labels come from the keyboard layout.
